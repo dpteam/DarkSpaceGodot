@@ -44,7 +44,8 @@
 - [ ] Процедурный звук двигателя, тяги, warning, scanner и docking.
 - [ ] Улучшенный cockpit HUD: energy banks, heat, shields, weapon banks, docking lights.
 - [x] Input replay по фиксированным тикам, канонический SHA-256 snapshot и golden flight regression.
-- [ ] Подтвердить один golden hash на Linux/Windows в CI; не считать локальный тест доказательством для всех платформ.
+- [x] Один и тот же golden hash прошёл в CI на Linux (unit suite) и Windows (replay job) — ревизия `c00483e`.
+  Это проверка двух конкретных runners, а не доказательство для всех CPU/ОС.
 
 ## P0.5 — визуал космоса
 

@@ -67,6 +67,8 @@ changelog ниже сохраняются как история и не счит
   Сначала воспроизведено двумя падающими тестовыми случаями; теперь ошибка возникает до dequeue команд.
 - Локально Debug/Release: 262 unit + 13 integration, сборка 0 warnings/errors; Godot import и menu smoke без ошибок.
   Windows replay job добавлен к Linux unit suite в CI; кроссплатформенное совпадение ещё требует запуска GitHub Actions.
+- **Подтверждено в CI** на ревизии `c00483e`: job `build-and-test` (ubuntu) и `replay-windows` (windows-latest)
+  дали один и тот же golden hash. Это два конкретных runner'а, не все платформы.
 - Ограничения: replay пока без runtime-рекордера/плеера UI; snapshot hash не включает скрытое состояние/репутацию/очередь.
   Побитовая повторяемость на всех CPU/runtime не объявляется доказанной.
 - Документация: `docs/simulation-replay.md`; `docs/.gdignore` исключает скриншоты документации из игровых импортов.
