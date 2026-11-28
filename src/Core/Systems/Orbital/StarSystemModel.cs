@@ -142,6 +142,36 @@ public sealed class StarSystemModel
         => (StationPosition(timeSeconds) - position).Length;
 
     /// <summary>
+    /// Рекомендуемый предел скорости вблизи тел системы (SU/с). Чем меньше зазор до поверхности
+    /// станции или планеты, тем ниже предел. Это игровой assist против «проскакивания» цели
+    /// на полной тяге; в чистом Newtonian он не применяется.
+    /// </summary>
+    /// <param name="position">Позиция корабля.</param>
+    /// <param name="timeSeconds">Модельное время.</param>
+    /// <param name="maxSpeed">Предел скорости в открытом космосе.</param>
+    public double SpeedLimitAt(Vector3D position, double timeSeconds, double maxSpeed)
+    {
+        double limit = maxSpeed;
+
+        for (int i = 0; i < _bodies.Count; i++)
+        {
+            double clearance = DistanceToBody(i, position, timeSeconds) - _bodies[i].Radius;
+            limit = Math.Min(limit, ApproachLimit(clearance));
+        }
+
+        if (Station is not null)
+        {
+            double clearance = DistanceToStation(position, timeSeconds) - SystemScale.StationRadius;
+            limit = Math.Min(limit, ApproachLimit(clearance));
+        }
+
+        return Math.Min(limit, maxSpeed);
+    }
+
+    private static double ApproachLimit(double clearance)
+        => SystemScale.ApproachMinSpeed + (SystemScale.ApproachSpeedFactor * Math.Max(0.0, clearance));
+
+    /// <summary>
     /// Возвращает индекс ближайшей планеты к точке, либо -1, если планет нет.
     /// </summary>
     public int NearestBody(Vector3D position, double timeSeconds)

@@ -16,7 +16,7 @@ namespace DarkSpace.Core.Systems.Physics;
 /// <see cref="AngularAcceleration"/> (рад/с², эффективно τ/I). Скорость вращения ограничена
 /// <see cref="MaxAngularRate"/>. <see cref="AngularDamping"/> моделирует гироскопы/стабилизаторы
 /// (реакционная система): при 0 вращение чисто ньютоновское (угловой момент сохраняется),
-/// при &gt;0 корабль «доворачивается» и плавно останавливается — как в Frontier.
+/// при &gt;0 угловая скорость выходит на заданную с откликом <see cref="TurnResponsiveness"/>.
 /// </para>
 /// <para>Единицы самосогласованы: масса — условные единицы, тяга — масса·SU/с², v_e — SU/с.</para>
 /// </remarks>
@@ -24,7 +24,9 @@ namespace DarkSpace.Core.Systems.Physics;
 /// <param name="FuelMass">Начальная масса топлива.</param>
 /// <param name="Thrust">Максимальная тяга (сила).</param>
 /// <param name="ExhaustVelocity">Эффективная скорость истечения v_e.</param>
-/// <param name="AngularAcceleration">Максимальное угловое ускорение от органов управления (рад/с²).</param>
+/// <param name="AngularAcceleration">Максимальное угловое ускорение от органов управления (рад/с²).
+/// Используется в чисто ньютоновском режиме (<see cref="AngularDamping"/> = 0); при включённых
+/// стабилизаторах разворот управляется целевой угловой скоростью.</param>
 /// <param name="MaxAngularRate">Максимальная скорость вращения (рад/с).</param>
 /// <param name="AngularDamping">Коэффициент углового демпфирования (1/с): 0 — чистый Ньютон, &gt;0 — стабилизаторы.</param>
 /// <param name="LateralThrustFactor">Доля тяги латеральных/вертикальных двигателей от основной (0..1).</param>
@@ -33,6 +35,9 @@ namespace DarkSpace.Core.Systems.Physics;
 /// <param name="SpeedAcceleration">Ускорение изменения скорости в элитовской модели (SU/с²).</param>
 /// <param name="TurnResponsiveness">Отзывчивость разворота в элитовской модели (1/с): скорость, с которой
 /// угловая скорость выходит на заданную.</param>
+/// <param name="PitchAuthority">Доля максимальной угловой скорости на тангаже (0..1).</param>
+/// <param name="YawAuthority">Доля максимальной угловой скорости на рыскании (0..1). В Elite рыскание слабое.</param>
+/// <param name="RollAuthority">Доля максимальной угловой скорости на крене (0..1).</param>
 public readonly record struct ShipPhysicsProfile(
     double DryMass,
     double FuelMass,
@@ -45,7 +50,10 @@ public readonly record struct ShipPhysicsProfile(
     double ReverseThrustFactor,
     double MaxSpeed,
     double SpeedAcceleration,
-    double TurnResponsiveness)
+    double TurnResponsiveness,
+    double PitchAuthority = 1.0,
+    double YawAuthority = 0.35,
+    double RollAuthority = 0.9)
 {
     /// <summary>Профиль корабля игрока по умолчанию.</summary>
     public static ShipPhysicsProfile Default => new(
@@ -60,7 +68,10 @@ public readonly record struct ShipPhysicsProfile(
         ReverseThrustFactor: 1.0,
         MaxSpeed: 220.0,
         SpeedAcceleration: 110.0,
-        TurnResponsiveness: 6.0);
+        TurnResponsiveness: 14.0,
+        PitchAuthority: 1.0,
+        YawAuthority: 0.35,
+        RollAuthority: 0.9);
 
     /// <summary>Полная масса снаряжённого корабля.</summary>
     public double TotalMass => DryMass + FuelMass;

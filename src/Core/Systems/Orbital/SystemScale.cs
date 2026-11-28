@@ -50,6 +50,12 @@ public static class SystemScale
     /// <summary>Максимальная большая полуось, до которой тянется геометрическое распределение (SU).</summary>
     public const double MaxOrbit = 9000.0;
 
+    /// <summary>Минимальная скорость подлёта вблизи станции/планеты (SU/с).</summary>
+    public const double ApproachMinSpeed = 4.0;
+
+    /// <summary>Прирост разрешённой скорости на единицу зазора до поверхности (1/с).</summary>
+    public const double ApproachSpeedFactor = 0.25;
+
     /// <summary>Радиус звезды (SU) по спектральному классу. Звезда заметно крупнее планет.</summary>
     /// <remarks>
     /// Компактные объекты (нейтронная звезда, чёрная дыра) намеренно малы: нейтронная звезда

@@ -5,6 +5,7 @@ using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Widgets;
@@ -35,8 +36,12 @@ public partial class SystemFlightView : Node3D
 {
     private const double FixedDelta = 1.0 / 60.0;
     private const int DustCount = 420;
-    private const float DustBox = 90.0f;
+    private const float DustBox = 120.0f;
     private const float CameraFar = 40000.0f;
+    private const float BaseFov = 78.0f;
+    private const float SpeedFovKick = 14.0f;
+    private const float MouseSensitivity = 0.035f;
+    private const double ThrustResponse = 9.0;
 
     private GameServer _server = null!;
     private GameClient _client = null!;
@@ -44,7 +49,8 @@ public partial class SystemFlightView : Node3D
 
     private Camera3D _camera = null!;
     private MeshInstance3D _starNode = null!;
-    private MeshInstance3D _stationNode = null!;
+    private Node3D _stationNode = null!;
+    private MeshInstance3D? _stationRing;
     private ShipHud _hud = null!;
     private MarketPanel _marketPanel = null!;
     private bool _marketOpen;
@@ -54,14 +60,20 @@ public partial class SystemFlightView : Node3D
     private Label _help = null!;
 
     private readonly List<MeshInstance3D> _planetNodes = new();
+    private readonly List<ShaderMaterial> _planetMaterials = new();
+    private readonly List<(int BodyIndex, ShaderMaterial Material)> _atmosphereMaterials = new();
 
     private MultiMesh _dust = null!;
     private Vector3[] _dustPositions = null!;
+    private DeterministicRandom _dustRandom = null!;
 
     private double _accumulator;
     private long _commandSequence;
     private Vector3D _lastThrust = new(123.0, 123.0, 123.0);
     private Vector3D _lastRotation = new(123.0, 123.0, 123.0);
+    private Vector3D _mouseRotation = Vector3D.Zero;
+    private double _thrustLevel;
+    private float _shakeTime;
     private readonly HashSet<Key> _pressedLastFrame = new();
 
     /// <inheritdoc />
@@ -75,8 +87,9 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · Shift — разгон · Ctrl — торможение · T — цель · F — планета · G — станция · M — рынок · Esc — меню";
+        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · Esc — меню";
         _marketPanel.Visible = false;
+        Input.MouseMode = Input.MouseModeEnum.Captured;
 
         StartLocalHost();
         BuildScene();
@@ -120,9 +133,18 @@ public partial class SystemFlightView : Node3D
 
     private void BuildScene()
     {
+        // Процедурное небо: звёзды и галактическая полоса считаются из сида мира,
+        // поэтому фон детерминирован и не требует текстур/скайбоксов.
+        var skyMaterial = new ShaderMaterial
+        {
+            Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
+        };
+        skyMaterial.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 100000UL));
+
         var environment = new Godot.Environment
         {
-            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundMode = Godot.Environment.BGMode.Sky,
+            Sky = new Sky { SkyMaterial = skyMaterial, RadianceSize = Sky.RadianceSizeEnum.Size256 },
             BackgroundColor = new Color(0.004f, 0.005f, 0.014f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = new Color(0.18f, 0.20f, 0.28f),
@@ -132,22 +154,44 @@ public partial class SystemFlightView : Node3D
         AddChild(new WorldEnvironment { Name = "Environment", Environment = environment });
 
         (Color starColor, float energy) = PlanetVisuals.Star(_model.System.Star);
-        var starMaterial = new StandardMaterial3D
+
+        // Звезда: лимб-затемнение и грануляция вместо плоского залитого круга.
+        var starMaterial = new ShaderMaterial
         {
-            AlbedoColor = starColor,
-            EmissionEnabled = true,
-            Emission = starColor,
-            EmissionEnergyMultiplier = energy,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Shader = GD.Load<Shader>("res://assets/shaders/star_surface.gdshader"),
         };
+        starMaterial.SetShaderParameter("star_color", starColor);
+        starMaterial.SetShaderParameter("hot_color", starColor.Lightened(0.22f));
+        starMaterial.SetShaderParameter("energy", 0.95f);
+        starMaterial.SetShaderParameter("granulation", 0.6f);
+        starMaterial.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 997UL));
+
         float starRadius = (float)_model.StarRadius;
         _starNode = new MeshInstance3D
         {
             Name = "Star",
-            Mesh = new SphereMesh { Radius = starRadius, Height = starRadius * 2.0f, RadialSegments = 48, Rings = 24 },
+            Mesh = new SphereMesh { Radius = starRadius, Height = starRadius * 2.0f, RadialSegments = 64, Rings = 32 },
             MaterialOverride = starMaterial,
         };
         AddChild(_starNode);
+
+        // Корона: аддитивный билборд с процедурными лучами.
+        var coronaMaterial = new ShaderMaterial
+        {
+            Shader = GD.Load<Shader>("res://assets/shaders/star_corona.gdshader"),
+        };
+        coronaMaterial.SetShaderParameter("corona_color", starColor);
+        coronaMaterial.SetShaderParameter("core_ratio", 1.0f / 6.0f);
+        coronaMaterial.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 997UL));
+        float coronaSize = starRadius * 6.0f;
+        var corona = new MeshInstance3D
+        {
+            Name = "StarCorona",
+            Mesh = new QuadMesh { Size = new Vector2(coronaSize, coronaSize) },
+            MaterialOverride = coronaMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _starNode.AddChild(corona);
 
         if (_model.System.Star != SpectralClass.BlackHole)
         {
@@ -166,22 +210,59 @@ public partial class SystemFlightView : Node3D
             PlanetVisuals.Palette palette = PlanetVisuals.For(_model.Body(i).Planet.Type);
             float radius = (float)_model.Body(i).Radius;
 
-            var material = new StandardMaterial3D { AlbedoColor = palette.Land };
-            if (palette.Emissive > 0.01f)
+            // Процедурная сфера: климат, континенты/океаны или полосы газового гиганта.
+            var material = new ShaderMaterial
             {
-                material.EmissionEnabled = true;
-                material.Emission = palette.EmissiveColor;
-                material.EmissionEnergyMultiplier = palette.Emissive * 1.5f;
-            }
+                Shader = GD.Load<Shader>("res://assets/shaders/planet_surface.gdshader"),
+            };
+            material.SetShaderParameter("base_color", palette.Land);
+            material.SetShaderParameter("accent_color", palette.Deep);
+            material.SetShaderParameter("high_color", palette.High);
+            material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+            material.SetShaderParameter("emission_color", palette.EmissiveColor);
+            material.SetShaderParameter("emission_strength", palette.Emissive);
+            material.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 7919UL) + (i * 13.37f));
+            material.SetShaderParameter("bands", palette.GasBands ? 1.0f : 0.0f);
+            material.SetShaderParameter("sea_level", palette.SeaLevel);
+            material.SetShaderParameter("has_water", palette.HasWater ? 1.0f : 0.0f);
+            material.SetShaderParameter("clouds_amount", palette.Clouds);
+            _planetMaterials.Add(material);
 
             var mesh = new MeshInstance3D
             {
                 Name = $"Planet_{i}",
-                Mesh = new SphereMesh { Radius = radius, Height = radius * 2.0f, RadialSegments = 32, Rings = 16 },
+                Mesh = new SphereMesh { Radius = radius, Height = radius * 2.0f, RadialSegments = 48, Rings = 24 },
                 MaterialOverride = material,
             };
             AddChild(mesh);
             _planetNodes.Add(mesh);
+
+            // Атмосфера: только у планет, которым она физически уместна.
+            if (palette.HasWater || palette.Clouds > 0.15f)
+            {
+                var atmosphereMaterial = new ShaderMaterial
+                {
+                    Shader = GD.Load<Shader>("res://assets/shaders/planet_atmosphere.gdshader"),
+                };
+                atmosphereMaterial.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+                atmosphereMaterial.SetShaderParameter("intensity", 0.75f);
+                atmosphereMaterial.SetShaderParameter("rim_power", 2.6f);
+                _atmosphereMaterials.Add((i, atmosphereMaterial));
+
+                mesh.AddChild(new MeshInstance3D
+                {
+                    Name = "Atmosphere",
+                    Mesh = new SphereMesh
+                    {
+                        Radius = radius * 1.05f,
+                        Height = radius * 2.10f,
+                        RadialSegments = 48,
+                        Rings = 24,
+                    },
+                    MaterialOverride = atmosphereMaterial,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                });
+            }
         }
 
         BuildStation();
@@ -199,67 +280,128 @@ public partial class SystemFlightView : Node3D
         }
 
         float r = (float)SystemScale.StationRadius;
-        var material = new StandardMaterial3D
+        var hull = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.6f, 0.65f, 0.7f),
+            AlbedoColor = new Color(0.52f, 0.56f, 0.62f),
+            Metallic = 0.75f,
+            Roughness = 0.35f,
+        };
+        var panel = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.28f, 0.32f, 0.38f),
             Metallic = 0.6f,
-            Roughness = 0.4f,
+            Roughness = 0.5f,
             EmissionEnabled = true,
-            Emission = new Color(0.1f, 0.3f, 0.4f),
-            EmissionEnergyMultiplier = 0.5f,
+            Emission = new Color(0.10f, 0.35f, 0.5f),
+            EmissionEnergyMultiplier = 0.35f,
+        };
+        var light = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = new Color(1.0f, 0.55f, 0.2f),
         };
 
-        // Корпус станции: куб с «ушами» (упрощённый Кориолис).
-        _stationNode = new MeshInstance3D
+        // Корпус — «Кориолис»: сплющенный октаэдр из двух пирамид плюс вращающийся тор.
+        _stationNode = new Node3D { Name = "Station" };
+
+        var core = new MeshInstance3D
         {
-            Name = "Station",
-            Mesh = new BoxMesh { Size = new Vector3(r, r, r) },
-            MaterialOverride = material,
+            Name = "Hull",
+            Mesh = new PrismMesh { Size = new Vector3(r * 1.6f, r * 1.1f, r * 1.6f) },
+            MaterialOverride = hull,
         };
-        _stationNode.AddChild(new MeshInstance3D
+        core.RotateX(Mathf.Pi * 0.5f);
+        _stationNode.AddChild(core);
+
+        var lower = new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(r * 0.4f, r * 1.8f, r * 0.4f) },
-            MaterialOverride = material,
-        });
+            Name = "HullLower",
+            Mesh = new PrismMesh { Size = new Vector3(r * 1.6f, r * 1.1f, r * 1.6f) },
+            MaterialOverride = hull,
+        };
+        lower.RotateX(-Mathf.Pi * 0.5f);
+        _stationNode.AddChild(lower);
+
+        // Вращающийся тор — главный визуальный признак станции.
+        var ring = new MeshInstance3D
+        {
+            Name = "Ring",
+            Mesh = new TorusMesh
+            {
+                InnerRadius = r * 0.92f,
+                OuterRadius = r * 1.12f,
+                Rings = 48,
+                RingSegments = 12,
+            },
+            MaterialOverride = panel,
+        };
+        ring.RotateX(Mathf.Pi * 0.5f);
+        _stationNode.AddChild(ring);
+        _stationRing = ring;
+
+        // Доковый коридор и огни.
+        var dock = new MeshInstance3D
+        {
+            Name = "Dock",
+            Mesh = new BoxMesh { Size = new Vector3(r * 0.5f, r * 0.9f, r * 0.5f) },
+            MaterialOverride = panel,
+        };
+        dock.Position = new Vector3(0f, 0f, r * 1.15f);
+        _stationNode.AddChild(dock);
+
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = Mathf.Tau * i / 4f;
+            var beacon = new MeshInstance3D
+            {
+                Name = $"Beacon{i}",
+                Mesh = new SphereMesh { Radius = r * 0.06f, Height = r * 0.12f, RadialSegments = 8, Rings = 4 },
+                MaterialOverride = light,
+            };
+            beacon.Position = new Vector3(Mathf.Cos(angle) * r * 1.15f, 0f, Mathf.Sin(angle) * r * 1.15f);
+            _stationNode.AddChild(beacon);
+        }
+
         AddChild(_stationNode);
     }
 
     private void BuildStardust()
     {
-        var quad = new QuadMesh { Size = new Vector2(0.5f, 0.5f) };
-        quad.Material = new StandardMaterial3D
+        // Тонкие вытянутые «искры» вместо квадратов: при скорости они дают streaks,
+        // а не равномерные точки. Геометрия — процедурная, без текстур.
+        var shard = new BoxMesh { Size = new Vector3(0.035f, 0.035f, 1.0f) };
+        shard.Material = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            AlbedoColor = new Color(0.9f, 0.95f, 1.0f),
-            DisableReceiveShadows = true,
+            AlbedoColor = new Color(0.85f, 0.93f, 1.0f, 0.65f),
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            DisableReceiveShadows = true,
         };
 
         _dust = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-            Mesh = quad,
+            Mesh = shard,
             InstanceCount = DustCount,
         };
 
         AddChild(new MultiMeshInstance3D { Name = "Stardust", Multimesh = _dust });
 
-        var rng = new RandomNumberGenerator();
-        rng.Randomize();
+        // Детерминированное поле пыли: одинаковый мир — одинаковое звёздное окружение.
+        _dustRandom = new DeterministicRandom(GameContext.GetOrCreate().WorldSeed, 0x5DA57UL);
         _dustPositions = new Vector3[DustCount];
         // Floating origin: корабль в начале координат, поэтому пыль строится вокруг нуля.
         for (int i = 0; i < DustCount; i++)
         {
-            _dustPositions[i] = RandomInBox(rng, DustBox);
+            _dustPositions[i] = RandomInBox(_dustRandom, DustBox);
             _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity, _dustPositions[i]));
         }
     }
 
-    private static Vector3 RandomInBox(RandomNumberGenerator rng, float half) => new(
-        rng.RandfRange(-half, half),
-        rng.RandfRange(-half, half),
-        rng.RandfRange(-half, half));
+    private static Vector3 RandomInBox(DeterministicRandom rng, float half) => new(
+        rng.NextFloat(-half, half),
+        rng.NextFloat(-half, half),
+        rng.NextFloat(-half, half));
 
     /// <inheritdoc />
     public override void _Process(double delta)
@@ -267,11 +409,20 @@ public partial class SystemFlightView : Node3D
         // Esc закрывает рынок, если он открыт; иначе — выход в меню.
         if (Input.IsKeyPressed(Key.Escape) && !_marketOpen)
         {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
             GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn");
             return;
         }
 
-        HandleCommands();
+        // Мышь работает как короткий импульс угловой скорости: после движения стик
+        // возвращается в центр, поэтому корабль не «уезжает» сам по себе.
+        _mouseRotation *= Math.Exp(-10.0 * delta);
+        if (_mouseRotation.Length < 0.002)
+        {
+            _mouseRotation = Vector3D.Zero;
+        }
+
+        HandleCommands(delta);
 
         _accumulator += delta;
         while (_accumulator >= FixedDelta)
@@ -287,12 +438,29 @@ public partial class SystemFlightView : Node3D
         }
 
         UpdatePlanets(s);
-        UpdateCamera(s);
+        UpdateCamera(s, delta);
         UpdateStardust(s, delta);
         UpdateHud(s);
     }
 
-    private void HandleCommands()
+    /// <inheritdoc />
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (_marketOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            _mouseRotation = new Vector3D(
+                Math.Clamp(_mouseRotation.X - (motion.Relative.Y * MouseSensitivity), -1.0, 1.0),
+                Math.Clamp(_mouseRotation.Y + (motion.Relative.X * MouseSensitivity), -1.0, 1.0),
+                0.0);
+        }
+    }
+
+    private void HandleCommands(double delta)
     {
         // Экран рынка: управление только выбором товара и торговлей.
         if (_marketOpen)
@@ -300,6 +468,7 @@ public partial class SystemFlightView : Node3D
             if (PressedOnce(Key.M) || PressedOnce(Key.Escape))
             {
                 _marketOpen = false;
+                Input.MouseMode = Input.MouseModeEnum.Captured;
             }
             else if (PressedOnce(Key.Up) || PressedOnce(Key.W))
             {
@@ -341,6 +510,7 @@ public partial class SystemFlightView : Node3D
         {
             _marketOpen = true;
             _marketPanel.Selected = 0;
+            Input.MouseMode = Input.MouseModeEnum.Visible;
         }
 
         Vector3D rotation = ReadRotation();
@@ -350,7 +520,7 @@ public partial class SystemFlightView : Node3D
             _lastRotation = rotation;
         }
 
-        Vector3D thrust = ReadThrust();
+        Vector3D thrust = ReadThrust(delta);
         if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
         {
             _client.Send(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
@@ -358,7 +528,7 @@ public partial class SystemFlightView : Node3D
         }
     }
 
-    private static Vector3D ReadRotation()
+    private Vector3D ReadRotation()
     {
         double pitch = 0.0;
         double yaw = 0.0;
@@ -394,23 +564,35 @@ public partial class SystemFlightView : Node3D
             yaw += 1.0;
         }
 
-        return new Vector3D(pitch, yaw, roll);
+        return new Vector3D(
+            Math.Clamp(pitch + _mouseRotation.X, -1.0, 1.0),
+            Math.Clamp(yaw + _mouseRotation.Y, -1.0, 1.0),
+            Math.Clamp(roll, -1.0, 1.0));
     }
 
-    private static Vector3D ReadThrust()
+    private Vector3D ReadThrust(double delta)
     {
-        double forward = 0.0;
+        // Аналоговая тяга: Shift/Ctrl задают цель, а уровень тяги плавно к ней подходит.
+        // Резкий «вкл/выкл» на полной тяге — главная причина ощущения телепорта.
+        double target = 0.0;
         if (Input.IsKeyPressed(Key.Shift) || Input.IsKeyPressed(Key.Space))
         {
-            forward += 1.0;
+            target += 1.0;
         }
 
         if (Input.IsKeyPressed(Key.Ctrl))
         {
-            forward -= 1.0;
+            target -= 1.0;
         }
 
-        return new Vector3D(forward, 0.0, 0.0);
+        double response = 1.0 - Math.Exp(-ThrustResponse * delta);
+        _thrustLevel += (target - _thrustLevel) * response;
+        if (Math.Abs(_thrustLevel) < 0.002)
+        {
+            _thrustLevel = 0.0;
+        }
+
+        return new Vector3D(_thrustLevel, 0.0, 0.0);
     }
 
     private void CycleTarget()
@@ -453,23 +635,57 @@ public partial class SystemFlightView : Node3D
 
         for (int i = 0; i < _planetNodes.Count; i++)
         {
-            _planetNodes[i].Position = ToGodot(_model.BodyPosition(i, s.SimTime)) - ship;
+            Vector3 position = ToGodot(_model.BodyPosition(i, s.SimTime)) - ship;
+            _planetNodes[i].Position = position;
+
+            // Направление на звезду в мировых координатах: терминатор и закат считаются в шейдере.
+            Vector3 toStar = (starRelative - position).Normalized();
+            if (i < _planetMaterials.Count)
+            {
+                _planetMaterials[i].SetShaderParameter("sun_direction", toStar);
+            }
+        }
+
+        foreach ((int bodyIndex, ShaderMaterial atmosphere) in _atmosphereMaterials)
+        {
+            Vector3 position = _planetNodes[bodyIndex].Position;
+            atmosphere.SetShaderParameter("sun_direction", (starRelative - position).Normalized());
         }
 
         if (_model.HasStation)
         {
             _stationNode.Position = ToGodot(_model.StationPosition(s.SimTime)) - ship;
         }
+
+        // Станция медленно вращается вокруг своей оси — визуальный признак жизни.
+        if (_stationRing is not null)
+        {
+            _stationRing.RotateY((float)(0.35 * s.SimTime));
+        }
     }
 
-    private void UpdateCamera(SimulationSnapshot s)
+    private void UpdateCamera(SimulationSnapshot s, double delta)
     {
         Vector3 forward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
         Vector3 up = ToGodot(s.Orientation.Rotate(ShipAxes.Up));
 
+        // FOV-kick: на скорости мир «расширяется», но без резких скачков.
+        float speedFraction = (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
+        float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
+        _camera.Fov = Mathf.Lerp(_camera.Fov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
+
+        // Микродрожь кабины от перегрузки и вращения — маленькая, иначе укачивает.
+        _shakeTime += (float)delta;
+        float shake = (float)((s.AngularVelocity.Length * 0.006) + (speedFraction * 0.01));
+        var jitter = new Vector3(
+            Mathf.Sin(_shakeTime * 37.0f) * shake,
+            Mathf.Cos(_shakeTime * 29.0f) * shake,
+            0.0f);
+
         // Камера в носу корабля (корабль в начале координат), смотрит вперёд — вид от первого лица.
-        Vector3 eye = up * 0.35f;
-        _camera.GlobalTransform = new Transform3D(CameraBasis(forward, up), eye);
+        Basis basis = CameraBasis(forward, up);
+        Vector3 eye = (up * 0.35f) + (basis.X * jitter.X) + (basis.Y * jitter.Y);
+        _camera.GlobalTransform = new Transform3D(basis, eye);
     }
 
     /// <summary>
@@ -491,6 +707,27 @@ public partial class SystemFlightView : Node3D
         // и заворачивается по границам бокса — бесконечное поле пыли, дающее ощущение скорости.
         Vector3 v = ToGodot(s.Velocity);
         Vector3 step = v * (float)delta;
+        float speed = v.Length();
+
+        // Streaks вытянуты вдоль экранной проекции скорости. При движении «вперёд» это
+        // радиальные искры от центра — тот самый эффект звёздной пыли из Elite.
+        float streak = Mathf.Clamp(speed * 0.02f, 0.12f, 3.0f);
+        Basis dustBasis = Basis.Identity;
+        if (speed > 0.01f)
+        {
+            Vector3 dir = v / speed;
+            Basis camera = _camera.GlobalTransform.Basis;
+            Vector3 planar = (camera.X * dir.Dot(camera.X)) + (camera.Y * dir.Dot(camera.Y));
+            if (planar.LengthSquared() > 1e-6f)
+            {
+                Vector3 z = planar.Normalized();
+                Vector3 x = Vector3.Up.Cross(z);
+                x = x.LengthSquared() > 1e-6f ? x.Normalized() : Vector3.Right;
+                Vector3 y = z.Cross(x);
+                dustBasis = new Basis(x, y, z).Scaled(new Vector3(1.0f, 1.0f, streak));
+            }
+        }
+
         for (int i = 0; i < _dustPositions.Length; i++)
         {
             Vector3 p = _dustPositions[i] - step;
@@ -498,7 +735,7 @@ public partial class SystemFlightView : Node3D
             p.Y = Wrap(p.Y, 0f);
             p.Z = Wrap(p.Z, 0f);
             _dustPositions[i] = p;
-            _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity, p));
+            _dust.SetInstanceTransform(i, new Transform3D(dustBasis, p));
         }
     }
 
@@ -513,27 +750,40 @@ public partial class SystemFlightView : Node3D
     private void UpdateHud(SimulationSnapshot s)
     {
         _hud.MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
-        _hud.ScannerRange = 300f;
+        _hud.SpeedLimit = _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
+        _hud.ScannerRange = 900f;
+        _hud.ThrustLevel = (float)Math.Abs(_thrustLevel);
         _hud.Snapshot = s;
+
+        (double forward, double strafe, double lift) velocityLocal =
+            ShipAxes.WorldToLocal(s.Orientation, s.Velocity);
+        double speed = s.Velocity.Length;
+        _hud.HasVelocityMarker = speed > 0.5;
+        _hud.VelocityMarker = speed > 0.5
+            ? new Vector2((float)(velocityLocal.strafe / speed), (float)(velocityLocal.lift / speed))
+            : Vector2.Zero;
 
         _hud.Blips.Clear();
         for (int i = 0; i < _model.BodyCount; i++)
         {
             Vector3D rel = _model.BodyPosition(i, s.SimTime) - s.Position;
-            double localRight = Vector3D.Dot(rel, s.Orientation.Rotate(ShipAxes.Right));
-            double localForward = Vector3D.Dot(rel, s.Orientation.Rotate(ShipAxes.Forward));
-            _hud.Blips.Add(new ShipHud.ScannerBlip((float)localRight, (float)localForward, localForward > 0, i == s.TargetBodyIndex));
+            (double forward, double strafe, double lift) local = ShipAxes.WorldToLocal(s.Orientation, rel);
+            _hud.Blips.Add(new ShipHud.ScannerBlip(
+                (float)local.strafe, (float)local.forward, (float)local.lift, (float)rel.Length,
+                local.forward > 0, i == s.TargetBodyIndex));
         }
 
         if (_model.HasStation)
         {
             Vector3D rel = _model.StationPosition(s.SimTime) - s.Position;
-            double localRight = Vector3D.Dot(rel, s.Orientation.Rotate(ShipAxes.Right));
-            double localForward = Vector3D.Dot(rel, s.Orientation.Rotate(ShipAxes.Forward));
-            _hud.Blips.Add(new ShipHud.ScannerBlip((float)localRight, (float)localForward, localForward > 0, false));
+            (double forward, double strafe, double lift) local = ShipAxes.WorldToLocal(s.Orientation, rel);
+            _hud.Blips.Add(new ShipHud.ScannerBlip(
+                (float)local.strafe, (float)local.forward, (float)local.lift, (float)rel.Length,
+                local.forward > 0, false));
         }
 
         _status.Text =
+            $"Тяга {_thrustLevel * 100.0:0}%\n" +
             $"Скорость {s.Speed:0.0}\n" +
             $"Δv {s.RemainingDeltaV:0}\n" +
             $"Топливо {s.Fuel:0.0}";

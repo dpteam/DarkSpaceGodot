@@ -47,19 +47,21 @@ public sealed class WorldSimulationTests
     public void Advance_NonFiniteDt_RejectsBeforeProcessingCommands(double dt)
     {
         var sim = new WorldSimulation(1);
+        Vector3D spawn = sim.CaptureSnapshot().Position;
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0));
 
         Assert.Throws<ArgumentOutOfRangeException>(() => sim.Advance(dt));
         Assert.Equal(0, sim.Tick);
         Assert.Equal(0.0, sim.SimTime);
         Assert.Equal(1, sim.PendingCommandCount);
-        Assert.Equal(WorldSimulation.ShipSpawn, sim.CaptureSnapshot().Position);
+        Assert.Equal(spawn, sim.CaptureSnapshot().Position);
     }
 
     [Fact]
     public void Move_ThrustsAlongNose()
     {
         var sim = new WorldSimulation(1);
+        Vector3D spawn = sim.CaptureSnapshot().Position;
         // Тяга вперёд должна разгонять корабль вдоль его носа (а не по мировым осям).
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
         for (int i = 0; i < 30; i++)
@@ -71,7 +73,7 @@ public sealed class WorldSimulationTests
         Vector3D noseWorld = snap.Orientation.Rotate(ShipAxes.Forward);
         Assert.True(Vector3D.Dot(snap.Velocity, noseWorld) > 0, "Скорость должна быть направлена вдоль носа.");
         Assert.True(snap.Velocity.Length > 0);
-        Assert.True((snap.Position - WorldSimulation.ShipSpawn).Length > 0);
+        Assert.True((snap.Position - spawn).Length > 0);
     }
 
     [Fact]

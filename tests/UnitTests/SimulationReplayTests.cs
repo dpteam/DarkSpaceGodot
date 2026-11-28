@@ -15,7 +15,7 @@ public sealed class SimulationReplayTests
 
     // Reviewed fixture: accelerate, pitch+roll, release rotation, brake, coast.
     // Never update this automatically: changes require reviewing physics and snapshot schema.
-    private const string EliteGolden = "2c912cecd702fb00e52844ea37a8428f66c66b5f3759b805c5a87ee5ad7bd798";
+    private const string EliteGolden = "f25068d5453de5c15ac48fddc433d0b5e2e02f23e5ee88bc14622024ea43f0f7";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]
@@ -53,8 +53,7 @@ public sealed class SimulationReplayTests
         Assert.Equal(0.0, result.Snapshot.Speed, precision: 9);
         // 5 s at 80% + 2 s braking at 100%: burn = (4 + 2) * Thrust / ExhaustVelocity = 16.
         Assert.Equal(34.0, result.Snapshot.Fuel, precision: 9);
-        Assert.NotEqual(WorldSimulation.ShipSpawn, result.Snapshot.Position);
-    }
+        Assert.NotEqual(WorldSimulation.ShipSpawn, result.Snapshot.Position);    }
 
     [Fact]
     public void Run_ChangedInputOrSeedChangesDigest()
@@ -70,7 +69,7 @@ public sealed class SimulationReplayTests
             SimulationReplay.Run(Seed, Dt, Ticks, commands, FlightMode.Newtonian).SnapshotHash);
         Assert.NotEqual(baseline.SnapshotHash,
             SimulationReplay.Run(Seed, Dt, Ticks, commands,
-                profile: ShipPhysicsProfile.Default with { AngularAcceleration = 4.0 }).SnapshotHash);
+                profile: ShipPhysicsProfile.Default with { TurnResponsiveness = 8.0 }).SnapshotHash);
     }
 
     [Fact]

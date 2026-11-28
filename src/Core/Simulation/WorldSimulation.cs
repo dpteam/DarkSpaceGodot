@@ -117,6 +117,12 @@ public sealed class WorldSimulation
     /// </summary>
     public FlightMode FlightMode { get; set; } = FlightMode.EliteAligned;
 
+    /// <summary>
+    /// Мягкий ограничитель скорости вблизи станций и планет в <see cref="FlightMode.EliteAligned"/>.
+    /// Не влияет на <see cref="FlightMode.Newtonian"/>.
+    /// </summary>
+    public bool ApproachAssistEnabled { get; set; } = true;
+
     /// <summary>Текущая скалярная скорость корабля (для элитовской модели).</summary>
     public double Speed => _speed;
 
@@ -204,10 +210,28 @@ public sealed class WorldSimulation
         TargetBodyIndex = -1;
         DockedBodyIndex = -1;
         DockedStation = false;
+
+        // Старт у станции, как в Elite: игрок выходит из станции у планеты, а не висит
+        // вплотную к звезде. Без станции — прежняя точка над плоскостью системы.
+        Vector3D lookAt = Vector3D.Zero;
         _position = ShipSpawn;
+        if (model.HasStation)
+        {
+            Vector3D station = model.StationPosition(0.0);
+            Vector3D outward = station.Normalized();
+            if (outward.Length < 1e-9)
+            {
+                outward = ShipAxes.Up;
+            }
+
+            _position = station + (outward * (SystemScale.StationRadius * 10.0));
+            lookAt = station;
+        }
+
         _velocity = Vector3D.Zero;
         _speed = 0.0;
-        _orientation = Quaternion.Identity;
+        // Нос к станции (или к звезде): игрок сразу видит систему, а не пустоту.
+        _orientation = Quaternion.FromToRotation(ShipAxes.Forward, lookAt - _position);
         _angularVelocity = Vector3D.Zero;
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
@@ -255,23 +279,35 @@ public sealed class WorldSimulation
 
     private void IntegrateRotation(double deltaSeconds)
     {
-        // Локальное угловое ускорение: pitch вокруг «вправо», yaw вокруг «вверх», roll вокруг носа.
-        Vector3D localAngularAcceleration =
-            (ShipAxes.Right * _rotationCommand.X) +
-            (ShipAxes.Up * _rotationCommand.Y) +
-            (ShipAxes.Forward * _rotationCommand.Z);
+        // Локальные оси управления: pitch вокруг «вправо», yaw вокруг «вверх», roll вокруг носа.
+        // Оси имеют разную эффективность, как в Elite: тангаж и крен сильные, рыскание слабое.
+        // Знаки выбраны по контракту RotateCommand: +pitch — нос вверх, +roll — крен вправо.
+        // В базисе (Right, Up, Forward) = (+X, +Z, −Y) это требует отрицательных осей X и Forward.
+        Vector3D localCommand =
+            (ShipAxes.Right * (-_rotationCommand.X * _profile.PitchAuthority)) +
+            (ShipAxes.Up * (_rotationCommand.Y * _profile.YawAuthority)) +
+            (ShipAxes.Forward * (-_rotationCommand.Z * _profile.RollAuthority));
 
-        if (localAngularAcceleration.Length > 1.0)
+        if (localCommand.Length > 1.0)
         {
-            localAngularAcceleration = localAngularAcceleration.Normalized();
+            localCommand = localCommand.Normalized();
         }
 
-        Vector3D worldAngularAcceleration = _orientation.Rotate(localAngularAcceleration) * _profile.AngularAcceleration;
-        _angularVelocity += worldAngularAcceleration * deltaSeconds;
-
-        // Стабилизаторы (угловое демпфирование). 0 — чисто ньютоновское вращение.
-        double damping = Math.Max(0.0, 1.0 - (AngularAssistDamping * deltaSeconds));
-        _angularVelocity *= damping;
+        if (AngularAssistDamping <= 0.0)
+        {
+            // Чистый Ньютон: управление задаёт угловое ускорение, момент сохраняется.
+            Vector3D worldAngularAcceleration = _orientation.Rotate(localCommand) * _profile.AngularAcceleration;
+            _angularVelocity += worldAngularAcceleration * deltaSeconds;
+        }
+        else
+        {
+            // Стабилизаторы: угловая скорость экспоненциально выходит на заданную (или на ноль
+            // при отпущенном управлении). Это даёт предсказуемый «прицельный» разворот вместо
+            // вялого разгона с последующим выбегом.
+            Vector3D targetRate = _orientation.Rotate(localCommand * _profile.MaxAngularRate);
+            double response = 1.0 - Math.Exp(-_profile.TurnResponsiveness * deltaSeconds);
+            _angularVelocity += (targetRate - _angularVelocity) * response;
+        }
 
         // Ограничение скорости вращения.
         if (_angularVelocity.Length > _profile.MaxAngularRate)
@@ -302,6 +338,16 @@ public sealed class WorldSimulation
 
         // В элитовской модели поворот разворачивает вектор движения вместе с носом:
         // скорость всегда направлена вдоль носа корабля.
+        // Мягкий ограничитель вблизи тел не даёт проскочить станцию/планету на полной тяге:
+        // он тормозит с тем же ускорением, а не обнуляет скорость телепортом.
+        double speedLimit = ApproachAssistEnabled
+            ? SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed)
+            : _profile.MaxSpeed;
+        if (_speed > speedLimit)
+        {
+            _speed = Math.Max(speedLimit, _speed - (_profile.SpeedAcceleration * deltaSeconds));
+        }
+
         _velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
         _position += _velocity * deltaSeconds;
     }

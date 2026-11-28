@@ -1,5 +1,6 @@
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using Xunit;
 
@@ -154,6 +155,197 @@ public sealed class FlightModelTests
         Assert.Equal(RunFlight(), RunFlight());
     }
 
+    // ---------- Эффективность осей и отклик ----------
+
+    [Fact]
+    public void Elite_ApproachGovernor_LimitsSpeedNearStation()
+    {
+        var sim = new WorldSimulation(1);
+        Vector3D station = sim.SystemModel.StationPosition(sim.SimTime);
+        sim.InitializeShip(station + new Vector3D(30.0, 0.0, 0.0), Vector3D.Zero);
+        double limit = sim.SystemModel.SpeedLimitAt(
+            station + new Vector3D(30.0, 0.0, 0.0), sim.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
+
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 180; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.True(limit < ShipPhysicsProfile.Default.MaxSpeed);
+        Assert.InRange(sim.Speed, limit - 0.5, limit + 0.5);
+    }
+
+    [Fact]
+    public void Elite_ApproachGovernor_DoesNotApplyInNewtonian()
+    {
+        var sim = new WorldSimulation(1) { FlightMode = FlightMode.Newtonian };
+        Vector3D station = sim.SystemModel.StationPosition(sim.SimTime);
+        sim.InitializeShip(station + new Vector3D(30.0, 0.0, 0.0), Vector3D.Zero);
+
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 60; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.True(sim.Speed > 20.0, "В Newtonian ограничитель подлёта не должен резать скорость.");
+    }
+
+    [Fact]
+    public void Quaternion_FromToRotation_AlignsDirections()
+    {
+        var from = ShipAxes.Forward;
+        var to = new Vector3D(0.3, 0.5, -0.8);
+        Quaternion q = Quaternion.FromToRotation(from, to);
+        Vector3D rotated = q.Rotate(from);
+
+        Assert.Equal(1.0, q.Length, precision: 12);
+        Assert.Equal(to.Normalized().X, rotated.X, precision: 12);
+        Assert.Equal(to.Normalized().Y, rotated.Y, precision: 12);
+        Assert.Equal(to.Normalized().Z, rotated.Z, precision: 12);
+    }
+
+    [Fact]
+    public void Quaternion_FromToRotation_HandlesOppositeAndParallel()
+    {
+        Assert.Equal(Quaternion.Identity, Quaternion.FromToRotation(ShipAxes.Forward, ShipAxes.Forward));
+        Vector3D opposite = ShipAxes.Forward * -1.0;
+        Quaternion q = Quaternion.FromToRotation(ShipAxes.Forward, opposite);
+        Assert.Equal(1.0, q.Length, precision: 12);
+        Assert.True(Vector3D.Dot(q.Rotate(ShipAxes.Forward), opposite) > 0.999,
+            "Разворот на 180° должен совпасть с противоположным направлением.");
+    }
+
+    [Fact]
+    public void Spawn_FacesPrimaryLandmark()
+    {
+        var sim = new WorldSimulation(1);
+        Vector3D nose = sim.Orientation.Rotate(ShipAxes.Forward);
+        Vector3D position = sim.CaptureSnapshot().Position;
+        Vector3D target = sim.SystemModel.HasStation
+            ? sim.SystemModel.StationPosition(0.0)
+            : Vector3D.Zero;
+
+        Assert.True(Vector3D.Dot(nose, (target - position).Normalized()) > 0.999,
+            "На старте нос должен смотреть на станцию (или на звезду, если станции нет).");
+        Assert.True((position - target).Length > SystemScale.StationRadius,
+            "Корабль не должен спавниться внутри станции.");
+    }
+
+    [Fact]
+    public void PositivePitch_RaisesNose()
+    {
+        var sim = new WorldSimulation(1);
+        // Стартовая ориентация смотрит на звезду, поэтому «вверх» берём из локальной системы корабля.
+        Vector3D upBefore = sim.Orientation.Rotate(ShipAxes.Up);
+        double before = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Forward), upBefore);
+
+        sim.Enqueue(new RotateCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        double after = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Forward), upBefore);
+        Assert.True(after > before + 0.01,
+            $"+pitch должен поднимать нос: dot {before:0.000} → {after:0.000}.");
+    }
+
+    [Fact]
+    public void PositiveRoll_BanksRight()
+    {
+        var sim = new WorldSimulation(1);
+        Vector3D rightBefore = sim.Orientation.Rotate(ShipAxes.Right);
+        double before = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Up), rightBefore);
+
+        sim.Enqueue(new RotateCommand(1, 0, 0.0, 0.0, 1.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        double after = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Up), rightBefore);
+        Assert.True(after > before + 0.01,
+            $"+roll должен кренить вправо: dot {before:0.000} → {after:0.000}.");
+    }
+
+    [Fact]
+    public void PositiveYaw_TurnsRight()
+    {
+        var sim = new WorldSimulation(1);
+        Vector3D rightBefore = sim.Orientation.Rotate(ShipAxes.Right);
+        double before = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Forward), rightBefore);
+
+        sim.Enqueue(new RotateCommand(1, 0, 0.0, 1.0, 0.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        double after = Vector3D.Dot(sim.Orientation.Rotate(ShipAxes.Forward), rightBefore);
+        Assert.True(after > before + 0.01,
+            $"+yaw должен поворачивать вправо: dot {before:0.000} → {after:0.000}.");
+    }
+
+    [Fact]
+    public void Pitch_IsStrongerThanYaw_LikeClassicElite()
+    {
+        double pitchAngle = TurnAngle(pitch: 1.0, yaw: 0.0);
+        double yawAngle = TurnAngle(pitch: 0.0, yaw: 1.0);
+
+        Assert.True(pitchAngle > yawAngle * 2.0,
+            $"Тангаж должен быть заметно сильнее рыскания: pitch={pitchAngle:0.000}, yaw={yawAngle:0.000}.");
+        Assert.True(yawAngle > 0.0);
+    }
+
+    [Fact]
+    public void Stabilizers_ReachCommandedTurnRateQuickly()
+    {
+        var sim = new WorldSimulation(1);
+        sim.Enqueue(new RotateCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 60; i++) // 0.5 с
+        {
+            sim.Advance(Dt);
+        }
+
+        double expected = ShipPhysicsProfile.Default.MaxAngularRate * ShipPhysicsProfile.Default.PitchAuthority;
+        Assert.InRange(sim.AngularVelocity.Length, expected * 0.99, expected * 1.001);
+    }
+
+    [Fact]
+    public void Stabilizers_StopRotationPromptly_WhenControlReleased()
+    {
+        var sim = new WorldSimulation(1);
+        sim.Enqueue(new RotateCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        sim.Enqueue(new RotateCommand(1, 1, 0.0, 0.0, 0.0));
+        for (int i = 0; i < 60; i++) // ещё 0.5 с
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.True(sim.AngularVelocity.Length < 0.01, "Стабилизаторы должны быстро гасить вращение.");
+    }
+
+    private static double TurnAngle(double pitch, double yaw)
+    {
+        var sim = new WorldSimulation(1);
+        Vector3D start = sim.Orientation.Rotate(ShipAxes.Forward);
+        sim.Enqueue(new RotateCommand(1, 0, pitch, yaw, 0.0));
+        for (int i = 0; i < 120; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        Vector3D end = sim.Orientation.Rotate(ShipAxes.Forward);
+        return Math.Acos(Math.Clamp(Vector3D.Dot(start, end), -1.0, 1.0));
+    }
+
     // ---------- Элитовская модель ----------
 
     [Fact]
@@ -174,7 +366,7 @@ public sealed class FlightModelTests
     [Fact]
     public void Elite_NoThrust_SpeedStaysConstant()
     {
-        var sim = new WorldSimulation(1);
+        var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
 
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
         for (int i = 0; i < 60; i++)
@@ -217,7 +409,8 @@ public sealed class FlightModelTests
     [Fact]
     public void Elite_Turning_KeepsSpeedButChangesDirection()
     {
-        var sim = new WorldSimulation(1);
+        // Ограничитель подлёта выключаем: тест про чистую кинематику разворота.
+        var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
 
         // Разгон.
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));

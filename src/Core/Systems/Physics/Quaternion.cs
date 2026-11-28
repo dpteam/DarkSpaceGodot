@@ -59,6 +59,44 @@ public readonly record struct Quaternion(double W, double X, double Y, double Z)
         return v + (t * W) + Vector3D.Cross(qv, t);
     }
 
+    /// <summary>Возвращает кватернион, поворачивающий направление <paramref name="from"/> в <paramref name="to"/>.</summary>
+    /// <param name="from">Исходное направление (нормализуется).</param>
+    /// <param name="to">Целевое направление (нормализуется).</param>
+    /// <remarks>
+    /// Для противоположных направлений ось поворота выбирается детерминированно (перпендикуляр
+    /// к <paramref name="from"/>), чтобы результат не зависел от платформы.
+    /// </remarks>
+    public static Quaternion FromToRotation(Vector3D from, Vector3D to)
+    {
+        Vector3D a = from.Normalized();
+        Vector3D b = to.Normalized();
+        if (a.Length < 1e-9 || b.Length < 1e-9)
+        {
+            return Identity;
+        }
+
+        double dot = Math.Clamp(Vector3D.Dot(a, b), -1.0, 1.0);
+        if (dot > 1.0 - 1e-12)
+        {
+            return Identity;
+        }
+
+        if (dot < -1.0 + 1e-12)
+        {
+            // Противоположные направления: выбираем перпендикулярную ось.
+            Vector3D axis = Vector3D.Cross(a, new Vector3D(1.0, 0.0, 0.0));
+            if (axis.Length < 1e-9)
+            {
+                axis = Vector3D.Cross(a, new Vector3D(0.0, 1.0, 0.0));
+            }
+
+            return FromAxisAngle(axis, Math.PI);
+        }
+
+        Vector3D cross = Vector3D.Cross(a, b);
+        return new Quaternion(1.0 + dot, cross.X, cross.Y, cross.Z).Normalized();
+    }
+
     /// <summary>
     /// Интегрирует ориентацию по угловой скорости за шаг <paramref name="deltaSeconds"/>:
     /// q' = normalize(q + 0.5·(0, ω)⊗q·dt). Угловая скорость задана в мировых координатах.
