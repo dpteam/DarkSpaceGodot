@@ -54,7 +54,7 @@ public partial class ShipHud : Control
     /// <summary>Блипы для сканера (заполняется видом полёта каждый кадр).</summary>
     public readonly List<ScannerBlip> Blips = new();
 
-    private const float DashboardHeight = 132f;
+    private const float DashboardHeight = 104f;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
     private static readonly Color Cyan = new(0.0f, 0.9f, 0.9f);
     private static readonly Color PanelBg = new(0.015f, 0.02f, 0.035f, 0.94f);
@@ -90,10 +90,10 @@ public partial class ShipHud : Control
             Vector2 dir = new(
                 Mathf.Clamp(VelocityMarker.X, -1f, 1f),
                 -Mathf.Clamp(VelocityMarker.Y, -1f, 1f));
-            Vector2 marker = c + (dir * 190f);
-            DrawArc(marker, 5f, 0f, Mathf.Tau, 20, Cyan, 1.5f);
-            DrawLine(marker + new Vector2(-9f, 0f), marker + new Vector2(-6f, 0f), Cyan, 1f);
-            DrawLine(marker + new Vector2(6f, 0f), marker + new Vector2(9f, 0f), Cyan, 1f);
+            Vector2 marker = c + (dir * 78f);
+            DrawArc(marker, 4f, 0f, Mathf.Tau, 20, Cyan, 1f);
+            DrawLine(marker + new Vector2(-7f, 0f), marker + new Vector2(-4f, 0f), Cyan, 1f);
+            DrawLine(marker + new Vector2(4f, 0f), marker + new Vector2(7f, 0f), Cyan, 1f);
         }
     }
 
@@ -114,29 +114,39 @@ public partial class ShipHud : Control
         double speed = Snapshot?.Speed ?? 0.0;
         float frac = (float)Mathf.Clamp(speed / MaxSpeed, 0.0, 1.0);
 
-        float x = 28f;
-        float barTop = top + 50f;
-        float barHeight = 56f;
-        var frame = new Rect2(x, barTop, 22f, barHeight);
+        // Левый блок: скорость, тяга, перегрузка. Ширина рассчитана на 640×480.
+        float x = 18f;
+        float barTop = top + 40f;
+        float barHeight = 52f;
+        var frame = new Rect2(x, barTop, 18f, barHeight);
         DrawRect(frame, new Color(0f, 0f, 0f, 0.6f));
-        DrawRect(frame, DimGreen, false, 1.5f);
+        DrawRect(frame, DimGreen, false, 1f);
 
         float fill = barHeight * frac;
-        DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 18f, Mathf.Max(0f, fill - 3f)), Green);
-        DrawTextSmall(new Vector2(x - 4f, top + 42f), "СПД");
-        DrawTextSmall(new Vector2(x - 4f, top + 24f), $"{speed:0}");
+        DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 14f, Mathf.Max(0f, fill - 3f)), Green);
+        DrawTextSmall(new Vector2(x, top + 30f), "СПД");
+        DrawTextSmall(new Vector2(x, top + 18f), $"{speed:0}");
 
         // Отметка локального предела скорости (подлёт к станции/планете).
         if (double.IsFinite(SpeedLimit) && SpeedLimit < MaxSpeed)
         {
             float limitFrac = (float)Mathf.Clamp(SpeedLimit / MaxSpeed, 0.0, 1.0);
             float limitY = barTop + (barHeight * (1.0f - limitFrac));
-            DrawLine(new Vector2(x - 3f, limitY), new Vector2(x + 25f, limitY), Cyan, 1.5f);
+            DrawLine(new Vector2(x - 2f, limitY), new Vector2(x + 20f, limitY), Cyan, 1f);
         }
 
         // Тяга — отдельная вертикальная шкала: видно, сколько реально даёт двигатель.
-        DrawVerticalBar(new Vector2(x + 44f, barTop), 14f, barHeight, ThrustLevel, Cyan);
-        DrawTextSmall(new Vector2(x + 36f, top + 42f), "ТЯГА");
+        float thrustX = x + 32f;
+        DrawVerticalBar(new Vector2(thrustX, barTop), 10f, barHeight, ThrustLevel, Cyan);
+        DrawTextSmall(new Vector2(thrustX - 2f, top + 30f), "ТЯГА");
+
+        // Перегрузка: цвет меняется к порогу предупреждения.
+        double g = Snapshot?.GForce.Length ?? 0.0;
+        Color gColor = g >= DarkSpace.Core.Systems.Physics.GForce.CriticalThreshold ? new Color(1f, 0.35f, 0.3f)
+            : g >= DarkSpace.Core.Systems.Physics.GForce.WarningThreshold ? new Color(1f, 0.8f, 0.3f)
+            : DimGreen;
+        DrawTextSmall(new Vector2(thrustX + 16f, top + 30f), "G");
+        DrawTextSmall(new Vector2(thrustX + 16f, top + 46f), $"{g:0.0}", gColor);
     }
 
     private void DrawVerticalBar(Vector2 pos, float width, float height, float fraction, Color color)
@@ -150,11 +160,11 @@ public partial class ShipHud : Control
 
     private void DrawPitchRoll(Vector2 size, float top)
     {
-        // Индикатор крена: горизонтальная шкала с меткой банка корабля.
-        Vector2 center = new(size.X * 0.5f, top + 18f);
-        float half = 120f;
-        DrawLine(new Vector2(center.X - half, center.Y), new Vector2(center.X + half, center.Y), DimGreen, 1.5f);
-        DrawLine(new Vector2(center.X, center.Y - 6f), new Vector2(center.X, center.Y + 6f), DimGreen, 1.5f);
+        // Индикатор крена: короткая шкала по центру панели.
+        Vector2 center = new(size.X * 0.5f, top + 14f);
+        float half = 78f;
+        DrawLine(new Vector2(center.X - half, center.Y), new Vector2(center.X + half, center.Y), DimGreen, 1f);
+        DrawLine(new Vector2(center.X, center.Y - 4f), new Vector2(center.X, center.Y + 4f), DimGreen, 1f);
 
         if (Snapshot is { } s)
         {
@@ -162,23 +172,25 @@ public partial class ShipHud : Control
             var up = s.Orientation.Rotate(DarkSpace.Core.Systems.Physics.ShipAxes.Up);
             double roll = Vector3D.Dot(up, new Vector3D(1.0, 0.0, 0.0));
             float marker = center.X + (float)Mathf.Clamp(roll, -1.0, 1.0) * half;
-            DrawLine(new Vector2(marker, center.Y - 8f), new Vector2(marker, center.Y + 8f), Cyan, 2f);
+            DrawLine(new Vector2(marker, center.Y - 5f), new Vector2(marker, center.Y + 5f), Cyan, 1.5f);
         }
     }
 
     private void DrawScanner(Vector2 size, float top)
     {
-        float sw = Mathf.Min(size.X * 0.40f, 460f);
-        float sh = 84f;
+        // Центральный блок: сканер. При 640×480 это ~250 px ширины.
+        float sw = Mathf.Min(size.X * 0.40f, 250f);
+        float sh = 56f;
         float sx = (size.X - sw) * 0.5f;
-        float sy = top + 28f;
+        float sy = top + 22f;
 
         DrawRect(new Rect2(sx, sy, sw, sh), new Color(0f, 0f, 0f, 0.55f));
-        DrawRect(new Rect2(sx, sy, sw, sh), DimGreen, false, 1.5f);
+        DrawRect(new Rect2(sx, sy, sw, sh), DimGreen, false, 1f);
 
-        var center = new Vector2(sx + (sw * 0.5f), sy + (sh * 0.72f));
-        float rx = sw * 0.46f;
-        float ry = sh * 0.60f;
+        // Центр колец — чуть выше нижней кромки, чтобы эллипсы целиком помещались в панель.
+        float ry = sh * 0.30f;
+        var center = new Vector2(sx + (sw * 0.5f), sy + (sh * 0.66f));
+        float rx = sw * 0.44f;
 
         // Дальностные кольца: три масштаба сканера, как сектора в Elite.
         for (int ring = 1; ring <= 3; ring++)
@@ -194,31 +206,33 @@ public partial class ShipHud : Control
             float nx = Mathf.Clamp(blip.Right / ScannerRange, -1f, 1f);
             float nf = Mathf.Clamp(blip.Forward / ScannerRange, -1f, 1f);
             float bx = center.X + (nx * rx);
-            float by = blip.Ahead ? center.Y - (nf * ry) : center.Y + ry;
+            float by = Mathf.Clamp(
+                blip.Ahead ? center.Y - (nf * ry) : center.Y + ry,
+                sy + 3f, sy + sh - 3f);
 
             Color col = blip.IsTarget ? Green : Cyan;
-            float r = blip.IsTarget ? 3.5f : 2.5f;
+            float r = blip.IsTarget ? 2.5f : 1.8f;
             DrawRect(new Rect2(bx - r, by - r, r * 2f, r * 2f), col);
 
             // Высота объекта: короткий штрих вверх или вниз от блипа.
             float up = Mathf.Clamp(blip.Up / ScannerRange, -1f, 1f);
             if (Mathf.Abs(up) > 0.02f)
             {
-                DrawLine(new Vector2(bx, by), new Vector2(bx, by - (up * 10f)), col, 1f);
+                DrawLine(new Vector2(bx, by), new Vector2(bx, by - (up * 7f)), col, 1f);
             }
 
             if (blip.IsTarget)
             {
-                DrawRect(new Rect2(bx - 7f, by - 7f, 14f, 14f), Green, false, 1f);
+                DrawRect(new Rect2(bx - 5f, by - 5f, 10f, 10f), Green, false, 1f);
                 // Подпись дистанции — над сканером, чтобы не перекрывать блипы.
-                DrawTextSmall(new Vector2(sx + 6f, sy - 4f), $"{blip.Distance:0} ед.");
+                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), $"{blip.Distance:0} ед.");
             }
         }
 
         // Метка нашего корабля — в центре.
-        DrawRect(new Rect2(center.X - 3f, center.Y - 2f, 6f, 4f), Green);
-        DrawTextSmall(new Vector2(sx + 6f, sy + 12f), "СКАНЕР");
-        DrawTextSmall(new Vector2(sx + sw - 96f, sy + 12f), $"{ScannerRange:0} ед.");
+        DrawRect(new Rect2(center.X - 2f, center.Y - 2f, 5f, 4f), Green);
+        DrawTextSmall(new Vector2(sx + 4f, sy + 10f), "СКАНЕР");
+        DrawTextSmall(new Vector2(sx + sw - 40f, sy + 10f), $"{ScannerRange:0}");
     }
 
     private void DrawEllipse(Vector2 center, float rx, float ry, Color color)
@@ -236,15 +250,16 @@ public partial class ShipHud : Control
 
     private void DrawSystems(Vector2 size, float top)
     {
-        // Правый блок: топливо/энергия/прочность (заглушки-бары).
+        // Правый блок: топливо/энергия/щиты. Ширина подобрана под 640×480.
         double fuelFrac = Snapshot is { } s
             ? Mathf.Clamp(s.Fuel / DarkSpace.Core.Systems.Physics.ShipPhysicsProfile.Default.FuelMass, 0.0, 1.0)
             : 0.0;
 
-        float x = size.X - 190f;
-        DrawBar(new Vector2(x, top + 40f), 150f, 12f, (float)fuelFrac, Green, "ТОПЛИВО");
-        DrawBar(new Vector2(x, top + 76f), 150f, 12f, 0.85f, Cyan, "ЭНЕРГИЯ");
-        DrawBar(new Vector2(x, top + 112f), 150f, 12f, 1.0f, Cyan, "ЩИТЫ");
+        float width = 108f;
+        float x = size.X - width - 18f;
+        DrawBar(new Vector2(x, top + 20f), width, 6f, (float)fuelFrac, Green, "ТОПЛИВО");
+        DrawBar(new Vector2(x, top + 44f), width, 6f, 0.85f, Cyan, "ЭНЕРГИЯ");
+        DrawBar(new Vector2(x, top + 68f), width, 6f, 1.0f, Cyan, "ЩИТЫ");
     }
 
     private void DrawBar(Vector2 pos, float width, float height, float fraction, Color color, string label)
@@ -256,6 +271,9 @@ public partial class ShipHud : Control
     }
 
     private void DrawTextSmall(Vector2 pos, string text)
+        => DrawTextSmall(pos, text, new Color(0.55f, 0.75f, 0.55f));
+
+    private void DrawTextSmall(Vector2 pos, string text, Color color)
     {
         Font font = ThemeDB.FallbackFont;
         if (font is null)
@@ -263,6 +281,6 @@ public partial class ShipHud : Control
             return;
         }
 
-        DrawString(font, pos, text, HorizontalAlignment.Left, -1f, 11, new Color(0.55f, 0.75f, 0.55f));
+        DrawString(font, pos, text, HorizontalAlignment.Left, -1f, 11, color);
     }
 }

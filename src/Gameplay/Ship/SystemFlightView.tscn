@@ -31,28 +31,28 @@ mouse_filter = 2
 script = ExtResource("3_market")
 
 [node name="Status" type="Label" parent="Hud"]
-offset_left = 20.0
-offset_top = 14.0
-offset_right = 300.0
-offset_bottom = 90.0
+offset_left = 10.0
+offset_top = 8.0
+offset_right = 200.0
+offset_bottom = 72.0
 theme_override_colors/font_color = Color(0.49, 0.99, 0, 1)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 1
-theme_override_font_sizes/font_size = 16
+theme_override_font_sizes/font_size = 11
 text = "Скорость 0.0"
 
 [node name="TargetInfo" type="Label" parent="Hud"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -660.0
-offset_top = 16.0
-offset_right = -24.0
-offset_bottom = 44.0
+offset_left = -330.0
+offset_top = 8.0
+offset_right = -10.0
+offset_bottom = 26.0
 grow_horizontal = 0
 theme_override_colors/font_color = Color(0.9, 0.95, 1, 1)
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 11
 horizontal_alignment = 2
 text = "Цель не выбрана"
 
@@ -61,12 +61,14 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 20.0
-offset_top = -164.0
-offset_right = -20.0
-offset_bottom = -144.0
+offset_left = 10.0
+offset_top = -140.0
+offset_right = -10.0
+offset_bottom = -118.0
 grow_horizontal = 2
 grow_vertical = 0
 theme_override_colors/font_color = Color(0.5, 0.6, 0.7, 1)
-theme_override_font_sizes/font_size = 12
-text = "..."
+theme_override_font_sizes/font_size = 10
+autowrap_mode = 2
+text = "W/S тангаж · A/D крен · Q/E рыскание · мышь прицел · Shift/Ctrl тяга
+T цель · F планета · G станция · M рынок · Esc меню"

@@ -62,6 +62,7 @@ public sealed class WorldSimulation
     private Vector3D _velocity = Vector3D.Zero;
     private Quaternion _orientation = Quaternion.Identity;
     private Vector3D _angularVelocity = Vector3D.Zero;
+    private Vector3D _gForce = Vector3D.Zero;
     private double _speed; // скалярная скорость для элитовской модели
 
     // Управление (сохраняется между тиками, как «положение РУД/стика»).
@@ -99,6 +100,15 @@ public sealed class WorldSimulation
 
     /// <summary>Текущая угловая скорость корабля.</summary>
     public Vector3D AngularVelocity => _angularVelocity;
+
+    /// <summary>
+    /// Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g.
+    /// Учитывает тангенциальное ускорение и центробежную составляющую ω×v.
+    /// </summary>
+    public Vector3D GForce => _gForce;
+
+    /// <summary>Модуль перегрузки в единицах g (для HUD и предупреждений).</summary>
+    public double GForceMagnitude => _gForce.Length;
 
     /// <summary>
     /// Коэффициент линейного «ассистента полёта» (в секунду). По умолчанию 0 — чистый вакуум.
@@ -233,6 +243,7 @@ public sealed class WorldSimulation
         // Нос к станции (или к звезде): игрок сразу видит систему, а не пустоту.
         _orientation = Quaternion.FromToRotation(ShipAxes.Forward, lookAt - _position);
         _angularVelocity = Vector3D.Zero;
+        _gForce = Vector3D.Zero;
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
     }
@@ -265,6 +276,8 @@ public sealed class WorldSimulation
 
     private void IntegratePhysics(double deltaSeconds)
     {
+        Vector3D previousVelocity = _velocity;
+
         IntegrateRotation(deltaSeconds);
 
         if (FlightMode == FlightMode.Newtonian)
@@ -275,6 +288,11 @@ public sealed class WorldSimulation
         {
             IntegrateTranslationElite(deltaSeconds);
         }
+
+        // Перегрузка = тангенциальное ускорение + ω×v. Считается по фактическому изменению
+        // скорости за тик, поэтому одинаково верна для обеих моделей полёта.
+        Vector3D acceleration = (_velocity - previousVelocity) * (1.0 / deltaSeconds);
+        _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, acceleration, _angularVelocity);
     }
 
     private void IntegrateRotation(double deltaSeconds)
@@ -399,6 +417,7 @@ public sealed class WorldSimulation
             _speed,
             _orientation,
             _angularVelocity,
+            _gForce,
             _thrustCommand,
             _rotationCommand,
             TargetBodyIndex,
@@ -563,6 +582,7 @@ public sealed class WorldSimulation
             _thrustCommand = Vector3D.Zero;
             _rotationCommand = Vector3D.Zero;
             _angularVelocity = Vector3D.Zero;
+            _gForce = Vector3D.Zero;
         }
     }
 

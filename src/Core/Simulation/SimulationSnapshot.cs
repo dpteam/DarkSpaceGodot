@@ -19,6 +19,7 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="Speed">Скалярная скорость корабля (для элитовской модели).</param>
 /// <param name="Orientation">Ориентация корабля (кватернион).</param>
 /// <param name="AngularVelocity">Угловая скорость корабля (3D).</param>
+/// <param name="GForce">Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g.</param>
 /// <param name="Thrust">Текущая команда тяги в локальной системе (вперёд/вбок/вверх).</param>
 /// <param name="Rotation">Текущая команда вращения (тангаж/рыскание/крен).</param>
 /// <param name="TargetBodyIndex">Индекс выбранной планеты-цели, либо -1.</param>
@@ -48,6 +49,7 @@ public sealed record SimulationSnapshot(
     double Speed,
     Quaternion Orientation,
     Vector3D AngularVelocity,
+    Vector3D GForce,
     Vector3D Thrust,
     Vector3D Rotation,
     int TargetBodyIndex,

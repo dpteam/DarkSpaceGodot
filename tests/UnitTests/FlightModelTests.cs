@@ -218,6 +218,34 @@ public sealed class FlightModelTests
     }
 
     [Fact]
+    public void GForce_IsReportedInSnapshot()
+    {
+        var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.True(sim.CaptureSnapshot().GForce.Length > 0.0,
+            "При разгоне перегрузка должна быть ненулевой.");
+    }
+
+    [Fact]
+    public void GForce_ResetsOnNewSystem()
+    {
+        var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0));
+        for (int i = 0; i < 30; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        sim.SetCurrentSystem(0, 1);
+        Assert.Equal(0.0, sim.GForceMagnitude);
+    }
+
+    [Fact]
     public void Spawn_FacesPrimaryLandmark()
     {
         var sim = new WorldSimulation(1);
