@@ -1,0 +1,37 @@
+// Reference sent by project owner: realistic day/night atmosphere + terrain + clouds + water + moon/stars + FXAA (Shadertoy multi-pass).
+// Passes: terrain raymarch (fbm with derivatives), shadow/AO/atmosphere-occlusion buffers, volumetric clouds (ray-sphere shell),
+// main lighting/composite (atmosphere scattering, sun/moon eclipse, water reflection, stars, auto-exposure, ACES), FXAA/dither.
+//
+// ATMOSPHERE (fast_atmosphere):
+//   PI=3.14159265359; ATMOSPHERE_HEIGHT=100000; ATMOSPHERE_DENSITY=1; PLANET_RADIUS=6371000; PLANET_CENTER=(0,-PLANET_RADIUS,0)
+//   C_RAYLEIGH=(5.802,13.558,33.100)*1e-6; C_MIE=(3.996)*1e-6; C_OZONE=(0.650,1.881,0.085)*1e-6
+//   RAYLEIGH_MAX_LUM=2.5; MIE_MAX_LUM=.5; M_EXPOSURE_MUL=.23; M_FAKE_MS=.3; M_AERIAL=2.5; M_TRANSMITTANCE=.25;
+//   M_LIGHT_TRANSMITTANCE=1e6; M_OZONE=1.5; M_OZONE2=5.0; M_MIE=(.95,.85,.75); AERIAL_SCALE=3; NIGHT_LIGHT=2e-3; SUN_DISC_SIZE=1
+//   PhaseR(costh)=(1+sq(costh))*0.06; PhaseM(costh,g): g=min(g,.9381); k=1.55g-0.55g^3; a=1-k^2; b=12.57*sq(1-k*costh); return a/b
+//   GetLightTransmittance(pos,lightDir,mult,ozoneMult): ext = exp(-(saturate(y+.05)*40)) + exp(-(saturate(y+.5)*5))*.4 + sq(saturate(1-y))*.02 + .002;
+//     return exp(-(C_RAYLEIGH+C_MIE+C_OZONE*ozoneMult)*ext*ATMOSPHERE_DENSITY*mult*M_LIGHT_TRANSMITTANCE)
+//   GetRayleighMie(opticalDepth,densityR,densityM,out R,M): R=(1-exp(-od*densityR*C_RAYLEIGH/RAYLEIGH_MAX_LUM))*RAYLEIGH_MAX_LUM; M analog with C_MIE/MIE_MAX_LUM
+//   GetAtmosphere(rayStart,rayDir,rayLength,lightDir,lightColor,...):
+//     rayStart.y=max(rayStart.y,1); t1=PlanetIntersection; t2=AtmosphereIntersection; if t2.y<0 return 0;
+//     t2.y -= max(0,t2.x); opticalDepth = t1.x>0 ? min(t1.x,t2.y) : t2.y; opticalDepth=min(rayLength, opticalDepth*M_AERIAL*AERIAL_SCALE, t2.y);
+//     normAltitude=rayStart.y/ATMOSPHERE_HEIGHT; hbias=1-1/(2+sq(t2.y)*1e-12); hbias=pow(hbias,1+normAltitude*10); sqhbias=sq(hbias);
+//     densityR=sqhbias; densityM=sq(sqhbias)*hbias; ly=lightDir.y + saturate(-y+.02)*saturate(y+.7); clamp -1..1;
+//     lightColor*=GetLightTransmittance(rayStart, (x,ly,z), hbias, 5.0);
+//     E=(C_RAYLEIGH*densityR + C_MIE*densityM + C_OZONE*densityR*1.5)*pow4(1-normAltitude)*.25;
+//     costh=dot(rayDir,lightDir); phaseR=PhaseR; phaseM=PhaseM(costh,.88);
+//     rayleigh=(phaseR*occlusion+phaseR*.3)*lightColor + nightLight*phaseR;
+//     mie=((phaseM*occlusion+phaseR*.3)*lightColor + nightLight*phaseR)*M_MIE;
+//     scattering = mie*M + rayleigh*R; transmittance.xyz=exp(-(od + pow8(od*4.5e-6))*E); return scattering*.23
+//   GetSunDisc: A=cos(.00436*SUN_DISC_SIZE); disc=sqrt(smoothstep(A,1,dot(rayDir,lightDir))); return vec3(disc)
+// SUN/MOON: sunPos = 0.5 + vec2(cos(time)*.4, sin(time)*.45), time=-TIME*.2+3.5; moonDir=normalize(.5,.25,1);
+//   sun.radiance=vec3(1); moon.radiance=vec3(.05)*(dot(sun.dir,-moon.dir)*.5+.5); eclipse=smoothstep(1,.9999,dot(sun.dir,moon.dir)); sun.radiance*=mix(1,eclipse,.999)
+// TERRAIN: TERRAIN_HEIGHT=3000; TERRAIN_CENTER=.3; TERRAIN_SCALE=4000; TERRAIN_OCTAVES=12; TERRAIN_GAIN=.45; TERRAIN_LACUNARITY=2;
+//   Terrain(p): p/=scale; p+=offset(0,20); noised fbm with domain warp pf=rot*pf*2 + (-d.y,d.x)*.1;
+//   albedo cliff .2, grass (.1,.17,.05), sand (.4,.3,.2), snow .8; snow smoothstep(.8,.81,n.y)*smoothstep(900,1300,p.y); water shore sand mix y 15..-15; underwater absorb exp(-(WATER_HEIGHT-p.y)*.05)
+//   water height=100; water shading: reflection sky/terrain/clouds, fresnel pow(1-dot(rd,-wn),2)*(.95)+.05, wave normal from 2-octave noised, sun glint
+// CLOUDS: CLOUD_COVERAGE=.3; CLOUD_DENSITY=1; CLOUD_PLANE_BOT=3000; CLOUD_PLANE_TOP=5000; CLOUD_SHAPE cumulus params(.4,.6) (also cumulonimbus .7,.98);
+//   CloudShape(x,y,params): params.x*=params.y; params.y=1/(1-params.y); anvil=1-sq(abs(y-.5)*2); return saturate(x-anvil*params.x - pow(y,params.y))
+//   Cloud(p): y=(height-bot)/(top-bot); n=Noise(p.xz/1000+offset+wind*time); d=CloudShape(n-1+COVERAGE*2,y,SHAPE);
+//     n2=Noise(p.xz*8/1000 ...), n3=Noise(*40); d=remap01(d,(1-n2)*.3,1); d=remap01(d,(1-n3)*.1,1); d*=smoothstep(0,.75,y); return sq(d)
+//   cloud march 64 steps, ss*1.05, Lum 4 light steps + 2 ambient steps, phaseM/phaseR, single+multi scatter; temporal accumulation.
+// POST: auto exposure lum=dot(radiance,.3,.59,.11); exposure min(4, .003/clamp(lum,.0002,1)); CAM_EXPOSURE=10; ACES tonemap; gamma 1/2; dither; FXAA optional.

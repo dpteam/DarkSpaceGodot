@@ -1,0 +1,29 @@
+// Reference sent by project owner: water fill / coast-to-ocean blend (2D heightfield view, Barren→Oceanic water coverage).
+// Key formulas & constants:
+//   coast2water_fadedepth=0.10; large_waveheight=0.50; large_wavesize=4; small_waveheight=.6; small_wavesize=.5;
+//   water_softlight_fact=15; water_glossylight_fact=120; particle_amount=70;
+//   watercolor=vec3(.43,.60,.66); watercolor2=vec3(.06,.07,.11); water_specularcolor=vec3(1.3,1.3,.9);
+//   light=vec3(0, sin(TIME*.5)*.5+.35, 2.8); m=mat2(.72,-1.60,1.60,.72)
+//   noise1(x): value noise with smoothstep fract, hash(n)=fract(sin(n)*43758.5453123)
+//   height_map(p): m=mat2(.9563*1.4,-.2924*1.4,.2924*1.4,.9563*1.4); p*=6;
+//     f=0.6*noise1(p); p=m*p*1.1; f+=0.25*noise1(p); ... 10 octaves weights .6,.25,.1666,.0834,.0634,.0444,.0274,.0134,.0104,.0084
+//     with frequency multipliers 1.1..1.17; FLAT_LEVEL=.525: if f>FLAT: f=pow((f-FLAT)/(1-FLAT),2)*(1-FLAT)*2+FLAT; clamp 0..10
+//   terrain_map(p)=vec3(.7,.55,.4)+noise*palette
+//   water_map(p,height): p2=p*large_wavesize; shifts from TIME; f=0.6*noise(p)+.25*noise(p*m)+.1666*noise(p*m*m);
+//     wave=sin(p2.x*.622+p2.y*.622+shift2.x*4.269)*large_waveheight*f*height*height;
+//     p*=small_wavesize; loop 9: p=m*p*.947; f-=amp*abs(sin((noise(p+shift1*s)-.5)*2)); amp*=.59; s*=-1.329; return wave+f*small_waveheight
+//   nautic(p): p*=18; 3 iterations m*p*1.2, f+=amp*abs(smoothstep(0,1,noise(p+TIME*s))-.5); amp*=.5; s*=-1.227; return pow(1-f,5)
+//   particles(p): p*=200; 3 iterations noise; return pow(f*.35,7)*particle_amount
+//   test_shadow(xy,height): 25-step shadow march toward light using height_map
+//   CalcTerrain(uv,height): terrain_map + normals from height_map diffs; col *= grad+pow(grad,8); shadow mix col*.25..col
+//   main: WATER_LEVEL=.94; height=height_map(uv); waved level=WATER_LEVEL+0.2*water_map(uv*15+TIME*.1, waveheight);
+//     waveheight=clamp(WATER_LEVEL*3-1.5,0,1); if height>level terrain; if height<=level:
+//       normwater from water_map diffs; uv+=normwater.xy*.002*(level-height); col=CalcTerrain;
+//       coastfade=clamp((level-height)/coast2water_fadedepth,0,1); coastfade2=clamp((level-height)/deepwater_fadedepth,0,1);
+//       intensity=luma(col); watercolor=mix(watercolor*intensity, watercolor2, smoothstep(0,1,coastfade2));
+//       grad=dot(normwater, rd); specular=pow(grad,15); specular2=pow(grad,120); specular1=smoothstep(0,1,pow(dot((0,0,1),rd),5));
+//       watershade=test_shadow(uv,level); watercolor*=2.2+watershade; watercolor+=(0.2+0.8*watershade)*((grad-1)*.5+specular)*.25;
+//       watercolor/=(1+specular1*1.25); watercolor+=watershade*specular2*water_specularcolor;
+//       watercolor+=watershade*coastfade*(1-coastfade2)*(vec3(.5,.6,.7)*nautic(uv)+vec3(1)*particles(uv));
+//       col=mix(col,watercolor,coastfade);
+//   iChannel0/1/2 were noise/terrain/height textures; iMouse controlled water level/fade depth.

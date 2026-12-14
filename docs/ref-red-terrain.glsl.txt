@@ -1,0 +1,19 @@
+// Reference sent by project owner: red/Mars-like landscape (additional biome, not replacing current Mars).
+// Shadertoy raymarch with procedural value-noise fbm terrain and full color grading pipeline.
+// Key formulas:
+//   hash1_2(v): v3=vec3(v.x,v.y,v.x); v3=fract(v3*0.1031); v3+=dot(v3, yzx(v3)+33.33); return fract((v3.x+v3.y)*v3.z)
+//   hash2_1(v): v3=fract(vec3(v.x,v.y,v.x)*vec3(0.1031,0.103,0.0973)); v3+=dot(v3,yzx(v3)+33.33); return fract((xx(v3)+yz(v3))*zy(v3))
+//   noise_value_1(p): bilinear mix of hash1_2 at floor cell corners with smoothstep u=f*f*(3-2f)
+//   noise_gradient_1(p): gradient noise via hash2_1-0.5 dot f, returns 0.5+noisemix2
+//   fbm_terrain(p): 4 octaves value_1, amp 1,.5,.25,.125, p*=2 each
+//   map(p): q=p.xz; h=fbm_terrain(q)*0.5; d=p.y + h*0.75; return d*0.5
+//   ray_march(ro,rd): 256 steps; p=ro+t*rd; d=map(p); stop d<0.003*t or t>=25; t+=d
+//   camera_perspective(lookfrom,lookat,tilt,vfov,uv): w=normalize(lookat-lookfrom); u=normalize(cross(w,vup)); v=cross(u,w); wf=1/tan(vfov*0.00872664626); rd=normalize(uv.x*u+uv.y*v+wf*w)
+//   camera: coord=(2*(frag-res/2))/res.y; z=TIME; sc=sincos(TIME*0.5); lookat=(sc.x*0.5,0,z); ro=(-sc.x*0.5,0,z-2); vfov=45
+//   sky/back: hor_col=vec3(0.7,0.05,0.01); sun_col=vec3(0.9,0.8,0.7); bou_col=vec3(0.8,0.3,0.1);
+//     back=mix(hor, hor*0.3, smootherstep(0,0.25,rd.y)); back=mix(back,bou,max(0.1-rd.y,0)); sun_lightness=max(dot(rd,sun_dir),0);
+//     +sun_col*pow(sun_lightness,2000)+0.3*sun_col*pow(...,100)+vec3(0.3,0.2,0.1)*pow(...,4)
+//   sun_dir=normalize(0.3,0.07,1.0); if abs(coord.y)>0.75 col=0; else if t<25: col=mix(0,back,1-exp(-0.12*t)); else col=back + optional clouds at altitude 1000 using noise_gradient
+//   grading: ACES (2.51/0.03/2.43/0.59/0.14); gamma_correction col=1.12661*sqrt(col)-0.12661*col;
+//     tone_1(col, gain=(1.3,0.9,0.7), lift=(0.5,0.1,0.1)*0.1, invgamma=(3.0,2.0,1.2)): col=pow(col,invgamma); return mix(lift,gain? ) = (gain-lift)*col+lift
+//     saturate 0.7; vignette strength .25 amount .7: col*= (1-amount)+amount*pow(16*uv.x*uv.y*(1-uv.x)*(1-uv.y), strength); dither +white(coord)*0.01

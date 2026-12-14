@@ -1,0 +1,20 @@
+// Reference sent by project owner: sandy/desert planet surface (Shadertoy raymarched dunes + wind ripples + dust).
+// Key formulas:
+//   FAR=80; rot2(a)=mat2(c,s,-s,c); hash(p)=fract(sin(dot(p,vec3(21.71,157.97,113.43)))*45758.5453)
+//   smin/smax smooth min/max; hash22(p)=fract(vec2(2097152,262144)*sin(dot(p,vec2(113,1))))*2-1
+//   gradN2D(f): gradient noise via hash22 dot products, smoothstep w; returns c*.5+.5
+//   fBm(p)=gradN2D(p)*.57+gradN2D(p*2)*.28+gradN2D(p*4)*.15
+//   n2D(p): bilinear value noise via mat2(fract(sin(mod(vec4(0,1,113,114)+dot(i,vec2(1,113)), 2pi))*43758.5453))
+//   grad(x,offs): x=abs(fract(x/2pi+offs-.25)-.5)*2; x2=clamp(x*x*(-1+2x),0,1); x=smoothstep(0,1,x); return mix(x,x2,.15)
+//   sandL(p): two rotated ripple layers (pi/18, -pi/20) with warp q.y += (gradN2D(q*k)-.5)*.05, grad(q.y*80, offs);
+//     plus cross pattern a2=dot(sin(q*12-cos(q.yx*12)),vec2(.25))+.5, a1=1-a2;
+//     c=1-(1-grad1*a1)*(1-grad2*a2)
+//   sand(p): p=(p.y-p.x,p.x+p.y)*.7071/4; blend sandL(p) and sandL(rot2(pi/12)*p*1.25) by smoothstep(.1,.9,gradN2D(p*4))
+//   path(z)=vec2(4*sin(z*.1),0)
+//   surfFunc(p): p/=2.5; layer1=n2D(p.xz*.2)*2-.5 smoothstep(0,1.05); layer2=n2D(p.xz*.275); layer2=1-abs(layer2-.5)*2; smoothstep(.2,1,layer2^2); layer3=n2D(p.xz*1.5); res=layer1*.7+layer2*.25+layer3*.05
+//   map(p)=p.y+(.5-surfFunc(p))*2
+//   trace(ro,rd): 96 steps h=map; t += h; stop abs(h)<.001*(t*.125+1) or t>FAR
+//   normal finite diff 6 taps; bumpSurf3D uses ripples warped by terrain gradient; doBumpMap gradient noise bump; softShadow 24 steps k=6; calcAO 5 taps
+//   shading: sun light warm mix(1,.95,.7)->(.9,.6,.4) by fbm(sp.xz*16), darken by fbm(sp.xz*32); speckle hash(floor(sp*96)); dif/spe/amb/fresnel Schlick; sky reflection small; *sh*ao
+//   mist/dust: getMist 24 steps noise3D layers; sky gradient vec3(.8,.7,.5)->(.4,.6,.9) + sun glow pow16/pow32; fog mix smoothstep(0,.95,t/FAR); sun scattering pow16*.45
+//   camera: ro=(path(z).x, 1.2+sfH, t*2); lookAt=ro+(0,-.15,.5) + path; slope adjusts; FOV=pi/2.5; roll from path; gamma sqrt + vignette pow(16*u.x*u.y*(1-u.x)*(1-u.y), .0625)

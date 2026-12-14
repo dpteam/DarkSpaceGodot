@@ -1,0 +1,26 @@
+// Reference sent by project owner (Shadertoy-style "Black hole" — multi-pass).
+// Passes: color (main raymarch), blur/bloom (bicubic downsample octaves), composite post (tonemap/contrast),
+// and main: 200-step volumetric black hole raymarch with ray bending (WarpSpace), accretion gas disc (GasDisc),
+// torus haze bloom (Haze), temporal AA. Textures iChannel0/1/2 were 3D noise / palette / previous frame.
+//
+// Key constants & formulas:
+//   ITERATIONS = 200; far = 15.0; eyepos = (0,0,-10) +/- camera offsets; eyevec normalized ((uv*2-1)*vec2(aspect,1), 6)
+//   WarpSpace: singularityDist=|raypos|; warpFactor=1/(dist^2+1e-6); eyevec=normalize(eyevec + normalize(-raypos)*warpFactor*5.0/ITERATIONS)
+//   raypos += eyevec * far/ITERATIONS per step
+//   Haze: torus sdTorus(pos+(0,-0.05,0), vec2(1.0,0.01)); torusDist = length(sdTorus)*? (length returns abs? in ref returns vec2 length - t.y);
+//     bloomDisc = 1/(torusDist^2+0.001); if length(pos)<0.5 skip; color += col*bloomDisc*(2.9/ITERATIONS)*(1-alpha)
+//   GasDisc: discRadius=3.2, discWidth=5.3, inner=0.55, outer=5.85; normal=(0,1,0); thickness=0.1;
+//     distFromCenter=|pos|; distFromDisc=y; radialGradient = 1 - saturate((distFromCenter-inner)/width*0.5);
+//     coverage = pcurve(radialGradient, 4.0, 0.9) * saturate(1 - abs(distFromDisc)/(thickness*radialGradient)); coverage*=0.7
+//     dustGlow = 1/(pow(1-radialGradient,2)*290 + 0.002); dustColor = white*dustGlow*8.2
+//     bloomFactor = 1/(distFromDisc^2*40 + fade + 2e-5); fade=pow(abs(distFromCenter-inner)+0.4,4)*0.04
+//     b = white * pow(bloomFactor,1.5) * mix(vec3(1.7,1.1,1.0), vec3(0.5,0.6,1.0), radialGradient^2)
+//            * mix(vec3(1.7,0.5,0.1), vec3(1.0), sqrt(radialGradient)) * 150.0; mixed by (1-coverage)
+//     radialCoords = (distFromCenter*1.5+0.55, atan(-pos.x,-pos.z)*1.5, distFromDisc*1.5)*0.95;
+//     advect y by TIME*0.06; noise1 = product of 5 value-noise octaves at rc*3,6,12,24 (0.5+0.5*noise); noise2 = product 6 octaves at rc*48..92
+//     dustColor *= noise1*0.998+0.002; coverage *= noise2; palette texture iChannel1 radialCoords.yx*vec2(0.15,0.27) replaced procedurally
+//     coverage = saturate(coverage*1200/ITERATIONS); color = (1-alpha)*dustColor*coverage + color; alpha updated
+//   post: color*=0.0001; saturate; separate bloom pass adds blurred octaves *0.08, then color*=200; tone curve pow(x,1.5); x/(1+x);
+//         pow(1/1.5); smoothstep contrast color^2*(3-2color); pow(vec3(1.3,1.20,1.0)); saturate(x*1.01); pow(0.7/2.2)
+//   pcurve(x,a,b) = pow(a+b,a+b)/(pow(a,a)*pow(b,b)) * x^a * (1-x)^b
+//   rand(uv) = saturate(fract(sin(dot(uv,vec2(12.9898,78.223)))*43758.5453))

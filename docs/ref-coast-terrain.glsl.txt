@@ -1,0 +1,23 @@
+// Reference sent by project owner: coast/shores terrain (Shadertoy raymarch rock + sea + shoreline glow).
+// Key formulas:
+//   speed: #define time -iTime; m2=mat2(0.8,0.6,-0.6,0.8); im2=mat2(0.8,-0.6,0.6,0.8)
+//   noise(p): 3 octaves: p=m2*p*f+0.6; f*=1.2; res+=sin(p.x+sin(2*p.y)); return res/3
+//   noised(p): same + derivative dres += cos(a)*vec2(1,2*cos(2*p.y))*j; j*=m2*f; return vec3(res,dres)/3
+//   fbmabs(p): 8 octaves r += abs(noise(p*f)+0.5)/f; f*=2; p=im2*p; return 1-r*0.5
+//   sea(p): 8 octaves r += (1-abs(noise(p*f+0.9*time)))/f; f*=2; p-=vec2(-0.01,0.04)*(r-0.2*iTime/(0.1-f)); return r/4+0.5
+//   terrainIq(x): 6 octaves iq-style: n=noised(p); d+=n.yz; a+=b*n.x/(1+dot(d,d)); b*=0.5; p=m2*p*2; return 0.3*a+0.5
+//   swissTurbulence(p) and jordanTurbulence(p) provided as rock alternatives.
+//   rocks(p)=terrainIq(p)
+//   map(p): d1=p.y-0.1*p.z+0.2-rocks(p.xz); d2=p.y-0.4*sea(p.xz); dh=d2-d1; return min(d1,d2)
+//   normalRocks(p): e=vec2(0.004,0); normalize(vec3(rocks(p+e.xy)-rocks(p-e.xy), 0.008, rocks(p+e.yx)-rocks(p-e.yx)))
+//   normalSea(p): e=vec2(0.002,0); analog with sea, .004
+//   sky(p): sin(vec3(1.7,1.5,1)+0.7+0.9*fbmabs(p*4-0.02*time))+0.25
+//   march: maxd=35, precis=0.001, 128 steps, h=map(ro+rd*t), t+=h
+//   camera: p=(2*fragCoord-res)/res.y; rd=normalize(vec3(p,-2)); ro=vec3(0,2,-2+0.2*time); li=normalize(vec3(-2,2,-4));
+//     transform swaps z/x and negates z (z-x swap with -z)
+//   shading: pos hit; k=rocks(pos.xz)*2; nor=normalRocks; r=max(dot(nor,li),0.05)/2;
+//     shoreline: if dh<0 && dh>-0.02: r+=0.5*exp(20*dh);
+//     col1=vec3(r*k*k, r*k, r*0.8);
+//     if dh<0.02 (water): norSea; nor=reflect(rd,nor); col1+=vec3(0.9,0.2,0.05)*dh*0.4 (warm shore glow);
+//       col1+=pow(max(dot(li,nor),0),5)*vec3(0.8); col1+=0.2*sky(nor.xz/(0.5+nor.y));
+//     col=0.1+col1; else sky(rd.xz*(0.1+rd.y))

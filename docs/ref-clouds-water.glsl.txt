@@ -1,0 +1,38 @@
+// Reference sent by project owner (Shadertoy-style "Clouds and water" alternative, multi-pass).
+// Full-screen scene: sky with volumetric clouds (spherical atmosphere shell, EARTH_RADIUS=6300e3,
+// CLOUD_START=800, CLOUD_HEIGHT=600), Mie phase fit & sun radiance, ocean waves (sea_octave/mapWater,
+// SEA_HEIGHT=0.6, SEA_CHOPPY=4, SEA_FREQ=0.16, SEA_BASE=(0.8,1.68,2.8), Fresnel/reflection/subsurface/foam),
+// optional floating rounded cube raymarch, soft shadows, refraction, fog; separate bloom, temporal AA
+// (YCoCg variance clamp) and vignette/chromatic post passes. Textures iChannel0..3 were noise/volume LUTs.
+//
+// Key formulas:
+//   fbm(p): mat3 m = mat3(0,0.8,0.6, -0.8,0.36,-0.48, -0.6,-0.48,0.64); 0.5*noise(p)+0.25*noise(m*p*2.02)+0.125*noise(m*p*2.03)
+//   clouds(p, out cloudHeight, fast):
+//     atmoHeight = length(p - (0,-EARTH_RADIUS,0)) - EARTH_RADIUS
+//     cloudHeight = clamp((atmoHeight - CLOUD_START)/CLOUD_HEIGHT, 0, 1)
+//     p.z += TIME*10.3; largeWeather = clamp((noise2D/tex(-0.00005*p.zx) - 0.18)*5, 0, 2)
+//     p.x += TIME*8.3; weather = largeWeather * max(0, noise(-0.0002*p.zx) - 0.28)/0.72
+//     weather *= smoothstep(0,0.5,cloudHeight)*smoothstep(1,0.5,cloudHeight)
+//     cloudShape = pow(weather, 0.3+1.5*smoothstep(0.2,0.5,cloudHeight))
+//     p.x += TIME*12.3; den = max(0, cloudShape - 0.7*fbm(p*0.01))
+//     if fast return largeWeather*0.2*min(1,5*den); else p.y += TIME*15.2; den = max(0, den - 0.2*fbm(p*0.05)); return largeWeather*0.2*min(1,5*den)
+//   numericalMieFit(costh): sum of 4 exp terms with bestParams:
+//     [9.805233e-06, -65.0, -55.0, 0.8194068, 0.1388198, -83.70334, 7.810083, 2.054747e-03, 2.600563e-02, -4.552125e-12]
+//     p1=costh+bp3; expValues=exp(vec4(bp1*costh+bp2, bp5*p1*p1, bp6*costh, bp9*costh)); weights=(bp0,bp4,bp7,bp8); dot
+//   lightRay: 7/20 samples along sun dir (stepL=600/n), lighRayDen += clouds(p + sunDir*j*stepL); fast return
+//     (0.5*exp(-0.4*stepL*den) + max(0,-mu*0.6+0.3)*exp(-0.02*stepL*den))*phase; full beersLaw/scatter/cloudHeight mix
+//   skyRay: atmosphere sphere ATM_START=EARTH_RADIUS+CLOUD_START, ATM_END=ATM_START+CLOUD_HEIGHT; 13/35 samples,
+//     color += T*(radiance - radiance*exp(-density*stepS))/density; T*=exp(-density*stepS); ambient=(0.5+0.6*h)*vec3(0.2,0.5,1)*6.5 + 0.8*max(0,1-2h);
+//     radiance = ambient + SUN_POWER*intensity; SUN_POWER=vec3(1,0.9,0.6)*750
+//   sea_octave(uv,choppy): uv+=noise(uv); wv=1-abs(sin(uv)); swv=abs(cos(uv)); wv=mix(wv,swv,wv); return pow(1-pow(wv.x*wv.y,0.65),choppy)
+//   mapWater(p,steps): freq=SEA_FREQ amp=SEA_HEIGHT choppy=SEA_CHOPPY; uv=p.xz; uv.x*=0.75; seaTime=1+TIME*0.8;
+//     octave_m=mat2(1.6,1.2,-1.2,1.6); loop: d=sea_octave((uv+seaTime)*freq,choppy)+sea_octave((uv-seaTime)*freq,choppy); h+=d*amp; uv*=octave_m; freq*=1.9; amp*=0.22; choppy=mix(choppy,1,0.2)
+//   getNormalWater(p,eps): n.y=mapWater(p,5); n.x=mapWater(p+eps*x)-n.y; n.z=mapWater(p+eps*z)-n.y; n.y=eps; normalize
+//   heightMapTracing: secant/bisection 8 iterations between tm=0 and tx=1e8 using mapWater(ITER_GEOMETRY=3)
+//   getSeaColor: L=reflect(dir,N); V=-dir; fresnel=Schlick(0.02,NoV); reflection=skyRay(p,L,sun,true);
+//     color=mix(cloudShadow*SEA_BASE, reflection, fresnel); subsurface=12*HG(mu,0.5)*0.6*vec3(0.8,0.9,0.6)*max(0,1+p.y-0.6*SEA_HEIGHT)
+//     + sun specular GGX roughness 0.05 + foam terms; fogPhase=0.5*HG(mu,0.7)+0.5*HG(mu,-0.6);
+//     fragColor = mix(fogPhase*0.1*LOW_SCATTER*SUN_POWER + 10*vec3(0.55,0.8,1), color, exp(-0.0003*fogDistance))
+//   post: bloom 20 radial samples amount 0.05; exposure 0.06; tonemapACES (a=2.51,b=0.03,c=2.43,d=0.59,e=0.14);
+//         TAA YCoCg 0.95; final vignette/chromatic pow 0.2+1/2.2.
+// Constants: hash(float/vec2), noise3 (value noise), noise2 (returns -1..1), PI=3.141592.

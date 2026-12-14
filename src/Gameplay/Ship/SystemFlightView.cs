@@ -263,25 +263,14 @@ public partial class SystemFlightView : Node3D
 
         for (int i = 0; i < _model.BodyCount; i++)
         {
-            PlanetVisuals.Palette palette = PlanetVisuals.For(_model.Body(i).Planet.Type);
+            PlanetType planetType = _model.Body(i).Planet.Type;
+            PlanetVisuals.Palette palette = PlanetVisuals.For(planetType);
             float radius = (float)_model.Body(i).Radius;
+            float planetSeed = (float)(GameContext.GetOrCreate().WorldSeed % 7919UL) + (i * 13.37f);
 
-            // Процедурная сфера: климат, континенты/океаны или полосы газового гиганта.
-            var material = new ShaderMaterial
-            {
-                Shader = GD.Load<Shader>("res://assets/shaders/planet_surface.gdshader"),
-            };
-            material.SetShaderParameter("base_color", palette.Land);
-            material.SetShaderParameter("accent_color", palette.Deep);
-            material.SetShaderParameter("high_color", palette.High);
-            material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
-            material.SetShaderParameter("emission_color", palette.EmissiveColor);
-            material.SetShaderParameter("emission_strength", palette.Emissive);
-            material.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 7919UL) + (i * 13.37f));
-            material.SetShaderParameter("bands", palette.GasBands ? 1.0f : 0.0f);
-            material.SetShaderParameter("sea_level", palette.SeaLevel);
-            material.SetShaderParameter("has_water", palette.HasWater ? 1.0f : 0.0f);
-            material.SetShaderParameter("clouds_amount", palette.Clouds);
+            // Процедурная сфера: свой шейдер на тип планеты (газовые гиганты, океанические,
+            // джунгли, вулканические, каменистые/пустынные); остальные — базовый planet_surface.
+            ShaderMaterial material = CreatePlanetMaterial(planetType, palette, planetSeed, starColor);
             _planetMaterials.Add(material);
 
             var mesh = new MeshInstance3D
@@ -324,6 +313,103 @@ public partial class SystemFlightView : Node3D
         BuildStation();
         _camera = new Camera3D { Name = "Camera", Current = true, Fov = BaseFov, Near = CameraNear, Far = CameraFar };
         AddChild(_camera);
+    }
+
+    private static ShaderMaterial CreatePlanetMaterial(
+        PlanetType type,
+        PlanetVisuals.Palette palette,
+        float planetSeed,
+        Color starColor)
+    {
+        string shaderPath = type switch
+        {
+            PlanetType.GasGiant => "res://assets/shaders/gas_giant_storm.gdshader",
+            PlanetType.Oceanic => "res://assets/shaders/earthlike_ocean.gdshader",
+            PlanetType.Jungle => "res://assets/shaders/earthlike_planet.gdshader",
+            PlanetType.Volcanic => "res://assets/shaders/boiling_planet.gdshader",
+            PlanetType.Ice => "res://assets/shaders/ice_planet.gdshader",
+            PlanetType.Rocky or PlanetType.Desert => "res://assets/shaders/barren_planet.gdshader",
+            _ => "res://assets/shaders/planet_surface.gdshader",
+        };
+
+        var material = new ShaderMaterial { Shader = GD.Load<Shader>(shaderPath) };
+        Color lightColor = starColor.Lightened(0.2f);
+        material.SetShaderParameter("seed", planetSeed);
+        material.SetShaderParameter("sun_direction", new Vector3(0f, 0f, 1f));
+
+        switch (type)
+        {
+            case PlanetType.GasGiant:
+                material.SetShaderParameter("speed", 0.7f);
+                material.SetShaderParameter("color_low", palette.Deep);
+                material.SetShaderParameter("color_mid", palette.Land);
+                material.SetShaderParameter("color_high", palette.High);
+                material.SetShaderParameter("color_storm", palette.Atmosphere.Darkened(0.25f));
+                material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+                material.SetShaderParameter("light_color", lightColor);
+                break;
+
+            case PlanetType.Oceanic:
+                material.SetShaderParameter("speed", 1.0f);
+                material.SetShaderParameter("ocean_deep", palette.Deep);
+                material.SetShaderParameter("ocean_shallow", palette.Deep.Lerp(palette.Atmosphere, 0.45f));
+                material.SetShaderParameter("land_low", palette.Land);
+                material.SetShaderParameter("land_high", palette.High);
+                material.SetShaderParameter("desert_color", new Color(0.72f, 0.58f, 0.36f));
+                material.SetShaderParameter("ice_color", new Color(0.9f, 0.94f, 0.99f));
+                material.SetShaderParameter("cloud_color", new Color(0.9f, 0.9f, 0.9f));
+                material.SetShaderParameter("cloud_coverage", Mathf.Clamp(palette.Clouds + 0.15f, 0.25f, 0.7f));
+                material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+                material.SetShaderParameter("light_color", lightColor);
+                break;
+
+            case PlanetType.Jungle:
+                material.SetShaderParameter("speed", 1.0f);
+                material.SetShaderParameter("ocean_color", palette.Deep);
+                material.SetShaderParameter("shallow_color", palette.Deep.Lerp(palette.Atmosphere, 0.4f));
+                material.SetShaderParameter("land_color_1", palette.Land);
+                material.SetShaderParameter("land_color_2", palette.High.Lerp(palette.Land, 0.5f));
+                material.SetShaderParameter("cloud_amount", Mathf.Clamp((palette.Clouds * 1.2f) + 0.4f, 0.3f, 0.95f));
+                material.SetShaderParameter("light_color", lightColor);
+                break;
+
+            case PlanetType.Volcanic:
+                material.SetShaderParameter("speed", 1.0f);
+                material.SetShaderParameter("heat", 1.0f);
+                material.SetShaderParameter("light_color", lightColor);
+                break;
+
+            case PlanetType.Ice:
+                material.SetShaderParameter("speed", 0.03f);
+                material.SetShaderParameter("snow_color", palette.High);
+                material.SetShaderParameter("ice_color", palette.Land);
+                material.SetShaderParameter("sea_color", palette.Deep);
+                material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+                material.SetShaderParameter("cloud_amount", palette.Clouds);
+                break;
+
+            case PlanetType.Rocky:
+            case PlanetType.Desert:
+                material.SetShaderParameter("color_light", palette.High.Lerp(palette.Land, 0.35f));
+                material.SetShaderParameter("color_dark", palette.Deep);
+                material.SetShaderParameter("light_color", lightColor);
+                break;
+
+            default:
+                material.SetShaderParameter("base_color", palette.Land);
+                material.SetShaderParameter("accent_color", palette.Deep);
+                material.SetShaderParameter("high_color", palette.High);
+                material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
+                material.SetShaderParameter("emission_color", palette.EmissiveColor);
+                material.SetShaderParameter("emission_strength", palette.Emissive);
+                material.SetShaderParameter("bands", palette.GasBands ? 1.0f : 0.0f);
+                material.SetShaderParameter("sea_level", palette.SeaLevel);
+                material.SetShaderParameter("has_water", palette.HasWater ? 1.0f : 0.0f);
+                material.SetShaderParameter("clouds_amount", palette.Clouds);
+                break;
+        }
+
+        return material;
     }
 
     private void BuildStation()

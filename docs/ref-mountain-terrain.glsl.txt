@@ -1,0 +1,18 @@
+// Reference sent by project owner: mountain/canyon flyover terrain (Shadertoy raymarch with clouds).
+// Key formulas:
+//   FAR=80; r2(a)=mat2(c,s,-s,c); hash31(p)=fract(sin(dot(p,(157,113,7)))*45758.5453); hash21(p)=fract(sin(dot(p,(41,289)))*45758.5453)
+//   hash33(p)=fract(vec3(2097152,262144,32768)*sin(dot(p,(7,157,113)))); n3D value noise; n2D value noise via mat2(...)
+//   tex3D(t,p,n): triplanar blend of texture(t, p.yz/zx/xy)^2 weighted by abs(n) normalized
+//   path(z)=vec2(sin(z*.075)*8, cos(z*.1)*.75)
+//   smax(a,b,s): smooth max (h=clamp(.5+.5*(a-b)/s,0,1); mix(b,a,h)+h*(1-h)*s)
+//   terrain(p): p/=8; p+=.5; 5 octaves res+=n2D(p)*a; p=mat2(1,-.75,.75,1)*p*2.72; sum+=a; a*=-.5/1.7; return res/sum
+//   map(p): trSf=terrain(p.xz); p.xy-=path(p.z); ca=abs(p.xy*vec2(1,.7)+(0,-2.75));
+//     n=smax(6-mix(length(ca),max(ca.x,ca.y),.25), p.y-1.75, 2.) + (.5-trSf)*4.; return n
+//   texBump: triplanar-luma gradient perturbation (texture replaced procedural rock palette)
+//   trace: 160 steps; d=map; stop abs(d)<.001*(t*.025+1) or t>FAR; t+=d*.7
+//   softShadow 48 steps k=16; getNormal 4 taps; calcAO 5 taps sca=1.5*.7^i
+//   fmap(p)=n3D(p*(1,4,1)/400)*.57 + n3D(p*4)*.28 + n3D(p*8)*.15
+//   cloudLayers: jitter rd; 4 steps, h=.5, ld=(h-d)*step(d,h), td, col+=w*(diff + (1,.75,.5)*spec + .5)*atten
+//   getSky: sun glow pow5/pow64/pow512; horizon pow(1-rd.y,3)*.25; clouds if t>=FAR
+//   doColor: rock texture palette + green on top slopes (n.y smoothstep .7..1), diff/spec pow64, AO*shadow, atten
+//   camera: ro=(0,0,TIME*5)+path; lk=ro+(0,-.04,.25)+path; lp=ro+(8,FAR*.26,FAR*.52)*3; FOV=pi/3; roll from path; trace; fog smoothstep(0,.95,t/FAR); vignette pow(16*uv...)*.125*.75+.25; sqrt gamma

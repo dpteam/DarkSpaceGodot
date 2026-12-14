@@ -1,0 +1,14 @@
+// Reference sent by project owner: Moon/Mercury-like surface (Shadertoy raymarch flyover, monochrome).
+// Key formulas:
+//   EPS=0.001; SPEED=25; hash(n)=fract(sin(n)*43758.5453123); hash2(p)=fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123)
+//   noise(p): value noise bilinear with smoothstep f (note c=vec2(0,1) and hash(i+c.xx) etc)
+//   fbm(p)=.5*noise(p)+.25*noise(p*2)+.125*noise(p*4)+.0625*noise(p*8)
+//   dst(p)=p.y + 0.45*fbm(p.zx) + 2.55*noise(0.1*p.xz) + 0.83*noise(0.4*p.xz)
+//          + 3.33*noise(0.001*p.xz) + 3.59*noise(0.0005*(p.xz+132.453))
+//   nrm(p,d)=normalize(vec3(dst(p+EPS*x), dst(p+EPS*y), dst(p+EPS*z)) - d)
+//   rmarch(ro,rd): pos=ro; 64 steps: d=dst(pos); if d<EPS hit; pos += d*rd; n=nrm(p,d)
+//   camera: vel=SPEED*TIME; cu=vec3(2*noise(.3t)-1,1,fbm(.8t)); cp=vec3(0, 3.1+noise(t)*3.1, vel);
+//     ct=vec3(1.5*sin(t), -2+cos(t)+fbm(cp.xz)*.4, 13+vel); rd from uv with fov 60 deg, basis rx/ry/rz
+//   shading: col = .6 * dot(normal, normalize(vec3(cp.x, cp.y+.5, cp.z) - p)) (monochrome grey)
+//   post: uv=fragCoord/res*2-1; uvn=uv*vec2(aspect,1); col*=1.75*smoothstep(length(uv)*.35,.75,.4) (vignette);
+//     grain = hash((hash(uv.x)+uv.y)*TIME)*.15 added; col*=smoothstep(EPS,3.5,TIME) fade-in; black bars abs(uv.y)>=.7 in ref (can skip).

@@ -1,0 +1,12 @@
+// Reference sent by project owner: improved Barren planet surface / alien desert landscape (Shadertoy raymarch).
+// Full-screen raymarch (ITR=90, FAR=400) of hilly terrain: terrain(p) = 5-octave value-noise fbm with m2=mat2(0.8,0.6,-0.6,0.8),
+// rotation p=m2*p*2.95, amp z*=-0.4, zscl*=0.8, zz starts 5, d=pow(abs(n.yz),zz), d-=smoothstep(-0.5,1.5,n.yz),
+// rz += z*n.x/(dot(d,d)+0.85), final rz /= smoothstep(1.5,-0.5,rz)+0.75; map(p)=p.y-terrain(p.zx*0.07)*2.7-1.
+// March: step with max(t*0.02,1); normal via 4 finite differences; bump via fbm(p*3) 3 octaves gradient noise;
+// curvature via 4 map taps; BRDF: amb vec3(0.10,0.11,0.12), backlight vec3(0.15,0.05,0.04),
+// diffuse 2.3*vec3(.9,.4,.25); base rock col vec3(.25,.25,.3) + curvature colors vec3(.25,.6,.5);
+// fog: den=0.3*exp(-ro.y)*(1-exp(-ds*rd.y))/rd.y; fogColor mix(vec3(.5,.2,.15)*1.2, vec3(1.1,.6,.45)*1.3, pow(sdt,2)+mx*.5);
+// horizon scatter: sd=max(dot(lgt,rd)*.5+.5,0); hori from altitude; pow(hori,200)*vec3(1,.7,.5)*3 + pow(hori,25)*vec3(1,.5,.25)*.3 + pow(hori,7)*vec3(1,.4,.25)*.8;
+// stars: nmzHash33 starfield; lgt = vec3(-.523,.41,-.747); camera ro=(650, sin(t*.2)*.25+10, -t), eye slowly pans;
+// post: col=pow(col,vec3(.93,1,1)); mix to smoothstep(col) 0.2; vignette pow(16*q.x*q.y*(1-q.x)*(1-q.y),0.1)*0.9+0.1.
+// iChannel0 was 256x256 value-noise texture; iChannel1 was previous frame (TAA rollback). Both removed/replaced procedurally.

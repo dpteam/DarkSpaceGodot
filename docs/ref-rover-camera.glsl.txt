@@ -1,0 +1,20 @@
+// Reference sent by project owner: lunar rover camera prototype (Shadertoy).
+// Renders low-altitude terrain raymarch from a camera following a path + minimap UI box in lower-left + stars.
+// Key formulas:
+//   c_timeMultiplier=0.25; scaledTime=TIME*0.25; c_maxVisibilityDistance=7
+//   hash(n)=fract(sin(n)*43758.5453123)
+//   noised(x): value noise with analytic derivatives (30*f*f*(f*(f-2)+1)*(...)) 2D grid tileWidth=1024
+//   HeightAtPos(P): P*=.5; octaves=3; M2=mat2(1.6,-1.2,1.2,1.6); n=noised(P); d+=n.yz; height+=mag*n.x/(1+dot(d,d)); P=M2*P; mag*=.5; return height*.5+.5
+//   NormalAtPos(p): eps=.01; finite diff HeightAtPos, normalize
+//   path(time)=vec2(cos(0.2+0.0525*time), sin(0.1+0.07425*time)); CameraPointInTime(t)=vec3(path(t)*16, HeightAtPos+0.2)
+//   cameraPos=CameraPointInTime(t); cameraAt=CameraPointInTime(t+0.01); cameraUp=mix(NormalAtPos(cam.xz),(0,1,0),.75);
+//   cameraFwd2=normalize(cameraAt-cameraPos); cameraLeft=normalize(cross(fwd2,up)); cameraFwd=normalize(cross(up,left))
+//   cameraViewWidth=6; cameraViewHeight=6*res.y/res.x; cameraDistance=6; minimapTarget=((path(t)+1)*.1+(0,.8))*res.xy
+//   ShadePoint(pos,time): diffuseColor=mix(tex1,tex2,pos.y*2) [procedural replace]; reverseLightDir=normalize(1,1,-1); light=(1); ambient=(.1);
+//     normal=NormalAtPos; color=ambient+diffuse*dp; fogAmount=pow(time/7,1); mix to black
+//   HandleRay(rayPos,rayDir): 150 steps, deltaT=max(.01*time,(pos.y-height)*.5), time+=deltaT, stop time>7; refine hit t linearly; shade
+//   DrawUI: minimap rect: borderX=int(res.x*.2)+1; borderY=int(res.y*.8)-1; bufferX=int(res.x*.05); bufferY=int(res.y*.05);
+//     pixelX=int(fragCoord.x)-bufferX; pixelY=int(fragCoord.y)+bufferY; if outside return false;
+//     border green (0,1,0); target lines red/yellow; blinking circle at minimapTarget radius bufferX*.15; grid lines (0,.2,0) every buffer*.5
+//   main: if DrawUI return; percent=fragCoord/res-.5; rayTarget=camFwd*6 - camLeft*percent.x*viewWidth + camUp*percent.y*viewHeight; rayDir=normalize;
+//     if HandleRay return; else stars: starXf=(atan(rd.x,rd.z)+3.14)/6.28; starYf=asin(rd.y)/1.57; discrete grid cells -> sparse star points; else black.

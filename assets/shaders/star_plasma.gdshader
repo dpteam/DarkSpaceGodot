@@ -19,7 +19,10 @@ render_mode blend_mix;
 //     domain-warped FBM (ds_noise3 / ds_fbm3 из common.gdshaderinc) — горячие
 //     жёлто-белые ячейки, оранжевая плазма и тёмные прожилки. Второй отсчёт
 //     (со сдвигом uOff по g-каналу первого) сохранён, как в оригинале;
-//   - iTime → TIME * speed * 0.1; iResolution → FRAGCOORD.xy / resolution;
+//   - iTime → TIME * speed * 0.1; iResolution → UV полного экрана (0..1) +
+//     resolution для соотношения сторон (FRAGCOORD/resolution не используется:
+//     при stretch canvas_items FRAGCOORD задан в физических пикселях окна, а
+//     resolution — в логических 640×480, и звезда уехала бы из центра);
 //   - gl_FragColor → COLOR, альфа = 1.0 (непрозрачный фон);
 //   - pow(fVal, 2.0) с возможным отрицательным основанием → c = max(..., 0),
 //     затем c*c; деление на r в r ≈ 0 → max(r, 1e-3);
@@ -31,7 +34,8 @@ render_mode blend_mix;
 //   speed              — множитель скорости анимации (1.0 = как в оригинале);
 //   intensity          — общая яркость/экспозиция результата;
 //   quality            — число октав шума короны, 1..7 (рекомендуется 3–4);
-//   resolution         — размер вьюпорта в пикселях; задаёт C# (640×480 по умолчанию);
+//   resolution         — логический размер кадра для соотношения сторон
+//                        (640×480 по умолчанию; можно обновлять из C#);
 //   color_orange       — основной оранжевый цвет (0.8, 0.65, 0.3);
 //   color_orange_red   — красно-оранжевое свечение (0.8, 0.35, 0.1);
 //   star_radius_base   — базовый радиус диска звезды (0.24, как в оригинале);
@@ -47,8 +51,8 @@ render_mode blend_mix;
 //
 // Производительность (Compatibility/ANGLE, RDP): на пиксель приходится
 // 2 + 2*quality вызовов plasma_snoise (по 8 sin каждый): quality=4 → 10,
-// quality=7 → 16. Два вызова star_sample (FBM + domain warp) выполняются
-// только внутри диска звезды (≈20% площади кадра при brightness ≈ 0.23).
+// quality=7 → 16. Два вызова star_sample (8 ds_noise3 каждый: FBM + domain warp)
+// выполняются только внутри диска звезды (≈20% площади при brightness ≈ 0.23).
 // ============================================================================
 
 uniform float seed = 0.0;
@@ -101,46 +105,57 @@ float plasma_snoise(vec3 uv, float res)
 // Процедурная замена iChannel0: кипящая поверхность звезды без текстур.
 // p — те же координаты, что newUv/starUV в оригинале (не ограничены [0,1],
 // поэтому вместо повтора текстуры работает бесконечный непрерывный шум).
+// Основа: domain-warped FBM (ds_fbm3 / ds_noise3 из common.gdshaderinc):
+// горячие жёлто-белые гребни, оранжевая плазма и тёмные волокнистые прожилки.
 vec3 star_sample(vec2 p)
 {
     // Масштаб и сдвиг от seed: рисунок гранул уникален для каждой звезды.
     vec2 q = (p * 1.35) + vec2(seed * 0.37, seed * 0.73);
 
-    // Третья координата шума медленно плывёт вместе с p.x: при сдвиге newUv
-    // по времени плазма не просто едет, а перестраивается («кипит»).
-    float flow = (p.x * 0.35) + (p.y * 0.21) + (seed * 0.13);
+    // «Кипение»: третья координата шума плывёт вместе с p.x, поэтому при
+    // сдвиге newUv по времени плазма не просто едет, а перестраивается.
+    float flow = (p.x * 0.9) + (p.y * 0.5) + (seed * 0.13);
 
     // Двумерное доменное искажение: два поля value-noise изгибают координаты,
     // превращая обычный FBM в волокна и завихрения плазмы.
     vec2 warp = vec2(
-        ds_noise3(vec3((q * 1.15) + vec2(1.7, 9.2), flow + 3.1)),
-        ds_noise3(vec3((q.yx * 1.15) + vec2(8.3, 2.8), flow + 7.7)));
-    q += (warp - 0.5) * 1.8;
+        ds_noise3(vec3((q * 1.15) + vec2(1.7, 9.2), (flow * 0.45) + 3.1)),
+        ds_noise3(vec3((q.yx * 1.15) + vec2(8.3, 2.8), (flow * 0.45) + 7.7)));
+    vec2 wq = q + ((warp - 0.5) * 1.9);
 
-    // Крупные конвективные ячейки (4 октавы ds_fbm3), прожилки и грануляция.
-    float cells = ds_fbm3(vec3(q * 2.2, flow + 0.5));
-    float lanes = ds_noise3(vec3((q * 4.3) + (warp * 1.7), (flow * 1.6) + 11.0));
-    float fine = ds_noise3(vec3((q * 9.0) - (warp * 1.2), (flow * 2.4) + 23.0));
+    // Крупные конвективные ячейки (4 октавы ds_fbm3), поле прожилок и мелкая
+    // грануляция. Мелкая деталь сдвинута на warp, чтобы не отставать от плазмы.
+    float cells = ds_fbm3(vec3((wq * 2.15) + vec2(2.2, 5.4), (flow * 0.5) + 0.5));
+    float lanes_n = ds_noise3(vec3((wq * 3.4) + (warp * 1.5), (flow * 0.8) + 11.0));
+    float fine = ds_noise3(vec3((wq * 8.5) - (warp * 1.3), (flow * 1.4) + 23.0));
 
-    // 0..1: тёмные прожилки → оранжевая плазма → жёлто-белые горячие гребни.
-    float heat = clamp((cells * 1.45) - 0.24 + ((lanes - 0.5) * 0.45), 0.0, 1.0);
-    heat = heat * heat * (3.0 - (2.0 * heat));
+    // Контраст температуры: холодные оранжевые области и горячие гребни.
+    float heat = smoothstep(
+        0.34, 0.68, cells + ((lanes_n - 0.5) * 0.22) + ((fine - 0.5) * 0.12));
+    // Тёмные прожилки — узкая полоса вокруг уровня lanes_n ≈ 0.5; cool — широкие
+    // холодные области, где крупный FBM ниже среднего.
+    float lane = 1.0 - smoothstep(0.0, 0.055, abs(lanes_n - 0.5));
+    float cool = 1.0 - smoothstep(0.30, 0.46, cells);
 
-    vec3 deep = color_orange_red * 0.16;
-    vec3 mid = color_orange * 1.05;
-    vec3 hot = vec3(1.0, 0.93, 0.74);
+    // В композиции к поверхности добавляются база и starGlow, поэтому палитра
+    // здесь темнее итогового пикселя: так гранулы не выгорают в плоский жёлтый.
+    vec3 deep = color_orange_red * 0.06;
+    vec3 ember = color_orange_red * 0.55;
+    vec3 mid = mix(color_orange_red, color_orange, 0.35) * 0.70;
+    vec3 hot = vec3(0.95, 0.86, 0.66);
 
-    vec3 col = mix(deep, mid, smoothstep(0.08, 0.58, heat));
-    col = mix(col, hot, smoothstep(0.58, 0.92, heat));
+    vec3 col = mix(deep, ember, smoothstep(0.0, 0.35, heat));
+    col = mix(col, mid, smoothstep(0.30, 0.65, heat));
+    col = mix(col, hot, smoothstep(0.66, 0.94, heat));
 
-    // Тёмные полосы между ячейками и мелкая зернистость.
-    float lane_mask = smoothstep(0.30, 0.52, lanes);
-    col *= mix(0.40, 1.0, lane_mask);
-    col *= 0.80 + (0.42 * fine);
+    col *= 1.0 - (0.72 * lane);
+    col *= 1.0 - (0.30 * cool);
+    col *= 0.86 + (0.30 * fine);
 
-    // Редкие особенно яркие горячие точки.
-    float flare = smoothstep(0.70, 0.92, cells) * smoothstep(0.55, 0.88, fine);
-    col += vec3(1.0, 0.88, 0.62) * flare * 0.55;
+    // Бело-жёлтые гребни самых горячих участков (не поверх тёмных прожилок).
+    float crest = smoothstep(0.68, 0.93, cells) * smoothstep(0.50, 0.80, lanes_n)
+        * (1.0 - lane);
+    col += vec3(1.0, 0.90, 0.68) * crest * 0.55;
 
     return max(col, vec3(0.0));
 }
@@ -148,8 +163,12 @@ vec3 star_sample(vec2 p)
 void fragment()
 {
     // Координаты кадра и время в масштабе оригинала (iTime * 0.1).
+    // UV полного экрана всегда даёт [0,1] и центр (0.5, 0.5), в том числе при
+    // растяжении canvas_items (там FRAGCOORD измеряется в физических пикселях
+    // окна 1280×960, а resolution — логический размер 640×480). resolution
+    // задаёт соотношение сторон; при необходимости его обновляет C#.
     vec2 res = max(resolution, vec2(1.0));
-    vec2 uv = FRAGCOORD.xy / res;
+    vec2 uv = UV;
     float time = TIME * speed * 0.1;
 
     // Замена iChannel1: brightness = freqs[1] * 0.25 + freqs[2] * 0.25.

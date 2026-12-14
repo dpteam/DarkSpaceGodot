@@ -29,6 +29,33 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Шейдеры планет, звёзд и террейнов (партия 1) — 2026-12-14
+
+- **Планетные шейдеры (порт референсов владельца, без текстур):**
+  `gas_giant_planet.gdshader` (доменный FBM/вихри), `gas_giant_storm.gdshader` (синус-warp полос),
+  `earthlike_planet.gdshader` (океан/материки/облака/шапки), `earthlike_ocean.gdshader` (спиральные циклоны,
+  шумовые нормали океана, блик/закат, второе солнце), `boiling_planet.gdshader` (кора+магма),
+  `barren_planet.gdshader` (кратеры+реголит), `ice_planet.gdshader` (снег/лёд/океан/льдины).
+  В `SystemFlightView.CreatePlanetMaterial` шейдер выбирается по типу: GasGiant → storm,
+  Oceanic → earthlike_ocean, Jungle → earthlike_planet, Volcanic → boiling, Ice → ice,
+  Rocky/Desert → barren, остальные — `planet_surface`.
+- **Звёзды:** `star_plasma.gdshader` (snoise-плазма/корона, quality 1..7) и `star_chromosphere.gdshader`
+  (4D-шум по сфере, хромосфера, фотонное кольцо, quality 1..3). Исправлен `star_surface.gdshader`:
+  грануляция считается в пространстве объекта, а не по view-space NORMAL (звезда больше не «прилипает» к камере);
+  `OmniLight3D` звезды стал её ребёнком (floating origin).
+- **Космос/вода/посадки:** `black_hole.gdshader` (искривление лучей, аккреционный диск, фотонное кольцо),
+  `water_ocean.gdshader` (волны getwaves, реймарч, френель, ACES), `underwater_scene.gdshader`
+  (каустика, GodRays, пузырьки), `landing_descent.gdshader` (снижение 2500→2.5 за 26 с),
+  `landing_barren_terrain.gdshader`, `landing_coast_terrain.gdshader`, `landing_forest_terrain.gdshader`,
+  `landing_red_terrain.gdshader`, `landing_moon_terrain.gdshader`, `landing_sand_terrain.gdshader`.
+- **Документы:** `docs/landing-plan.md` (NMS-подход к посадке, §0–§13), `docs/ref-*.glsl.txt` — референсы
+  владельца; `docs/flight-camera-diagnosis.md`, `docs/scale-physics-plan.md`.
+- **Исправление камеры:** `CameraNear` в `SystemFlightView` поднят с `0.001` до `0.01` — при `Far=40000`
+  и `Near=0.001` Compatibility/ANGLE терял всю геометрию (станция/планета не рисовались). С `0.01` полёт
+  снова всё отображает, ошибок `create_frustum_points` нет.
+- Проверено: сборка 0/0, 500 unit + 13 integration, headless smoke; кадры полёта с новым ледяным
+  шейдером и картой; каждый шейдер компилировался и снимался отдельно (тестовые сцены удалены).
+
 #### Реалистичный масштаб + суперкруиз (вариант C, фазы S + M) — 2026-12-14
 
 - **Геометрия (`SystemScale`, `StationGenerator`):** `InnerOrbit 200`, `OrbitRatio 1.4`,

@@ -1,0 +1,71 @@
+// Reference sent by project owner (Shadertoy-style rich Earth-like planet).
+// Raymarched sphere with atmosphere shell (outer radius 1.05), procedural-ish textures in iChannel0..3:
+//   iChannel0 = planet color/detail map, iChannel1 = land mask (z channel), iChannel2 = random noise,
+//   iChannel3 = detail / milky way.
+// Features: spherical normal mapping, spiral-warped clouds, ocean sun glints (two suns / binary),
+// land colors + ice caps, fresnel atmosphere scattering, outer glow, sun reflection / starfield.
+// Key snippets:
+
+float PI=3.14159265;
+vec3 sunCol = vec3(258.0, 208.0, 100.0) / 15.0;
+
+vec2 Spiral(vec2 uv)
+{
+	float reps = 2.0;
+	vec2 uv2 = fract(uv*reps);
+	vec2 center = floor(fract(uv*reps)) + 0.5;
+	vec2 delta = uv2 - center;
+	float dist = length(delta);
+	vec2 offset = vec2(delta.y, -delta.x);
+	float blend = clamp((0.5 - dist) * 2.0, 0.0, 1.0);
+	blend = pow(blend, 1.5);
+	offset *= clamp(blend, 0.0, 1.0);
+	return uv + offset * vec2(1.0,1.0) * 1.1 * texBlurry.x;
+}
+
+// inside mainImage (planet hit):
+// polar mapping: normal = normalize(iA - planetPos); polar = (atan(n.x,n.z)+PI)/(2PI), acos(n.y)/PI
+// texNoise = 3 octaves noise; texBlurry = tex(iChannel0, polar*0.03125*0.25); tex = tex(iChannel0, polar)^2
+// clouds: texS = tex(iChannel0, Spiral(polar)+cloudT*0.25)^2; cloudDensity = max(0, pow(texFlipS.x*texS.x,0.7)*3)
+// atmosphereDensity = 1.45 + normal.z; atmosphereColor = vec3(0.075,0.35,0.99)*0.45
+// land: land = pow(max(0, tex(iChannel1,polar*0.25).z - 0.25), 0.4)*0.75; land *= detailMap.x;
+// landColor = vec3(0.13,0.65,0.01)*land; landColor2 = vec3(0.8,0.4,0.01)*land2; iceFactor = abs(normal.y^2);
+// finalLand = mix(mixedLand, vec3(7)*land, iceFactor)
+// ocean reflection: noiseNormal perturbed by noise/tex; ref = reflect(rayDir, noiseNormal);
+// sunRef = GetSunColorReflection(refNorm, sunDir)*0.005*(1-saturate(landMask*3.5))*(1-texS.x)*refNoise
+// sunset glance: sunRef = mix(sunRef, vec3(3.75,0.8,0.02), glance) where glance=saturate(dot(refNorm,sunDir)*saturate(sunDir.z-0.65))
+// outer glow: outerGlow = pow(1 - clamp(distFromSphere*20,0,1), 5.2);
+// scattering shell: if hit2==1: scattering=distance(iA2,iB2)*pow(saturate(dot(relVec,sunDir)-0.96),2)*hit2*(1-hit)*outerGlow;
+// finalColor += vec3(1.0,0.25,0.05)*scattering*3060.0; light = saturate(dot(sunDir, noiseNormal));
+// finalColor *= light*0.75 + 0.001; fragColor = vec4(sqrt(finalColor),1.0);
+
+vec3 GetSunColor(vec3 rayDir, vec3 sunDir)
+{
+	float sunIntensity = 1.0 - (dot(normalize(rayDir), sunDir) * 0.5 + 0.5);
+	sunIntensity = min(0.2 / sunIntensity, 40000.0);
+	sunIntensity = max(0.0, sunIntensity - 3.0);
+	// ... procedural stars / milky way from iChannel2/3 in original
+	return sunCol * sunIntensity;
+}
+vec3 GetSunColorReflection(vec3 rayDir, vec3 sunDir)
+{
+	vec3 localRay = normalize(rayDir);
+	float sunIntensity = 1.0 - (dot(localRay, sunDir) * 0.5 + 0.5);
+	sunIntensity = min(0.2 / sunIntensity, 40000.0);
+	return sunCol * sunIntensity;
+}
+float IntersectSphereAndRay(vec3 pos, float radius, vec3 posA, vec3 posB, out vec3 intersectA2, out vec3 intersectB2)
+{
+	vec3 eyeVec2 = normalize(posB-posA);
+	float dp = dot(eyeVec2, pos - posA);
+	vec3 pointOnLine = eyeVec2 * dp + posA;
+	float distance = length(pointOnLine - pos);
+	float ac = radius*radius - distance*distance;
+	float rightLen = 0.0;
+	if (ac >= 0.0) rightLen = sqrt(ac);
+	intersectA2 = pointOnLine - eyeVec2 * rightLen;
+	intersectB2 = pointOnLine + eyeVec2 * rightLen;
+	distFromSphere = distance - radius;
+	if (distance <= radius) return 1.0;
+	return 0.0;
+}

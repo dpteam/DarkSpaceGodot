@@ -1,0 +1,14 @@
+// Reference sent by project owner (Shadertoy-style "Boiling / lava planet", very hot planets close to stars).
+// Raymarched sphere (250 steps) using procedural elevation/color maps (iChannel0/1): displaced surface,
+// emissive glowing lava/magma from sphere volume (glow += pow(p, p+7)*...), dark rock lit by w_i/B_i,
+// inner glow atmosphere/rim, background stars/nebula and bright sun glare. Output sqrt(L_o).
+// Core ideas:
+//   planetMaxRadius = 1.0; maxMountain = 0.13; planetMinRadius = 0.87
+//   samplePlanet: normalized position -> cylindrical coords; elevation e from maps + square((e-0.2)/0.8)*0.5;
+//     material from color map pow3; k = (length(pos)-minRadius)/maxMountain
+//   march: while e <= k -> glow += pow(p, p+7)*square(square(1-k))*25 (volumetric hot halo);
+//     if e > k -> surface hit: glow += pow(p, p*2.5+7)*3e3
+//   surface lighting: material * (max(dot(normal, sunDir)+0.1,0)*4 + square(max(0.8-sphereNormal.z,0))*vec3(2,1.5,0.5))
+//   normal = normalize(mix(gradientNormal, sphereNormal, 0.95))
+//   fragColor.rgb = sqrt(L_o) (gamma); background dark red gradient + nebula + giant orange glow.
+// Noise: value-noise 1D/2D/3D with hash, fbm3/5/6; 6 octaves typical.

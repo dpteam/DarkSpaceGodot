@@ -1,0 +1,321 @@
+// Reference sent by project owner: Ice planet + first-person descent/landing prototype (Shadertoy).
+// Two passes: pass 1 bakes 128^3 periodic value-noise volume into iChannel0 (5 octaves, 4..64 cells, marker for cache);
+// pass 2 raymarches a planet radius 300 with atmosphere (6), relief (1.5), clouds (10..28), ocean waves+foam+floes,
+// snow/ice surface, sky scattering, cloud layer, blizzard snowflakes, descent camera from ALT_START=2500 to ALT_END=2.5
+// over DESCENT_TIME=26s, orbit speed 0.008, FOV focal 1.7, exposure 1.2, gamma 0.4545.
+
+#define ZERO (min(iFrame,0))
+#define PLANET_R      300.0
+#define ATMO_H        6.0
+#define RELIEF_H      1.5
+#define CLOUD_BOT     10.0
+#define CLOUD_TOP     28.0
+#define SUN_DIR       normalize(vec3(0.95, 0.25, 0.14))
+#define LOOP          32.0
+#define DESCENT_TIME  26.0
+#define ALT_START     2500.0
+#define ALT_END       2.5
+#define FLIGHT_CLEAR  1.5
+#define ORBIT_SPEED   0.008
+#define LOOK_DOWN     0.08
+#define FOCAL         1.7
+#define DETAIL_NEAR   25.0
+#define DETAIL_FAR    160.0
+#define EXPOSURE      1.2
+#define CLOUD_COVER_FAR   vec2(0.42, 0.62)
+#define CLOUD_COVER_NEAR  vec2(0.38, 0.62)
+#define CLOUD_DENSITY     1.2
+#define CLOUD_STEPS_FAR   32
+#define CLOUD_STEPS_NEAR  64
+#define CLOUD_STEPS_BELOW 32
+#define CLOUD_BANK        0.12
+#define CLOUD_BANK_TH     vec2(0.06, 0.14)
+#define CLOUD_BANK_WIDTH  0.05
+#define CLOUD_CLEAR       vec2(0.1, 16.0)
+#define SWELL         0.3
+#define SWELL_SPEED   1.0
+#define CHOP          0.12
+#define FOAM          vec2(0.38, 0.55)
+#define FLOES         vec2(0.7, 0.73)
+#define FLOE_H        0.25
+#define GLITTER       200.0
+#define DETAIL_FADE   vec2(10.0, 60.0)
+#define SEA_FOG       0.006
+#define FLAKE_AMOUNT  0.2
+#define FLAKE_DENSITY 3.0
+#define FLAKE_SIZE    vec2(0.008, 0.0035)
+#define FLAKE_STRETCH 0.55
+#define FLAKE_RANGE   vec2(5.0, 9.0)
+#define GUSTS         vec2(0.12, 0.3)
+#define WIND          vec3(3.0, -0.8, -1.0)
+#define COL_AIR       vec3(0.5, 0.7, 0.95)
+#define COL_ZENITH    vec3(0.05, 0.08, 0.3)
+#define COL_HALO      vec3(0.85, 0.92, 1.0)
+#define COL_SEA       vec3(0.01, 0.045, 0.08)
+#define COL_SEA_SSS   vec3(0.05, 0.3, 0.32)
+#define COL_FOAM      vec3(0.85, 0.9, 0.95)
+#define COL_ICE       vec3(0.62, 0.76, 0.86)
+#define COL_SNOW      vec3(0.76, 0.83, 0.92)
+#define COL_SUN       vec3(1.8, 1.75, 1.65)
+#define COL_AMB       vec3(0.22, 0.32, 0.5)
+#define COL_CLOUD_LO  vec3(0.36, 0.44, 0.58)
+#define COL_FLAKE     vec3(0.95, 0.97, 1.0)
+float gAmp = 1.0;
+float gCloudDetail = 1.0;
+float gDepth;
+float vol( vec3 p ) { return textureLod(iChannel0, fract(p), 0.0).x; }
+float hash( vec3 p ) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719)))*43758.5453); }
+float gTime;
+float floe( vec3 n )
+{
+    float f = vol(n*5.0) + 0.3*vol(n*PLANET_R*0.04 + 0.5) + 0.12*vol(n*PLANET_R*0.2);
+    return smoothstep(FLOES.x, FLOES.y, f);
+}
+float waves( vec3 s )
+{
+    float T = gTime*SWELL_SPEED;
+    float h = 0.55*sin(dot(s, vec3(0.62, 0.11, 0.78)) + 1.3*T)
+            + 0.30*sin(dot(s, vec3(-0.35, 0.4, 1.35)) + 1.9*T)
+            + 0.15*sin(dot(s, vec3(1.7, -0.6, 0.9))  + 2.6*T);
+    return SWELL*h + CHOP*(vol(s*0.25 + vec3(0.0, 0.0, 0.02*T)) - 0.5)*2.0;
+}
+float height( vec3 n )
+{
+    float fl = smoothstep(FLOES.x - 0.1, FLOES.y + 0.05, vol(n*5.0) + 0.15);
+    float w  = waves(n*PLANET_R);
+    return gAmp*mix(w, FLOE_H + 0.05*vol(n*PLANET_R*0.5), fl);
+}
+float map( vec3 p ) { return length(p) - PLANET_R - height(normalize(p)); }
+vec2 sphere( vec3 ro, vec3 rd, float r )
+{
+    float b = dot(ro, rd), h = b*b - dot(ro, ro) + r*r;
+    if( h < 0.0 ) return vec2(-1.0);
+    h = sqrt(h);
+    return vec2(-b - h, -b + h);
+}
+float airMass( vec3 a, vec3 b )
+{
+    float h0 = length(a) - PLANET_R, h1 = length(b) - PLANET_R;
+    float L  = length(b - a);
+    if( abs(h1 - h0) < 0.01 ) return L*exp(-h0/ATMO_H);
+    return L*ATMO_H*(exp(-h0/ATMO_H) - exp(-h1/ATMO_H))/(h1 - h0);
+}
+vec3 sky( vec3 ro, vec3 rd )
+{
+    float h0 = length(ro) - PLANET_R, mu = dot(normalize(ro), rd);
+    float b  = dot(ro, rd), depth;
+    vec3  pc = ro;
+    if( mu >= 0.0 ) depth = ATMO_H*exp(-h0/ATMO_H)/(mu + 0.11);
+    else
+    {
+        pc = ro - rd*b;
+        depth = 2.0*ATMO_H*exp(-(length(pc) - PLANET_R)/ATMO_H)/0.11
+              - ATMO_H*exp(-h0/ATMO_H)/(0.11 - mu);
+    }
+    float a   = 1.0 - exp(-0.25*depth);
+    float lit = smoothstep(-0.15, 0.35, dot(normalize(pc), SUN_DIR));
+    float s   = max(dot(rd, SUN_DIR), 0.0);
+    float z   = sqrt(clamp(dot(normalize(ro), rd), 0.0, 1.0));
+    vec3  air = mix(COL_AIR, COL_ZENITH, z);
+    air = air*lit + COL_HALO*pow(s, 12.0)*0.8*lit;
+    vec3  sun = vec3(6.0, 5.4, 4.6)*smoothstep(0.9993, 0.9996, s);
+    return air*a + sun*(1.0 - a);
+}
+float cloud( vec3 p )
+{
+    float h = (length(p) - PLANET_R - CLOUD_BOT)/(CLOUD_TOP - CLOUD_BOT);
+    if( h <= 0.0 || h >= 1.0 ) return 0.0;
+    float prof = smoothstep(0.0, 0.3, h)*smoothstep(1.0, 0.55, h);
+    vec3  n    = normalize(p);
+    float c0   = vol(n*2.0);
+    float th   = atan(n.x, n.z);
+    c0 += CLOUD_BANK * smoothstep(CLOUD_BANK_TH.x - 0.03, CLOUD_BANK_TH.x, th)
+        * smoothstep(CLOUD_BANK_TH.y + 0.03, CLOUD_BANK_TH.y, th)
+        * exp(-pow(n.y/CLOUD_BANK_WIDTH, 2.0));
+    float far  = 0.6*smoothstep(CLOUD_COVER_FAR.x, CLOUD_COVER_FAR.y,
+                                c0 + 0.25*(vol(normalize(p)*9.0) - 0.5));
+    if( gCloudDetail <= 0.0 ) return far*prof;
+    vec3  w = p*0.03 + vec3(0.01, 0.0, 0.004)*mod(iTime, LOOP);
+    float m = vol(w) + 0.35*vol(w*3.1 + 0.5);
+    float c = smoothstep(CLOUD_COVER_NEAR.x, CLOUD_COVER_NEAR.y, c0);
+    float d = smoothstep(0.85 - 0.5*c, 0.95, m);
+    return mix(far, d, gCloudDetail)*prof;
+}
+vec3 render( vec3 ro, vec3 rd )
+{
+    float tT = 1e9;
+    vec2  bs = sphere(ro, rd, PLANET_R + RELIEF_H + 0.2);
+    if( bs.y > 0.0 )
+    {
+        float t = max(bs.x, 0.0);
+        for( int i=ZERO; i<220 && t<bs.y; i++ )
+        {
+            float d = map(ro + rd*t);
+            if( d < 0.002*t ) { tT = t; break; }
+            t += max(0.8*d, 0.004*t);
+        }
+        vec2 b0 = sphere(ro, rd, PLANET_R);
+        if( tT > 1e8 && b0.x > 0.0 ) tT = b0.x;
+    }
+    vec3 bg = sky(ro, rd);
+    if( tT < 1e9 )
+    {
+        vec3  p  = ro + rd*tT;
+        vec3  up = normalize(p);
+        float e  = 0.002*tT + 0.05;
+        vec2  k  = vec2(1, -1);
+        vec3  n  = normalize(k.xyy*map(p + k.xyy*e) + k.yyx*map(p + k.yyx*e)
+                           + k.yxy*map(p + k.yxy*e) + k.xxx*map(p + k.xxx*e));
+        float near = 1.0 - smoothstep(DETAIL_FADE.x, DETAIL_FADE.y, tT);
+        n = normalize(mix(up, n, mix(0.7, 1.0, near)));
+        float fl  = floe(up);
+        float wh  = waves(p)/SWELL;
+        float hc  = PLANET_R + 0.5*(CLOUD_BOT + CLOUD_TOP) - length(p);
+        vec3  ps  = p + SUN_DIR*hc/max(dot(up, SUN_DIR), 0.15);
+        float sh  = exp(-1.5*cloud(ps));
+        float dif = max(dot(n, SUN_DIR), 0.0)*sh;
+        float day = smoothstep(-0.1, 0.25, dot(up, SUN_DIR));
+        vec3  rd2 = normalize(p - ro);
+        vec3  rr  = reflect(rd2, n);
+        float mu  = clamp(dot(-rd2, n), 0.0, 1.0);
+        float F  = 0.02 + 0.98*pow(1.0 - mu, 5.0);
+        float cr = pow(clamp(0.5 + 0.5*wh, 0.0, 1.0), 3.0);
+        vec3  wc = COL_SEA*(COL_AMB*day + 0.3*COL_SUN*dif)
+                 + COL_SEA_SSS*cr*(0.3 + 0.7*dif)*day*near;
+        wc = mix(wc, sky(p, rr)*day, F);
+        wc += COL_SUN*2.5*pow(max(dot(rr, SUN_DIR), 0.0), GLITTER)*sh;
+        float foam = smoothstep(FOAM.x, FOAM.y,
+                                0.5 + 0.5*wh + 0.25*(vol(p*0.6) - 0.5))*near;
+        wc = mix(wc, COL_FOAM*(COL_SUN*dif + COL_AMB*day), foam*0.85);
+        float rim = smoothstep(0.0, 0.5, fl)*(1.0 - smoothstep(0.5, 1.0, fl));
+        vec3  ic  = mix(COL_SNOW, COL_ICE, rim + 0.3*vol(p*0.3))
+                  * (COL_SUN*dif + COL_AMB*day);
+        vec3  c = mix(wc, ic, smoothstep(0.3, 0.7, fl));
+        float fog = 1.0 - exp(-SEA_FOG*airMass(ro, p));
+        bg = mix(c, COL_AIR*day, fog);
+    }
+    vec2  co = sphere(ro, rd, PLANET_R + CLOUD_TOP);
+    vec2  ci = sphere(ro, rd, PLANET_R + CLOUD_BOT);
+    vec4  seg = vec4(-1.0);
+    if( length(ro) > PLANET_R + CLOUD_BOT )
+    {
+        bool dips = ci.x > 0.0;
+        seg.xy = vec2(max(co.x, 0.0), dips ? ci.x : co.y);
+        if( dips ) seg.zw = vec2(ci.y, co.y);
+    }
+    else seg.xy = vec2(ci.y, co.y);
+    vec3  col = vec3(0.0);
+    float T = 1.0;
+    if( co.y > 0.0 )
+    {
+        float bl = smoothstep(PLANET_R + CLOUD_BOT + 2.0, PLANET_R + CLOUD_BOT - 2.0, length(ro));
+        float nn = mix(float(CLOUD_STEPS_NEAR), float(CLOUD_STEPS_BELOW), bl);
+        int   N  = int(mix(float(CLOUD_STEPS_FAR), nn, gCloudDetail));
+        float jt = hash(vec3(rd.xy*917.0, iTime));
+        for( int sgi=0; sgi<2; sgi++ )
+        {
+            vec2  sp = sgi == 0 ? seg.xy : seg.zw;
+            float t0 = sp.x, t1 = min(min(sp.y, tT), sp.x + 120.0);
+            if( t0 < 0.0 || t0 >= t1 || T < 0.01 ) continue;
+            int   n  = sgi == 0 ? N : N/2;
+            float dt = (t1 - t0)/float(n), t = t0 + dt*jt;
+            for( int i=ZERO; i<n; i++, t+=dt )
+            {
+                vec3  p = ro + rd*t;
+                float d = CLOUD_DENSITY*cloud(p)
+                        * mix(CLOUD_CLEAR.x, 1.0, smoothstep(0.0, CLOUD_CLEAR.y, t));
+                if( d < 0.001 ) continue;
+                float day = smoothstep(-0.1, 0.25, dot(normalize(p), SUN_DIR));
+                float tl  = gCloudDetail <= 0.0 ? 1.0 : mix(1.0, exp(-3.5*cloud(p + SUN_DIR*2.0)), gCloudDetail);
+                vec3  L   = (vec3(1.45, 1.2, 1.05)*tl + COL_CLOUD_LO*(0.35 + 0.65*tl))*day;
+                L = mix(L, COL_AIR*day, 1.0 - exp(-0.008*airMass(ro, p)));
+                float k = exp(-d*dt);
+                col += T*(1.0-k)*L;
+                T *= k;
+                if( T < 0.01 ) break;
+            }
+        }
+    }
+    gDepth = tT;
+    return col + T*bg;
+}
+vec3 blizzard( vec3 col, vec3 ro, vec3 rd, vec3 wind, vec3 vcam, float amt )
+{
+    vec3  vd   = normalize(wind - vcam);
+    float glow = 0.0, edge = 0.0;
+    for( int i=ZERO; i<16; i++ )
+    {
+        float z = 0.3 + 0.55*float(i);
+        if( z > gDepth ) break;
+        vec3  q  = (ro + rd*z - wind*iTime)*FLAKE_DENSITY;
+        vec3  id = floor(q);
+        float h  = hash(id);
+        if( h > FLAKE_AMOUNT ) continue;
+        vec3  o  = vec3(h/FLAKE_AMOUNT, fract(h*13.7), fract(h*31.3));
+        vec3  c  = (id + 0.15 + 0.7*o)/FLAKE_DENSITY + wind*iTime;
+        vec3  v  = c - ro;
+        float t  = dot(v, rd);
+        if( t < 0.1 || t > gDepth ) continue;
+        vec3  e  = v - rd*t;
+        e -= vd*dot(e, vd)*FLAKE_STRETCH;
+        float d  = length(e);
+        float r  = FLAKE_SIZE.x + FLAKE_SIZE.y*t;
+        float fa = (1.0 - smoothstep(FLAKE_RANGE.x, FLAKE_RANGE.y, t))
+                 * (0.55 + 0.45*fract(h*7.1));
+        glow += smoothstep(r, 0.25*r, d)*fa;
+        edge += smoothstep(2.2*r, r, d)*fa;
+    }
+    col *= 1.0 - 0.07*clamp(edge - glow, 0.0, 1.0)*amt;
+    col = mix(col, COL_FLAKE*1.1, clamp(glow, 0.0, 1.0)*0.9*amt);
+    float g  = vol((ro + rd*6.0 - wind*iTime*1.3)*0.05);
+    float pw = amt*(GUSTS.x + GUSTS.y*smoothstep(0.4, 0.7, g))
+             * (1.0 - exp(-0.1*min(gDepth, 60.0)));
+    return mix(col, COL_FLAKE*0.85, pw);
+}
+void mainImage( out vec4 fragColor, in vec2 fragCoord )
+{
+    vec2  uv = (2.0*fragCoord - iResolution.xy)/iResolution.y;
+    float t  = mod(iTime, LOOP);
+    float s   = 1.0 - pow(1.0 - min(t/DESCENT_TIME, 1.0), 3.0);
+    float alt = exp(mix(log(ALT_START), log(ALT_END), s));
+    float th = ORBIT_SPEED*t;
+    vec3  g  = vec3(sin(th), 0.0, cos(th));
+    vec3  f  = vec3(cos(th), 0.0, -sin(th));
+    gTime = iTime;
+    gCloudDetail = smoothstep(150.0, 30.0, alt);
+    gAmp = mix(1.0, 0.06, smoothstep(DETAIL_NEAR, DETAIL_FAR, alt));
+    alt = max(alt, height(g) + FLIGHT_CLEAR);
+    vec3  ro = g*(PLANET_R + alt);
+    float w  = smoothstep(0.35, 0.85, s);
+    vec3  ww = normalize(mix(-g, f - LOOK_DOWN*g, w));
+    vec3  uu = normalize(cross(normalize(mix(f, g, w)), ww));
+    vec3  vv = cross(ww, uu);
+    vec3  rd = normalize(uv.x*uu + uv.y*vv + FOCAL*ww);
+    vec3 col = render(ro, rd);
+    float bz = 1.0 - smoothstep(CLOUD_BOT - 3.0, CLOUD_BOT, alt);
+    vec3  vc = f*PLANET_R*ORBIT_SPEED;
+    vec3  wd = WIND.x*normalize(cross(g, f)) + WIND.y*g + WIND.z*f;
+    if( bz > 0.0 ) col = blizzard(col, ro, rd, wd, vc, bz);
+    col = 1.0 - exp(-col*EXPOSURE);
+    fragColor = vec4(pow(col, vec3(0.4545)), 1.0);
+}
+// PASS 1: 128^3 volume noise into iChannel0 (5 octaves, periodic, base period 4; marker 0.4371337 at texel 0)
+// #define MARK 0.4371337
+// #define OCTAVES 5
+// #define BASE_PERIOD 4
+float hashI( ivec3 c )
+{
+    uvec3 v = uvec3(c)*uvec3(1597334673U, 3812015801U, 2798796415U);
+    return float((v.x^v.y^v.z)*1597334673U)*(1.0/4294967295.0);
+}
+float noisePer( vec3 p, int per )
+{
+    ivec3 i = ivec3(floor(p));
+    vec3  f = fract(p);
+    f = f*f*(3.0-2.0*f);
+    float v[8];
+    for( int k=0; k<8; k++ )
+        v[k] = hashI((i + ivec3(k&1, (k>>1)&1, k>>2)) % per);
+    return mix(mix(mix(v[0],v[1],f.x), mix(v[2],v[3],f.x), f.y),
+               mix(mix(v[4],v[5],f.x), mix(v[6],v[7],f.x), f.y), f.z);
+}
