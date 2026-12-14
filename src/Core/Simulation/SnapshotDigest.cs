@@ -20,10 +20,11 @@ public static class SnapshotDigest
 {
     /// <summary>
     /// Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.
-    /// v5: реалистичный масштаб AU/κ-сжатие, поле <c>Landing</c> в снимке, 12 знаков после запятой
-    /// (1e-12 AU = 0.15 м; прежние 6 знаков = 150 км скрывали поверхность планеты и станцию 2 км).
+    /// v6: поля смены «Смена» (<c>Run</c>, <c>Mission</c>, <c>MissionOffers</c>, <c>Notices</c>,
+    /// <c>Reputation</c>, <c>TradeCargoCapacity</c>); по-прежнему 12 знаков после запятой (1e-12 AU ≈ 0.15 м).
+    /// v5: реалистичный масштаб AU/κ-сжатие, поле <c>Landing</c> в снимке, 12 знаков после запятой.
     /// </summary>
-    public const string FormatVersion = "darkspace-snapshot-v5";
+    public const string FormatVersion = "darkspace-snapshot-v6";
 
     /// <summary>
     /// Сколько знаков после запятой сохраняется у вещественных чисел снимка (12: квант 1e-12 AU ≈ 0.15 м).

@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Systems.Planets;
@@ -105,30 +106,78 @@ public sealed partial class WorldSimulation
     /// </summary>
     private void ApplyDock(DockCommand dock)
     {
-        if (Destroyed || _landingPhase != LandingPhase.None || DockedBodyIndex >= 0 || DockedStation || SupercruiseActive)
+        if (Destroyed)
         {
+            return;
+        }
+
+        if (_landingPhase != LandingPhase.None)
+        {
+            AddNotice(NoticeKind.Warning, "planet-dock-busy", "Посадка или взлёт уже выполняются.");
+            return;
+        }
+
+        if (DockedBodyIndex >= 0)
+        {
+            AddNotice(NoticeKind.Warning, "planet-dock-busy", "Корабль уже на поверхности планеты.");
+            return;
+        }
+
+        if (DockedStation)
+        {
+            AddNotice(NoticeKind.Warning, "planet-dock-busy", "Сначала отстыкуйтесь от станции.");
+            return;
+        }
+
+        if (SupercruiseActive)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "planet-dock-supercruise",
+                "Посадка невозможна в суперкруизе: выключите суперкруиз (X).");
             return;
         }
 
         if (TargetBodyIndex < 0 || TargetBodyIndex >= SystemModel.BodyCount)
         {
+            AddNotice(
+                NoticeKind.Warning,
+                "planet-dock-no-target",
+                "Стыковка с планетой невозможна: выберите цель (T) и подлетите к ней.");
             return;
         }
 
         SystemBody body = SystemModel.Body(TargetBodyIndex);
         if (body.Planet.Type == PlanetType.GasGiant)
         {
+            AddNotice(
+                NoticeKind.Warning,
+                "planet-dock-gas-giant",
+                "Посадка невозможна: «" + body.Planet.Name + "» — газовый гигант.");
             return;
         }
 
-        if (Fuel + 1e-9 < LandingProfile.LandingFuelCost + LandingProfile.TakeoffFuelCost)
+        double fuelNeeded = LandingProfile.LandingFuelCost + LandingProfile.TakeoffFuelCost;
+        if (Fuel + 1e-9 < fuelNeeded)
         {
+            AddNotice(
+                NoticeKind.Warning,
+                "planet-dock-fuel",
+                "Недостаточно топлива для посадки: нужно " + InvariantText.Number(fuelNeeded) + " ед., есть "
+                + InvariantText.Number(Fuel) + ".");
             return;
         }
 
         double distance = SystemModel.DistanceToBody(TargetBodyIndex, _position, SimTime);
-        if (distance > SystemModel.LandingApproachRadius(TargetBodyIndex))
+        double approachRadius = SystemModel.LandingApproachRadius(TargetBodyIndex);
+        if (distance > approachRadius)
         {
+            AddNotice(
+                NoticeKind.Warning,
+                "planet-dock-far",
+                "Стыковка с планетой невозможна: до «" + body.Planet.Name + "» "
+                + InvariantText.Distance(distance) + " а.е., нужно не больше "
+                + InvariantText.SmallDistance(approachRadius) + " а.е. Подлетите ближе.");
             return;
         }
 
@@ -157,6 +206,11 @@ public sealed partial class WorldSimulation
         _landingAltitudeKm = clearance * ScaleModelV2.AuKm;
         _landingEntryHeat = 0.0;
         _landingSurfaceGravityG = body.Planet.Gravity;
+        AddNotice(
+            NoticeKind.Info,
+            "landing-started",
+            "Заход на посадку: «" + body.Planet.Name + "». Снижение "
+            + InvariantText.Number(LandingProfile.DescentDuration) + " с.");
     }
 
     /// <summary>
@@ -186,6 +240,7 @@ public sealed partial class WorldSimulation
         _landingInitialOrientation = _orientation;
         _landingLandedOrientation = _orientation;
         ResetKinematics();
+        AddNotice(NoticeKind.Info, "takeoff-started", "Взлёт: «" + SystemModel.Body(_landingBodyIndex).Planet.Name + "».");
     }
 
     /// <summary>Продвигает таймлайн снижения/взлёта на <paramref name="deltaSeconds"/>.</summary>
@@ -290,6 +345,11 @@ public sealed partial class WorldSimulation
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
         ResetLocalFrame();
+        AddNotice(
+            NoticeKind.Success,
+            "landed",
+            "Посадка выполнена: «" + SystemModel.Body(bodyIndex).Planet.Name + "». F — взлёт.");
+        OnLandedOnBody(bodyIndex);
     }
 
     private void CompleteTakeOff(Vector3D bodyPosition, double t1)
@@ -328,6 +388,8 @@ public sealed partial class WorldSimulation
         {
             AttachLocalFrameAtCurrentPosition(t1);
         }
+
+        AddNotice(NoticeKind.Info, "takeoff-complete", "Взлёт выполнен.");
     }
 
     /// <summary>Мягкое касание поверхности без команды F: корабль сразу садится на площадку.</summary>
@@ -358,6 +420,11 @@ public sealed partial class WorldSimulation
         ResetKinematics();
         _dockOffset = site.Direction * (body.Radius + site.ElevationAu);
         _position = bodyPosition + _dockOffset;
+        AddNotice(
+            NoticeKind.Success,
+            "landed",
+            "Посадка выполнена: «" + body.Planet.Name + "». F — взлёт.");
+        OnLandedOnBody(bodyIndex);
     }
 
     /// <summary>Горизонтальный единичный вектор курса на поверхности планеты (0° — север, 90° — восток).</summary>

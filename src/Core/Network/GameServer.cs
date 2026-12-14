@@ -25,11 +25,12 @@ public sealed class GameServer
     private readonly Dictionary<int, IMessageTransport> _connections = new();
     private long _outSequence;
 
-    /// <summary>Создаёт сервер с заданным мировым сидом.</summary>
+    /// <summary>Создаёт сервер с заданным мировым сидом и номером смены.</summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
-    public GameServer(ulong worldSeed)
+    /// <param name="runIndex">Номер смены (0 — первая).</param>
+    public GameServer(ulong worldSeed, int runIndex = 0)
     {
-        _simulation = new WorldSimulation(worldSeed);
+        _simulation = new WorldSimulation(worldSeed, runIndex: runIndex);
     }
 
     /// <summary>

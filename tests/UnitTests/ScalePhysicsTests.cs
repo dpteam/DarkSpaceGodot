@@ -617,9 +617,9 @@ public sealed class ScalePhysicsTests
     }
 
     [Fact]
-    public void Digest_V5_DependsOnSupercruiseField()
+    public void Digest_V6_DependsOnSupercruiseField()
     {
-        Assert.Equal("darkspace-snapshot-v5", SnapshotDigest.FormatVersion);
+        Assert.Equal("darkspace-snapshot-v6", SnapshotDigest.FormatVersion);
         Assert.Equal(12, SnapshotDigest.DecimalPlaces);
         SimulationSnapshot snapshot = new WorldSimulation(Seed).CaptureSnapshot();
         Assert.False(snapshot.Supercruise);

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Physics;
 
 namespace DarkSpace.Core.Simulation;
@@ -43,7 +45,13 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="ChatLog">Последние сообщения чата.</param>
 /// <param name="Computer">Наблюдаемое состояние бортового ПК «Архитектор-16» (экран, регистры, заряд прыжка).</param>
 /// <param name="Supercruise">Активен ли детерминированный суперкруиз (в снимке <see cref="Speed"/> тогда в AU/с до 1.0).</param>
-/// <param name="Landing">Состояние посадки/взлёта (фаза, тело, прогресс, высота, площадка); добавляется последним в v5.</param>
+/// <param name="Landing">Состояние посадки/взлёта (фаза, тело, прогресс, высота, площадка); добавлено в v5.</param>
+/// <param name="Run">Состояние смены «Смена» и итоги «Полётного листа»; добавлено в v6.</param>
+/// <param name="Mission">Активный контракт или <see langword="null"/>, если контракт не принят; добавлено в v6.</param>
+/// <param name="MissionOffers">Текущая доска предложений контрактов (3 слота, абсолютные OfferIndex); добавлено в v6.</param>
+/// <param name="Notices">Лента детерминированных уведомлений (старые → новые, ограничена MaxNotices); добавлено в v6.</param>
+/// <param name="Reputation">Репутация игрока по всем фракциям; добавлено в v6.</param>
+/// <param name="TradeCargoCapacity">Лимит торгового трюма в единицах товара; добавлено в v6.</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -76,4 +84,10 @@ public sealed record SimulationSnapshot(
     IReadOnlyList<string> ChatLog,
     Archi16Snapshot Computer,
     bool Supercruise,
-    LandingSnapshot Landing);
+    LandingSnapshot Landing,
+    RunSnapshot Run,
+    MissionState? Mission,
+    IReadOnlyList<MissionOffer> MissionOffers,
+    IReadOnlyList<SimulationNotice> Notices,
+    IReadOnlyDictionary<FactionType, int> Reputation,
+    int TradeCargoCapacity);

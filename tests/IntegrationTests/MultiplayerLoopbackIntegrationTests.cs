@@ -1,6 +1,10 @@
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Generation;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using Xunit;
 
@@ -107,6 +111,72 @@ public sealed class MultiplayerLoopbackIntegrationTests
         }
 
         return server.CurrentSnapshot;
+    }
+
+    [Fact]
+    public void Server_MissionCommandsAndGameplaySnapshot_RoundTripOverLoopback()
+    {
+        int stationSystemIndex = -1;
+        StarSystemModel? stationModel = null;
+        GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(WorldSeed, 0);
+        for (int systemIndex = 0; systemIndex < galaxy.StarCount; systemIndex++)
+        {
+            StarSystemModel model = StarSystemModel.Create(galaxy, systemIndex);
+            if (model.HasStation)
+            {
+                stationSystemIndex = systemIndex;
+                stationModel = model;
+                break;
+            }
+        }
+
+        Assert.NotNull(stationModel);
+        var server = new GameServer(WorldSeed);
+        server.SetCurrentSystem(0, stationSystemIndex);
+        server.InitializeShip(stationModel!.StationPosition(server.CurrentSnapshot.SimTime), Vector3D.Zero);
+        LoopbackTransport.CreatePair(out LoopbackTransport clientTransport, out LoopbackTransport serverTransport);
+        var client = new GameClient(clientTransport);
+        server.AddConnection(1, serverTransport);
+
+        client.Send(new DockStationCommand(1, 0));
+        server.Step(Dt);
+        Assert.NotNull(client.Latest);
+        Assert.True(client.Latest!.DockedStation);
+        Assert.Equal(3, client.Latest.MissionOffers.Count);
+        Assert.Equal(WorldSimulation.TradeCargoCapacity, client.Latest.TradeCargoCapacity);
+        Assert.Equal(RunStatus.Active, client.Latest.Run.Status);
+
+        int offerIndex = client.Latest.MissionOffers[0].OfferIndex;
+        client.Send(new AcceptMissionCommand(1, 1, offerIndex));
+        client.Send(new RefuelCommand(1, 2));
+        server.Step(Dt);
+        Assert.NotNull(client.Latest.Mission);
+        Assert.Equal(offerIndex, client.Latest.Mission!.Offer.OfferIndex);
+        Assert.Equal(client.Latest.Mission.Offer.TargetBodyIndex, client.Latest.TargetBodyIndex);
+        Assert.Contains(client.Latest.Notices, n => n.Code == "mission-accepted");
+        Assert.Equal("refuel-full", client.Latest.Notices[client.Latest.Notices.Count - 1].Code);
+
+        client.Send(new AbandonMissionCommand(1, 3));
+        server.Step(Dt);
+        Assert.Null(client.Latest.Mission);
+        Assert.Equal(1, client.Latest.Run.MissionsFailed);
+        Assert.Contains(client.Latest.Notices, n => n.Code == "mission-abandoned");
+
+        client.Send(new NextRunCommand(1, 4));
+        server.Step(Dt);
+        Assert.Equal(RunStatus.Active, client.Latest.Run.Status);
+        Assert.Contains(client.Latest.Notices, n => n.Code == "next-run-denied");
+
+        client.Send(new AbandonRunCommand(1, 5));
+        server.Step(Dt);
+        Assert.Equal(RunStatus.Abandoned, client.Latest.Run.Status);
+        client.Send(new NextRunCommand(1, 6));
+        server.Step(Dt);
+        Assert.Equal(RunStatus.Active, client.Latest.Run.Status);
+        Assert.Equal(1, client.Latest.Run.RunIndex);
+        Assert.Equal(WorldSimulation.StartingCredits, client.Latest.Credits, precision: 6);
+        Assert.Null(client.Latest.Mission);
+        Assert.Equal(3, client.Latest.MissionOffers.Count);
     }
 
     [Fact]

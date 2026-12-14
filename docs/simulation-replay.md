@@ -25,20 +25,48 @@ ReplayResult result = SimulationReplay.Run(0x51A7UL, 1.0 / 60.0, 180, commands);
 
 Типы находятся в namespace `DarkSpace.Core.Simulation`.
 
-## Канонизация v5 (история v4/v3)
+## Канонизация v6 (история v5/v4/v3)
 
 `SnapshotDigest.Compute` сериализует наблюдаемый снимок с invariant culture, рекурсивно сортирует
 ключи объектов JSON через ordinal comparison, сохраняет порядок массивов и считает SHA-256 UTF-8.
 Перед JSON записывается версия формата и LF. Результат — 64 hex-символа в нижнем регистре.
 Порядок вставки ключей Cargo/TradeCargo и текущая культура ОС не влияют на результат.
 
-**v5 (физика V2, реалистичный масштаб AU/κ):**
+**v6 (M0 «Смена»: контракты, квота, таймер, уведомления, репутация, лимит трюма):**
+
+- `SnapshotDigest.FormatVersion = "darkspace-snapshot-v6"`, `DecimalPlaces = 12` (без изменений
+  относительно v5: 1e-12 AU ≈ 0.15 м).
+- В `SimulationSnapshot` **последними** полями добавлены (в этом порядке):
+  - `RunSnapshot Run` — `RunIndex`, `RunSeed`, `Status` (`Active/QuotaMet/TimeExpired/ShipDestroyed/Abandoned`),
+    `TimeLimitSeconds`, `TimeRemainingSeconds`, `ElapsedSeconds`, `QuotaCredits`, `EarnedCredits`,
+    `MissionRewardCredits`, `TradeProfitCredits`, `RefuelSpentCredits`, `MissionsCompleted`, `MissionsFailed`,
+    `MissionsExpired`, `MissionsAbandoned`, `ReputationDelta`, `Faction`, `FactionName`, `RankTitle`;
+  - `MissionState? Mission` — `Offer`, `Status`, `AcceptedAtSimTime`, `DeadlineSimTime`, `ProgressSeconds`
+    (`null`, если активного контракта нет);
+  - `IReadOnlyList<MissionOffer> MissionOffers` — 3 предложения доски (`OfferIndex`, `Type`, `Title`,
+    `Summary`, `TargetBodyIndex`, `TargetPlanetName`, `CommodityId`, `Quantity`, `RewardCredits`,
+    `RewardReputation`, `DeadlineSeconds`, `HoldSeconds`, `Faction`), порядок массива сохраняется;
+  - `IReadOnlyList<SimulationNotice> Notices` — лента (`Id`, `Kind`, `Code`, `Text`), старые → новые,
+    не более `MaxNotices = 30`;
+  - `IReadOnlyDictionary<FactionType, int> Reputation` — все 4 фракции в порядке enum;
+  - `int TradeCargoCapacity` — 50.
+- Все новые типы снимка — data-only records без вычисляемых свойств; `Code`/`Text` уведомлений,
+  `Title`/`Summary` предложений, `FactionName`/`RankTitle` — готовые строки, не зависящие от культуры.
+- `DescriptionGenerator.DescribePlanet` теперь форматирует гравитацию через `InvariantCulture`
+  (`0.0`): раньше `:0.0` зависело от культуры ОС и через `PlanetData.Description` попадало в брифинги
+  контрактов, из-за чего digest под `ru-RU` и `en-US` расходился. Проверено тестами
+  `NoticesTests.Notices_TextAndOffers_AreIndependentOfCurrentCulture` и `DigestV6Tests`.
+- Тесты `DigestV6Tests` проверяют, что hash меняется при изменении каждого нового поля
+  (`Run`, `Mission`, `MissionOffers`/порядка, `Notices`, `Reputation`, `TradeCargoCapacity`),
+  и round-trip `MessageCodec` с активным контрактом, уведомлениями и репутацией.
+
+**v5 (физика V2, реалистичный масштаб AU/κ; историческая схема):**
 
 - `SnapshotDigest.FormatVersion = "darkspace-snapshot-v5"`.
 - `SnapshotDigest.DecimalPlaces = 12` (было 6): 1e-12 AU ≈ 0.15 м. При 6 знаках шаг округления
   1e-6 AU = 150 км скрывал положение корабля относительно поверхности планеты (R⊕ = 4.26e-5 AU)
   и станцию (2 км = 1.34e-8 AU). Ошибка `BitIncrement(Fuel)` (~7e-15 на Fuel ≈ 45) по-прежнему
-  не меняет hash, а `Position + 1e-11 AU` — меняет (`DigestV5Tests`).
+  не меняет hash, а `Position + 1e-11 AU` — меняет (исторический `DigestV5Tests`; в v6 это проверяет `DigestV6Tests`).
 - В `SimulationSnapshot` **последним** полем добавлен `LandingSnapshot Landing`:
   `Phase` (`None/Descent/Landed/Takeoff`), `BodyIndex`, `Progress`, `AltitudeKm`, `EntryHeat`,
   `SiteLatitudeDeg`, `SiteLongitudeDeg`, `SiteHeadingDeg`, `SiteKind`, `SiteSeed`, `SurfaceGravityG`.
@@ -59,11 +87,11 @@ double между Windows и Linux (v1: Windows `fdc59111…`, Linux `72b4a76e�
 симуляции, репутацию, отложенные команды или конфигурацию: это не save/checkpoint и не полный
 state hash.
 
-## Golden flight v5
+## Golden flight v6
 
 Тест `SimulationReplayTests.EliteFlight_MatchesReviewedGolden` фиксирует:
 
-- сид `0x51A7`, `EliteAligned`, новый стандартный профиль V2 (`DryMass 50, FuelMass 50,
+- сид `0x51A7`, `EliteAligned`, стандартный профиль V2 (`DryMass 50, FuelMass 50,
   Thrust 0.45, ExhaustVelocity 0.54 AU/с, MaxSpeed 0.02 AU/с, SpeedAcceleration 0.0045 AU/с²`,
   `GForce g₀ = ScaleModelV2.StandardGravity = 0.1816013122 AU/с²`, масштаб 1 SU = 1 AU, κ = 52 596);
 - 660 тиков по 1/60 с (11 модельных секунд);
@@ -72,27 +100,37 @@ state hash.
 - тик 180: отпустить вращение;
 - тик 300: торможение -0.6;
 - тик 600: отпустить тягу, далее coast 1 с;
-- итог (проверено по трассировке сценария): `Speed = 0.0010601398425966898 AU/с`, `Fuel = 45.0`
-  (фактически `45.000000000000284`), `Supercruise = false`, `Landing.Phase = None`,
+- итог физики/полёта **не изменился относительно v5**: `Speed = 0.0010601398425966898 AU/с`,
+  `Fuel = 45.0` (фактически `45.000000000000284`), `Supercruise = false`, `Landing.Phase = None`,
   `Destroyed = false`, `Position = (-0.28206732258909994, -0.1430664299396247, 0.06300142174252557)`,
-  единичная норма ориентации.
+  единичная норма ориентации;
+- новые поля M0 на 660-м тике: `Run.RunIndex = 0`, `Run.RunSeed = DeriveRunSeed(0x51A7, 0)`,
+  `Run.Status = Active`, `Run.TimeLimitSeconds = 900`, `Run.TimeRemainingSeconds = 889`
+  (11 с прошло), `Run.QuotaCredits = 2500`, `EarnedCredits = 0`, счётчики 0, `Mission = null`,
+  `MissionOffers` — 3 детерминированных предложения для системы 0, `Notices` — одно уведомление
+  `run-started` (Id 1, Info), `Reputation` — 4 фракции по 0, `TradeCargoCapacity = 50`.
 
 Hash:
 
 ```text
-413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d
+933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e
 ```
 
-> Hash v5 пересчитан и проверен вручную после перехода на физику V2 (реалистичный масштаб AU/κ,
-> кеплеровы орбиты 0.3–40 AU, станция 2 км, столкновения/посадка, `EliteAligned` через `F/m(t)`,
-> поле `Landing`, digest v5/12 знаков). Почему итог не «Speed = 0, Fuel = 45» из эскиза v4:
-> корабль стартует в 20 км от станции в локальном фрейме планеты-хозяина; примерно на 55-м тике
-> он выходит из зоны фрейма, и скорость преобразуется `v_inertial = v_rel + v_планеты`
+> Hash v6 пересчитан и проверен вручную после добавления полей M0 «Смена» (схема
+> `darkspace-snapshot-v6`, 12 знаков, поля `Run`, `Mission`, `MissionOffers`, `Notices`,
+> `Reputation`, `TradeCargoCapacity`). Физика V2 и сценарий не менялись, поэтому Speed/Fuel/Position
+> совпадают с v5: корабль стартует в 20 км от станции в локальном фрейме планеты-хозяина; примерно
+> на 55-м тике выходит из зоны фрейма, скорость преобразуется `v_inertial = v_rel + v_планеты`
 > (добавляется орбитальная скорость планеты ≈ 0.0148 AU/с — физически непрерывный выход без
 > искусственного скачка, но с сохранением импульса); лимитер у планеты удерживает скорость около
 > 0.015 AU/с; за 5 с торможения тягой −0.6 при `F/m(t)` гасится ≈ 0.0136 AU/с, остаётся
 > `0.00106014 AU/с`. Топливо расходуется ровно 10 с · 0.6 · (0.45/0.54) = 5.0 массы → `Fuel = 45.0`.
-> Прежний v4 hash (вариант C, SU): `e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8`.
+> Промежуточный локальный hash `5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436`
+> был получен под `ru-RU` до перевода `DescriptionGenerator` на `InvariantCulture` (запятая в
+> «гравитация 0,4g» внутри брифингов контрактов); после фикса хеш `933bf2c4…` одинаков для
+> `ru-RU` и `en-US`. Прежние хеши: v5 (схема с `Landing`, без M0-полей) —
+> `413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d`; v4 (вариант C, SU) —
+> `e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8`.
 > Сценарий 0.8/−1 на профиле V2 не подходит под ожидания «остановился»; литерал не обновлять
 > автоматически при падении теста — сначала сверить трассировку и физику.
 
@@ -102,7 +140,8 @@ Hash:
 ## Проверки и ограничения
 
 - Повторные прогоны и прогон после CommandCodec round-trip совпадают для EliteAligned/Newtonian
-  (включая `TakeOffCommand`; см. `CommandCodecTests`, `DigestV5Tests`).
+  (включая `TakeOffCommand`, `AcceptMissionCommand`, `AbandonMissionCommand`, `RefuelCommand`,
+  `NextRunCommand`, `AbandonRunCommand`; см. `CommandCodecTests`, `DigestV6Tests`).
 - Проверяются изменение input/seed/profile/mode, порядок команд, границы тиков и ошибочные аргументы.
 - GitHub Actions запускает общий unit suite на Linux и replay suite отдельно на Windows.
 - Локальный результат Windows не доказывает кроссплатформенный детерминизм. Отличия libm/CPU/runtime
@@ -111,3 +150,4 @@ Hash:
   (1e-11 AU ≈ 1.5 м), но не до 6.
 - Нет runtime-рекордера, replay-плеера в UI и восстановления из произвольного snapshot.
 - Подробности реализации физики V2: `docs/physics-v2-implementation.md`.
+- Подробности M0 «Смена» (контракты, квота, таймер, уведомления, `NextRun`): `docs/gameplay-m0-implementation.md`.

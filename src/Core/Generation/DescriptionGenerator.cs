@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Utils;
 
@@ -53,10 +54,13 @@ public static class DescriptionGenerator
     /// <summary>Генерирует описание планеты.</summary>
     public static string DescribePlanet(DeterministicRandom random, PlanetData planet)
     {
+        // Гравитация форматируется через InvariantCulture: описания входят в снимок/контракты
+        // и не должны зависеть от текущей культуры ОС.
+        string gravity = planet.Gravity.ToString("0.0", CultureInfo.InvariantCulture);
         var parts = new List<string>
         {
             $"Планета {planet.Name}. {PlanetTypeDescription(planet.Type)}, " +
-            $"гравитация {planet.Gravity:0.0}g, атмосфера из {planet.Atmosphere}.",
+            $"гравитация {gravity}g, атмосфера из {planet.Atmosphere}.",
         };
 
         parts.Add(planet.HasLife

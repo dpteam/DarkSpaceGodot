@@ -86,6 +86,17 @@ public static class CommandCodec
                 break;
             case TakeOffCommand:
                 break;
+            case AcceptMissionCommand acceptMission:
+                obj["offerIndex"] = acceptMission.OfferIndex;
+                break;
+            case AbandonMissionCommand:
+                break;
+            case RefuelCommand:
+                break;
+            case NextRunCommand:
+                break;
+            case AbandonRunCommand:
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -144,6 +155,11 @@ public static class CommandCodec
                 CommandType.ComputerStop => new ComputerStopCommand(playerId, sequence),
                 CommandType.SetSupercruise => new SetSupercruiseCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 CommandType.TakeOff => new TakeOffCommand(playerId, sequence),
+                CommandType.AcceptMission => new AcceptMissionCommand(playerId, sequence, (int?)obj["offerIndex"] ?? -1),
+                CommandType.AbandonMission => new AbandonMissionCommand(playerId, sequence),
+                CommandType.Refuel => new RefuelCommand(playerId, sequence),
+                CommandType.NextRun => new NextRunCommand(playerId, sequence),
+                CommandType.AbandonRun => new AbandonRunCommand(playerId, sequence),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }

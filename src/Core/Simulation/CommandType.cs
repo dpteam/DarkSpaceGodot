@@ -50,4 +50,19 @@ public enum CommandType
 
     /// <summary>Взлететь с поверхности планеты (из фазы Landed).</summary>
     TakeOff,
+
+    /// <summary>Принять контракт с доски станции по абсолютному индексу предложения.</summary>
+    AcceptMission,
+
+    /// <summary>Расторгнуть активный контракт на станции.</summary>
+    AbandonMission,
+
+    /// <summary>Заправить корабль на станции до полного бака.</summary>
+    Refuel,
+
+    /// <summary>Запустить следующую смену («Ещё рейс») после закрытия «Полётного листа».</summary>
+    NextRun,
+
+    /// <summary>Досрочно прервать активную смену (статус Abandoned).</summary>
+    AbandonRun,
 }

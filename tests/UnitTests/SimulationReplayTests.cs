@@ -13,16 +13,21 @@ public sealed class SimulationReplayTests
     private const double Dt = 1.0 / 60.0;
     private const int Ticks = 660;
 
-    // Reviewed fixture v5 (realistic scale AU/κ, darkspace-snapshot-v5, 12 decimals, Landing field).
+    // Reviewed fixture v6 (darkspace-snapshot-v6, 12 decimals, + Run/Mission/MissionOffers/Notices/Reputation/TradeCargoCapacity).
     // Scenario: accelerate 60% for 5 s, pitch+roll 1..3 s, brake 60% for 5 s, coast 1 s.
-    // Old v4 golden (variant C, SU units): e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8
-    // New v5 golden was reviewed after tracing the scenario: the ship starts 20 km from the station
-    // in the host planet's local frame, leaves that frame near tick ~55 (entering converts relative
-    // speed to inertial by adding the planet's ~0.0148 AU/s orbital velocity — no artificial kick,
-    // physical frame continuity), the approach limiter holds speed near 0.015 AU/s, and 5 s of
-    // braking at 60% throttle (Δv ≈ 0.014 AU/s) leaves Speed ≈ 0.001060 AU/s; Fuel = 45.0 because
-    // 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned. Never update this literal automatically.
-    private const string EliteGolden = "413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d";
+    // Physics/flight state is identical to v5 (speed 0.0010601398425966898 AU/s, fuel 45.0, position unchanged):
+    // the ship starts 20 km from the station in the host planet's local frame, leaves that frame near tick ~55,
+    // the approach limiter holds speed near 0.015 AU/s, and 5 s of braking at 60% leaves Speed ≈ 0.001060 AU/s;
+    // Fuel = 45.0 because 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned. The hash changed only because
+    // the snapshot schema gained the deterministic M0 «Смена» fields: run state (active, 889 s left at tick 660),
+    // three generated contract offers, the «Смена 1 открыта» notice (id 1), zeroed reputation map and
+    // TradeCargoCapacity = 50. DescriptionGenerator formats gravity with InvariantCulture so contract
+    // briefings in the snapshot are identical under ru-RU and en-US (final hash 933bf2c4...).
+    // Intermediate local hash with culture-dependent descriptions: 5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436
+    // Never update this literal automatically.
+    // v5 golden: 413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d
+    // v4 golden (variant C, SU units): e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8
+    private const string EliteGolden = "933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]
@@ -56,8 +61,9 @@ public sealed class SimulationReplayTests
     {
         ReplayResult result = SimulationReplay.Run(Seed, Dt, Ticks, FlightScript());
         Assert.True(result.SnapshotHash == EliteGolden,
-            $"Observed golden v5: {result.SnapshotHash}; speed={result.Snapshot.Speed:R}; fuel={result.Snapshot.Fuel:R}; " +
-            $"pos={result.Snapshot.Position}; landing={result.Snapshot.Landing.Phase}; destroyed={result.Snapshot.Destroyed}");
+            $"Observed golden v6: {result.SnapshotHash}; speed={result.Snapshot.Speed:R}; fuel={result.Snapshot.Fuel:R}; " +
+            $"pos={result.Snapshot.Position}; landing={result.Snapshot.Landing.Phase}; destroyed={result.Snapshot.Destroyed}; " +
+            $"run={result.Snapshot.Run.Status}; offers={result.Snapshot.MissionOffers.Count}; notices={result.Snapshot.Notices.Count}");
         // Reviewed V2 scenario values (see comment at EliteGolden): остаточная скорость после 5 с торможения
         // от ~0.015 AU/с (лимитер у планеты + непрерывный выход из локального фрейма), топливо 45.0.
         V2TestKit.Close(0.0010601398425966898, result.Snapshot.Speed, 1e-9);
@@ -68,6 +74,18 @@ public sealed class SimulationReplayTests
         Assert.Equal(LandingPhase.None, result.Snapshot.Landing.Phase);
         Assert.False(result.Snapshot.Destroyed);
         Assert.NotEqual(WorldSimulation.ShipSpawn, result.Snapshot.Position);
+        // M0 «Смена» fields are present and deterministic in the golden snapshot (schema v6).
+        Assert.Equal(0, result.Snapshot.Run.RunIndex);
+        Assert.Equal(DarkSpace.Core.Simulation.Run.RunStatus.Active, result.Snapshot.Run.Status);
+        Assert.Equal(900.0, result.Snapshot.Run.TimeLimitSeconds, precision: 12);
+        Assert.Equal(889.0, result.Snapshot.Run.TimeRemainingSeconds, precision: 9);
+        Assert.Equal(WorldSimulation.RunQuotaCredits, result.Snapshot.Run.QuotaCredits, precision: 12);
+        Assert.Equal(WorldSimulation.TradeCargoCapacity, result.Snapshot.TradeCargoCapacity);
+        Assert.Equal(3, result.Snapshot.MissionOffers.Count);
+        Assert.Null(result.Snapshot.Mission);
+        Assert.NotEmpty(result.Snapshot.Notices);
+        Assert.Equal("run-started", result.Snapshot.Notices[0].Code);
+        Assert.Equal(4, result.Snapshot.Reputation.Count);
     }
 
     [Fact]

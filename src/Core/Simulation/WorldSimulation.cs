@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Economy;
 using DarkSpace.Core.Systems.Factions;
 using DarkSpace.Core.Systems.Items;
@@ -56,6 +58,51 @@ public sealed partial class WorldSimulation
     /// <summary>Стартовый баланс кредитов.</summary>
     public const double StartingCredits = 1000.0;
 
+    /// <summary>Длительность смены «Смена», игровые секунды (15:00).</summary>
+    public const double RunTimeLimitSeconds = 900.0;
+
+    /// <summary>Квота смены по заработку с контрактов, кредиты.</summary>
+    public const double RunQuotaCredits = 2500.0;
+
+    /// <summary>Лимит торгового трюма в единицах товара.</summary>
+    public const int TradeCargoCapacity = 50;
+
+    /// <summary>Цена заправки за единицу топлива (массы), кредиты.</summary>
+    public const double RefuelPricePerUnit = 2.0;
+
+    /// <summary>Время удержания в зоне сканирования для контракта «Разведка», игровые секунды.</summary>
+    public const double SurveyHoldSeconds = 3.0;
+
+    /// <summary>Множитель радиуса коридора посадки (40R) для базовой зоны сканирования.</summary>
+    public const double SurveyRadiusFactor = 4.0;
+
+    /// <summary>Множитель орбитального дрейфа в зоне сканирования (компенсация движения планеты V2 за удержание).</summary>
+    public const double SurveyDriftFactor = 3.0;
+
+    /// <summary>Максимальное число уведомлений, хранимых в снимке (старые вытесняются).</summary>
+    public const int MaxNotices = 30;
+
+    /// <summary>Максимальное число одновременно активных контрактов.</summary>
+    public const int MaxActiveMissions = 1;
+
+    /// <summary>Предупреждение о конце смены за 60 с.</summary>
+    public const double RunTimeWarning60Seconds = 60.0;
+
+    /// <summary>Предупреждение о конце смены за 10 с.</summary>
+    public const double RunTimeWarning10Seconds = 10.0;
+
+    /// <summary>Доля топлива, при достижении которой выдаётся предупреждение о низком уровне.</summary>
+    public const double LowFuelWarningFraction = 0.2;
+
+    /// <summary>Штраф к репутации за контракт, проваленный по дедлайну или при закрытии смены.</summary>
+    public const int MissionExpiredReputationPenalty = 5;
+
+    /// <summary>Штраф к репутации за контракт, расторгнутый на станции или при смене системы.</summary>
+    public const int MissionAbandonedReputationPenalty = 3;
+
+    /// <summary>Погрешность таймера смены для детерминированного завершения на границе 900 с.</summary>
+    private const double RunTimerEpsilon = 1e-9;
+
     /// <summary>Доля топлива, расходуемая на один межгалактический прыжок.</summary>
     public const double JumpFuelFraction = 0.25;
 
@@ -84,9 +131,35 @@ public sealed partial class WorldSimulation
     private readonly Dictionary<int, int> _cargo = new();
     private readonly Dictionary<int, int> _tradeCargo = new();
     private readonly List<string> _chatLog = new();
+    private readonly List<SimulationNotice> _notices = new();
     private readonly Dictionary<FactionType, int> _reputation = new();
     private readonly ShipPhysicsProfile _profile;
     private readonly Archi16Machine _computer = new();
+
+    // Смена «Смена»: контракты, таймер, квота, уведомления и итоги «Полётного листа».
+    private IReadOnlyList<MissionOffer> _offers = Array.Empty<MissionOffer>();
+    private MissionState? _activeMission;
+    private int _offerCursor;
+    private long _noticeSeq;
+    private int _runIndex;
+    private ulong _runSeed;
+    private RunStatus _runStatus = RunStatus.Active;
+    private double _runTimeRemaining = RunTimeLimitSeconds;
+    private double _runElapsed;
+    private double _earnedCredits;
+    private double _missionRewardCredits;
+    private double _tradeBuySpentCredits;
+    private double _tradeRevenueCredits;
+    private double _refuelSpentCredits;
+    private int _missionsCompleted;
+    private int _missionsFailed;
+    private int _missionsExpired;
+    private int _missionsAbandoned;
+    private int _runReputationDelta;
+    private bool _time60Warned;
+    private bool _time10Warned;
+    private bool _lowFuelWarned;
+    private bool _fuelEmptyNotified;
 
     private Vector3D _position = Vector3D.Zero;
     private Vector3D _velocity = Vector3D.Zero;
@@ -280,21 +353,112 @@ public sealed partial class WorldSimulation
     /// <summary>Бортовой ПК «Архитектор-16» (детерминированная 16-битная ВМ).</summary>
     public Archi16Machine Computer => _computer;
 
+    /// <summary>Номер текущей смены (0 для первой, увеличивается командой «Ещё рейс»).</summary>
+    public int RunIndex => _runIndex;
+
+    /// <summary>Детерминированный сид текущей смены, производный от <see cref="WorldSeed"/> и <see cref="RunIndex"/>.</summary>
+    public ulong RunSeed => _runSeed;
+
+    /// <summary>Статус текущей смены.</summary>
+    public RunStatus RunStatus => _runStatus;
+
+    /// <summary>Оставшееся время смены, игровые секунды.</summary>
+    public double RunTimeRemaining => _runTimeRemaining;
+
+    /// <summary>Заработано контрактами за смену (идёт в квоту), кредиты.</summary>
+    public double EarnedCredits => _earnedCredits;
+
+    /// <summary>Активный контракт или <see langword="null"/>.</summary>
+    public MissionState? ActiveMission => _activeMission;
+
+    /// <summary>Текущая доска предложений контрактов.</summary>
+    public IReadOnlyList<MissionOffer> MissionOffers => _offers;
+
+    /// <summary>Занято единиц торгового трюма (сумма количеств в <see cref="TradeCargo"/>).</summary>
+    public int TradeCargoUsed
+    {
+        get
+        {
+            int total = 0;
+            foreach (int quantity in _tradeCargo.Values)
+            {
+                total += quantity;
+            }
+
+            return total;
+        }
+    }
+
     /// <summary>
-    /// Создаёт новую симуляцию.
+    /// Создаёт новую симуляцию и активную смену с номером <paramref name="runIndex"/>.
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="profile">Физический профиль корабля игрока (по умолчанию — <see cref="ShipPhysicsProfile.Default"/>).</param>
-    public WorldSimulation(ulong worldSeed, ShipPhysicsProfile? profile = null)
+    /// <param name="runIndex">Номер смены (0 — первая; должен быть неотрицательным).</param>
+    /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен.</exception>
+    public WorldSimulation(ulong worldSeed, ShipPhysicsProfile? profile = null, int runIndex = 0)
     {
+        if (runIndex < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(runIndex), runIndex, "Номер смены не может быть отрицательным.");
+        }
+
         WorldSeed = worldSeed;
+        _runIndex = runIndex;
+        _runSeed = DeriveRunSeed(worldSeed, runIndex);
         _profile = profile ?? ShipPhysicsProfile.Default;
         _profile.Validate();
         AngularAssistDamping = _profile.AngularDamping;
         Fuel = _profile.FuelMass;
         SetCurrentSystem(0, 0);
         _computer.TryLoadBuiltIn(DefaultComputerProgramId);
+        ResetRunProgress();
+        AddNotice(NoticeKind.Info, "run-started", RunBriefingText());
     }
+
+    /// <summary>
+    /// Выводит детерминированный сид смены из мирового сида и номера смены (без учёта времени и культуры).
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="runIndex">Номер смены (неотрицательный).</param>
+    /// <returns>Сид смены.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен.</exception>
+    public static ulong DeriveRunSeed(ulong worldSeed, int runIndex)
+    {
+        if (runIndex < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(runIndex), runIndex, "Номер смены не может быть отрицательным.");
+        }
+
+        return SeedHelper.Combine(worldSeed, "run-seed", (ulong)(uint)runIndex);
+    }
+
+    /// <summary>
+    /// Радиус зоны сканирования планеты (AU) для контракта «Разведка»:
+    /// <c>max(4·LandingApproachRadius, 3·v_orb·SurveyHoldSeconds)</c>, где <c>v_orb = √(μ★/a)</c>.
+    /// Вторая компонента компенсирует орбитальный дрейф планеты V2 за время удержания, чтобы
+    /// сканирование оставалось выполнимым без точного сопровождения движущейся планеты.
+    /// </summary>
+    /// <param name="model">Модель звёздной системы.</param>
+    /// <param name="bodyIndex">Индекс планеты-цели.</param>
+    /// <returns>Радиус зоны сканирования в AU.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="model"/> равен <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Если индекс планеты вне диапазона.</exception>
+    public static double SurveyRadiusFor(StarSystemModel model, int bodyIndex)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        SystemBody body = model.Body(bodyIndex);
+        double landingZone = SurveyRadiusFactor * model.LandingApproachRadius(bodyIndex);
+        double semiMajorAxis = Math.Max(body.Orbit.SemiMajorAxis, 1e-9);
+        double orbitalSpeed = Math.Sqrt(model.Mu / semiMajorAxis);
+        double driftZone = SurveyDriftFactor * orbitalSpeed * SurveyHoldSeconds;
+        return Math.Max(landingZone, driftZone);
+    }
+
+    /// <summary>Радиус зоны сканирования указанной планеты текущей системы, AU.</summary>
+    /// <param name="bodyIndex">Индекс планеты.</param>
+    /// <returns>Радиус зоны сканирования в AU.</returns>
+    public double SurveyRadius(int bodyIndex) => SurveyRadiusFor(SystemModel, bodyIndex);
 
     /// <summary>
     /// Ставит команду в очередь. Команды применяются в порядке вызова при следующем <see cref="Advance"/>.
@@ -318,6 +482,22 @@ public sealed partial class WorldSimulation
     {
         GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(WorldSeed, galaxyIndex);
         StarSystemModel model = StarSystemModel.Create(galaxy, systemIndex);
+
+        bool systemChanged = galaxyIndex != GalaxyIndex || systemIndex != SystemIndex;
+        if (systemChanged)
+        {
+            if (_activeMission is { } mission)
+            {
+                FailActiveMission(
+                    MissionStatus.Abandoned,
+                    MissionAbandonedReputationPenalty,
+                    "mission-abandoned-system",
+                    "Контракт расторгнут: прыжок в другую систему. «" + mission.Offer.Title + "». Репутация −3.",
+                    NoticeKind.Warning);
+            }
+
+            _offerCursor = 0;
+        }
 
         GalaxyIndex = galaxyIndex;
         SystemIndex = systemIndex;
@@ -364,6 +544,14 @@ public sealed partial class WorldSimulation
         {
             AttachLocalFrameAtCurrentPosition(SimTime);
         }
+
+        RegenerateOffers();
+    }
+
+    /// <summary>Перегенерирует доску контрактов под текущую систему, смену и курсор предложений.</summary>
+    private void RegenerateOffers()
+    {
+        _offers = MissionGenerator.GenerateOffers(WorldSeed, GalaxyIndex, SystemIndex, _runIndex, _offerCursor, SystemModel);
     }
 
     /// <summary>
@@ -461,6 +649,8 @@ public sealed partial class WorldSimulation
         {
             UpdateDockedPosition();
         }
+
+        UpdateRunAndMission(deltaSeconds);
     }
 
     private void UpdateDockedPosition()
@@ -943,12 +1133,27 @@ public sealed partial class WorldSimulation
 
     private void DestroyShip(Vector3D position)
     {
+        bool wasActive = _runStatus == RunStatus.Active;
+        if (wasActive && _activeMission is { } mission)
+        {
+            FailActiveMission(
+                MissionStatus.Failed,
+                MissionExpiredReputationPenalty,
+                "mission-failed",
+                "Контракт провален: «" + mission.Offer.Title + "». Репутация −" + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
+                NoticeKind.Danger);
+        }
+
         Destroyed = true;
         DockedBodyIndex = -1;
         DockedStation = false;
         ResetKinematics();
         ResetLanding();
         _position = position;
+        if (wasActive)
+        {
+            EndRun(RunStatus.ShipDestroyed);
+        }
     }
 
     /// <summary>Возвращает неизменяемый снимок текущего состояния.</summary>
@@ -986,7 +1191,47 @@ public sealed partial class WorldSimulation
             new List<string>(_chatLog),
             _computer.CaptureSnapshot(),
             SupercruiseActive,
-            CaptureLandingSnapshot());
+            CaptureLandingSnapshot(),
+            CaptureRunSnapshot(),
+            _activeMission,
+            new List<MissionOffer>(_offers),
+            new List<SimulationNotice>(_notices),
+            CaptureReputation(),
+            TradeCargoCapacity);
+    }
+
+    /// <summary>Формирует наблюдаемое состояние смены и итогов для снимка.</summary>
+    private RunSnapshot CaptureRunSnapshot() => new(
+        _runIndex,
+        _runSeed,
+        _runStatus,
+        RunTimeLimitSeconds,
+        _runTimeRemaining,
+        _runElapsed,
+        RunQuotaCredits,
+        _earnedCredits,
+        _missionRewardCredits,
+        _tradeRevenueCredits - _tradeBuySpentCredits,
+        _refuelSpentCredits,
+        _missionsCompleted,
+        _missionsFailed,
+        _missionsExpired,
+        _missionsAbandoned,
+        _runReputationDelta,
+        Faction,
+        FactionName(Faction),
+        RunRank.TitleFor(_missionsCompleted));
+
+    /// <summary>Формирует словарь репутации по всем фракциям в порядке enum (детерминированный).</summary>
+    private Dictionary<FactionType, int> CaptureReputation()
+    {
+        var copy = new Dictionary<FactionType, int>();
+        foreach (FactionType faction in Enum.GetValues<FactionType>())
+        {
+            copy[faction] = _reputation.GetValueOrDefault(faction);
+        }
+
+        return copy;
     }
 
     /// <summary>Возвращает репутацию игрока у фракции (0, если не задана).</summary>
@@ -1158,6 +1403,26 @@ public sealed partial class WorldSimulation
             case SetSupercruiseCommand supercruise:
                 ApplySupercruise(supercruise);
                 break;
+
+            case AcceptMissionCommand acceptMission:
+                ApplyAcceptMission(acceptMission);
+                break;
+
+            case AbandonMissionCommand:
+                ApplyAbandonMission();
+                break;
+
+            case RefuelCommand:
+                ApplyRefuel();
+                break;
+
+            case NextRunCommand:
+                ApplyNextRun();
+                break;
+
+            case AbandonRunCommand:
+                ApplyAbandonRun();
+                break;
         }
     }
 
@@ -1263,8 +1528,26 @@ public sealed partial class WorldSimulation
 
     private void ApplyDockStation()
     {
-        if (Destroyed || DockedStation || DockedBodyIndex >= 0 || LandingPhase != LandingPhase.None || !SystemModel.HasStation)
+        if (Destroyed)
         {
+            return;
+        }
+
+        if (!SystemModel.HasStation)
+        {
+            AddNotice(NoticeKind.Warning, "station-dock-denied", "В системе нет станции.");
+            return;
+        }
+
+        if (DockedStation)
+        {
+            AddNotice(NoticeKind.Info, "station-dock-denied", "Вы уже на станции.");
+            return;
+        }
+
+        if (DockedBodyIndex >= 0 || LandingPhase != LandingPhase.None)
+        {
+            AddNotice(NoticeKind.Warning, "station-dock-denied", "Сначала завершите посадку или взлёт.");
             return;
         }
 
@@ -1272,69 +1555,170 @@ public sealed partial class WorldSimulation
         // Ручной подлёт к 2-км станции в AU-единицах при 60 Гц невозможен (тик тяги = 187 км),
         // поэтому ядро детерминированно ставит корабль в док-точку станции.
         double distance = SystemModel.DistanceToStation(_position, SimTime);
-        if (distance <= SystemModel.StationCaptureRadius)
+        if (distance > SystemModel.StationCaptureRadius)
         {
-            Vector3D stationPosition = SystemModel.StationPosition(SimTime);
-            Vector3D outward = _position - stationPosition;
-            outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
-            DockedBodyIndex = -1;
-            DockedStation = true;
-            ResetKinematics();
-            _dockOffset = outward * SystemModel.StationDockRadius;
-            _position = stationPosition + _dockOffset;
+            AddNotice(
+                NoticeKind.Warning,
+                "station-dock-far",
+                "Стыковка невозможна: до станции " + InvariantText.Distance(distance)
+                + " а.е., нужно не больше " + InvariantText.Distance(SystemModel.StationCaptureRadius)
+                + " а.е. Подлетите ближе.");
+            return;
+        }
+
+        Vector3D stationPosition = SystemModel.StationPosition(SimTime);
+        Vector3D outward = _position - stationPosition;
+        outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
+        DockedBodyIndex = -1;
+        DockedStation = true;
+        ResetKinematics();
+        _dockOffset = outward * SystemModel.StationDockRadius;
+        _position = stationPosition + _dockOffset;
+        // Guided capture разворачивает корабль носом от станции (по нормали дока): отход тягой
+        // вперёд не приводит к мгновенному столкновению с 2-км станцией при V2-масштабе.
+        _orientation = Quaternion.FromToRotation(ShipAxes.Forward, outward);
+        AddNotice(
+            NoticeKind.Success,
+            "station-docked",
+            "Стыковка выполнена: «" + StationName + "». M — рынок · L — контракты · R — заправиться.");
+
+        if (_runStatus == RunStatus.Active && _activeMission is { Status: MissionStatus.ReadyToReport })
+        {
+            CompleteMissionAtStation();
         }
     }
 
     private void ApplyBuyCommodity(BuyCommodityCommand buy)
     {
-        if (Destroyed || !DockedStation || buy.Quantity <= 0 || buy.CommodityId < 0 || buy.CommodityId >= CommodityCatalog.Count)
+        if (Destroyed)
         {
             return;
         }
 
-        StationMarket market = SystemModel.Market;
-        int available = market.Stock(buy.CommodityId);
-        int quantity = Math.Min(buy.Quantity, available);
-        if (quantity <= 0)
+        if (!DockedStation)
         {
+            AddNotice(NoticeKind.Warning, "trade-denied", "Торговля доступна только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        if (buy.Quantity <= 0 || buy.CommodityId < 0 || buy.CommodityId >= CommodityCatalog.Count)
+        {
+            AddNotice(NoticeKind.Warning, "trade-denied", "Некорректный товар или количество.");
+            return;
+        }
+
+        Commodity commodity = CommodityCatalog.GetById(buy.CommodityId);
+        StationMarket market = SystemModel.Market;
+        int used = TradeCargoUsed;
+        int freeCapacity = Math.Max(0, TradeCargoCapacity - used);
+        if (freeCapacity <= 0)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "trade-cargo-full",
+                "Трюм заполнен: " + InvariantText.Int(used) + " / " + InvariantText.Int(TradeCargoCapacity)
+                + " ед. Продайте что-нибудь на рынке (M).");
+            return;
+        }
+
+        int stock = market.Stock(buy.CommodityId);
+        if (stock <= 0)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "trade-out-of-stock",
+                "На станции нет «" + commodity.Name + "» в нужном объёме: осталось 0 ед.");
             return;
         }
 
         int unitPrice = market.BuyPrice(buy.CommodityId);
-        long total = (long)unitPrice * quantity;
-        if (Credits < total)
+        int desired = Math.Min(buy.Quantity, Math.Min(stock, freeCapacity));
+        int affordable = unitPrice > 0
+            ? (int)Math.Min(int.MaxValue, Math.Floor((Credits + 1e-9) / unitPrice))
+            : int.MaxValue;
+        int quantity = Math.Min(desired, Math.Max(0, affordable));
+        if (quantity <= 0)
         {
-            quantity = (int)Math.Min(quantity, Credits / unitPrice);
-            if (quantity <= 0)
-            {
-                return;
-            }
-
-            total = (long)unitPrice * quantity;
+            long need = (long)unitPrice * desired;
+            AddNotice(
+                NoticeKind.Warning,
+                "trade-no-credits",
+                "Не хватает кредитов: нужно " + InvariantText.Int(need) + " кр, есть "
+                + InvariantText.Number(Credits) + ". Великий Архитектор в долг не даёт.");
+            return;
         }
 
+        long total = (long)unitPrice * quantity;
         Credits -= total;
+        _tradeBuySpentCredits += total;
         _tradeCargo[buy.CommodityId] = _tradeCargo.GetValueOrDefault(buy.CommodityId) + quantity;
         market.RemoveStock(buy.CommodityId, quantity);
+
+        if (quantity == buy.Quantity)
+        {
+            AddNotice(
+                NoticeKind.Success,
+                "trade-buy",
+                "Куплено: «" + commodity.Name + "» ×" + InvariantText.Int(quantity) + " за "
+                + InvariantText.Int(total) + " кр.");
+            return;
+        }
+
+        string suffix = string.Empty;
+        if (quantity == freeCapacity && freeCapacity < buy.Quantity)
+        {
+            suffix = " Трюм заполнен: " + InvariantText.Int(used + quantity) + " / "
+                + InvariantText.Int(TradeCargoCapacity) + " ед.";
+        }
+        else if (quantity == affordable && affordable < Math.Min(stock, freeCapacity))
+        {
+            suffix = " Не хватает кредитов.";
+        }
+        else if (quantity == stock && stock < Math.Min(buy.Quantity, freeCapacity))
+        {
+            suffix = " На станции осталось " + InvariantText.Int(stock) + " ед.";
+        }
+
+        AddNotice(
+            NoticeKind.Warning,
+            "trade-buy-partial",
+            "Куплено частично: «" + commodity.Name + "» ×" + InvariantText.Int(quantity) + " из "
+            + InvariantText.Int(buy.Quantity) + " за " + InvariantText.Int(total) + " кр." + suffix);
     }
 
     private void ApplySellCommodity(SellCommodityCommand sell)
     {
-        if (Destroyed || !DockedStation || sell.Quantity <= 0 || sell.CommodityId < 0 || sell.CommodityId >= CommodityCatalog.Count)
+        if (Destroyed)
         {
             return;
         }
 
+        if (!DockedStation)
+        {
+            AddNotice(NoticeKind.Warning, "trade-denied", "Торговля доступна только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        if (sell.Quantity <= 0 || sell.CommodityId < 0 || sell.CommodityId >= CommodityCatalog.Count)
+        {
+            AddNotice(NoticeKind.Warning, "trade-denied", "Некорректный товар или количество.");
+            return;
+        }
+
+        Commodity commodity = CommodityCatalog.GetById(sell.CommodityId);
         int owned = _tradeCargo.GetValueOrDefault(sell.CommodityId);
-        int quantity = Math.Min(sell.Quantity, owned);
-        if (quantity <= 0)
+        if (owned <= 0)
         {
+            AddNotice(NoticeKind.Warning, "trade-sell-none", "В трюме нет «" + commodity.Name + "».");
             return;
         }
 
+        int quantity = Math.Min(sell.Quantity, owned);
         StationMarket market = SystemModel.Market;
         int unitPrice = market.SellPrice(sell.CommodityId);
-        Credits += (double)unitPrice * quantity;
+        long total = (long)unitPrice * quantity;
+        Credits += total;
+        _tradeRevenueCredits += total;
 
         _tradeCargo[sell.CommodityId] = owned - quantity;
         if (_tradeCargo[sell.CommodityId] <= 0)
@@ -1343,6 +1727,22 @@ public sealed partial class WorldSimulation
         }
 
         market.AddStock(sell.CommodityId, quantity);
+        if (quantity == sell.Quantity)
+        {
+            AddNotice(
+                NoticeKind.Success,
+                "trade-sell",
+                "Продано: «" + commodity.Name + "» ×" + InvariantText.Int(quantity) + " за "
+                + InvariantText.Int(total) + " кр.");
+        }
+        else
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "trade-sell-partial",
+                "Продано частично: «" + commodity.Name + "» ×" + InvariantText.Int(quantity) + " из "
+                + InvariantText.Int(sell.Quantity) + " за " + InvariantText.Int(total) + " кр.");
+        }
     }
 
     private void ApplyJump(JumpCommand jump)
@@ -1367,11 +1767,7 @@ public sealed partial class WorldSimulation
 
         if (result.Outcome == JumpOutcome.Destroyed)
         {
-            Destroyed = true;
-            DockedBodyIndex = -1;
-            DockedStation = false;
-            ResetKinematics();
-            ResetLanding();
+            DestroyShip(_position);
             return;
         }
 
@@ -1380,8 +1776,14 @@ public sealed partial class WorldSimulation
 
     private void ApplyBuy(BuyItemCommand buy)
     {
-        if (Destroyed || buy.Quantity <= 0 || buy.ItemId < 0 || buy.ItemId >= ItemCatalog.Count)
+        if (Destroyed)
         {
+            return;
+        }
+
+        if (buy.Quantity <= 0 || buy.ItemId < 0 || buy.ItemId >= ItemCatalog.Count)
+        {
+            AddNotice(NoticeKind.Warning, "item-denied", "Некорректный предмет или количество.");
             return;
         }
 
@@ -1389,25 +1791,47 @@ public sealed partial class WorldSimulation
         long unitPrice = MarketSystem.GetBuyPrice(item, Economy, 1.0, ReputationFor(Faction));
         double total = (double)unitPrice * buy.Quantity;
 
-        if (Credits < total)
+        if (Credits + 1e-9 < total)
         {
+            AddNotice(
+                NoticeKind.Warning,
+                "item-no-credits",
+                "Не хватает кредитов: нужно " + InvariantText.Int((long)Math.Ceiling(total)) + " кр, есть "
+                + InvariantText.Number(Credits) + ". Великий Архитектор в долг не даёт.");
             return;
         }
 
         Credits -= total;
+        if (Math.Abs(Credits) < 1e-9)
+        {
+            Credits = 0.0;
+        }
+
         _cargo[buy.ItemId] = _cargo.GetValueOrDefault(buy.ItemId) + buy.Quantity;
+        AddNotice(
+            NoticeKind.Success,
+            "item-buy",
+            "Куплено: «" + item.Name + "» ×" + InvariantText.Int(buy.Quantity) + " за "
+            + InvariantText.Int((long)Math.Ceiling(total)) + " кр.");
     }
 
     private void ApplySell(SellItemCommand sell)
     {
-        if (Destroyed || sell.Quantity <= 0 || sell.ItemId < 0 || sell.ItemId >= ItemCatalog.Count)
+        if (Destroyed)
         {
+            return;
+        }
+
+        if (sell.Quantity <= 0 || sell.ItemId < 0 || sell.ItemId >= ItemCatalog.Count)
+        {
+            AddNotice(NoticeKind.Warning, "item-denied", "Некорректный предмет или количество.");
             return;
         }
 
         int owned = _cargo.GetValueOrDefault(sell.ItemId);
         if (owned < sell.Quantity)
         {
+            AddNotice(NoticeKind.Warning, "item-not-owned", "В трюме нет нужного количества этого предмета.");
             return;
         }
 
@@ -1420,6 +1844,620 @@ public sealed partial class WorldSimulation
             _cargo.Remove(sell.ItemId);
         }
 
-        Credits += (double)unitPrice * sell.Quantity;
+        double total = (double)unitPrice * sell.Quantity;
+        Credits += total;
+        AddNotice(
+            NoticeKind.Success,
+            "item-sell",
+            "Продано: «" + item.Name + "» ×" + InvariantText.Int(sell.Quantity) + " за "
+            + InvariantText.Int((long)Math.Ceiling(total)) + " кр.");
+    }
+
+    // ---------- Смена «Смена»: контракты, таймер, квота, уведомления ----------
+
+    /// <summary>Сбрасывает прогресс смены (метрики, таймер, флаги предупреждений), не трогая мир и корабль.</summary>
+    private void ResetRunProgress()
+    {
+        _runStatus = RunStatus.Active;
+        _runElapsed = 0.0;
+        _runTimeRemaining = RunTimeLimitSeconds;
+        _earnedCredits = 0.0;
+        _missionRewardCredits = 0.0;
+        _tradeBuySpentCredits = 0.0;
+        _tradeRevenueCredits = 0.0;
+        _refuelSpentCredits = 0.0;
+        _missionsCompleted = 0;
+        _missionsFailed = 0;
+        _missionsExpired = 0;
+        _missionsAbandoned = 0;
+        _runReputationDelta = 0;
+        _time60Warned = false;
+        _time10Warned = false;
+        _lowFuelWarned = false;
+        _fuelEmptyNotified = false;
+    }
+
+    /// <summary>Добавляет уведомление с монотонным Id и ограничивает длину ленты.</summary>
+    private void AddNotice(NoticeKind kind, string code, string text)
+    {
+        _noticeSeq++;
+        _notices.Add(new SimulationNotice(_noticeSeq, kind, code, text));
+        while (_notices.Count > MaxNotices)
+        {
+            _notices.RemoveAt(0);
+        }
+    }
+
+    private string RunBriefingText() => string.Concat(
+        "СМЕНА ", InvariantText.Int(_runIndex + 1), " ОТКРЫТА. Квота: ",
+        InvariantText.Number(RunQuotaCredits), " кр за ", InvariantText.Time(RunTimeLimitSeconds),
+        ". Контракты — на доске станции (L). Не заставляйте Великого Архитектора ждать: он всё равно не смотрит.");
+
+    private static string FactionName(FactionType faction) => faction switch
+    {
+        FactionType.EmpireOfDawn => "Империя Зари",
+        FactionType.VoidSyndicate => "Синдикат Пустоты",
+        FactionType.OrderOfKeepers => "Орден Хранителей",
+        FactionType.FreeClans => "Свободные Кланы",
+        _ => faction.ToString(),
+    };
+
+    private static string CommodityName(int commodityId)
+        => commodityId >= 0 && commodityId < CommodityCatalog.Count
+            ? CommodityCatalog.GetById(commodityId).Name
+            : "—";
+
+    private void ApplyReputation(FactionType faction, int delta)
+    {
+        int before = _reputation.GetValueOrDefault(faction);
+        int after = ReputationSystem.Add(before, delta);
+        _reputation[faction] = after;
+        _runReputationDelta += after - before;
+    }
+
+    /// <summary>Проваливает/расторгает активный контракт, начисляет штраф и уведомление.</summary>
+    private void FailActiveMission(
+        MissionStatus terminalStatus,
+        int reputationPenalty,
+        string code,
+        string text,
+        NoticeKind kind)
+    {
+        if (_activeMission is not { } mission)
+        {
+            return;
+        }
+
+        _activeMission = null;
+        _missionsFailed++;
+        if (terminalStatus == MissionStatus.Expired)
+        {
+            _missionsExpired++;
+        }
+        else if (terminalStatus == MissionStatus.Abandoned)
+        {
+            _missionsAbandoned++;
+        }
+
+        if (reputationPenalty > 0)
+        {
+            ApplyReputation(mission.Offer.Faction, -reputationPenalty);
+        }
+
+        AddNotice(kind, code, text);
+    }
+
+    /// <summary>Переводит активный контракт в ReadyToReport и добавляет уведомление.</summary>
+    private void MakeMissionReady(string text)
+    {
+        if (_activeMission is not { } mission)
+        {
+            return;
+        }
+
+        _activeMission = mission with { Status = MissionStatus.ReadyToReport };
+        AddNotice(NoticeKind.Success, "mission-ready", text);
+    }
+
+    /// <summary>
+    /// Вызывается ядром посадки при касании поверхности (CompleteLanding/BeginTouchdown):
+    /// доставка/снабжение/разведка на целевой планете переводят контракт в ReadyToReport.
+    /// </summary>
+    private void OnLandedOnBody(int bodyIndex)
+    {
+        if (_runStatus != RunStatus.Active || _activeMission is not { } mission)
+        {
+            return;
+        }
+
+        if (mission.Status is not (MissionStatus.Accepted or MissionStatus.InTransit))
+        {
+            return;
+        }
+
+        if (mission.Offer.TargetBodyIndex != bodyIndex)
+        {
+            return;
+        }
+
+        MissionOffer offer = mission.Offer;
+        switch (offer.Type)
+        {
+            case MissionType.Delivery:
+                MakeMissionReady("Груз доставлен. Вернитесь на станцию за расчётом: G — стыковка.");
+                break;
+
+            case MissionType.Survey:
+                _activeMission = mission with
+                {
+                    Status = MissionStatus.ReadyToReport,
+                    ProgressSeconds = offer.HoldSeconds,
+                };
+                AddNotice(
+                    NoticeKind.Success,
+                    "mission-ready",
+                    "Данные сняты. Вернитесь на станцию за расчётом: G — стыковка.");
+                break;
+
+            case MissionType.Supply:
+                int have = _tradeCargo.GetValueOrDefault(offer.CommodityId);
+                if (have < offer.Quantity)
+                {
+                    AddNotice(
+                        NoticeKind.Warning,
+                        "mission-supply-short",
+                        "Недостаточно товара для контракта: «" + CommodityName(offer.CommodityId) + "» "
+                        + InvariantText.Int(have) + " / " + InvariantText.Int(offer.Quantity)
+                        + " ед. Купите на рынке станции (M).");
+                    return;
+                }
+
+                RemoveTradeCargo(offer.CommodityId, offer.Quantity);
+                MakeMissionReady("Груз сдан. Вернитесь на станцию за расчётом: G — стыковка.");
+                break;
+        }
+    }
+
+    private void RemoveTradeCargo(int commodityId, int quantity)
+    {
+        int remaining = _tradeCargo.GetValueOrDefault(commodityId) - quantity;
+        if (remaining > 0)
+        {
+            _tradeCargo[commodityId] = remaining;
+        }
+        else
+        {
+            _tradeCargo.Remove(commodityId);
+        }
+    }
+
+    /// <summary>Завершает контракт в фазе ReadyToReport при нахождении на станции: выплата один раз.</summary>
+    private void CompleteMissionAtStation()
+    {
+        if (_runStatus != RunStatus.Active || _activeMission is not { Status: MissionStatus.ReadyToReport } mission)
+        {
+            return;
+        }
+
+        MissionOffer offer = mission.Offer;
+        _activeMission = null;
+        Credits += offer.RewardCredits;
+        _earnedCredits += offer.RewardCredits;
+        _missionRewardCredits += offer.RewardCredits;
+        _missionsCompleted++;
+        ApplyReputation(offer.Faction, offer.RewardReputation);
+        AddNotice(
+            NoticeKind.Success,
+            "mission-completed",
+            "Контракт выполнен: +" + InvariantText.Int(offer.RewardCredits) + " кр, репутация +"
+            + InvariantText.Int(offer.RewardReputation) + ". Возвращайтесь на доску за новым заданием.");
+
+        if (_earnedCredits >= RunQuotaCredits)
+        {
+            EndRun(RunStatus.QuotaMet);
+        }
+    }
+
+    /// <summary>Закрывает смену (идемпотентно) и добавляет финальное уведомление.</summary>
+    private void EndRun(RunStatus status)
+    {
+        if (_runStatus != RunStatus.Active)
+        {
+            return;
+        }
+
+        _runStatus = status;
+        switch (status)
+        {
+            case RunStatus.QuotaMet:
+                AddNotice(
+                    NoticeKind.Success,
+                    "run-quota-met",
+                    "Квота выполнена! Смена закрыта — ваш «Полётный лист» готов.");
+                break;
+
+            case RunStatus.TimeExpired:
+                _runTimeRemaining = 0.0;
+                AddNotice(
+                    NoticeKind.Danger,
+                    "run-time-expired",
+                    "Смена провалена: время вышло, квота " + InvariantText.Number(_earnedCredits)
+                    + " / " + InvariantText.Number(RunQuotaCredits) + " кр.");
+                break;
+
+            case RunStatus.ShipDestroyed:
+                AddNotice(
+                    NoticeKind.Danger,
+                    "run-ship-destroyed",
+                    "Корабль уничтожен. Смена закрыта — ваш «Полётный лист» готов.");
+                break;
+
+            case RunStatus.Abandoned:
+                AddNotice(NoticeKind.Warning, "run-abandoned", "Смена прервана. Полётный лист готов.");
+                break;
+        }
+    }
+
+    private void UpdateFuelNotices()
+    {
+        double lowThreshold = MaxFuel * LowFuelWarningFraction;
+        if (Fuel <= lowThreshold)
+        {
+            if (!_lowFuelWarned)
+            {
+                _lowFuelWarned = true;
+                AddNotice(
+                    NoticeKind.Warning,
+                    "fuel-low",
+                    "Топливо на исходе: " + InvariantText.Number(Math.Max(0.0, Fuel)) + " / "
+                    + InvariantText.Number(MaxFuel) + ".");
+            }
+
+            if (Fuel <= 0.0 && !_fuelEmptyNotified)
+            {
+                _fuelEmptyNotified = true;
+                AddNotice(
+                    NoticeKind.Danger,
+                    "fuel-empty",
+                    "Топливо на нуле. Двигатель ещё работает на упрямстве, но заправка и прыжок недоступны.");
+            }
+        }
+        else
+        {
+            _lowFuelWarned = false;
+            _fuelEmptyNotified = false;
+        }
+    }
+
+    /// <summary>
+    /// Обновляет состояние смены после тика: переходы контракта, дедлайн, удержание разведки,
+    /// таймер смены с предупреждениями 60/10 с, завершение смены и топливные уведомления.
+    /// </summary>
+    private void UpdateRunAndMission(double deltaSeconds)
+    {
+        if (_runStatus != RunStatus.Active)
+        {
+            return;
+        }
+
+        if (Destroyed)
+        {
+            if (_activeMission is { } failed)
+            {
+                FailActiveMission(
+                    MissionStatus.Failed,
+                    MissionExpiredReputationPenalty,
+                    "mission-failed",
+                    "Контракт провален: «" + failed.Offer.Title + "». Репутация −"
+                    + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
+                    NoticeKind.Danger);
+            }
+
+            EndRun(RunStatus.ShipDestroyed);
+            return;
+        }
+
+        // Accepted → InTransit, как только корабль покинул станцию.
+        if (_activeMission is { Status: MissionStatus.Accepted } accepted
+            && !DockedStation && DockedBodyIndex < 0)
+        {
+            _activeMission = accepted with { Status = MissionStatus.InTransit };
+        }
+
+        // Дедлайн контракта: строгое SimTime > DeadlineSimTime.
+        if (_activeMission is { } expiring && SimTime > expiring.DeadlineSimTime)
+        {
+            FailActiveMission(
+                MissionStatus.Expired,
+                MissionExpiredReputationPenalty,
+                "mission-expired",
+                "Срок контракта истёк: «" + expiring.Offer.Title
+                + "». Заказчик уже написал жалобу. В трёх экземплярах. Репутация −"
+                + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
+                NoticeKind.Danger);
+        }
+
+        // Прогресс разведки: удержание в зоне сканирования (или посадка на цель обрабатывается OnLandedOnBody).
+        if (_activeMission is { } survey
+            && survey.Status is MissionStatus.Accepted or MissionStatus.InTransit
+            && survey.Offer.Type == MissionType.Survey
+            && survey.Offer.HoldSeconds > 0.0)
+        {
+            bool inZone = DockedBodyIndex == survey.Offer.TargetBodyIndex
+                || SystemModel.DistanceToBody(survey.Offer.TargetBodyIndex, _position, SimTime)
+                    <= SurveyRadiusFor(SystemModel, survey.Offer.TargetBodyIndex);
+            if (inZone)
+            {
+                double progress = Math.Min(survey.Offer.HoldSeconds, survey.ProgressSeconds + deltaSeconds);
+                _activeMission = survey with { ProgressSeconds = progress };
+                if (progress >= survey.Offer.HoldSeconds - RunTimerEpsilon)
+                {
+                    MakeMissionReady("Данные сняты. Вернитесь на станцию за расчётом: G — стыковка.");
+                }
+            }
+        }
+
+        // Контракт готов к сдаче, а корабль уже на станции (например, разведка планеты-хозяина).
+        if (_activeMission is { Status: MissionStatus.ReadyToReport } && DockedStation)
+        {
+            CompleteMissionAtStation();
+            if (_runStatus != RunStatus.Active)
+            {
+                return;
+            }
+        }
+
+        // Таймер смены.
+        _runElapsed += deltaSeconds;
+        _runTimeRemaining = Math.Max(0.0, RunTimeLimitSeconds - _runElapsed);
+        if (!_time60Warned && _runTimeRemaining <= RunTimeWarning60Seconds && _runTimeRemaining > 0.0)
+        {
+            _time60Warned = true;
+            AddNotice(
+                NoticeKind.Warning,
+                "run-time-60",
+                "До конца смены осталось 60 с. Квота: " + InvariantText.Number(_earnedCredits)
+                + " / " + InvariantText.Number(RunQuotaCredits) + " кр.");
+        }
+
+        if (!_time10Warned && _runTimeRemaining <= RunTimeWarning10Seconds && _runTimeRemaining > 0.0)
+        {
+            _time10Warned = true;
+            AddNotice(NoticeKind.Danger, "run-time-10", "До конца смены осталось 10 с!");
+        }
+
+        if (_runElapsed >= RunTimeLimitSeconds - RunTimerEpsilon)
+        {
+            _runElapsed = RunTimeLimitSeconds;
+            _runTimeRemaining = 0.0;
+            if (_activeMission is { } unfinished)
+            {
+                FailActiveMission(
+                    MissionStatus.Expired,
+                    MissionExpiredReputationPenalty,
+                    "mission-expired",
+                    "Смена закрыта: срок контракта «" + unfinished.Offer.Title + "» истёк. Репутация −"
+                    + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
+                    NoticeKind.Danger);
+            }
+
+            EndRun(RunStatus.TimeExpired);
+            return;
+        }
+
+        UpdateFuelNotices();
+    }
+
+    private void ApplyAcceptMission(AcceptMissionCommand command)
+    {
+        if (_runStatus != RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, "mission-accept-denied", "Смена закрыта: новые контракты не принимаются.");
+            return;
+        }
+
+        if (Destroyed)
+        {
+            return;
+        }
+
+        if (!DockedStation)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "mission-accept-denied",
+                "Контракты доступны только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        if (_activeMission is { } current)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "mission-accept-denied",
+                "Контракт уже активен: «" + current.Offer.Title
+                + "». Сначала закройте его на станции — Архитектор не любит параллельные процессы.");
+            return;
+        }
+
+        MissionOffer? selected = null;
+        foreach (MissionOffer offer in _offers)
+        {
+            if (offer.OfferIndex == command.OfferIndex)
+            {
+                selected = offer;
+                break;
+            }
+        }
+
+        if (selected is null || selected.TargetBodyIndex < 0 || selected.TargetBodyIndex >= SystemModel.BodyCount)
+        {
+            AddNotice(NoticeKind.Warning, "mission-accept-denied", "Такого контракта нет на доске.");
+            return;
+        }
+
+        _activeMission = new MissionState(
+            selected,
+            MissionStatus.Accepted,
+            SimTime,
+            SimTime + selected.DeadlineSeconds,
+            0.0);
+        TargetBodyIndex = selected.TargetBodyIndex;
+        _offerCursor = selected.OfferIndex + 1;
+        RegenerateOffers();
+
+        string text;
+        switch (selected.Type)
+        {
+            case MissionType.Delivery:
+                text = "Контракт принят: доставка «" + CommodityName(selected.CommodityId) + "» → "
+                    + selected.TargetPlanetName + ". Стыкуйтесь с планетой: F.";
+                break;
+
+            case MissionType.Survey:
+                text = "Контракт принят: разведка " + selected.TargetPlanetName
+                    + ". Держитесь в зоне сканирования " + InvariantText.Number(selected.HoldSeconds) + " с.";
+                break;
+
+            default:
+                text = "Контракт принят: снабжение " + selected.TargetPlanetName + ". Купите "
+                    + InvariantText.Int(selected.Quantity) + " ед. «" + CommodityName(selected.CommodityId)
+                    + "» на рынке (M).";
+                break;
+        }
+
+        AddNotice(NoticeKind.Success, "mission-accepted", text);
+    }
+
+    private void ApplyAbandonMission()
+    {
+        if (_runStatus != RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, "mission-abandon-denied", "Смена закрыта.");
+            return;
+        }
+
+        if (!DockedStation)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "mission-abandon-denied",
+                "Расторгнуть контракт можно только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        if (_activeMission is not { } mission)
+        {
+            AddNotice(NoticeKind.Warning, "mission-abandon-denied", "Нет активного контракта.");
+            return;
+        }
+
+        FailActiveMission(
+            MissionStatus.Abandoned,
+            MissionAbandonedReputationPenalty,
+            "mission-abandoned",
+            "Контракт расторгнут: «" + mission.Offer.Title + "». Репутация −"
+            + InvariantText.Int(MissionAbandonedReputationPenalty) + ".",
+            NoticeKind.Warning);
+    }
+
+    private void ApplyRefuel()
+    {
+        if (Destroyed)
+        {
+            return;
+        }
+
+        if (_runStatus != RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, "refuel-denied", "Смена закрыта: заправка недоступна.");
+            return;
+        }
+
+        if (!DockedStation)
+        {
+            AddNotice(NoticeKind.Warning, "refuel-denied", "Заправка доступна только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        double missing = MaxFuel - Fuel;
+        if (missing <= 1e-9)
+        {
+            AddNotice(NoticeKind.Info, "refuel-full", "Бак полон.");
+            return;
+        }
+
+        int cost = Math.Max(0, (int)Math.Ceiling((missing * RefuelPricePerUnit) - 1e-9));
+        if (Credits + 1e-9 < cost)
+        {
+            AddNotice(
+                NoticeKind.Warning,
+                "refuel-credits",
+                "Не хватает кредитов на заправку: нужно " + InvariantText.Int(cost) + " кр, есть "
+                + InvariantText.Number(Credits) + ". Великий Архитектор в долг не даёт.");
+            return;
+        }
+
+        Credits -= cost;
+        if (Math.Abs(Credits) < 1e-9)
+        {
+            Credits = 0.0;
+        }
+
+        Fuel = MaxFuel;
+        _refuelSpentCredits += cost;
+        _lowFuelWarned = false;
+        _fuelEmptyNotified = false;
+        AddNotice(
+            NoticeKind.Success,
+            "refuel",
+            "Заправка: +" + InvariantText.Number(missing) + " ед. за " + InvariantText.Int(cost) + " кр.");
+    }
+
+    private void ApplyAbandonRun()
+    {
+        if (_runStatus != RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, "run-abandon-denied", "Смена уже закрыта.");
+            return;
+        }
+
+        if (_activeMission is { } mission)
+        {
+            FailActiveMission(
+                MissionStatus.Abandoned,
+                MissionAbandonedReputationPenalty,
+                "mission-abandoned",
+                "Контракт расторгнут: «" + mission.Offer.Title + "». Репутация −"
+                + InvariantText.Int(MissionAbandonedReputationPenalty) + ".",
+                NoticeKind.Warning);
+        }
+
+        EndRun(RunStatus.Abandoned);
+    }
+
+    private void ApplyNextRun()
+    {
+        if (_runStatus == RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, "next-run-denied", "Сначала завершите смену.");
+            return;
+        }
+
+        _runIndex++;
+        _runSeed = DeriveRunSeed(WorldSeed, _runIndex);
+        Credits = StartingCredits;
+        Fuel = _profile.FuelMass;
+        _tradeCargo.Clear();
+        _cargo.Clear();
+        Destroyed = false;
+        _activeMission = null;
+        _offerCursor = 0;
+        _notices.Clear();
+        ResetRunProgress();
+
+        // Тот же мир и та же система: корабль снова у станции, рынок и посадка сброшены, доска — новая.
+        SetCurrentSystem(GalaxyIndex, SystemIndex);
+        AddNotice(NoticeKind.Info, "run-started", RunBriefingText());
     }
 }
