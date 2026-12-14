@@ -612,7 +612,7 @@ public partial class SystemMapOverlay : Control
         double niceUnits = NiceScaleValue(rawUnits);
         float barLength = Mathf.Clamp((float)(niceUnits * scale), ScaleBarMinPx, ScaleBarMaxPx);
         int barPixels = Mathf.RoundToInt(barLength);
-        string text = "масштаб: " + niceUnits.ToString("0.###", CultureInfo.InvariantCulture) + " ед.";
+        string text = "масштаб: " + niceUnits.ToString("0.###", CultureInfo.InvariantCulture) + " а.е.";
         float textWidth = Measure(font, text, LabelFontSize);
         int chipWidth = ScaleChipPaddingLeft + barPixels + ChipGap + Mathf.CeilToInt(textWidth) + ScaleChipPaddingRight;
         int chipLeft = MapLeft + MapSize - MapChipMargin - chipWidth;
@@ -793,9 +793,16 @@ public partial class SystemMapOverlay : Control
                 droppable: true);
             selectedFields.Add(selectedTitleField);
             selectedFields.Add(new InfoField("Тип: ", PlanetTypeLabel(body.Planet.Type), TextMain, 1));
-            selectedFields.Add(new InfoField("Гравитация: ", FormatInvariant($"{body.Planet.Gravity:0.00} g"), TextMain, 1));
-            selectedFields.Add(new InfoField("Радиус: ", FormatInvariant($"{body.Radius:0.000} SU"), TextMain, 1));
-            selectedFields.Add(new InfoField("До корабля: ", FormatInvariant($"{FormatDistance(distance)} SU"), TextMain, 1));
+            double gravityG = body.Planet.Gravity;
+            double gravityMs2 = FlightScaleBands.GravityMetersPerSecondSquared(gravityG);
+            selectedFields.Add(new InfoField(
+                "Гравитация: ",
+                FormatInvariant($"{gravityG:0.00} g ({gravityMs2:0.0} м/с²)"),
+                TextMain,
+                1));
+            double radiusKm = body.Radius * FlightScaleBands.AuKm;
+            selectedFields.Add(new InfoField("Радиус: ", FormatInvariant($"{radiusKm:0} км"), TextMain, 1));
+            selectedFields.Add(new InfoField("До корабля: ", FlightScaleBands.FormatDistanceAu(distance), TextMain, 1));
             selectedFields.Add(
                 new InfoField("Температура: ", FormatInvariant($"{body.Planet.TemperatureCelsius:0} °C"), TextMain, 1));
             selectedFields.Add(resourcesField);
@@ -828,6 +835,20 @@ public partial class SystemMapOverlay : Control
             dockedField = new InfoField(string.Empty, dockedText, Green, 2, truncatable: true, droppable: true);
             shipFields.Add(dockedField);
         }
+        else if (snapshot.Landing.Phase is LandingPhase.Descent or LandingPhase.Takeoff
+            && snapshot.Landing.BodyIndex >= 0
+            && snapshot.Landing.BodyIndex < model.BodyCount)
+        {
+            string phaseText = snapshot.Landing.Phase == LandingPhase.Descent ? "СНИЖЕНИЕ: " : "ВЗЛЁТ: ";
+            dockedField = new InfoField(
+                string.Empty,
+                phaseText + model.Body(snapshot.Landing.BodyIndex).Planet.Name,
+                Green,
+                2,
+                truncatable: true,
+                droppable: true);
+            shipFields.Add(dockedField);
+        }
 
         string targetText = snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < model.BodyCount
             ? FormatInvariant($"{snapshot.TargetBodyIndex + 1}. {model.Body(snapshot.TargetBodyIndex).Planet.Name}")
@@ -839,11 +860,10 @@ public partial class SystemMapOverlay : Control
             shipFields.Add(supercruiseField);
         }
 
-        string speedText = snapshot.Supercruise
-            ? FormatInvariant($"{snapshot.Speed:0} SU/с")
-            : FormatInvariant($"{snapshot.Speed:0.00} SU/с");
+        string speedText = FlightScaleBands.FormatSpeedAu(snapshot.Speed, snapshot.Supercruise);
         shipFields.Add(new InfoField("Скорость: ", speedText, TextMain, 1));
         shipFields.Add(new InfoField("Топливо: ", FormatInvariant($"{snapshot.Fuel:0.0}"), TextMain, 1));
+        shipFields.Add(new InfoField("Δv: ", FlightScaleBands.FormatDeltaVAu(snapshot.RemainingDeltaV), TextMain, 1));
         shipFields.Add(
             new InfoField("Заряд прыжка: ", FormatInvariant($"{snapshot.Computer.JumpCharge / 10}%"), TextMain, 1));
         shipFields.Add(new InfoField("Кредиты: ", FormatInvariant($"{snapshot.Credits:0}"), TextMain, 1));
@@ -1075,14 +1095,6 @@ public partial class SystemMapOverlay : Control
     };
 
     private static string FormatInvariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
-
-    /// <summary>Адаптивная точность дистанции: 0.000 для &lt;1 SU, 0.00 для &lt;100 SU, 0 для больших.</summary>
-    private static string FormatDistance(double distance) => distance switch
-    {
-        < 1.0 => distance.ToString("0.000", CultureInfo.InvariantCulture),
-        < 100.0 => distance.ToString("0.00", CultureInfo.InvariantCulture),
-        _ => distance.ToString("0", CultureInfo.InvariantCulture),
-    };
 
     private static double NiceScaleValue(double raw)
     {

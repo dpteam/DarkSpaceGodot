@@ -64,7 +64,8 @@ public partial class StarSystemView : Node3D
 
     private float _yaw = 0.6f;
     private float _pitch = 0.9f;
-    private float _distance = 700.0f;
+    // Орбиты V2 — 0.45..40 а.е.: обзорная дистанция ~120 а.е. показывает всю систему.
+    private float _distance = 120.0f;
     private bool _dragging;
     private Vector2 _pressPosition;
     private bool _pressMoved;
@@ -533,7 +534,8 @@ public partial class StarSystemView : Node3D
             $"[b]{planet.Name}[/b]  ({planet.Type})",
             $"Гравитация {planet.Gravity:0.0}g · температура {planet.TemperatureCelsius:0.0}°C",
             $"Атмосфера: {planet.Atmosphere}",
-            $"Орбита: a = {orbit.SemiMajorAxis:0.00} SU · e = {orbit.Eccentricity:0.00} · период {orbit.PeriodSeconds:0.0} с",
+            $"Орбита: a = {orbit.SemiMajorAxis:0.00} а.е. · e = {orbit.Eccentricity:0.00} · период {orbit.PeriodSeconds:0.0} с",
+            $"Радиус {ScaleModelV2.PlanetRadiusAu(planet.Type) * ScaleModelV2.AuKm:0} км",
             string.Empty,
             planet.Description,
         };

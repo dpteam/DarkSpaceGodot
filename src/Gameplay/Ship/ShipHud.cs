@@ -35,22 +35,37 @@ public partial class ShipHud : Control
     /// <summary>Текущая тяга (0..1) для индикатора.</summary>
     public float ThrustLevel;
 
+    /// <summary>Маркер небесного тела/станции на экране (проекция из 3D-вида полёта).</summary>
+    /// <param name="Screen">Экранная позиция в логических пикселях 640×480.</param>
+    /// <param name="OnScreen">Попала ли точка в экран (иначе прижата к краю как указатель).</param>
+    /// <param name="IsTarget">Является ли объект выбранной целью.</param>
+    /// <param name="IsStation">Станция (ромб) или планета (кружок).</param>
+    /// <param name="DistanceAu">Дистанция до объекта, а.е.</param>
+    /// <param name="Label">Подпись (дистанция); пустая — без подписи.</param>
+    public readonly record struct SkyMarker(
+        Vector2 Screen,
+        bool OnScreen,
+        bool IsTarget,
+        bool IsStation,
+        float DistanceAu,
+        string Label);
+
     /// <summary>Есть ли ненулевая скорость для маркера вектора скорости.</summary>
     public bool HasVelocityMarker;
 
     /// <summary>Направление вектора скорости в экранных осях (−1..1).</summary>
     public Vector2 VelocityMarker;
 
-    /// <summary>Дальность сканера в игровых единицах.</summary>
-    public float ScannerRange = 9000.0f;
+    /// <summary>Дальность сканера в а.е.</summary>
+    public float ScannerRange = (float)FlightScaleBands.ScannerRangeAu;
 
-    /// <summary>Максимальная скорость обычного полёта (для шкалы скорости).</summary>
+    /// <summary>Максимальная скорость обычного полёта (для шкалы скорости), а.е./с.</summary>
     public double MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
 
-    /// <summary>Опорная дистанция логарифмической шкалы сканера (SU): ближние планеты не слипаются в центре.</summary>
-    public const float ScannerLogBase = 50.0f;
+    /// <summary>Опорная дистанция логарифмической шкалы сканера (а.е.): ближние планеты не слипаются в центре.</summary>
+    public const float ScannerLogBase = (float)FlightScaleBands.ScannerLogBaseAu;
 
-    /// <summary>Текущий предел скорости вблизи тел (для отметки на шкале).</summary>
+    /// <summary>Текущий предел скорости вблизи тел (для отметки на шкале), а.е./с.</summary>
     public double SpeedLimit = double.PositiveInfinity;
 
     /// <summary>Текущий снимок симуляции.</summary>
@@ -58,6 +73,12 @@ public partial class ShipHud : Control
 
     /// <summary>Блипы для сканера (заполняется видом полёта каждый кадр).</summary>
     public readonly List<ScannerBlip> Blips = new();
+
+    /// <summary>Экранные маркеры тел/станции (заполняется видом полёта каждый кадр).</summary>
+    public readonly List<SkyMarker> SkyMarkers = new();
+
+    /// <summary>Показывать ли маркеры (скрываются в полосе посадки).</summary>
+    public bool MarkersVisible = true;
 
     private const float DashboardHeight = 104f;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
@@ -72,9 +93,66 @@ public partial class ShipHud : Control
     public override void _Draw()
     {
         Vector2 size = Size;
+        DrawSkyMarkers();
         DrawCrosshair(size);
         DrawDashboard(size);
     }
+
+    private void DrawSkyMarkers()
+    {
+        if (!MarkersVisible || SkyMarkers.Count == 0)
+        {
+            return;
+        }
+
+        Font font = ThemeDB.FallbackFont;
+        foreach (SkyMarker marker in SkyMarkers)
+        {
+            Color color = marker.IsTarget ? Green : Cyan;
+            Vector2 p = marker.Screen;
+            if (marker.IsTarget)
+            {
+                float r = 7f;
+                DrawLine(p + new Vector2(-r, -r), p + new Vector2(-r + 3f, -r), color, 1.5f);
+                DrawLine(p + new Vector2(-r, -r), p + new Vector2(-r, -r + 3f), color, 1.5f);
+                DrawLine(p + new Vector2(r, -r), p + new Vector2(r - 3f, -r), color, 1.5f);
+                DrawLine(p + new Vector2(r, -r), p + new Vector2(r, -r + 3f), color, 1.5f);
+                DrawLine(p + new Vector2(-r, r), p + new Vector2(-r + 3f, r), color, 1.5f);
+                DrawLine(p + new Vector2(-r, r), p + new Vector2(-r, r - 3f), color, 1.5f);
+                DrawLine(p + new Vector2(r, r), p + new Vector2(r - 3f, r), color, 1.5f);
+                DrawLine(p + new Vector2(r, r), p + new Vector2(r, r - 3f), color, 1.5f);
+                DrawRect(new Rect2(p.X - 1f, p.Y - 1f, 2f, 2f), color);
+            }
+            else if (marker.IsStation)
+            {
+                const float r = 5f;
+                Vector2 top = p + new Vector2(0f, -r);
+                Vector2 right = p + new Vector2(r, 0f);
+                Vector2 bottom = p + new Vector2(0f, r);
+                Vector2 left = p + new Vector2(-r, 0f);
+                DrawLine(top, right, WithAlpha(color, 0.9f), 1.2f);
+                DrawLine(right, bottom, WithAlpha(color, 0.9f), 1.2f);
+                DrawLine(bottom, left, WithAlpha(color, 0.9f), 1.2f);
+                DrawLine(left, top, WithAlpha(color, 0.9f), 1.2f);
+            }
+            else
+            {
+                DrawArc(p, 3.5f, 0f, Mathf.Tau, 14, WithAlpha(color, 0.55f), 1f);
+                DrawRect(new Rect2(p.X - 0.75f, p.Y - 0.75f, 1.5f, 1.5f), WithAlpha(color, 0.9f));
+            }
+
+            if (marker.IsTarget && marker.Label.Length > 0 && font is not null)
+            {
+                Vector2 textPos = new(
+                    Mathf.Clamp(p.X - 24f, 6f, Mathf.Max(6f, Size.X - 150f)),
+                    Mathf.Clamp(p.Y + 20f, 20f, Size.Y - DashboardHeight - 8f));
+                DrawTextSmall(textPos + new Vector2(1f, 1f), marker.Label, new Color(0f, 0f, 0f, 0.85f));
+                DrawTextSmall(textPos, marker.Label, color);
+            }
+        }
+    }
+
+    private static Color WithAlpha(Color color, float alpha) => new(color.R, color.G, color.B, alpha);
 
     private void DrawCrosshair(Vector2 size)
     {
@@ -134,8 +212,8 @@ public partial class ShipHud : Control
         DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 14f, Mathf.Max(0f, fill - 3f)), speedColor);
         DrawTextSmall(new Vector2(x, top + 30f), supercruise ? "СВХ" : "СПД");
         string speedText = supercruise
-            ? speed.ToString("0", CultureInfo.InvariantCulture)
-            : speed.ToString("0.00", CultureInfo.InvariantCulture);
+            ? speed.ToString("0.00", CultureInfo.InvariantCulture)
+            : speed.ToString("0.0000", CultureInfo.InvariantCulture);
         DrawTextSmall(new Vector2(x, top + 18f), speedText, supercruise ? Cyan : new Color(0.55f, 0.75f, 0.55f));
 
         // Отметка локального предела скорости (подлёт к станции/планете); в суперкруизе не нужна.
@@ -236,14 +314,14 @@ public partial class ShipHud : Control
             {
                 DrawRect(new Rect2(bx - 5f, by - 5f, 10f, 10f), Green, false, 1f);
                 // Подпись дистанции — над сканером, чтобы не перекрывать блипы.
-                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), $"{FormatDistance(blip.Distance)} ед.");
+                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), FlightScaleBands.FormatDistanceAu(blip.Distance));
             }
         }
 
         // Метка нашего корабля — в центре.
         DrawRect(new Rect2(center.X - 2f, center.Y - 2f, 5f, 4f), Green);
         DrawTextSmall(new Vector2(sx + 4f, sy + 10f), "СКАНЕР");
-        DrawTextSmall(new Vector2(sx + sw - 40f, sy + 10f), $"{ScannerRange:0}");
+        DrawTextSmall(new Vector2(sx + sw - 52f, sy + 10f), $"{ScannerRange:0} а.е.");
     }
 
     /// <summary>
@@ -257,13 +335,6 @@ public partial class ShipHud : Control
             / Mathf.Log(1f + (ScannerRange / ScannerLogBase));
         return Mathf.Clamp(sign * magnitude, -1f, 1f);
     }
-
-    private static string FormatDistance(float distance) => distance switch
-    {
-        < 1f => distance.ToString("0.000", CultureInfo.InvariantCulture),
-        < 100f => distance.ToString("0.00", CultureInfo.InvariantCulture),
-        _ => distance.ToString("0", CultureInfo.InvariantCulture),
-    };
 
     private void DrawEllipse(Vector2 center, float rx, float ry, Color color)
     {

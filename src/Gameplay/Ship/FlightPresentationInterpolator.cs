@@ -130,6 +130,21 @@ public static class FlightPresentationInterpolator
             ? current.Speed
             : previous.Speed + ((current.Speed - previous.Speed) * t);
 
+        // Посадка/взлёт длятся секунды: прогресс, высота и нагрев должны быть плавными между тиками.
+        LandingSnapshot landing = current.Landing;
+        if (previous.Landing.Phase == current.Landing.Phase
+            && previous.Landing.BodyIndex == current.Landing.BodyIndex
+            && (current.Landing.Phase == LandingPhase.Descent || current.Landing.Phase == LandingPhase.Takeoff))
+        {
+            landing = current.Landing with
+            {
+                Progress = previous.Landing.Progress + ((current.Landing.Progress - previous.Landing.Progress) * t),
+                AltitudeKm = previous.Landing.AltitudeKm
+                    + ((current.Landing.AltitudeKm - previous.Landing.AltitudeKm) * t),
+                EntryHeat = previous.Landing.EntryHeat + ((current.Landing.EntryHeat - previous.Landing.EntryHeat) * t),
+            };
+        }
+
         return current with
         {
             SimTime = previous.SimTime + (dt * t),
@@ -140,6 +155,7 @@ public static class FlightPresentationInterpolator
             AngularVelocity = Lerp(previous.AngularVelocity, current.AngularVelocity, t),
             GForce = Lerp(previous.GForce, current.GForce, t),
             Thrust = Lerp(previous.Thrust, current.Thrust, t),
+            Landing = landing,
         };
     }
 
