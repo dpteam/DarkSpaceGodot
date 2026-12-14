@@ -1,0 +1,300 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
+  <title>Dark Space — процедурная вселенная // PS1</title>
+  <desc>Brand lockup: fractal gate emblem, custom geometric DARK SPACE wordmark and pixel-font tagline on a deep-space panel.</desc>
+<defs>
+  <linearGradient id="panelBg" x1="80" y1="6" x2="1120" y2="316" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#0c1840"/>
+    <stop offset=".42" stop-color="#060a1c"/>
+    <stop offset=".78" stop-color="#04050f"/>
+    <stop offset="1" stop-color="#02030a"/>
+  </linearGradient>
+  <radialGradient id="panelGlowL" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(160 164) rotate(90) scale(320 300)">
+    <stop offset="0" stop-color="#2a6dff" stop-opacity=".38"/>
+    <stop offset=".46" stop-color="#1436a8" stop-opacity=".2"/>
+    <stop offset="1" stop-color="#0a1230" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="panelGlowR" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(760 170) rotate(90) scale(470 230)">
+    <stop offset="0" stop-color="#6a35ff" stop-opacity=".2"/>
+    <stop offset=".55" stop-color="#2a3fd0" stop-opacity=".09"/>
+    <stop offset="1" stop-color="#0a1230" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="panelRim" x1="20" y1="4" x2="1176" y2="318" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#bdfdff" stop-opacity=".95"/>
+    <stop offset=".3" stop-color="#1b8dff" stop-opacity=".75"/>
+    <stop offset=".62" stop-color="#7a4cff" stop-opacity=".75"/>
+    <stop offset=".86" stop-color="#ff5fd2" stop-opacity=".75"/>
+    <stop offset="1" stop-color="#ff9a3d" stop-opacity=".85"/>
+  </linearGradient>
+  <linearGradient id="wordGrad" x1="0" y1="0" x2="0" y2="100" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#ffffff"/>
+    <stop offset=".34" stop-color="#e2fcff"/>
+    <stop offset=".68" stop-color="#9eefff"/>
+    <stop offset="1" stop-color="#4bb9ff"/>
+  </linearGradient>
+  <linearGradient id="divider" x1="316" y1="218.4" x2="1136" y2="218.4" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#25d9ff" stop-opacity=".85"/>
+    <stop offset=".45" stop-color="#2b8cff" stop-opacity=".5"/>
+    <stop offset="1" stop-color="#7a4cff" stop-opacity=".12"/>
+  </linearGradient>
+  <clipPath id="panel"><rect x="2" y="2" width="1196" height="316" rx="36"/></clipPath>
+
+  <linearGradient id="bg" x1="20" y1="4" x2="108" y2="124" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#0c1840"/>
+    <stop offset=".46" stop-color="#05060f"/>
+    <stop offset="1" stop-color="#02030a"/>
+  </linearGradient>
+  <radialGradient id="halo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 63) rotate(90) scale(58 56)">
+    <stop offset="0" stop-color="#3d7dff" stop-opacity=".62"/>
+    <stop offset=".46" stop-color="#1b3fc4" stop-opacity=".3"/>
+    <stop offset=".8" stop-color="#0d1c5e" stop-opacity=".1"/>
+    <stop offset="1" stop-color="#0a1230" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="rim" x1="16" y1="4" x2="112" y2="124" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#bdfdff" stop-opacity=".95"/>
+    <stop offset=".32" stop-color="#1b8dff" stop-opacity=".8"/>
+    <stop offset=".66" stop-color="#8a5cff" stop-opacity=".85"/>
+    <stop offset="1" stop-color="#ff5fd2" stop-opacity=".8"/>
+  </linearGradient>
+  <clipPath id="tile"><rect x="2" y="2" width="124" height="124" rx="27"/></clipPath>
+
+  <radialGradient id="orbGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 64) rotate(90) scale(28)">
+    <stop offset="0" stop-color="#ff4fd8" stop-opacity=".85"/>
+    <stop offset=".34" stop-color="#c23cff" stop-opacity=".5"/>
+    <stop offset=".68" stop-color="#6a35ff" stop-opacity=".2"/>
+    <stop offset="1" stop-color="#6a35ff" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="orbBody" cx="60" cy="59" r="15.6" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#ffffff"/>
+    <stop offset=".16" stop-color="#ffd6fa"/>
+    <stop offset=".4" stop-color="#ff5ad9"/>
+    <stop offset=".7" stop-color="#c23cff"/>
+    <stop offset="1" stop-color="#572bf0"/>
+  </radialGradient>
+
+  <linearGradient id="frame1" x1="28" y1="23" x2="101" y2="105" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#d2feff"/>
+    <stop offset=".32" stop-color="#25e2ff"/>
+    <stop offset=".7" stop-color="#158dff"/>
+    <stop offset="1" stop-color="#2359ff"/>
+  </linearGradient>
+  <linearGradient id="frame2" x1="39" y1="37" x2="90" y2="93" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#86f6ff"/>
+    <stop offset=".44" stop-color="#2a9cff"/>
+    <stop offset="1" stop-color="#765bff"/>
+  </linearGradient>
+  <linearGradient id="frame3" x1="48" y1="46" x2="82" y2="84" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#8aa8ff"/>
+    <stop offset=".48" stop-color="#b45cff"/>
+    <stop offset="1" stop-color="#ff5fd2"/>
+  </linearGradient>
+  <linearGradient id="orbit" x1="11.5" y1="64" x2="116.5" y2="64" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#ff6a00"/>
+    <stop offset=".3" stop-color="#ff9a2e"/>
+    <stop offset=".56" stop-color="#ffe4b0"/>
+    <stop offset=".8" stop-color="#ff7a00"/>
+    <stop offset="1" stop-color="#c94a00"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#panel)">
+  <rect x="2" y="2" width="1196" height="316" fill="url(#panelBg)"/>
+  <rect x="2" y="2" width="1196" height="316" fill="url(#panelGlowL)"/>
+  <rect x="2" y="2" width="1196" height="316" fill="url(#panelGlowR)"/>
+
+  <g opacity=".55">
+    <rect x="914" y="26" width="350" height="350" transform="rotate(17 1089 201)" stroke="#1db9ff" stroke-opacity=".13" stroke-width="2"/>
+    <rect x="956" y="68" width="266" height="266" transform="rotate(34 1089 201)" stroke="#7a5cff" stroke-opacity=".12" stroke-width="2"/>
+    <rect x="1004" y="116" width="170" height="170" transform="rotate(51 1089 201)" stroke="#ff5fd2" stroke-opacity=".09" stroke-width="2"/>
+  </g>
+    <g fill="#9ffcff" opacity=".018">
+    <rect x="6" y="10" width="1188" height="1"/>
+    <rect x="6" y="15" width="1188" height="1"/>
+    <rect x="6" y="20" width="1188" height="1"/>
+    <rect x="6" y="25" width="1188" height="1"/>
+    <rect x="6" y="30" width="1188" height="1"/>
+    <rect x="6" y="35" width="1188" height="1"/>
+    <rect x="6" y="40" width="1188" height="1"/>
+    <rect x="6" y="45" width="1188" height="1"/>
+    <rect x="6" y="50" width="1188" height="1"/>
+    <rect x="6" y="55" width="1188" height="1"/>
+    <rect x="6" y="60" width="1188" height="1"/>
+    <rect x="6" y="65" width="1188" height="1"/>
+    <rect x="6" y="70" width="1188" height="1"/>
+    <rect x="6" y="75" width="1188" height="1"/>
+    <rect x="6" y="80" width="1188" height="1"/>
+    <rect x="6" y="85" width="1188" height="1"/>
+    <rect x="6" y="90" width="1188" height="1"/>
+    <rect x="6" y="95" width="1188" height="1"/>
+    <rect x="6" y="100" width="1188" height="1"/>
+    <rect x="6" y="105" width="1188" height="1"/>
+    <rect x="6" y="110" width="1188" height="1"/>
+    <rect x="6" y="115" width="1188" height="1"/>
+    <rect x="6" y="120" width="1188" height="1"/>
+    <rect x="6" y="125" width="1188" height="1"/>
+    <rect x="6" y="130" width="1188" height="1"/>
+    <rect x="6" y="135" width="1188" height="1"/>
+    <rect x="6" y="140" width="1188" height="1"/>
+    <rect x="6" y="145" width="1188" height="1"/>
+    <rect x="6" y="150" width="1188" height="1"/>
+    <rect x="6" y="155" width="1188" height="1"/>
+    <rect x="6" y="160" width="1188" height="1"/>
+    <rect x="6" y="165" width="1188" height="1"/>
+    <rect x="6" y="170" width="1188" height="1"/>
+    <rect x="6" y="175" width="1188" height="1"/>
+    <rect x="6" y="180" width="1188" height="1"/>
+    <rect x="6" y="185" width="1188" height="1"/>
+    <rect x="6" y="190" width="1188" height="1"/>
+    <rect x="6" y="195" width="1188" height="1"/>
+    <rect x="6" y="200" width="1188" height="1"/>
+    <rect x="6" y="205" width="1188" height="1"/>
+    <rect x="6" y="210" width="1188" height="1"/>
+    <rect x="6" y="215" width="1188" height="1"/>
+    <rect x="6" y="220" width="1188" height="1"/>
+    <rect x="6" y="225" width="1188" height="1"/>
+    <rect x="6" y="230" width="1188" height="1"/>
+    <rect x="6" y="235" width="1188" height="1"/>
+    <rect x="6" y="240" width="1188" height="1"/>
+    <rect x="6" y="245" width="1188" height="1"/>
+    <rect x="6" y="250" width="1188" height="1"/>
+    <rect x="6" y="255" width="1188" height="1"/>
+    <rect x="6" y="260" width="1188" height="1"/>
+    <rect x="6" y="265" width="1188" height="1"/>
+    <rect x="6" y="270" width="1188" height="1"/>
+    <rect x="6" y="275" width="1188" height="1"/>
+    <rect x="6" y="280" width="1188" height="1"/>
+    <rect x="6" y="285" width="1188" height="1"/>
+    <rect x="6" y="290" width="1188" height="1"/>
+    <rect x="6" y="295" width="1188" height="1"/>
+    <rect x="6" y="300" width="1188" height="1"/>
+    <rect x="6" y="305" width="1188" height="1"/>
+    <rect x="6" y="310" width="1188" height="1"/>
+  </g>
+
+  <g>
+    <rect x="880" y="36" width="4" height="4" fill="#7CFC00" opacity=".95"/>
+    <rect x="870" y="24" width="2.5" height="2.5" fill="#9ffcff" opacity=".7"/>
+    <rect x="1146" y="52" width="3.5" height="3.5" fill="#00e5ff"/>
+    <rect x="1154" y="60" width="1.8" height="1.8" fill="#9ffcff" opacity=".7"/>
+    <rect x="1058" y="30" width="2.5" height="2.5" fill="#ff9a3d" opacity=".9"/>
+    <rect x="1173" y="272" width="3" height="3" fill="#7CFC00"/>
+    <rect x="1120" y="288" width="2.2" height="2.2" fill="#9ffcff" opacity=".8"/>
+    <rect x="982" y="284" width="2.5" height="2.5" fill="#ff7ee6" opacity=".85"/>
+    <rect x="910" y="294" width="2" height="2" fill="#00e5ff" opacity=".75"/>
+    <rect x="1160" y="36" width="2" height="2" fill="#ff7ee6" opacity=".85"/>
+    <rect x="303" y="286" width="2.5" height="2.5" fill="#00e5ff" opacity=".75"/>
+    <rect x="740" y="38" width="2.2" height="2.2" fill="#9ffcff" opacity=".65"/>
+    <path d="M1134 24 h3 v8 h-3 z M1128 27 h15 v2.5 h-15 z" fill="#9ffcff" opacity=".65"/>
+    <path d="M298 30 h2.5 v7 h-2.5 z M293 32.5 h13 v2.5 h-13 z" fill="#00e5ff" opacity=".55"/>
+  </g>
+  <rect x="1160" y="282" width="2.5" height="2.5" fill="#00e5ff" opacity="0.5"/>
+  <rect x="1164" y="278" width="2.5" height="2.5" fill="#00e5ff" opacity="0.45"/>
+  <rect x="1166" y="282" width="2.5" height="2.5" fill="#00e5ff" opacity="0.32"/>
+  <rect x="1162" y="286" width="2.5" height="2.5" fill="#00e5ff" opacity="0.3"/>
+  <rect x="1168" y="274" width="2.5" height="2.5" fill="#00e5ff" opacity="0.25"/>
+  <rect x="1158" y="288" width="2.5" height="2.5" fill="#00e5ff" opacity="0.25"/>
+  <rect x="1156" y="280" width="2.5" height="2.5" fill="#00e5ff" opacity="0.18"/>
+  <!-- emblem mark: same fractal gate motif as icon.svg -->
+  <g transform="translate(38.26 40.26) scale(1.870968)">
+    <g clip-path="url(#tile)">
+      <rect x="2" y="2" width="124" height="124" fill="url(#bg)"/>
+      <rect x="2" y="2" width="124" height="124" fill="url(#halo)"/>
+      <rect x="8" y="12" width="2" height="2" fill="#00e5ff" opacity="0.55"/>
+<rect x="12" y="8" width="2" height="2" fill="#00e5ff" opacity="0.5"/>
+<rect x="10" y="10" width="2" height="2" fill="#00e5ff" opacity="0.35"/>
+<rect x="14" y="12" width="2" height="2" fill="#00e5ff" opacity="0.28"/>
+<rect x="12" y="14" width="2" height="2" fill="#00e5ff" opacity="0.25"/>
+<rect x="16" y="8" width="2" height="2" fill="#00e5ff" opacity="0.22"/>
+<rect x="8" y="16" width="2" height="2" fill="#00e5ff" opacity="0.25"/>
+<rect x="16" y="14" width="2" height="2" fill="#00e5ff" opacity="0.16"/>
+<rect x="14" y="16" width="2" height="2" fill="#00e5ff" opacity="0.16"/>
+<rect x="10" y="18" width="2" height="2" fill="#00e5ff" opacity="0.14"/>
+      <g transform="rotate(-26.5 64 64)">
+        <path d="M11.5 64 A52.5 17 0 0 1 116.5 64" stroke="#ff7a00" stroke-opacity=".13" stroke-width="7"/>
+        <path d="M11.5 64 A52.5 17 0 0 1 116.5 64" stroke="#ff8a1f" stroke-opacity=".68" stroke-width="2.3"/>
+      </g>
+      <g>
+        <rect x="28" y="28" width="72" height="72" transform="rotate(-13 64 64)" stroke="#00b7ff" stroke-opacity=".17" stroke-width="12"/>
+        <rect x="37.5" y="37.5" width="53" height="53" transform="rotate(15 64 64)" stroke="#2b7bff" stroke-opacity=".17" stroke-width="10"/>
+        <rect x="46" y="46" width="36" height="36" transform="rotate(-37 64 64)" stroke="#b44cff" stroke-opacity=".2" stroke-width="9"/>
+        <rect x="28" y="28" width="72" height="72" transform="rotate(-13 64 64)" stroke="url(#frame1)" stroke-width="5.6"/>
+        <rect x="37.5" y="37.5" width="53" height="53" transform="rotate(15 64 64)" stroke="url(#frame2)" stroke-width="5"/>
+        <rect x="46" y="46" width="36" height="36" transform="rotate(-37 64 64)" stroke="url(#frame3)" stroke-width="4.4"/>
+      </g>
+      <g>
+    <circle cx="64" cy="64" r="28" fill="url(#orbGlow)"/>
+    <circle cx="64" cy="64" r="14.9" fill="none" stroke="#ff8ee8" stroke-opacity=".78" stroke-width="1.3"/>
+    <circle cx="64" cy="64" r="12.7" fill="#05060f" fill-opacity=".6"/>
+    <circle cx="64" cy="64" r="11.4" fill="url(#orbBody)"/>
+    <ellipse cx="60.2" cy="59.4" rx="3.7" ry="2.4" transform="rotate(-32 60.2 59.4)" fill="#fff" fill-opacity=".92"/>
+</g>
+      <g transform="rotate(-26.5 64 64)">
+        <path d="M11.5 64 A52.5 17 0 0 0 116.5 64" stroke="#ff7a00" stroke-opacity=".26" stroke-width="8"/>
+        <path d="M11.5 64 A52.5 17 0 0 0 116.5 64" stroke="url(#orbit)" stroke-width="3.2"/>
+      </g>
+      <rect x="6" y="8" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="12" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="16" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="20" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="24" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="28" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="32" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="36" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="40" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="44" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="48" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="52" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="56" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="60" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="64" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="68" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="72" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="76" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="80" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="84" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="88" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="92" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="96" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="100" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="104" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="108" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="112" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="116" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+<rect x="6" y="120" width="116" height="1" fill="#9ffcff" opacity=".035"/>
+
+    <g>
+      <rect x="103" y="24" width="3" height="3" fill="#7CFC00"/>
+      <rect x="108" y="27" width="1.5" height="1.5" fill="#7CFC00" opacity=".55"/>
+      <rect x="21" y="96" width="2.6" height="2.6" fill="#9ffcff"/>
+      <rect x="25" y="24" width="2.2" height="2.2" fill="#ffb347"/>
+      <rect x="104" y="94" width="2.2" height="2.2" fill="#00e5ff"/>
+      <rect x="30" y="105" width="1.6" height="1.6" fill="#ff7ee6" opacity=".9"/>
+      <rect x="94" y="18" width="1.5" height="1.5" fill="#9ffcff" opacity=".8"/>
+    </g>
+    </g>
+    <rect x="2.8" y="2.8" width="122.4" height="122.4" rx="26.4" stroke="url(#rim)" stroke-width="1.6"/>
+  </g>
+
+  <!-- eyebrow row -->
+  <rect x="316" y="66.4" width="7" height="7" fill="#ff9a3d"/>
+  <rect x="326" y="68.9" width="2.5" height="2.5" fill="#ff9a3d" opacity=".55"/>
+  <path d="M338 62.4h12v3h-12z M338 65.4h3v3h-3z M350 65.4h3v3h-3z M338 68.4h3v3h-3z M350 68.4h3v3h-3z M338 71.4h12v3h-12z M338 74.4h3v3h-3z M338 77.4h3v3h-3z M338 80.4h3v3h-3z M356 62.4h12v3h-12z M356 65.4h3v3h-3z M368 65.4h3v3h-3z M356 68.4h3v3h-3z M368 68.4h3v3h-3z M356 71.4h12v3h-12z M356 74.4h3v3h-3z M362 74.4h3v3h-3z M356 77.4h3v3h-3z M365 77.4h3v3h-3z M356 80.4h3v3h-3z M368 80.4h3v3h-3z M377 62.4h9v3h-9z M374 65.4h3v3h-3z M386 65.4h3v3h-3z M374 68.4h3v3h-3z M386 68.4h3v3h-3z M374 71.4h3v3h-3z M386 71.4h3v3h-3z M374 74.4h3v3h-3z M386 74.4h3v3h-3z M374 77.4h3v3h-3z M386 77.4h3v3h-3z M377 80.4h9v3h-9z M395 62.4h12v3h-12z M392 65.4h3v3h-3z M392 68.4h3v3h-3z M392 71.4h3v3h-3z M392 74.4h3v3h-3z M392 77.4h3v3h-3z M395 80.4h12v3h-12z M410 62.4h15v3h-15z M410 65.4h3v3h-3z M410 68.4h3v3h-3z M410 71.4h12v3h-12z M410 74.4h3v3h-3z M410 77.4h3v3h-3z M410 80.4h15v3h-15z M428 62.4h12v3h-12z M428 65.4h3v3h-3z M440 65.4h3v3h-3z M428 68.4h3v3h-3z M440 68.4h3v3h-3z M428 71.4h3v3h-3z M440 71.4h3v3h-3z M428 74.4h3v3h-3z M440 74.4h3v3h-3z M428 77.4h3v3h-3z M440 77.4h3v3h-3z M428 80.4h12v3h-12z M446 62.4h3v3h-3z M458 62.4h3v3h-3z M446 65.4h3v3h-3z M458 65.4h3v3h-3z M446 68.4h3v3h-3z M458 68.4h3v3h-3z M446 71.4h3v3h-3z M458 71.4h3v3h-3z M446 74.4h3v3h-3z M458 74.4h3v3h-3z M446 77.4h3v3h-3z M458 77.4h3v3h-3z M449 80.4h9v3h-9z M464 62.4h12v3h-12z M464 65.4h3v3h-3z M476 65.4h3v3h-3z M464 68.4h3v3h-3z M476 68.4h3v3h-3z M464 71.4h12v3h-12z M464 74.4h3v3h-3z M470 74.4h3v3h-3z M464 77.4h3v3h-3z M473 77.4h3v3h-3z M464 80.4h3v3h-3z M476 80.4h3v3h-3z M485 62.4h9v3h-9z M482 65.4h3v3h-3z M494 65.4h3v3h-3z M482 68.4h3v3h-3z M494 68.4h3v3h-3z M482 71.4h15v3h-15z M482 74.4h3v3h-3z M494 74.4h3v3h-3z M482 77.4h3v3h-3z M494 77.4h3v3h-3z M482 80.4h3v3h-3z M494 80.4h3v3h-3z M500 62.4h3v3h-3z M500 65.4h3v3h-3z M500 68.4h3v3h-3z M500 71.4h3v3h-3z M500 74.4h3v3h-3z M500 77.4h3v3h-3z M500 80.4h15v3h-15z M530 62.4h12v3h-12z M527 65.4h3v3h-3z M527 68.4h3v3h-3z M527 71.4h3v3h-3z M527 74.4h3v3h-3z M527 77.4h3v3h-3z M530 80.4h12v3h-12z M548 62.4h9v3h-9z M545 65.4h3v3h-3z M557 65.4h3v3h-3z M545 68.4h3v3h-3z M557 68.4h3v3h-3z M545 71.4h3v3h-3z M557 71.4h3v3h-3z M545 74.4h3v3h-3z M557 74.4h3v3h-3z M545 77.4h3v3h-3z M557 77.4h3v3h-3z M548 80.4h9v3h-9z M566 62.4h12v3h-12z M563 65.4h3v3h-3z M563 68.4h3v3h-3z M566 71.4h9v3h-9z M575 74.4h3v3h-3z M575 77.4h3v3h-3z M563 80.4h12v3h-12z M581 62.4h3v3h-3z M593 62.4h3v3h-3z M581 65.4h6v3h-6z M590 65.4h6v3h-6z M581 68.4h3v3h-3z M587 68.4h3v3h-3z M593 68.4h3v3h-3z M581 71.4h3v3h-3z M587 71.4h3v3h-3z M593 71.4h3v3h-3z M581 74.4h3v3h-3z M593 74.4h3v3h-3z M581 77.4h3v3h-3z M593 77.4h3v3h-3z M581 80.4h3v3h-3z M593 80.4h3v3h-3z M602 62.4h9v3h-9z M599 65.4h3v3h-3z M611 65.4h3v3h-3z M599 68.4h3v3h-3z M611 68.4h3v3h-3z M599 71.4h3v3h-3z M611 71.4h3v3h-3z M599 74.4h3v3h-3z M611 74.4h3v3h-3z M599 77.4h3v3h-3z M611 77.4h3v3h-3z M602 80.4h9v3h-9z M620 62.4h12v3h-12z M617 65.4h3v3h-3z M617 68.4h3v3h-3z M620 71.4h9v3h-9z M629 74.4h3v3h-3z M629 77.4h3v3h-3z M617 80.4h12v3h-12z" fill="#79deff"/>
+  <path d="M986 62.4h15v3h-15z M986 65.4h3v3h-3z M986 68.4h3v3h-3z M986 71.4h12v3h-12z M986 74.4h3v3h-3z M986 77.4h3v3h-3z M986 80.4h15v3h-15z M1007 62.4h12v3h-12z M1004 65.4h3v3h-3z M1004 68.4h3v3h-3z M1007 71.4h9v3h-9z M1016 74.4h3v3h-3z M1016 77.4h3v3h-3z M1004 80.4h12v3h-12z M1022 62.4h15v3h-15z M1028 65.4h3v3h-3z M1028 68.4h3v3h-3z M1028 71.4h3v3h-3z M1028 74.4h3v3h-3z M1028 77.4h3v3h-3z M1028 80.4h3v3h-3z M1046 77.4h6v3h-6z M1046 80.4h6v3h-6z M1070 62.4h9v3h-9z M1067 65.4h3v3h-3z M1079 65.4h3v3h-3z M1079 68.4h3v3h-3z M1076 71.4h3v3h-3z M1073 74.4h3v3h-3z M1070 77.4h3v3h-3z M1067 80.4h15v3h-15z M1088 62.4h9v3h-9z M1085 65.4h3v3h-3z M1097 65.4h3v3h-3z M1085 68.4h3v3h-3z M1094 68.4h6v3h-6z M1085 71.4h3v3h-3z M1091 71.4h3v3h-3z M1097 71.4h3v3h-3z M1085 74.4h6v3h-6z M1097 74.4h3v3h-3z M1085 77.4h3v3h-3z M1097 77.4h3v3h-3z M1088 80.4h9v3h-9z M1106 62.4h9v3h-9z M1103 65.4h3v3h-3z M1115 65.4h3v3h-3z M1115 68.4h3v3h-3z M1112 71.4h3v3h-3z M1109 74.4h3v3h-3z M1106 77.4h3v3h-3z M1103 80.4h15v3h-15z M1124 62.4h9v3h-9z M1121 65.4h3v3h-3z M1121 68.4h12v3h-12z M1121 71.4h3v3h-3z M1133 71.4h3v3h-3z M1121 74.4h3v3h-3z M1133 74.4h3v3h-3z M1121 77.4h3v3h-3z M1133 77.4h3v3h-3z M1124 80.4h9v3h-9z" fill="#607bb8"/>
+
+  <!-- wordmark: custom geometric lettering + extrusion + soft glow -->
+  <g transform="translate(316 96.4) scale(1.00000)">
+    <g transform="translate(7 8)" fill="#0b2f86" opacity=".9"><path d="M0 6 L6 0 L40 0 L50.24 4.24 L67.76 21.76 L72 32 L72 68 L67.76 78.24 L50.24 95.76 L40 100 L6 100 L0 94 Z M20 20 L40 20 L52 32 L52 68 L40 80 L20 80 Z M112 0 L146 0 L168 100 L147 100 L141.8 76 L116.2 76 L111 100 L90 100 Z M129 13.6 L138.8 58 L119.2 58 Z M186 0 L232 0 L260 28 L260 48 L246 62 L260 100 L236 100 L224 70 L206 70 L206 100 L186 100 Z M206 20 L224 20 L240 36 L240 44 L230 54 L206 54 Z M278 0 L298 0 L298 32 L326 0 L352 0 L320 48 L354 100 L330 100 L302 60 L298 66 L298 100 L278 100 Z M400 7 L407 0 L461 0 L468 7 L468 13 L461 20 L428 20 L421 27 L421 33 L428 40 L461 40 L468 47 L468 93 L461 100 L407 100 L400 93 L400 87 L407 80 L440 80 L447 73 L447 67 L440 60 L407 60 L400 53 Z M486 6 L492 0 L526 0 L536.24 4.24 L553.76 21.76 L558 32 L558 44 L553.76 54.24 L536.24 71.76 L526 76 L512 76 L506 82 L506 94 L500 100 L492 100 L486 94 Z M506 20 L526 20 L538 32 L538 44 L526 56 L506 56 Z M598 0 L632 0 L654 100 L633 100 L627.8 76 L602.2 76 L597 100 L576 100 Z M615 13.6 L624.8 58 L605.2 58 Z M672 7 L679 0 L733 0 L740 7 L740 13 L733 20 L699 20 L692 27 L692 73 L699 80 L733 80 L740 87 L740 93 L733 100 L679 100 L672 93 Z M758 6 L764 0 L814 0 L820 6 L820 14 L814 20 L784 20 L778 26 L778 34 L784 40 L800 40 L806 46 L806 54 L800 60 L784 60 L778 66 L778 74 L784 80 L814 80 L820 86 L820 94 L814 100 L764 100 L758 94 Z" fill-rule="evenodd"/></g>
+    <g transform="translate(4 4.5)" fill="#123f9f" opacity=".95"><path d="M0 6 L6 0 L40 0 L50.24 4.24 L67.76 21.76 L72 32 L72 68 L67.76 78.24 L50.24 95.76 L40 100 L6 100 L0 94 Z M20 20 L40 20 L52 32 L52 68 L40 80 L20 80 Z M112 0 L146 0 L168 100 L147 100 L141.8 76 L116.2 76 L111 100 L90 100 Z M129 13.6 L138.8 58 L119.2 58 Z M186 0 L232 0 L260 28 L260 48 L246 62 L260 100 L236 100 L224 70 L206 70 L206 100 L186 100 Z M206 20 L224 20 L240 36 L240 44 L230 54 L206 54 Z M278 0 L298 0 L298 32 L326 0 L352 0 L320 48 L354 100 L330 100 L302 60 L298 66 L298 100 L278 100 Z M400 7 L407 0 L461 0 L468 7 L468 13 L461 20 L428 20 L421 27 L421 33 L428 40 L461 40 L468 47 L468 93 L461 100 L407 100 L400 93 L400 87 L407 80 L440 80 L447 73 L447 67 L440 60 L407 60 L400 53 Z M486 6 L492 0 L526 0 L536.24 4.24 L553.76 21.76 L558 32 L558 44 L553.76 54.24 L536.24 71.76 L526 76 L512 76 L506 82 L506 94 L500 100 L492 100 L486 94 Z M506 20 L526 20 L538 32 L538 44 L526 56 L506 56 Z M598 0 L632 0 L654 100 L633 100 L627.8 76 L602.2 76 L597 100 L576 100 Z M615 13.6 L624.8 58 L605.2 58 Z M672 7 L679 0 L733 0 L740 7 L740 13 L733 20 L699 20 L692 27 L692 73 L699 80 L733 80 L740 87 L740 93 L733 100 L679 100 L672 93 Z M758 6 L764 0 L814 0 L820 6 L820 14 L814 20 L784 20 L778 26 L778 34 L784 40 L800 40 L806 46 L806 54 L800 60 L784 60 L778 66 L778 74 L784 80 L814 80 L820 86 L820 94 L814 100 L764 100 L758 94 Z" fill-rule="evenodd"/></g>
+    <g stroke="#39c9ff" stroke-opacity=".16" stroke-width="12" stroke-linejoin="round"><path d="M0 6 L6 0 L40 0 L50.24 4.24 L67.76 21.76 L72 32 L72 68 L67.76 78.24 L50.24 95.76 L40 100 L6 100 L0 94 Z M20 20 L40 20 L52 32 L52 68 L40 80 L20 80 Z M112 0 L146 0 L168 100 L147 100 L141.8 76 L116.2 76 L111 100 L90 100 Z M129 13.6 L138.8 58 L119.2 58 Z M186 0 L232 0 L260 28 L260 48 L246 62 L260 100 L236 100 L224 70 L206 70 L206 100 L186 100 Z M206 20 L224 20 L240 36 L240 44 L230 54 L206 54 Z M278 0 L298 0 L298 32 L326 0 L352 0 L320 48 L354 100 L330 100 L302 60 L298 66 L298 100 L278 100 Z M400 7 L407 0 L461 0 L468 7 L468 13 L461 20 L428 20 L421 27 L421 33 L428 40 L461 40 L468 47 L468 93 L461 100 L407 100 L400 93 L400 87 L407 80 L440 80 L447 73 L447 67 L440 60 L407 60 L400 53 Z M486 6 L492 0 L526 0 L536.24 4.24 L553.76 21.76 L558 32 L558 44 L553.76 54.24 L536.24 71.76 L526 76 L512 76 L506 82 L506 94 L500 100 L492 100 L486 94 Z M506 20 L526 20 L538 32 L538 44 L526 56 L506 56 Z M598 0 L632 0 L654 100 L633 100 L627.8 76 L602.2 76 L597 100 L576 100 Z M615 13.6 L624.8 58 L605.2 58 Z M672 7 L679 0 L733 0 L740 7 L740 13 L733 20 L699 20 L692 27 L692 73 L699 80 L733 80 L740 87 L740 93 L733 100 L679 100 L672 93 Z M758 6 L764 0 L814 0 L820 6 L820 14 L814 20 L784 20 L778 26 L778 34 L784 40 L800 40 L806 46 L806 54 L800 60 L784 60 L778 66 L778 74 L784 80 L814 80 L820 86 L820 94 L814 100 L764 100 L758 94 Z" fill="#1a6dff" fill-opacity=".12" fill-rule="evenodd"/></g>
+    <path d="M0 6 L6 0 L40 0 L50.24 4.24 L67.76 21.76 L72 32 L72 68 L67.76 78.24 L50.24 95.76 L40 100 L6 100 L0 94 Z M20 20 L40 20 L52 32 L52 68 L40 80 L20 80 Z M112 0 L146 0 L168 100 L147 100 L141.8 76 L116.2 76 L111 100 L90 100 Z M129 13.6 L138.8 58 L119.2 58 Z M186 0 L232 0 L260 28 L260 48 L246 62 L260 100 L236 100 L224 70 L206 70 L206 100 L186 100 Z M206 20 L224 20 L240 36 L240 44 L230 54 L206 54 Z M278 0 L298 0 L298 32 L326 0 L352 0 L320 48 L354 100 L330 100 L302 60 L298 66 L298 100 L278 100 Z M400 7 L407 0 L461 0 L468 7 L468 13 L461 20 L428 20 L421 27 L421 33 L428 40 L461 40 L468 47 L468 93 L461 100 L407 100 L400 93 L400 87 L407 80 L440 80 L447 73 L447 67 L440 60 L407 60 L400 53 Z M486 6 L492 0 L526 0 L536.24 4.24 L553.76 21.76 L558 32 L558 44 L553.76 54.24 L536.24 71.76 L526 76 L512 76 L506 82 L506 94 L500 100 L492 100 L486 94 Z M506 20 L526 20 L538 32 L538 44 L526 56 L506 56 Z M598 0 L632 0 L654 100 L633 100 L627.8 76 L602.2 76 L597 100 L576 100 Z M615 13.6 L624.8 58 L605.2 58 Z M672 7 L679 0 L733 0 L740 7 L740 13 L733 20 L699 20 L692 27 L692 73 L699 80 L733 80 L740 87 L740 93 L733 100 L679 100 L672 93 Z M758 6 L764 0 L814 0 L820 6 L820 14 L814 20 L784 20 L778 26 L778 34 L784 40 L800 40 L806 46 L806 54 L800 60 L784 60 L778 66 L778 74 L784 80 L814 80 L820 86 L820 94 L814 100 L764 100 L758 94 Z" fill="url(#wordGrad)" fill-rule="evenodd"/>
+  </g>
+
+  <!-- divider -->
+  <rect x="316" y="218.4" width="820" height="1.4" fill="url(#divider)"/>
+  <rect x="316" y="216.1" width="18" height="6" fill="#ff9a3d"/>
+  <rect x="1126" y="217.1" width="10" height="4" fill="#7a4cff" opacity=".8"/>
+
+  <!-- tagline row -->
+  <path d="M316 234.4h17.5v3.5h-17.5z M316 237.9h3.5v3.5h-3.5z M330 237.9h3.5v3.5h-3.5z M316 241.4h3.5v3.5h-3.5z M330 241.4h3.5v3.5h-3.5z M316 244.9h3.5v3.5h-3.5z M330 244.9h3.5v3.5h-3.5z M316 248.4h3.5v3.5h-3.5z M330 248.4h3.5v3.5h-3.5z M316 251.9h3.5v3.5h-3.5z M330 251.9h3.5v3.5h-3.5z M316 255.4h3.5v3.5h-3.5z M330 255.4h3.5v3.5h-3.5z M337 234.4h14v3.5h-14z M337 237.9h3.5v3.5h-3.5z M351 237.9h3.5v3.5h-3.5z M337 241.4h3.5v3.5h-3.5z M351 241.4h3.5v3.5h-3.5z M337 244.9h14v3.5h-14z M337 248.4h3.5v3.5h-3.5z M337 251.9h3.5v3.5h-3.5z M337 255.4h3.5v3.5h-3.5z M361.5 234.4h10.5v3.5h-10.5z M358 237.9h3.5v3.5h-3.5z M372 237.9h3.5v3.5h-3.5z M358 241.4h3.5v3.5h-3.5z M372 241.4h3.5v3.5h-3.5z M358 244.9h3.5v3.5h-3.5z M372 244.9h3.5v3.5h-3.5z M358 248.4h3.5v3.5h-3.5z M372 248.4h3.5v3.5h-3.5z M358 251.9h3.5v3.5h-3.5z M372 251.9h3.5v3.5h-3.5z M361.5 255.4h10.5v3.5h-10.5z M379 234.4h3.5v3.5h-3.5z M393 234.4h3.5v3.5h-3.5z M379 237.9h3.5v3.5h-3.5z M393 237.9h3.5v3.5h-3.5z M379 241.4h3.5v3.5h-3.5z M393 241.4h3.5v3.5h-3.5z M379 244.9h3.5v3.5h-3.5z M393 244.9h3.5v3.5h-3.5z M379 248.4h3.5v3.5h-3.5z M393 248.4h3.5v3.5h-3.5z M379 251.9h17.5v3.5h-17.5z M393 255.4h3.5v3.5h-3.5z M400 234.4h17.5v3.5h-17.5z M400 237.9h3.5v3.5h-3.5z M400 241.4h3.5v3.5h-3.5z M400 244.9h14v3.5h-14z M400 248.4h3.5v3.5h-3.5z M400 251.9h3.5v3.5h-3.5z M400 255.4h17.5v3.5h-17.5z M424.5 234.4h10.5v3.5h-10.5z M424.5 237.9h3.5v3.5h-3.5z M431.5 237.9h3.5v3.5h-3.5z M424.5 241.4h3.5v3.5h-3.5z M431.5 241.4h3.5v3.5h-3.5z M424.5 244.9h3.5v3.5h-3.5z M431.5 244.9h3.5v3.5h-3.5z M424.5 248.4h3.5v3.5h-3.5z M431.5 248.4h3.5v3.5h-3.5z M421 251.9h17.5v3.5h-17.5z M421 255.4h3.5v3.5h-3.5z M435 255.4h3.5v3.5h-3.5z M442 234.4h3.5v3.5h-3.5z M456 234.4h3.5v3.5h-3.5z M442 237.9h3.5v3.5h-3.5z M456 237.9h3.5v3.5h-3.5z M445.5 241.4h3.5v3.5h-3.5z M452.5 241.4h3.5v3.5h-3.5z M449 244.9h3.5v3.5h-3.5z M449 248.4h3.5v3.5h-3.5z M449 251.9h3.5v3.5h-3.5z M449 255.4h3.5v3.5h-3.5z M463 234.4h14v3.5h-14z M463 237.9h3.5v3.5h-3.5z M477 237.9h3.5v3.5h-3.5z M463 241.4h3.5v3.5h-3.5z M477 241.4h3.5v3.5h-3.5z M463 244.9h14v3.5h-14z M463 248.4h3.5v3.5h-3.5z M463 251.9h3.5v3.5h-3.5z M463 255.4h3.5v3.5h-3.5z M484 234.4h3.5v3.5h-3.5z M498 234.4h3.5v3.5h-3.5z M484 237.9h3.5v3.5h-3.5z M498 237.9h3.5v3.5h-3.5z M484 241.4h3.5v3.5h-3.5z M498 241.4h3.5v3.5h-3.5z M484 244.9h17.5v3.5h-17.5z M484 248.4h3.5v3.5h-3.5z M498 248.4h3.5v3.5h-3.5z M484 251.9h3.5v3.5h-3.5z M498 251.9h3.5v3.5h-3.5z M484 255.4h3.5v3.5h-3.5z M498 255.4h3.5v3.5h-3.5z M508.5 234.4h10.5v3.5h-10.5z M505 237.9h3.5v3.5h-3.5z M519 237.9h3.5v3.5h-3.5z M505 241.4h3.5v3.5h-3.5z M519 241.4h3.5v3.5h-3.5z M505 244.9h17.5v3.5h-17.5z M505 248.4h3.5v3.5h-3.5z M519 248.4h3.5v3.5h-3.5z M505 251.9h3.5v3.5h-3.5z M519 251.9h3.5v3.5h-3.5z M505 255.4h3.5v3.5h-3.5z M519 255.4h3.5v3.5h-3.5z M529.5 234.4h14v3.5h-14z M526 237.9h3.5v3.5h-3.5z M540 237.9h3.5v3.5h-3.5z M526 241.4h3.5v3.5h-3.5z M540 241.4h3.5v3.5h-3.5z M529.5 244.9h14v3.5h-14z M533 248.4h3.5v3.5h-3.5z M540 248.4h3.5v3.5h-3.5z M529.5 251.9h3.5v3.5h-3.5z M540 251.9h3.5v3.5h-3.5z M526 255.4h3.5v3.5h-3.5z M540 255.4h3.5v3.5h-3.5z M557.5 234.4h14v3.5h-14z M557.5 237.9h3.5v3.5h-3.5z M571.5 237.9h3.5v3.5h-3.5z M557.5 241.4h3.5v3.5h-3.5z M571.5 241.4h3.5v3.5h-3.5z M557.5 244.9h14v3.5h-14z M557.5 248.4h3.5v3.5h-3.5z M571.5 248.4h3.5v3.5h-3.5z M557.5 251.9h3.5v3.5h-3.5z M571.5 251.9h3.5v3.5h-3.5z M557.5 255.4h14v3.5h-14z M582 234.4h14v3.5h-14z M578.5 237.9h3.5v3.5h-3.5z M578.5 241.4h3.5v3.5h-3.5z M578.5 244.9h3.5v3.5h-3.5z M578.5 248.4h3.5v3.5h-3.5z M578.5 251.9h3.5v3.5h-3.5z M582 255.4h14v3.5h-14z M599.5 234.4h17.5v3.5h-17.5z M599.5 237.9h3.5v3.5h-3.5z M599.5 241.4h3.5v3.5h-3.5z M599.5 244.9h14v3.5h-14z M599.5 248.4h3.5v3.5h-3.5z M599.5 251.9h3.5v3.5h-3.5z M599.5 255.4h17.5v3.5h-17.5z M627.5 234.4h10.5v3.5h-10.5z M624 237.9h3.5v3.5h-3.5z M634.5 237.9h3.5v3.5h-3.5z M624 241.4h3.5v3.5h-3.5z M634.5 241.4h3.5v3.5h-3.5z M624 244.9h3.5v3.5h-3.5z M634.5 244.9h3.5v3.5h-3.5z M624 248.4h3.5v3.5h-3.5z M634.5 248.4h3.5v3.5h-3.5z M624 251.9h3.5v3.5h-3.5z M634.5 251.9h3.5v3.5h-3.5z M620.5 255.4h3.5v3.5h-3.5z M634.5 255.4h3.5v3.5h-3.5z M641.5 234.4h17.5v3.5h-17.5z M641.5 237.9h3.5v3.5h-3.5z M641.5 241.4h3.5v3.5h-3.5z M641.5 244.9h14v3.5h-14z M641.5 248.4h3.5v3.5h-3.5z M641.5 251.9h3.5v3.5h-3.5z M641.5 255.4h17.5v3.5h-17.5z M662.5 234.4h3.5v3.5h-3.5z M676.5 234.4h3.5v3.5h-3.5z M662.5 237.9h3.5v3.5h-3.5z M676.5 237.9h3.5v3.5h-3.5z M662.5 241.4h3.5v3.5h-3.5z M676.5 241.4h3.5v3.5h-3.5z M662.5 244.9h17.5v3.5h-17.5z M662.5 248.4h3.5v3.5h-3.5z M676.5 248.4h3.5v3.5h-3.5z M662.5 251.9h3.5v3.5h-3.5z M676.5 251.9h3.5v3.5h-3.5z M662.5 255.4h3.5v3.5h-3.5z M676.5 255.4h3.5v3.5h-3.5z M683.5 234.4h3.5v3.5h-3.5z M697.5 234.4h3.5v3.5h-3.5z M683.5 237.9h3.5v3.5h-3.5z M697.5 237.9h3.5v3.5h-3.5z M683.5 241.4h3.5v3.5h-3.5z M697.5 241.4h3.5v3.5h-3.5z M683.5 244.9h17.5v3.5h-17.5z M683.5 248.4h3.5v3.5h-3.5z M697.5 248.4h3.5v3.5h-3.5z M683.5 251.9h3.5v3.5h-3.5z M697.5 251.9h3.5v3.5h-3.5z M683.5 255.4h3.5v3.5h-3.5z M697.5 255.4h3.5v3.5h-3.5z M708 234.4h10.5v3.5h-10.5z M704.5 237.9h3.5v3.5h-3.5z M718.5 237.9h3.5v3.5h-3.5z M704.5 241.4h3.5v3.5h-3.5z M718.5 241.4h3.5v3.5h-3.5z M704.5 244.9h17.5v3.5h-17.5z M704.5 248.4h3.5v3.5h-3.5z M718.5 248.4h3.5v3.5h-3.5z M704.5 251.9h3.5v3.5h-3.5z M718.5 251.9h3.5v3.5h-3.5z M704.5 255.4h3.5v3.5h-3.5z M718.5 255.4h3.5v3.5h-3.5z M729 234.4h14v3.5h-14z M725.5 237.9h3.5v3.5h-3.5z M739.5 237.9h3.5v3.5h-3.5z M725.5 241.4h3.5v3.5h-3.5z M739.5 241.4h3.5v3.5h-3.5z M729 244.9h14v3.5h-14z M732.5 248.4h3.5v3.5h-3.5z M739.5 248.4h3.5v3.5h-3.5z M729 251.9h3.5v3.5h-3.5z M739.5 251.9h3.5v3.5h-3.5z M725.5 255.4h3.5v3.5h-3.5z M739.5 255.4h3.5v3.5h-3.5z" fill="#d7f4ff"/><path d="M767.5 234.4h3.5v3.5h-3.5z M767.5 237.9h3.5v3.5h-3.5z M764 241.4h3.5v3.5h-3.5z M760.5 244.9h3.5v3.5h-3.5z M757 248.4h3.5v3.5h-3.5z M753.5 251.9h3.5v3.5h-3.5z M753.5 255.4h3.5v3.5h-3.5z M788.5 234.4h3.5v3.5h-3.5z M788.5 237.9h3.5v3.5h-3.5z M785 241.4h3.5v3.5h-3.5z M781.5 244.9h3.5v3.5h-3.5z M778 248.4h3.5v3.5h-3.5z M774.5 251.9h3.5v3.5h-3.5z M774.5 255.4h3.5v3.5h-3.5z" fill="#ff9a3d"/><path d="M802.5 234.4h14v3.5h-14z M802.5 237.9h3.5v3.5h-3.5z M816.5 237.9h3.5v3.5h-3.5z M802.5 241.4h3.5v3.5h-3.5z M816.5 241.4h3.5v3.5h-3.5z M802.5 244.9h14v3.5h-14z M802.5 248.4h3.5v3.5h-3.5z M802.5 251.9h3.5v3.5h-3.5z M802.5 255.4h3.5v3.5h-3.5z M827 234.4h14v3.5h-14z M823.5 237.9h3.5v3.5h-3.5z M823.5 241.4h3.5v3.5h-3.5z M827 244.9h10.5v3.5h-10.5z M837.5 248.4h3.5v3.5h-3.5z M837.5 251.9h3.5v3.5h-3.5z M823.5 255.4h14v3.5h-14z M851.5 234.4h3.5v3.5h-3.5z M848 237.9h7v3.5h-7z M851.5 241.4h3.5v3.5h-3.5z M851.5 244.9h3.5v3.5h-3.5z M851.5 248.4h3.5v3.5h-3.5z M851.5 251.9h3.5v3.5h-3.5z M848 255.4h10.5v3.5h-10.5z" fill="#62e6ff"/>
+  <path d="M901.5 234.4h10.5v3.5h-10.5z M898 237.9h3.5v3.5h-3.5z M912 237.9h3.5v3.5h-3.5z M912 241.4h3.5v3.5h-3.5z M908.5 244.9h3.5v3.5h-3.5z M905 248.4h3.5v3.5h-3.5z M901.5 251.9h3.5v3.5h-3.5z M898 255.4h17.5v3.5h-17.5z M919 234.4h17.5v3.5h-17.5z M919 237.9h3.5v3.5h-3.5z M919 241.4h14v3.5h-14z M933 244.9h3.5v3.5h-3.5z M933 248.4h3.5v3.5h-3.5z M919 251.9h3.5v3.5h-3.5z M933 251.9h3.5v3.5h-3.5z M922.5 255.4h10.5v3.5h-10.5z M943.5 234.4h10.5v3.5h-10.5z M940 237.9h3.5v3.5h-3.5z M940 241.4h14v3.5h-14z M940 244.9h3.5v3.5h-3.5z M954 244.9h3.5v3.5h-3.5z M940 248.4h3.5v3.5h-3.5z M954 248.4h3.5v3.5h-3.5z M940 251.9h3.5v3.5h-3.5z M954 251.9h3.5v3.5h-3.5z M943.5 255.4h10.5v3.5h-10.5z M971.5 234.4h17.5v3.5h-17.5z M971.5 237.9h3.5v3.5h-3.5z M971.5 241.4h3.5v3.5h-3.5z M971.5 244.9h3.5v3.5h-3.5z M971.5 248.4h3.5v3.5h-3.5z M971.5 251.9h3.5v3.5h-3.5z M971.5 255.4h3.5v3.5h-3.5z M996 234.4h10.5v3.5h-10.5z M992.5 237.9h3.5v3.5h-3.5z M1006.5 237.9h3.5v3.5h-3.5z M992.5 241.4h3.5v3.5h-3.5z M1006.5 241.4h3.5v3.5h-3.5z M992.5 244.9h17.5v3.5h-17.5z M992.5 248.4h3.5v3.5h-3.5z M1006.5 248.4h3.5v3.5h-3.5z M992.5 251.9h3.5v3.5h-3.5z M1006.5 251.9h3.5v3.5h-3.5z M992.5 255.4h3.5v3.5h-3.5z M1006.5 255.4h3.5v3.5h-3.5z M1020.5 234.4h10.5v3.5h-10.5z M1017 237.9h3.5v3.5h-3.5z M1027.5 237.9h3.5v3.5h-3.5z M1017 241.4h3.5v3.5h-3.5z M1027.5 241.4h3.5v3.5h-3.5z M1017 244.9h3.5v3.5h-3.5z M1027.5 244.9h3.5v3.5h-3.5z M1017 248.4h3.5v3.5h-3.5z M1027.5 248.4h3.5v3.5h-3.5z M1017 251.9h3.5v3.5h-3.5z M1027.5 251.9h3.5v3.5h-3.5z M1013.5 255.4h3.5v3.5h-3.5z M1027.5 255.4h3.5v3.5h-3.5z M1038 234.4h10.5v3.5h-10.5z M1034.5 237.9h3.5v3.5h-3.5z M1048.5 237.9h3.5v3.5h-3.5z M1034.5 241.4h3.5v3.5h-3.5z M1048.5 241.4h3.5v3.5h-3.5z M1034.5 244.9h17.5v3.5h-17.5z M1034.5 248.4h3.5v3.5h-3.5z M1048.5 248.4h3.5v3.5h-3.5z M1034.5 251.9h3.5v3.5h-3.5z M1048.5 251.9h3.5v3.5h-3.5z M1034.5 255.4h3.5v3.5h-3.5z M1048.5 255.4h3.5v3.5h-3.5z M1055.5 234.4h3.5v3.5h-3.5z M1069.5 234.4h3.5v3.5h-3.5z M1055.5 237.9h3.5v3.5h-3.5z M1066 237.9h3.5v3.5h-3.5z M1055.5 241.4h3.5v3.5h-3.5z M1062.5 241.4h3.5v3.5h-3.5z M1055.5 244.9h7v3.5h-7z M1055.5 248.4h3.5v3.5h-3.5z M1062.5 248.4h3.5v3.5h-3.5z M1055.5 251.9h3.5v3.5h-3.5z M1066 251.9h3.5v3.5h-3.5z M1055.5 255.4h3.5v3.5h-3.5z M1069.5 255.4h3.5v3.5h-3.5z M1076.5 234.4h17.5v3.5h-17.5z M1083.5 237.9h3.5v3.5h-3.5z M1083.5 241.4h3.5v3.5h-3.5z M1083.5 244.9h3.5v3.5h-3.5z M1083.5 248.4h3.5v3.5h-3.5z M1083.5 251.9h3.5v3.5h-3.5z M1083.5 255.4h3.5v3.5h-3.5z M1097.5 234.4h3.5v3.5h-3.5z M1111.5 234.4h3.5v3.5h-3.5z M1097.5 237.9h3.5v3.5h-3.5z M1111.5 237.9h3.5v3.5h-3.5z M1097.5 241.4h3.5v3.5h-3.5z M1108 241.4h7v3.5h-7z M1097.5 244.9h3.5v3.5h-3.5z M1104.5 244.9h3.5v3.5h-3.5z M1111.5 244.9h3.5v3.5h-3.5z M1097.5 248.4h7v3.5h-7z M1111.5 248.4h3.5v3.5h-3.5z M1097.5 251.9h3.5v3.5h-3.5z M1111.5 251.9h3.5v3.5h-3.5z M1097.5 255.4h3.5v3.5h-3.5z M1111.5 255.4h3.5v3.5h-3.5z M1118.5 234.4h3.5v3.5h-3.5z M1132.5 234.4h3.5v3.5h-3.5z M1118.5 237.9h3.5v3.5h-3.5z M1129 237.9h3.5v3.5h-3.5z M1118.5 241.4h3.5v3.5h-3.5z M1125.5 241.4h3.5v3.5h-3.5z M1118.5 244.9h7v3.5h-7z M1118.5 248.4h3.5v3.5h-3.5z M1125.5 248.4h3.5v3.5h-3.5z M1118.5 251.9h3.5v3.5h-3.5z M1129 251.9h3.5v3.5h-3.5z M1118.5 255.4h3.5v3.5h-3.5z M1132.5 255.4h3.5v3.5h-3.5z" fill="#7CFC00"/>
+</g>
+<rect x="3" y="3" width="1194" height="314" rx="35" stroke="url(#panelRim)" stroke-width="2"/>
+</svg>

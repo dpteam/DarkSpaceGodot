@@ -1,261 +1,427 @@
-# Dark Space
+<div align="center">
+  <img src="assets/branding/logo.svg" alt="Dark Space" width="720">
+</div>
 
-[![CI](https://github.com/dpteam/DarkSpaceGodot/actions/workflows/ci.yml/badge.svg)](https://github.com/dpteam/DarkSpaceGodot/actions/workflows/ci.yml)
+<p align="center">
+  <em>Ретро-космический симулятор в духе PS1: пиксели, дизеринг, ограниченная палитра —<br>
+  256 галактик, процедурные миры, детерминированное ядро и очень чёрный юмор.</em>
+</p>
 
-> Ретро-космический симулятор в духе PS1: пиксели, дизеринг, ограниченная палитра.
-> 256 галактик, алхимия ресурсов, мультиплеер, «Вселенское Православие» и очень чёрный юмор.
+<p align="center">
+  <a href="https://github.com/dpteam/DarkSpaceGodot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dpteam/DarkSpaceGodot/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI"></a>
+  <a href="https://github.com/dpteam/DarkSpaceGodot/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dpteam/DarkSpaceGodot/release.yml?branch=main&amp;label=Release%20Build&amp;logo=github" alt="Release Build"></a>
+  <a href="https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly"><img src="https://img.shields.io/badge/nightly-DarkSpace--windows--x64-2ea44f?logo=windows&amp;logoColor=white" alt="Nightly build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
+  <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.2%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.2 .NET"></a>
+  <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-500%20unit%20%2B%2013%20integration-brightgreen" alt="500 unit + 13 integration tests"></a>
+</p>
 
-![Dark Space — процедурная планета в главном меню](docs/screenshots/main-menu-planet.png)
-
-*Визуальный знак проекта: планета и звёздное поле на скриншоте сгенерированы процедурным шейдером меню.*
+<p align="center">
+  <a href="#about">О проекте</a> ·
+  <a href="#screenshot">Скриншот</a> ·
+  <a href="#features">Что уже в игре</a> ·
+  <a href="#controls">Управление</a> ·
+  <a href="#build">Сборка и запуск</a> ·
+  <a href="#ps1">PS1-стиль</a> ·
+  <a href="#architecture">Архитектура</a> ·
+  <a href="#docs">Документация</a> ·
+  <a href="#roadmap">Дорожная карта</a> ·
+  <a href="#contributing">Вклад</a> ·
+  <a href="#license">Лицензия</a>
+</p>
 
 ---
+
+<a id="about"></a>
 
 ## О проекте
 
-**Dark Space** — игра про потерявшего память пилота, который приходит в себя в неизученном секторе
-космоса без корабля и без ответов. Единственная зацепка — обрывок сигнала с координатами,
-ведущими к загадочному артефакту.
+<p align="center">
+  <img src="icon.svg" alt="Иконка Dark Space" width="84" height="84">
+</p>
 
-Вдохновение: **0x10c** (Notch), **Frontier: Elite II** (David Braben), **No Man's Sky** (Hello Games).
+**Dark Space** — процедурно генерируемый космический симулятор / RPG / выживание на **Godot 4.7.2 (.NET)** и **C# 12 / .NET 8**. Мир строится из сидов, а не из заранее нарисованных ассетов: 256 галактик, звёздные системы, планеты, расы, города, корабли и вещества рождаются детерминированно, а любой полёт воспроизводится тик в тик.
 
-### Ключевые особенности
+Ты — пилот без имени и прошлого. Авария выжгла память, спасательная капсула выбросила тебя в неизученный сектор, а единственная зацепка — обрывок сигнала с координатами **Артефакта**. Где-то далеко гремит **Тёмный Разрыв**, бывшие торговцы переквалифицировались в контрабандистов, а **Вселенское Православие** считает грехи в бухгалтерии и ждёт, когда **Великий Архитектор** вернётся из бессрочного отпуска.
 
-- 🌌 **256 галактик**, каждая — процедурно сгенерирована от сида (спиральные, эллиптические, неправильные и др.).
-- 🪐 **Процедурные звёздные системы и планеты**: спектральные классы, чёрные дыры, биомы, гравитация, атмосфера, жизнь.
-- 🚀 **Процедурные корабли**: корпуса, двигатели, модули, с чёрным юмором в описаниях.
-- ⚗️ **Алхимическая система ресурсов**: 12–16 базовых элементов и комбинаторика уникальных веществ.
-- 🛐 **Религия «Вселенское Православие»** — источник лора и сатиры.
-- 🤝 **Мультиплеер**: P2P (кооп 2–4) и клиент-сервер («френдслоп»).
-- 💾 **Отказоустойчивые сохранения**: авто-бэкапы, ротация, восстановление после повреждений.
-- 🎨 **Никаких хардкодных ассетов**: всё генерируется процедурно (кроме базового UI и шрифтов).
+> «…оосто… остав… …н до… ан и о… ева…»
+>
+> — обрывок сигнала, который ты слышишь даже во сне
 
-### Текущее состояние
+**Вдохновение:** 0x10c (Notch), Frontier: Elite II (David Braben), No Man's Sky (Hello Games) и эстетика PlayStation 1.
 
-- Главное меню с процедурной планетой — текущая сильная сторона проекта.
-- First-person кокпит по мотивам Elite: прицел, звёздная пыль, сканер, дашборд.
-- Элитовская модель полёта по умолчанию: скорость вдоль носа, тангаж/крен, разгон и торможение;
-  реалистичный масштаб системы (вариант C), локальный фрейм у планет и детерминированный суперкруиз.
-- Геометрический масштаб систем, floating origin, процедурные станции и рынок из 17 товаров.
-- **Бортовой ПК «Архитектор-16»** (клавиша `C`): детерминированная 16-битная ВМ с ассемблером,
-  прошивками «ПРП-1 Заряд», «Тест экрана», «Сторож» и CRT-экраном 32×12 (`docs/archi16.md`).
-- **Путеводитель** (клавиша `H`/`F1` или кнопка меню): реальные факты из корпуса DATASETS,
-  лор Dark Space, шутки про DLC и «предзаказ» за 999 кр.
-- Детерминированная генерация и физика, проверяемая математическими инвариантами.
-- **500 unit + 13 integration tests**, сборка без предупреждений.
-
-### Готовые сборки (Windows x64)
-
-Свежая сборка с `main` автоматически публикуется в GitHub Releases:
-
-- **[Releases → nightly](https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly)** —
-  скачайте `DarkSpace-windows-x64.zip`, распакуйте и запустите `DarkSpace.exe`.
-- Теги `v*` создают отдельный версионированный релиз с тем же архивом.
-- Каждый запуск workflow [`Release Build`](.github/workflows/release.yml) также кладёт архив
-  в Actions artifacts (`darkspace-windows-x64-<sha>`).
-
-Управление в полёте: `W/S/A/D/Q/E` — полёт, `Shift/Ctrl` — тяга, `X` — суперкруиз (вкл/выкл,
-автосброс у 16-SU границы тела и при нуле топлива), `T` — цель, `F` — планета,
-`G` — станция, `M` — рынок, `Tab` — живая карта системы, `C` — «Архитектор-16»,
-`H`/`F1` — путеводитель, `Esc` — меню. «Новая игра» и «Продолжить» сразу запускают полёт:
-отдельных режимов карты больше нет — карта открывается оверлеем по `Tab`.
-
-План переделки и следующие приоритеты — в [`ROADMAP.md`](ROADMAP.md).
+| Параметр | Значение |
+|---|---|
+| **Жанр** | космический симулятор / RPG / выживание |
+| **Движок и язык** | Godot 4.7.2 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
+| **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
+| **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
+| **Проверки** | 500 unit + 13 integration тестов, сборка без предупреждений, golden-регрессия в CI |
+| **Статус** | активная разработка; ветка одна — `main` |
 
 ---
 
-## Требования для сборки
+<a id="screenshot"></a>
 
-- **Godot 4.7.2 stable .NET / Mono** (обязательно `.NET`-сборка, обычная не подойдёт).
-- **.NET 8 SDK** (для сборки C#-проекта и тестов).
-- ОС: Windows / Linux / macOS (разработка ведётся на Windows).
+## Скриншот
 
-В процессе разработки используется .NET 8. Если установлен более новый SDK (например, .NET 9),
-он также способен собрать проект, нацеленный на `net8.0`, при наличии соответствующего runtime или roll-forward.
+<p align="center">
+  <img src="docs/screenshots/main-menu-planet.png" alt="Главное меню Dark Space: процедурная планета и звёздное поле" width="640">
+</p>
+
+<p align="center"><em>Главное меню. Планета, облака, терминатор, атмосферный ореол и звёздное поле целиком считает процедурный шейдер <code>planet_background.gdshader</code> — ни одной внешней текстуры.</em></p>
+
+---
+
+<a id="features"></a>
+
+## Что уже в игре
+
+### Полёт и масштаб
+
+- **Вид от первого лица** из носа корабля в духе Elite: прицел, детерминированная звёздная пыль вытянутыми искрами, FOV-kick от скорости и микродрожь кабины.
+- **Два режима полёта:** `EliteAligned` (скорость вдоль носа, сильный тангаж, слабое рыскание, подходный лимитер у тел) и `Newtonian` (свободный полёт с гравитацией звезды).
+- **Реалистичный масштаб (вариант C):** орбиты 200…9000 SU, радиусы планет 0.012…0.24 SU, корабль 4 SU/с с тормозным лимитером у звезды, планет и станции, локальный фрейм у планет, floating origin.
+- **Суперкруиз (`X`):** до 200 SU/с за пределами 16-SU конверта тела; расход топлива пропорционален газу, автосброс на границе конверта и при нуле топлива.
+- **Топливо и Δv по-настоящему:** сухая масса 50, бак 50, тяга 50, `v_e = 60`, полное горение 60 с, Δv ≈ 41.59 SU/с; нет топлива — нет импульса.
+- **Станция:** процедурный «Кориолис» — корпус, вращающийся тор, доковый коридор и огни; стыковка по `G`, отход любой тягой вперёд.
+- **HUD:** скорость и предел подхода, тяга, Δv, топливо, перегрузка, крен, сканер на 9000 ед., маркер вектора скорости, подписи цели и подсказки стыковки.
+- **Небо:** процедурный скайбокс `space_sky`; у красных карликов (M) — полярное сияние `aurora_sky`; звезда — `star_surface` с короной `star_corona` и светом-ребёнком (дружит с floating origin).
+
+### Карта, станция и рынок
+
+- **Живая 2D-карта системы (`Tab`)** — оверлей поверх полёта, без выхода из игры: настоящие кеплеровы орбиты, планеты, станция, корабль с ориентацией, цель и панель сведений (тип, гравитация, радиус, температура, ресурсы, расстояние, топливо, заряд ПК, кредиты). Выбор тела `↑↓`/`WASD`, назначение цели `Enter`/`T`, закрытие `Tab`/`Esc`. Данные — из `StarSystemModel` и `SimulationSnapshot`, без собственных часов.
+- **«Новая игра» и «Продолжить»** сразу запускают полёт у станции — отдельных режимов карты больше нет.
+- **Рынок (`M`)** — на состыкованном корабле: 17 товаров по формуле Elite `QQ23` (цена покупки зависит от экономики, продажа ×0.82), покупка и продажа по 1 шт. (`B`/`N`), выбор `↑↓`/`W/S`.
+
+### Бортовой ПК «Архитектор-16» (`C`)
+
+- Детерминированная 16-битная ВМ: 4096 слов RAM, 8 регистров, 28 опкодов, фиксированные 4-словные инструкции, бюджет 1600 тактов на тик, экран 32×12 в окне RAM, порты `TICK/SPEED/FUEL/DOCKED/JUMP_CHARGE/CHARGE_ENABLE/ALARM/DEBUG`, зарядка прыжка до 1000.
+- Собственный ассемблер с метками и `.org`/`.word`/`.str`; прошивки «ПРП-1 Заряд», «Тест экрана», «Сторож».
+- CRT-панель с собственным битмап-шрифтом 5×7, скан-линиями и 16 цветами; `1–4` — прошивка, `R` — пуск, `S` — стоп, `C`/`Esc` — выход. Шутка для лора: «Intel 4004 inside». Спецификация — [`docs/archi16.md`](docs/archi16.md).
+
+### Путеводитель (`H` / `F1`)
+
+- 8 разделов, 50 статей: реальные факты из корпуса DATASETS «После конца света», лор Dark Space и шутки на четвёртой стене — включая 3 тизера с фейковой загрузкой до 97%, «предзаказом» за 999 кр. и 2 засекреченные статьи.
+- Открывается из главного меню (кнопкой или `H`/`F1`) и в полёте.
+
+### Переходы «втягивание кадра в портал»
+
+- Autoload **`WarpOverlay`** (слой 90, `ProcessMode=Always`) и шейдер `fractal_portal_transition.gdshader`: текущий кадр (3D + HUD или меню) затягивается воронкой в синий фрактальный портал, на пике под непрозрачным порталом меняется сцена, затем портал раскрывает уже новый кадр.
+- Захват кадра — `hint_screen_texture` без `BackBufferCopy` и без снапшотов; оверлей живёт на слое 90 под `Ps1Overlay` (слой 100), поэтому сам переход тоже пикселизируется и дизерится.
+- Переведены: «Новая игра» → полёт, «Продолжить» (поглощение идёт всё время `LoadAsync`) → полёт, `Esc` из полёта → меню, возвраты из обзора вселенной и карты системы.
+- Исследование механизмов и шейдер — [`docs/portal-transition-feasibility.md`](docs/portal-transition-feasibility.md), [`docs/portal-transition-shader.md`](docs/portal-transition-shader.md).
+
+### Главное меню
+
+- Процедурная планета `planet_background.gdshader` (рендер не менялся): FBM-континенты, терминатор, спекуляр воды, облака, эмиссия, атмосферный ореол и звёздное поле. Каждая «Другая планета» — новая система и палитра по типу планеты.
+- Пять кнопок: «Новая игра», «Продолжить», «Путеводитель», «Настройки», «Выход».
+- Собственные PS1-виджеты: тема без скруглений, кнопка с курсором «▸ », заголовок со свечением и скан-линиями, статус-бар с печатной машинкой. В настройках — вращение планеты, звёзды, PS1-эффект, полноэкранный режим и «Другая планета».
+
+### Процедурный шейдер-пак (без единой текстуры)
+
+| Группа | Шейдеры | Что рисуют |
+|---|---|---|
+| Планеты | `gas_giant_storm`, `gas_giant_planet`, `earthlike_planet`, `earthlike_ocean`, `boiling_planet`, `ice_planet`, `barren_planet`, `planet_surface`, `planet_atmosphere` | газовые гиганты и штормы, землеподобные миры и океаны, кипящие лавовые, ледяные, каменистые и пустынные планеты, базовые поверхности и атмосферный ореол |
+| Звёзды и небо | `star_surface`, `star_corona`, `star_plasma`, `star_chromosphere`, `space_sky`, `aurora_sky`, `conduit_tunnel` | грануляция и корона, плазма и хромосфера, звёздное небо и полярное сияние, гекс-туннель `ConduitBackdrop` |
+| Космос и вода | `black_hole`, `water_ocean`, `underwater_scene` | искривление лучей и аккреционный диск, волны с френелем, подводные каустики и пузырьки |
+| Сцены и террейны | `atmosphere_daynight`, `clouds_water_daynight`, `clouds_ocean_scene`, `aurora_polar_scene`, `landing_mountain_terrain`, `landing_barren_terrain`, `landing_coast_terrain`, `landing_forest_terrain`, `landing_red_terrain`, `landing_moon_terrain`, `landing_sand_terrain`, `landing_descent`, `water_coast_fill`, `planet_battle_prototype`, `rover_camera_lunar`, `underwater_creature` | атмосфера дня и ночи, облака с океаном, сияние, каньон, залив берегов, прототип боя, камера ровера, подводная тварь, сцена снижения |
+| Интерфейс и переходы | `ps1_postprocess`, `fractal_portal`, `fractal_portal_transition`, `warp_tunnel` | PS1-постобработка, фрактальный портал, переход-поглощение и старый звёздный тоннель |
+
+В полёте шейдер выбирается по типу планеты: `GasGiant` → `gas_giant_storm`, `Oceanic` → `earthlike_ocean`, `Jungle` → `earthlike_planet`, `Volcanic` → `boiling_planet`, `Ice` → `ice_planet`, `Rocky`/`Desert` → `barren_planet`, остальные → `planet_surface`. Общая библиотека `assets/shaders/lib/common.gdshaderinc` содержит хеши, шум, FBM, повороты, палитры и ACES-тонмаппинг.
+
+> `landing_*`, бой, ровер и подводная тварь — это процедурные шейдерные сцены и прототипы, а не игровые режимы. Полноценная посадка, подводный мир, жизнь и звук — в планах (см. [Дорожную карту](#roadmap)).
+
+### Детерминированное ядро
+
+- Собственный PRNG **SplitMix64** (`DeterministicRandom`) и смешивание сидов `SeedHelper` (FNV-1a + SplitMix64); `System.Random` в ядре запрещён.
+- **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
+- **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
+- **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v4`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
+- **Тесты:** 500 unit + 13 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 
 ---
 
-## Визуальный стиль: PS1
+<a id="controls"></a>
 
-Игра сознательно выглядит как проект эпохи PlayStation 1:
+## Управление
 
-- **Базовое разрешение 640×480**, растягивается на окно с сохранением пропорций (`stretch/aspect = keep`).
-- **Nearest-фильтрация** текстур (`textures/canvas_textures/default_texture_filter=0`).
-- **Постобработка** `assets/shaders/ps1_postprocess.gdshader`: пикселизация, квантование цвета
-  и упорядоченный дизеринг Байера 4×4. Параметры по умолчанию — `pixel_size = 2`
-  (эффективное 320×240), `color_levels = 14`, `dither_strength = 0.35`.
-- Эффект подключён как autoload `Ps1Overlay` и работает во всех сценах.
+### В полёте
 
-`pixel_size = 4` даёт 160×120 — это уже нечитаемо для текста, поэтому по умолчанию 2.
-MSAA и screen-space AA отключены: сглаживание противоречит стилю.
+| Клавиши | Действие |
+|---|---|
+| `W` / `S` (или `↑` / `↓`) | Тангаж: нос вверх / вниз |
+| `A` / `D` (или `←` / `→`) | Крен влево / вправо |
+| `Q` / `E` | Рыскание влево / вправо |
+| Мышь | Короткий импульс тангажа и рыскания к прицелу (с затуханием) |
+| `Shift` (или `Space`) / `Ctrl` | Тяга вперёд / торможение — плавный выход на заданный уровень |
+| `X` | Суперкруиз вкл/выкл: только вне 16-SU конверта тела, не в доке и при топливе > 0; автосброс на границе конверта и при нуле топлива |
+| `T` | Циклически сменить цель |
+| `F` | Стыковка с выбранной планетой в док-радиусе (мгновенная; полноценная посадка — в планах) |
+| `G` | Стыковка со станцией в док-радиусе |
+| `M` | Рынок (только на состыкованном корабле) |
+| `Tab` | Живая карта системы |
+| `C` | Бортовой ПК «Архитектор-16» |
+| `H` / `F1` | Путеводитель |
+| `Esc` | Закрыть открытую панель, иначе — выход в меню через портал |
+
+### В главном меню
+
+| Клавиши | Действие |
+|---|---|
+| `↑` / `↓` | Перемещение по пунктам меню |
+| `Enter` | Подтвердить выбранный пункт |
+| `H` / `F1` | Открыть или закрыть путеводитель |
+| `Esc` | Закрыть путеводитель или настройки |
+| Мышь | Клик по кнопкам и переключателям настроек |
+
+### В панелях
+
+| Панель | Клавиши | Действие |
+|---|---|---|
+| Рынок | `↑` / `↓` или `W` / `S`, `B`, `N`, `M` / `Esc` | Выбор товара, купить 1 шт., продать 1 шт., закрыть |
+| Карта системы | `↑` / `↓` / `←` / `→` или `WASD`, `Enter` / `T` / `Space`, `Tab` / `Esc` | Выбор тела, назначить цель, закрыть |
+| «Архитектор-16» | `1`–`4`, `R`, `S`, `C` / `Esc` | Загрузить прошивку, пуск, стоп, закрыть |
+| Путеводитель | `↑` / `↓` / `←` / `→`, `W` / `S`, `Enter` / `Space`, `Tab`, `Backspace`, `PageUp` / `PageDown`, `H` / `F1` / `Esc` | Навигация по разделам и статьям, закрыть |
 
 ---
+
+<a id="build"></a>
 
 ## Сборка и запуск
 
-### 1. Сборка C#-проекта
+### Требования
+
+- **Godot 4.7.2 stable .NET / Mono** — обязательно `.NET`-сборка, обычная не подойдёт.
+- **.NET 8 SDK** — для сборки C#-проекта и тестов. Более новый SDK (например, .NET 9) тоже соберёт `net8.0` при наличии рантайма или roll-forward.
+- ОС: Windows / Linux / macOS (разработка ведётся на Windows).
+
+### Клонирование и сборка
 
 ```bash
+git clone https://github.com/dpteam/DarkSpaceGodot.git
+cd DarkSpaceGodot
 dotnet build DarkSpace.sln
 ```
 
-> Проект нацелен на **net8.0**. Если установлен только более новый SDK (например, .NET 9),
-> он соберёт `net8.0` при наличии соответствующего рантайма или roll-forward.
+### Запуск
 
-### 2. Запуск в редакторе Godot
+1. Открой **Godot 4.7.2 stable (.NET)** → `Project → Open` → выбери `project.godot` в корне репозитория.
+2. Дождись сборки C# (Godot вызовет `dotnet build` автоматически) и нажми **F5**.
 
-1. Открой **Godot 4.7.2 stable (.NET)**.
-2. `Project → Open` → выбери `project.godot` в корне репозитория.
-3. Дождись сборки C# (Godot вызовет `dotnet build` автоматически) и нажми **F5**.
-
-> **Если работаешь по RDP:** редактор может падать при рендере Forward+ (Vulkan) —
-> это проблема окружения (RDP + драйвер NVIDIA), а не проекта. Запускай редактор с
-> `--rendering-method gl_compatibility`, например через `tools/open-editor.cmd`.
-> Подробности — `MEMORY.md` → «Известные проблемы» (ENV-001) и `tools/README.md`.
-
-### 3. Запуск из командной строки
+Или из командной строки:
 
 ```bash
 # Открыть редактор
-godot --path .
+godot --path . -e
 
 # Запустить игру
-godot --path . -- --run
+godot --path .
 ```
 
-### 4. Тесты
+> **Если работаешь по RDP:** редактор может падать при рендере Forward+ (Vulkan) — это проблема окружения (RDP + драйвер NVIDIA), а не проекта. Запускай редактор с `--rendering-method gl_compatibility`, например через `tools/open-editor.cmd` или `tools/run-game.cmd`. Подробности — `MEMORY.md` → «Известные проблемы» (ENV-001) и [`tools/README.md`](tools/README.md). Целевой рендер игры — Forward+, Compatibility используется только как обход.
+
+### Тесты
 
 ```bash
 dotnet test tests/UnitTests/UnitTests.csproj
 dotnet test tests/IntegrationTests/IntegrationTests.csproj
 ```
 
-### 5. GitHub Actions
+Или одной командой (сборка + все тесты, headless-friendly): `tools\build-and-test.cmd`.
 
-Workflow [`CI`](.github/workflows/ci.yml) запускается для push в `main` и для pull request в `main`.
-Он выполняет:
+### Готовые сборки (Windows x64)
 
-- Release-сборку всей solution;
-- unit- и integration-тесты с TRX-отчётами;
-- replay/golden-регрессии на Linux (в unit suite) и отдельным job на Windows;
-- Godot 4.7.2 .NET headless import и smoke-запуск главной сцены;
-- публикацию downloadable artifacts `darkspace-build-<sha>` и `test-reports-<sha>`.
+> **[Скачать nightly →](https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly)** — свежая сборка с `main`: скачайте `DarkSpace-windows-x64.zip`, распакуйте в отдельную папку и запустите `DarkSpace.exe`. Если игра не стартует или видны артефакты рендера: `DarkSpace.exe --rendering-method gl_compatibility`. Теги `v*` создают отдельный версионированный релиз с тем же архивом.
 
-Workflow [`Release Build`](.github/workflows/release.yml) на каждый push в `main` (и теги `v*`)
-экспортирует Windows x64 через Godot 4.7.2 .NET + export templates, пакует
-`DarkSpace-windows-x64.zip` и обновляет релиз `nightly` (или релиз тега).
+### GitHub Actions
 
-Артефакты CI доступны во вкладке **Actions → нужный workflow run → Artifacts** и хранятся 14 дней.
-`darkspace-build-<sha>` содержит сборки C# и метаданные; готовый к запуску EXE — в релизе `nightly`
-или в артефакте `darkspace-windows-x64-<sha>`.
+| Workflow | Когда запускается | Что делает |
+|---|---|---|
+| [`CI`](.github/workflows/ci.yml) | push и pull request в `main`, вручную | Release-сборка solution, unit- и integration-тесты с TRX-отчётами, replay-регрессия на Windows, Godot 4.7.2 .NET headless import и smoke главной сцены; артефакты `darkspace-build-<sha>`, `test-reports-<sha>`, `replay-windows-<sha>`, `godot-logs-<sha>` (хранятся 14 дней) |
+| [`Release Build`](.github/workflows/release.yml) | push в `main`, теги `v*`, вручную | Экспорт Windows x64 через Godot 4.7.2 .NET и export templates, упаковка `DarkSpace-windows-x64.zip`, обновление релиза `nightly` (или релиза тега) и артефакт `darkspace-windows-x64-<sha>` (хранится 30 дней) |
+
+Артефакты доступны во вкладке **Actions → нужный workflow run → Artifacts**. `darkspace-build-<sha>` содержит сборки C# и метаданные; готовый к запуску EXE лежит в релизе `nightly` или в артефакте `darkspace-windows-x64-<sha>`.
 
 ---
 
-## Структура проекта
+<a id="ps1"></a>
 
-```
-DarkSpace/
-├── AGENT.md              # Правила работы над проектом (стиль, архитектура, Git, тесты)
-├── MEMORY.md             # Долговременная память: changelog, проблемы, решения, ссылки
-├── README.md             # Этот файл
-├── PROMPT.md             # Исходное ТЗ (не изменять без явного указания)
-├── SCENARIO.md           # Сюжет, лор, фракции, религия
-├── DarkSpace.csproj      # C#-проект (Godot .NET)
-├── DarkSpace.sln         # Solution со всеми проектами
-├── project.godot         # Конфигурация проекта Godot
-├── addons/               # Сторонние аддоны (Klotho, EasySave и т.д.)
-├── assets/
-│   ├── fonts/            # Минимальный набор шрифтов
-│   └── shaders/          # Процедурные шейдеры
+## Визуальный стиль PS1
+
+Игра сознательно выглядит как проект эпохи PlayStation 1:
+
+- **Базовое разрешение 640×480**, растягивается на окно с сохранением пропорций (`canvas_items`, `aspect = keep`).
+- **Nearest-фильтрация** (`default_texture_filter = 0`), MSAA и screen-space AA отключены — сглаживание противоречит стилю.
+- **Постобработка** `assets/shaders/ps1_postprocess.gdshader`: пикселизация, квантование цвета и упорядоченный дизеринг Байера 4×4. Значения по умолчанию — `pixel_size = 2` (эффективное 320×240), `color_levels = 14`, `dither_strength = 0.35`, слабые скан-линии (`0.03`) и виньетка (`0.16`).
+- **Autoload `Ps1Overlay`** (слой 100) работает во всех сценах; эффект можно выключить в настройках меню. `pixel_size = 4` даёт 160×120 — для текста уже нечитаемо, поэтому по умолчанию 2.
+- **Autoload `WarpOverlay`** (слой 90) намеренно лежит под PS1-слоем — переходы тоже проходят через пикселизацию и дизеринг.
+- **Всё процедурно:** шейдеры, палитры, планеты, звёзды, станция, звёздная пыль и шрифт «Архитектора-16» генерируются кодом; внешних текстур нет.
+
+---
+
+<a id="architecture"></a>
+
+## Архитектура
+
+Логика отделена от представления: детерминированное ядро `DarkSpace.Core` не зависит от Godot и тестируется без движка, а игровой слой только вызывает команды и рисует снимки.
+
+```text
+DarkSpaceGodot/
+├── DarkSpace.csproj        # Godot .NET проект (net8.0, C# 12)
+├── DarkSpace.sln           # solution: игра, Core, UnitTests, IntegrationTests
+├── project.godot           # Godot 4.7.2, 640×480, nearest, autoload-ы Ps1Overlay и WarpOverlay
 ├── src/
-│   ├── Core/             # Чистое ядро (DarkSpace.Core, без зависимости от Godot)
-│   │   ├── Data/         # Структуры данных, сериализация
-│   │   ├── Generation/   # Процедурная генерация
-│   │   ├── Systems/      # Игровые системы (экономика, алхимия, фракции)
-│   │   └── Utils/        # Утилиты, хелперы (PRNG, сиды, логирование)
-│   ├── Gameplay/
-│   │   ├── Player/       # Игрок, управление
-│   │   ├── Ship/         # Корабли, модули
-│   │   ├── Universe/     # Галактики, звёзды, планеты
-│   │   └── NPC/          # Расы, ИИ, диалоги
-│   ├── Network/
-│   │   ├── Client/
-│   │   ├── Server/
-│   │   └── Shared/
-│   └── UI/
-│       ├── HUD/
-│       ├── Menus/
-│       └── Widgets/
-└── tests/
-    ├── UnitTests/        # Юнит-тесты логики (xUnit)
-    └── IntegrationTests/ # Интеграционные тесты (мультиплеер)
+│   ├── Core/               # DarkSpace.Core — чистое детерминированное ядро, без Godot
+│   │   ├── Generation/     # галактики, системы, планеты, корабли, расы, города, предметы
+│   │   ├── Simulation/     # WorldSimulation, команды, SimulationSnapshot, SnapshotDigest, replay
+│   │   ├── Systems/        # орбиты, физика, экономика, алхимия, фракции, предметы, энергия
+│   │   ├── Computers/      # «Архитектор-16»: ВМ, ассемблер, прошивки
+│   │   ├── Guide/          # каталог и контент путеводителя
+│   │   ├── Network/        # GameServer, GameClient, CommandCodec, LoopbackTransport
+│   │   ├── Data/           # структуры данных и сохранения
+│   │   └── Utils/          # DeterministicRandom (SplitMix64), SeedHelper, логирование
+│   ├── Gameplay/           # GameContext, Ship (SystemFlightView, ShipHud, карта, рынок, ПК)
+│   ├── Network/            # заготовки клиента, сервера и общего слоя
+│   └── UI/                 # Menus, Overlays (Ps1Overlay, WarpOverlay), Guide, Widgets, HUD
+├── assets/
+│   ├── shaders/            # процедурные GDShader-шейдеры и lib/common.gdshaderinc
+│   ├── branding/           # logo.svg
+│   └── fonts/              # минимальный набор шрифтов
+├── docs/                   # исследования, планы, спецификации, скриншот
+├── tests/
+│   ├── UnitTests/          # 500 unit-тестов (xUnit)
+│   └── IntegrationTests/   # 13 интеграционных тестов
+└── tools/                  # open-editor.cmd, run-game.cmd, build-and-test.cmd
 ```
 
-Дополнительно в корне есть папка `tools/` со вспомогательными скриптами разработки
-(`open-editor.cmd`, `run-game.cmd`, `build-and-test.cmd`) — см. `tools/README.md`.
+```mermaid
+flowchart LR
+    subgraph View["Слой представления · Godot"]
+        Menu["Главное меню"]
+        Flight["Полёт · SystemFlightView"]
+        HUD["HUD и сканер"]
+        Map["Карта системы · Tab"]
+        Market["Рынок · M"]
+        PC["Архитектор-16 · C"]
+        Guide["Путеводитель · H / F1"]
+        Client["GameClient"]
+    end
 
-Референсы Elite II и NES Elite находятся локально в `refs/`, исключены из Git и используются только
-для изучения алгоритмов, интерфейса и математики: `refs/glfrontier-master`, `refs/ELITE1NES`.
+    subgraph Core["Детерминированное ядро · без Godot"]
+        Server["GameServer · авторитарный хост"]
+        World["WorldSimulation · тик 1/60"]
+        Snapshot["SimulationSnapshot"]
+        Digest["SnapshotDigest · darkspace-snapshot-v4"]
+    end
+
+    Menu -->|"Новая игра / Продолжить · портал"| Flight
+    Flight -->|"Esc · портал"| Menu
+    Flight --> HUD
+    Flight --> Map
+    Flight --> Market
+    Flight --> PC
+    Flight --> Guide
+    Flight -->|"команды"| Client
+    Client -->|"LoopbackTransport"| Server
+    Server --> World
+    World --> Snapshot
+    World --> Digest
+    Snapshot -->|"снимок"| HUD
+    Snapshot --> Map
+    Snapshot --> Market
+    Snapshot --> PC
+```
+
+- **Autoload-ы** (`project.godot`): `Ps1Overlay` (`src/UI/Overlays/Ps1Overlay.tscn`, слой 100) и `WarpOverlay` (`src/UI/Overlays/WarpOverlay.tscn`, слой 90, `ProcessMode=Always`).
+- **Поток данных:** ввод → `MoveCommand`/`RotateCommand`/… → `GameClient` → `LoopbackTransport` → `GameServer` → `WorldSimulation.Advance` → `SimulationSnapshot` → HUD, карта, рынок, ПК.
+- **Формат снимка:** `SnapshotDigest.FormatVersion = "darkspace-snapshot-v4"`; изменение снимка требует ручного пересмотра golden-хеша.
+- **Правила слоёв:** детерминированное ядро — только C#; GDScript допускается для слоя представления; UI не мутирует мир напрямую.
 
 ---
+
+<a id="docs"></a>
 
 ## Документация
 
-| Файл | Назначение |
-|---|---|
-| `AGENT.md` | Как работать над проектом: стиль кода, архитектура, Git, тесты, запреты |
-| `MEMORY.md` | Changelog, известные проблемы, принятые решения, дизайн-заметки, ссылки |
-| `SCENARIO.md` | Сюжет, лор, фракции, религия «Вселенское Православие» |
-| `PROMPT.md` | Исходное ТЗ harness |
-| `ROADMAP.md` | Приоритеты переделки и критерии качества |
-| [`docs/simulation-replay.md`](docs/simulation-replay.md) | Input replay, канонический snapshot hash и golden-регрессия |
-| [`docs/archi16.md`](docs/archi16.md) | Спецификация бортового ПК «Архитектор-16»: ISA, порты, прошивки, команды |
-| [`docs/friendslop-plan.md`](docs/friendslop-plan.md) | Концепт кооп-режима «Приход», сетевой стек и референсы |
-| [`docs/references.md`](docs/references.md) | Источники, лицензии и что именно заимствуем |
+| Документ | Статус | О чём |
+|---|---|---|
+| [`ROADMAP.md`](ROADMAP.md) | план | приоритеты переделки и критерии качества |
+| [`MEMORY.md`](MEMORY.md) | память | changelog, принятые решения, известные проблемы, ссылки |
+| [`AGENT.md`](AGENT.md) | правила | стиль кода, архитектура, Git, тесты, запреты, Definition of Done |
+| [`SCENARIO.md`](SCENARIO.md) | лор | сюжет, фракции, «Вселенское Православие», заготовки |
+| [`PROMPT.md`](PROMPT.md) | ТЗ | исходное техническое задание |
+| [`docs/simulation-replay.md`](docs/simulation-replay.md) | реализовано | input replay, канонический snapshot digest и golden-регрессия |
+| [`docs/archi16.md`](docs/archi16.md) | реализовано | спецификация «Архитектора-16»: ISA, порты, прошивки, команды |
+| [`docs/scale-physics-plan.md`](docs/scale-physics-plan.md) | реализовано | аудит масштаба и вариант C: орбиты, локальный фрейм, суперкруиз |
+| [`docs/physics-audit.md`](docs/physics-audit.md) | аудит | аудит физики полёта и космической симуляции |
+| [`docs/unification-plan.md`](docs/unification-plan.md) | план | объединение режимов в единую сессию (Phase 1 уже в игре) |
+| [`docs/gameplay-audit.md`](docs/gameplay-audit.md) | аудит и план | почему игра ощущается демо и MVP «Смена» на 10–20 минут |
+| [`docs/landing-plan.md`](docs/landing-plan.md) | исследование | посадка на планеты в духе No Man's Sky: фазы, высоты, HUD, снимок |
+| [`docs/friendslop-plan.md`](docs/friendslop-plan.md) | концепт | кооп «Приход»: 2–4 колобка, один корабль, квота-«десятина» |
+| [`docs/portal-transition-feasibility.md`](docs/portal-transition-feasibility.md) | исследование | захват кадра для портала: `hint_screen_texture`, ANGLE, замеры |
+| [`docs/portal-transition-shader.md`](docs/portal-transition-shader.md) | реализовано | шейдер перехода-поглощения `fractal_portal_transition.gdshader` |
+| [`docs/flight-camera-diagnosis.md`](docs/flight-camera-diagnosis.md) | диагностика | разбор камеры, шейдеров и `star_surface` в полёте |
+| [`docs/cosmos-study-generation.md`](docs/cosmos-study-generation.md) | исследование | процедурная генерация космоса: октодеревья, шум, миры |
+| [`docs/cosmos-study-physics.md`](docs/cosmos-study-physics.md) | исследование | физика космоса: от Кеплера и N-body до ОТО |
+| [`docs/cosmos-study-rendering.md`](docs/cosmos-study-rendering.md) | исследование | SpaceEngine-подобный рендеринг в Godot 4.7.2 / Compatibility |
+| [`docs/cosmos-study-seeds-climate.md`](docs/cosmos-study-seeds-climate.md) | исследование | сиды, климат, биомы и орбитальная модель |
+| [`docs/cosmos-study-voxel-planets.md`](docs/cosmos-study-voxel-planets.md) | исследование | воксельные планеты, «Uber noise» и cube-sphere |
+| [`docs/cosmos-study-life.md`](docs/cosmos-study-life.md) | исследование | процедурная жизнь: L-системы, суперформула, мутации |
+| [`docs/flight-model-dynamics.md`](docs/flight-model-dynamics.md) | исследование | 6DOF твёрдое тело, Flight Assist, масса, ENG, буст |
+| [`docs/flight-model-gameplay-ui.md`](docs/flight-model-gameplay-ui.md) | исследование | полётная модель: игровые системы, HUD 640×480, интеграция |
+| [`docs/audio-architecture.md`](docs/audio-architecture.md) | исследование | аудио-движок: `AudioStreamWav`/`AudioStreamGenerator`, шины, `AudioDirector` |
+| [`docs/audio-soundscape.md`](docs/audio-soundscape.md) | исследование | процедурный саунд-дизайн: эстетика, рецепты синтеза, сведение |
+| [`docs/audio-integration.md`](docs/audio-integration.md) | исследование | карта звуковых событий, настройки громкости, этапы внедрения | 
+| [`docs/ref-pioneer-flight.md`](docs/ref-pioneer-flight.md) | референс | разбор архитектуры и физики полёта Pioneer (только идеи) |
+| [`docs/references.md`](docs/references.md) | реестр | источники, лицензии и что именно заимствуется |
+| [`tools/README.md`](tools/README.md) | скрипты | `open-editor.cmd`, `run-game.cmd`, `build-and-test.cmd`, путь к Godot |
 
 ---
+
+<a id="roadmap"></a>
+
+## Дорожная карта
+
+- **Посадка на планеты (No Man's Sky-style):** смена масштаба «орбита → атмосфера → поверхность», детерминированный 8-секундный заход, посадочная площадка, взлёт за 4 секунды, HUD в километрах — [`docs/landing-plan.md`](docs/landing-plan.md).
+- **Космические исследования:** октодеревья и quadtree, воксельные планеты и cube-sphere, L-системы и суперформула для жизни, Kepler/N-body/ОТО, климат и сиды, SpaceEngine-подобный рендеринг — [`docs/cosmos-study-generation.md`](docs/cosmos-study-generation.md), [`docs/cosmos-study-physics.md`](docs/cosmos-study-physics.md), [`docs/cosmos-study-rendering.md`](docs/cosmos-study-rendering.md), [`docs/cosmos-study-seeds-climate.md`](docs/cosmos-study-seeds-climate.md), [`docs/cosmos-study-voxel-planets.md`](docs/cosmos-study-voxel-planets.md), [`docs/cosmos-study-life.md`](docs/cosmos-study-life.md).
+- **Полётная модель V2:** 6DOF твёрдое тело, Flight Assist ON/OFF, масса, ENG и буст, профили `ClassicElite` и `Frontier6DOF`, настройки чувствительности и кривых — [`docs/flight-model-dynamics.md`](docs/flight-model-dynamics.md), [`docs/flight-model-gameplay-ui.md`](docs/flight-model-gameplay-ui.md).
+- **Процедурный звук:** тихий космос, портал, меню, UI, двигатель, суперкруиз, биомы и посадка — синтез без единого аудиофайла — [`docs/audio-architecture.md`](docs/audio-architecture.md), [`docs/audio-soundscape.md`](docs/audio-soundscape.md), [`docs/audio-integration.md`](docs/audio-integration.md).
+- **Игровой цикл «Смена»:** контракты «Доставка», «Разведка», «Снабжение», квота 2500 кр. за 15 минут, доска контрактов, уведомления, «Полётный лист» и «Ещё рейс» — [`docs/gameplay-audit.md`](docs/gameplay-audit.md).
+- **Атлас, гиперпрыжки и торговый цикл между системами**, бой, дальний сканер, честные сохранения прогресса.
+- **Мультиплеер:** ENet-транспорт вместо loopback, кооп «Приход» на 2–4 колобков — [`docs/friendslop-plan.md`](docs/friendslop-plan.md).
+- Полный чек-лист и критерии готовности — в [`ROADMAP.md`](ROADMAP.md).
+
+---
+
+<a id="contributing"></a>
 
 ## Вклад в проект
 
-- Сохраняем только ветку **`main`**; работаем небольшими логическими коммитами.
-- Коммиты — по **Conventional Commits** (`feat:`, `fix:`, `docs:`, ...).
-- В итогах изменений указываем, что сделано и как проверено.
-- Перед коммитом: `dotnet build` без предупреждений, `dotnet test` — зелёный.
-- Подробности — в `AGENT.md`.
+- В репозитории одна ветка — **`main`**; работаем небольшими логическими коммитами по **Conventional Commits** (`feat:`, `fix:`, `docs:`, ...).
+- Перед коммитом: `dotnet build DarkSpace.sln` без предупреждений, `dotnet test` зелёный, `git diff --check` чистый.
+- В итогах изменений указываем, **что** сделано, **зачем** и **как проверено**.
+- Стиль кода, архитектурные принципы, запреты и Definition of Done — в [`AGENT.md`](AGENT.md).
+- Баги и предложения — [GitHub Issues](https://github.com/dpteam/DarkSpaceGodot/issues).
 
-### OpenCode skills
-
-Проектные skills обнаруживаются из `.opencode/skills/` без установки внешних серверов:
-
-- `@darkspace-godot` — Godot .NET, сцены, cockpit/HUD, процедурные визуалы и безопасный запуск по RDP;
-- `@darkspace-replay` — детерминизм, physics-first, replay и проверки снапшотов.
-
-Skill — инструкции для агента, не MCP-сервер и не плагин Godot.
+Проектные OpenCode skills лежат в `.opencode/skills/` и подхватываются без установки внешних серверов: `darkspace-godot` (сцены, cockpit/HUD, процедурные визуалы, безопасный запуск по RDP) и `darkspace-replay` (детерминизм, physics-first, replay и проверки снапшотов).
 
 ---
+
+<a id="license"></a>
 
 ## Лицензия
 
-**MIT** — см. `LICENSE`.
+**MIT** — см. [`LICENSE`](LICENSE). Автор проекта — **DartPower**.
 
----
-
-## Ссылки
-
-- Репозиторий: [dpteam/DarkSpaceGodot](https://github.com/dpteam/DarkSpaceGodot).
-- Автор: **DartPower**.
-- Баги и предложения: [GitHub Issues](https://github.com/dpteam/DarkSpaceGodot/issues).
-
-## Что переделываем дальше
-
-1. Доводим first-person полёт до цельного Elite-ощущения: манёвр, дашборд, ускорение, звук, scanner feedback.
-2. Обновляем карту системы: масштаб, камера, выбор объектов, станции и маршрут к цели.
-3. Добавляем процедурные текстуры планет с тем же сидом, что используется в меню.
-4. Делаем посадку на планету отдельным детерминированным режимом, вдохновлённым No Man's Sky.
-5. Расширяем станции/рынок, бой, гиперпрыжки и реальный сетевой транспорт.
-
-Подробности и критерии готовности — в [`ROADMAP.md`](ROADMAP.md).
-
----
-
-*«Великий Архитектор сделает бэкап твоей души. Когда-нибудь. Возможно.»*
+<div align="center">
+  <br>
+  <sub>«Великий Архитектор сделает бэкап твоей души. Когда-нибудь. Возможно.»</sub>
+  <br><br>
+  <a href="https://github.com/dpteam/DarkSpaceGodot">Репозиторий</a> ·
+  <a href="https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly">Nightly</a> ·
+  <a href="https://github.com/dpteam/DarkSpaceGodot/issues">Issues</a> ·
+  <a href="LICENSE">MIT License</a>
+</div>
