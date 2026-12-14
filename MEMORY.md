@@ -29,6 +29,41 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Физика V2, реальный масштаб, коллизии/посадка и фикс дёрганья — 2026-12-14
+
+- **Физика V2 (ядро, `cbf634a`):** `1 SU = 1 AU`, κ = 52 596 (год = 600 игровых с);
+  `ScaleModelV2`/`SystemScale` — реальные радиусы/массы/плотности/`μ`/`g` (Земля 6371 км, Юпитер
+  71 492 км, Солнце 0.0046505 AU, μ☉ = 4π² AU³/600²); `OrbitalMechanics` — Галлей/Ньютон ≤ 20 итераций
+  с критерием невязки, без клампа 0.95, `VelocityAt`/`StateAt`; `OrbitGeneratorV2` — орбиты 0.3–40 AU;
+  станция — кеплерова орбита вокруг планеты (2 км); `GravitySolver` (звезда + планеты), velocity Verlet;
+  `EliteAligned` через `F/m(t)` без топлива на упоре; суперкруиз 1.0 AU/с, 4.0 AU/с² с тормозным контуром
+  без спайка G; непрерывность скорости на границе локального фрейма; `CollisionSystem` (swept-сфера по
+  относительному отрезку тика) + `ResolveContacts`; `LandingPhase`/`LandingSnapshot`/`TakeOffCommand`
+  (Descent 8 с → Landed → TakeOff 4 с, 40R), `WorldSimulation.Landing.cs`, `PlanetTerrain`/`LandingSite`;
+  digest `darkspace-snapshot-v5` (12 знаков), новый golden `413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d`
+  (v4 `e8b1b987…` — история). Доки: `docs/physics-v2-implementation.md`, `docs/ref-physics-formulas.md`,
+  `docs/physics-fix-scale-landing.md`, обновлён `docs/simulation-replay.md`.
+- **Фикс дёрганья (`732628e`):** `FlightPresentationInterpolator` + `SystemFlightView` — интерполяция
+  `prev/curr` снапшотов через `alpha = accumulator / FixedDelta` (позиция/скорость/кватернион),
+  тела/станция на интерполированном `SimTime` в `double`, удалён трансляционный shake камеры,
+  затухание мыши и сглаживание тяги внутри тика, `MaxSimStepsPerFrame = 5`. Замеры: 0% дублей кадров
+  на 30/45/60/75/120/144 fps (было 20–58%), равномерные шаги, дрожь ≤ 8.5e-10. Док:
+  `docs/physics-fix-diagnostics.md`.
+- **Интеграция V2 в представление (`9025a7b`):** `FlightScaleBands` — полосы O (AU) / P (км у
+  планеты/станции) / L (посадка), динамические Near/Far, реальные радиусы и сиды планет, станция 2 км,
+  `DirectionalLight` в P; `SystemFlightView` — `F` заход/взлёт, `G` стыковка 0.05 а.е., блокировка
+  полёта в посадке, `LandingOverlay` (полноэкранные `landing_descent` → биомный `landing_*_terrain`);
+  `ShipHud`/`SystemMapOverlay`/`StarSystemView` в AU/км/м/с²; сборка 0/0, **588 unit + 13 integration**,
+  headless smoke, movie-кадры старта, посадки (лёд/Oceanic), взлёта, стыковки, суперкруиза.
+  Док: `docs/presentation-v2-integration.md`.
+- **Брендинг и README (`9649c25`):** новая иконка `icon.svg` («фрактальные врата»), `assets/branding/logo.svg`,
+  переписан `README.md` (hero-лого, бейджи, один скриншот, таблицы, Mermaid, документация, планы).
+- **Небо (`0115926`):** `space_sky.gdshader` — вместо ленты-«сияния» объёмные туманности (domain-warp
+  fbm, пылевые складки, HII-карманы) и широкий Млечный Путь; док `docs/space-sky-nebula.md`.
+- **Френдслоп-исследования:** `docs/friendslop-runs-catalog.md` (14 архетипов, стартовая тройка),
+  `docs/friendslop-runs-roles-loop.md` (роли, петля сессии, срез «Десятина»), `docs/friendslop-runs-tech.md`
+  (listen-server ENet, 20 Гц бинарные снапшоты, лобби, фазы 0–5).
+
 #### Переходы «втягивание кадра в портал» (WarpOverlay autoload) — 2026-12-14
 
 - `WarpOverlay` переведён на `assets/shaders/fractal_portal_transition.gdshader` и стал **autoload**
