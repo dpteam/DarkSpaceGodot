@@ -108,6 +108,18 @@
 - [ ] Handshake, protocol version, reconnect, interpolation.
 - [ ] Client prediction после golden replay и измерения расхождения.
 
+## P5.5 — Friendslop «Приход» (см. [`docs/friendslop-plan.md`](docs/friendslop-plan.md))
+
+- [ ] ENet-адаптер `IMessageTransport` + `Hello`/`Welcome` + лобби (LAN/IP, лимит 4).
+- [ ] Реестр игроков и 2D-шариков в `WorldSimulation`; валидация команд по близости к станции.
+- [ ] Сцена «корабль как разрез»: отсеки, станции, колобки; пилот — 3D-кокпит.
+- [ ] Снимок v2 (`Players[]`, события), 20 Гц, один `CaptureSnapshot` на рассылку.
+- [ ] Контракт-«десятина», таймер смены, «Полётный лист», «Ещё рейс».
+- [ ] Подключить `PowerBudget`, `SetPowerCommand`, неисправности; реальные корпус/щиты.
+- [ ] `MissionGenerator` и `WorldEventScheduler` на `DeterministicRandom`.
+- [ ] Процедурный звук; радио-голос (PTT) вне тика; drop-in и reconnect.
+- [ ] Убрать/спрятать `UniverseOverview`, реальный маппер снимка в сейв.
+
 ## P6 — UI
 
 - [ ] Улучшить кнопки меню: focus/hover/pressed/disabled, иконки, звук, анимации, keyboard navigation.

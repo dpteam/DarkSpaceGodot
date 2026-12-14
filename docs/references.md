@@ -52,6 +52,32 @@
 
 Оба используются как **источник знаний о поведении**, а не как источник кода.
 
+## Публичные Godot-репозитории для friendslop (проверено 2026-12-14)
+
+Кандидаты на заимствование кода/алгоритмов (не ассетов). Перед переносом — перепроверить
+`LICENSE` в конкретной ревизии.
+
+| Репозиторий | Лицензия | Что берём |
+|---|---|---|
+| [dragthelake/godot-psx-shader](https://github.com/dragthelake/godot-psx-shader) | MIT | PS1-рендер: vertex snapping, affine, dither, 640×480 |
+| [wyvernbw/godot-psxlike](https://github.com/wyvernbw/godot-psxlike) | MIT | альтернатива: flat triangle depth, PS1-свет |
+| [CodingQuests/godot-multiplayer-starter](https://github.com/CodingQuests/godot-multiplayer-starter) | MIT | архитектурный референс host/join/ready-up/интерполяция |
+| [nealholt/space-shooter-3d](https://github.com/nealholt/space-shooter-3d) | MIT | оружие, ракеты, lock-on, seekers — выборочно, ассеты и спорные файлы не брать |
+| [goatchurchprime/two-voip-godot-4](https://github.com/goatchurchprime/two-voip-godot-4) | MIT | VOIP: Opus, RNNoise, PTT |
+| [thegatesbrowser/godot-multiplayer](https://github.com/thegatesbrowser/godot-multiplayer) | MIT | шаблон client-server + позиционный VOIP |
+| [EclipsingLines/GodotSynth](https://github.com/EclipsingLines/GodotSynth) | MIT | процедурный синтез звука |
+| [YuriiBishchuk/godot-procedural-synth](https://github.com/YuriiBishchuk/godot-procedural-synth) | MIT | C# DSP без зависимостей (молодой, проверить тестами) |
+| [remijean/godot-3d-planet-generator](https://github.com/remijean/godot-3d-planet-generator) | MIT | шейдерные планеты/атмосферы |
+| [Rogotch/PlanetConstructor](https://github.com/Rogotch/PlanetConstructor) | CC0 | пиксельные планеты (слои Deep-Fold) |
+| [ninetailsrabbit/pixel-space-background-generator](https://github.com/ninetailsrabbit/pixel-space-background-generator) | MIT | seeded 2D-фон меню (4.7.2) |
+| [Maaack/Godot-Input-Remapping](https://github.com/Maaack/Godot-Input-Remapping) | MIT | ремап ввода |
+| [GodotSteam](https://codeberg.org/godotsteam/godotsteam) | MIT | Steam-лобби, P2P, Voice |
+| [3ddelano/epic-online-services-godot](https://github.com/3ddelano/epic-online-services-godot) | MIT | EOS-лобби/P2P/голос |
+
+**Не брать:** GDTLancer (GPL-3.0), SpaceEngine-шейдеры (смешанные/без лицензии), Nakama/WebRTC/
+Noray (оверинжиниринг для 2–4 друзей), `AnalogFeelings/godot-psx` dither (NC-ND), репозитории
+без `LICENSE`-файла.
+
 ## Если добавляешь новый референс
 
 1. Проверь лицензию (`LICENSE`, заголовки файлов) до чтения кода.

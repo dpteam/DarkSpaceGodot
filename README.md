@@ -184,6 +184,8 @@ DarkSpace/
 | `PROMPT.md` | Исходное ТЗ harness |
 | `ROADMAP.md` | Приоритеты переделки и критерии качества |
 | [`docs/simulation-replay.md`](docs/simulation-replay.md) | Input replay, канонический snapshot hash и golden-регрессия |
+| [`docs/friendslop-plan.md`](docs/friendslop-plan.md) | Концепт кооп-режима «Приход», сетевой стек и референсы |
+| [`docs/references.md`](docs/references.md) | Источники, лицензии и что именно заимствуем |
 
 ---
 
