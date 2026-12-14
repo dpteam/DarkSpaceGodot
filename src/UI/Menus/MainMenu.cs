@@ -1,11 +1,14 @@
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.Gameplay.Intro;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -26,6 +29,7 @@ public partial class MainMenu : Control
 {
     private const float SpinSpeed = 0.05f;
     private const string GameScene = "res://src/Gameplay/Ship/SystemFlightView.tscn";
+    private const string IntroScene = "res://src/Gameplay/Intro/StationIntroView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
@@ -38,6 +42,7 @@ public partial class MainMenu : Control
     private GuidePanel _guidePanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
+    private StationIntroView? _intro;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
     private ulong _backgroundSeed;
@@ -107,7 +112,7 @@ public partial class MainMenu : Control
 
     private void OnSettings()
     {
-        if (_warp.IsTransitioning)
+        if (_warp.IsTransitioning || _intro != null)
         {
             return;
         }
@@ -125,7 +130,7 @@ public partial class MainMenu : Control
 
     private void OnGuide()
     {
-        if (_warp.IsTransitioning)
+        if (_warp.IsTransitioning || _intro != null)
         {
             return;
         }
@@ -147,7 +152,8 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_guidePanel.IsOpen || _warp.IsTransitioning)
+        // Пока играет 3D-интро, весь ввод забирает StationIntroView; меню не вмешивается.
+        if (_intro != null || !_guidePanel.IsOpen || _warp.IsTransitioning)
         {
             return;
         }
@@ -184,14 +190,109 @@ public partial class MainMenu : Control
 
     private void OnNewGame()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _intro != null)
         {
             return;
         }
 
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         GameContext.StartNew(seed);
+        (string stationName, PlanetType planetType) = ResolveIntroPlace(seed);
+        StartIntro(seed, stationName, planetType);
+    }
+
+    /// <summary>
+    /// Определяет станцию и планету для 3D-интро детерминированно из сида новой сессии:
+    /// первая система галактики 0 со станцией (та же, с которой стартует <c>SystemFlightView</c>).
+    /// </summary>
+    private static (string StationName, PlanetType PlanetType) ResolveIntroPlace(ulong worldSeed)
+    {
+        try
+        {
+            GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
+            for (int s = 0; s < galaxy.StarCount; s++)
+            {
+                StarSystemData system = StarSystemGenerator.GenerateSystem(galaxy, s);
+                if (!system.HasStation)
+                {
+                    continue;
+                }
+
+                var model = new StarSystemModel(system);
+                if (model.Station is { } station && model.BodyCount > 0)
+                {
+                    int host = Math.Clamp(station.HostBodyIndex, 0, model.BodyCount - 1);
+                    return (station.Name, model.Body(host).Planet.Type);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("MainMenu", $"Не удалось подобрать место для интро: {ex.Message}");
+        }
+
+        return (StationIntroView.FallbackStationName, PlanetType.Desert);
+    }
+
+    private void StartIntro(ulong seed, string stationName, PlanetType planetType)
+    {
+        var scene = GD.Load<PackedScene>(IntroScene);
+        _intro = scene.Instantiate<StationIntroView>();
+        _intro.Name = "StationIntro";
+        _intro.AutoStartOnReady = false;
+        AddChild(_intro);
+
+        // 3D-интро рисуется в корневой viewport под 2D-канвасом меню, поэтому прячем фон/меню/статус.
+        SetMenuVisualsVisible(false);
+        _intro.Begin(
+            worldSeed: seed,
+            stationName: stationName,
+            planetType: planetType,
+            onComplete: OnIntroComplete,
+            onCancel: OnIntroCancelled,
+            crewCount: 1);
+        Log.Info("MainMenu", $"Запуск 3D-интро: станция «{stationName}», планета {planetType}, сид 0x{seed:X16}.");
+    }
+
+    private void OnIntroComplete()
+    {
+        // Интро закончилось чёрным кадром (или Skip): меню остаётся скрытым, кадр втягивается порталом,
+        // под непрозрачным порталом открывается полёт.
+        FreeIntro();
+        if (_warp.IsTransitioning)
+        {
+            SetMenuVisualsVisible(true);
+            return;
+        }
+
         ChangeSceneWithWarp(GameScene);
+    }
+
+    private void OnIntroCancelled()
+    {
+        // Esc в интро — отмена «Новой игры»: возвращаем меню без смены сцены.
+        FreeIntro();
+        SetMenuVisualsVisible(true);
+        GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
+        Log.Info("MainMenu", "3D-интро отменено игроком.");
+    }
+
+    private void FreeIntro()
+    {
+        if (_intro is null)
+        {
+            return;
+        }
+
+        _intro.QueueFree();
+        _intro = null;
+    }
+
+    private void SetMenuVisualsVisible(bool visible)
+    {
+        GetNode<CanvasItem>("Background").Visible = visible;
+        GetNode<CanvasItem>("Layout").Visible = visible;
+        GetNode<CanvasItem>("StatusBar").Visible = visible;
     }
 
     private void ChangeSceneWithWarp(string scenePath)
@@ -208,7 +309,7 @@ public partial class MainMenu : Control
 
     private void OnContinue()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _intro != null)
         {
             return;
         }

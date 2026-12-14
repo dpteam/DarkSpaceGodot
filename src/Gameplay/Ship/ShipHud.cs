@@ -351,23 +351,54 @@ public partial class ShipHud : Control
 
     private void DrawSystems(Vector2 size, float top)
     {
-        // Правый блок: только реальные показатели из снимка (топливо).
+        // Правый блок: только реальные показатели из снимка — топливо, кредиты, трюм, заряд ПК.
         // Энергия и щиты пока не смоделированы — не рисуем фальшивые бары.
-        double fuelFrac = Snapshot is { } s
-            ? Mathf.Clamp(s.Fuel / ShipPhysicsProfile.Default.FuelMass, 0.0, 1.0)
-            : 0.0;
+        SimulationSnapshot? s = Snapshot;
+        double maxFuel = ShipPhysicsProfile.Default.FuelMass;
+        double fuel = s?.Fuel ?? 0.0;
+        double fuelFrac = Mathf.Clamp(fuel / maxFuel, 0.0, 1.0);
+        Color fuelColor = fuelFrac <= WorldSimulation.LowFuelWarningFraction ? new Color(1f, 0.4f, 0.3f) : Green;
 
-        float width = 108f;
-        float x = size.X - width - 18f;
-        DrawBar(new Vector2(x, top + 20f), width, 6f, (float)fuelFrac, Green, "ТОПЛИВО");
+        float width = 116f;
+        float x = size.X - width - 14f;
+        string fuelText =
+            $"ТОПЛИВО {fuel.ToString("0.0", CultureInfo.InvariantCulture)} / {maxFuel.ToString("0.0", CultureInfo.InvariantCulture)}";
+        DrawTextSmall(new Vector2(x, top + 14f), fuelText, fuelColor);
+        DrawBar(new Vector2(x, top + 20f), width, 6f, (float)fuelFrac, fuelColor);
+
+        if (s is null)
+        {
+            return;
+        }
+
+        int cargoUsed = 0;
+        foreach (int count in s.TradeCargo.Values)
+        {
+            cargoUsed += count;
+        }
+
+        int capacity = s.TradeCargoCapacity;
+        bool cargoFull = capacity > 0 && cargoUsed >= capacity;
+        int charge = s.Computer.JumpCharge;
+        int maxCharge = DarkSpace.Core.Computers.Archi16Machine.MaxJumpCharge;
+        int chargePercent = maxCharge > 0 ? Mathf.Clamp((charge * 100) / maxCharge, 0, 100) : 0;
+
+        DrawTextSmall(new Vector2(x, top + 44f), $"КРЕДИТЫ {s.Credits.ToString("0", CultureInfo.InvariantCulture)}", Cyan);
+        DrawTextSmall(
+            new Vector2(x, top + 58f),
+            $"ТРЮМ {cargoUsed} / {capacity}",
+            cargoFull ? new Color(1f, 0.4f, 0.3f) : new Color(0.55f, 0.75f, 0.55f));
+        DrawTextSmall(
+            new Vector2(x, top + 72f),
+            $"ЗАРЯД {chargePercent}%",
+            chargePercent >= 100 ? Green : new Color(0.55f, 0.75f, 0.55f));
     }
 
-    private void DrawBar(Vector2 pos, float width, float height, float fraction, Color color, string label)
+    private void DrawBar(Vector2 pos, float width, float height, float fraction, Color color)
     {
         DrawRect(new Rect2(pos.X, pos.Y, width, height), new Color(0f, 0f, 0f, 0.6f));
         DrawRect(new Rect2(pos.X, pos.Y, width, height), DimGreen, false, 1f);
         DrawRect(new Rect2(pos.X + 1f, pos.Y + 1f, (width - 2f) * Mathf.Clamp(fraction, 0f, 1f), height - 2f), color);
-        DrawTextSmall(new Vector2(pos.X, pos.Y - 6f), label);
     }
 
     private void DrawTextSmall(Vector2 pos, string text)

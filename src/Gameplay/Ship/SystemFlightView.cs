@@ -4,6 +4,8 @@ using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Systems.Planets;
@@ -11,6 +13,7 @@ using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Landing;
+using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -89,12 +92,19 @@ public partial class SystemFlightView : Node3D
     private ComputerPanel _computerPanel = null!;
     private GuidePanel _guidePanel = null!;
     private SystemMapOverlay _mapOverlay = null!;
+    private RunHudOverlay _runHud = null!;
+    private MissionPanel _missionPanel = null!;
+    private RunSummaryPanel _summaryPanel = null!;
     private WarpOverlay _warp = null!;
     private bool _leaving;
     private bool _marketOpen;
     private bool _computerOpen;
     private bool _guideOpen;
     private bool _mapOpen;
+    private bool _missionOpen;
+    private bool _summaryOpen;
+    private bool _nextRunRequested;
+    private int _summaryRunIndex = -1;
     private bool _ignoreEscapeUntilRelease;
     private bool _prevDockedStation;
     private Label _status = null!;
@@ -152,7 +162,7 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · X — суперкруиз · T — цель · F — посадка / взлёт · G — стыковка · M — рынок · Tab — карта · C — борт. ПК · H — путеводитель · Esc — меню";
+        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · X — суперкруиз · T — цель · F — посадка/взлёт · G — стыковка · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
@@ -161,6 +171,7 @@ public partial class SystemFlightView : Node3D
 
         // Постоянный autoload-оверлей перехода (переживает смену сцены под непрозрачным порталом).
         _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
+        SetupM0Ui();
 
         StartLocalHost();
         BuildScene();
@@ -174,6 +185,35 @@ public partial class SystemFlightView : Node3D
         }
 
         Log.Info("SystemFlightView", "Полёт (вид от первого лица) запущен.");
+    }
+
+    /// <summary>
+    /// Создаёт M0-элементы «Смены» поверх полёта: HUD смены (строка/трекер/лента), доску контрактов
+    /// и «Полётный лист». Узлы создаются кодом, чтобы не менять сцену и не плодить внешние ресурсы.
+    /// </summary>
+    private void SetupM0Ui()
+    {
+        // Сдвигаем штатные подписи ниже верхней строки смены (y 0..26), чтобы не пересекались с ней.
+        _status.OffsetTop = 32f;
+        _status.OffsetBottom = 100f;
+        _targetInfo.OffsetTop = 32f;
+        _targetInfo.OffsetBottom = 50f;
+        _help.OffsetTop = -136f;
+        _help.OffsetBottom = -104f;
+
+        var hudLayer = GetNode<CanvasLayer>("Hud");
+
+        _runHud = new RunHudOverlay { Name = "RunHud" };
+        _runHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        hudLayer.AddChild(_runHud);
+
+        _missionPanel = new MissionPanel { Name = "Mission", Visible = false };
+        _missionPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        hudLayer.AddChild(_missionPanel);
+
+        _summaryPanel = new RunSummaryPanel { Name = "Summary", Visible = false };
+        _summaryPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        hudLayer.AddChild(_summaryPanel);
     }
 
     private void StartLocalHost()
@@ -634,22 +674,26 @@ public partial class SystemFlightView : Node3D
             _ignoreEscapeUntilRelease = false;
         }
 
-        // Esc закрывает карту/рынок/терминал/путеводитель, если они открыты; иначе — выход в меню.
-        bool modalOpen = _marketOpen || _computerOpen || _guideOpen || _mapOpen;
+        // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
+        SimulationSnapshot? latestDiscrete = _client.Latest ?? _currSnapshot;
+        if (latestDiscrete is not null)
+        {
+            if (latestDiscrete.Run.Status != RunStatus.Active)
+            {
+                EnterSummary(latestDiscrete);
+            }
+            else if (_summaryOpen)
+            {
+                CloseSummaryForActiveRun(latestDiscrete);
+            }
+        }
+
+        // Esc закрывает карту/рынок/терминал/путеводитель/доску, если они открыты; иначе — выход в меню.
+        // На «Полётном листе» Esc тоже ведёт в меню (через тот же портал).
+        bool modalOpen = AnyModalOpen();
         if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving && !_warp.IsTransitioning)
         {
-            _leaving = true;
-            _help.Visible = false;
-            _status.Visible = false;
-            _targetInfo.Visible = false;
-            Input.MouseMode = Input.MouseModeEnum.Visible;
-            // Замороженный кадр (3D + HUD) втягивается в портал, под непрозрачным порталом
-            // открывается меню, затем портал раскрывает уже кадр меню.
-            _warp.ChangeSceneAbsorb(
-                "res://src/UI/Menus/MainMenu.tscn",
-                WarpOverlay.DefaultAbsorb,
-                WarpOverlay.DefaultHold,
-                WarpOverlay.DefaultRelease);
+            LeaveToMenu();
             return;
         }
 
@@ -664,7 +708,8 @@ public partial class SystemFlightView : Node3D
         }
 
         HandleCommands();
-        modalOpen = _marketOpen || _computerOpen || _guideOpen || _mapOpen;
+        modalOpen = AnyModalOpen();
+        bool inputBlocked = modalOpen || _summaryOpen;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -680,7 +725,7 @@ public partial class SystemFlightView : Node3D
         int steps = 0;
         while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            if (!modalOpen)
+            if (!inputBlocked)
             {
                 SimulationSnapshot? latest = _client.Latest;
                 bool flightBlocked = latest is not null
@@ -706,6 +751,12 @@ public partial class SystemFlightView : Node3D
             _accumulator -= FixedDelta;
             steps++;
             CaptureLatestSnapshot();
+            if (_currSnapshot is { } tickSnapshot && tickSnapshot.Run.Status != RunStatus.Active)
+            {
+                // Смена закрылась на этом тике (квота/таймер/гибель): дальше в кадре ввод заблокирован.
+                EnterSummary(tickSnapshot);
+                inputBlocked = true;
+            }
         }
 
         if (_accumulator >= FixedDelta)
@@ -718,6 +769,19 @@ public partial class SystemFlightView : Node3D
         {
             return;
         }
+
+        // Синхронизируем сводку/панели с состоянием после тиков этого кадра.
+        if (currentSnapshot.Run.Status != RunStatus.Active)
+        {
+            EnterSummary(currentSnapshot);
+        }
+        else if (_summaryOpen)
+        {
+            CloseSummaryForActiveRun(currentSnapshot);
+        }
+
+        modalOpen = AnyModalOpen();
+        inputBlocked = modalOpen || _summaryOpen;
 
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
@@ -734,16 +798,131 @@ public partial class SystemFlightView : Node3D
 
         SimulationSnapshot present = FlightPresentationInterpolator.Interpolate(previousSnapshot, currentSnapshot, alpha);
 
-        // ПК — дискретное состояние без интерполяции; карта, мир, камера, пыль и HUD — от present.
+        // ПК и M0-панели — дискретное состояние без интерполяции; мир, камера, пыль и HUD — от present.
         _computerPanel.Snapshot = currentSnapshot;
         _mapOverlay.Snapshot = present;
         _mapOverlay.Model = _model;
+        _runHud.Snapshot = currentSnapshot;
+        _runHud.Present = present;
+        _runHud.Model = _model;
+        _runHud.HudVisible = !inputBlocked && !_leaving;
+        _summaryPanel.Snapshot = currentSnapshot;
+        _summaryPanel.Visible = _summaryOpen && !_leaving;
+        _missionPanel.Snapshot = currentSnapshot;
+        _missionPanel.Model = _model;
         UpdateScene(present, delta);
         UpdateCamera(present, delta);
         UpdateStardust(present, delta);
         UpdateSkyMarkers(present);
-        UpdateHud(present, delta);
+        UpdateHud(present, currentSnapshot, delta);
         _landingOverlay.UpdateLanding(present, _model);
+    }
+
+    /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска контрактов).</summary>
+    private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen;
+
+    /// <summary>Выход в главное меню через портал с заморозкой текущего кадра.</summary>
+    private void LeaveToMenu()
+    {
+        _leaving = true;
+        _help.Visible = false;
+        _status.Visible = false;
+        _targetInfo.Visible = false;
+        _runHud.HudVisible = false;
+        _runHud.Visible = false;
+        _missionPanel.Visible = false;
+        _summaryPanel.Visible = false;
+        _marketPanel.Visible = false;
+        _mapOverlay.Visible = false;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        // Замороженный кадр (3D + HUD) втягивается в портал, под непрозрачным порталом
+        // открывается меню, затем портал раскрывает уже кадр меню.
+        _warp.ChangeSceneAbsorb(
+            "res://src/UI/Menus/MainMenu.tscn",
+            WarpOverlay.DefaultAbsorb,
+            WarpOverlay.DefaultHold,
+            WarpOverlay.DefaultRelease);
+    }
+
+    /// <summary>
+    /// Показывает «Полётный лист», когда смена закрыта: закрывает панели, отпускает управление
+    /// и делает курсор видимым. Повторные вызовы лишь обновляют снимок сводки.
+    /// </summary>
+    private void EnterSummary(SimulationSnapshot snapshot)
+    {
+        if (!_summaryOpen)
+        {
+            _summaryOpen = true;
+            _summaryRunIndex = snapshot.Run.RunIndex;
+            _nextRunRequested = false;
+            _marketOpen = false;
+            _computerOpen = false;
+            _guideOpen = false;
+            _mapOpen = false;
+            _missionOpen = false;
+            _marketPanel.Visible = false;
+            _computerPanel.Visible = false;
+            _missionPanel.Visible = false;
+            _mapOverlay.Visible = false;
+            if (_guidePanel.IsOpen)
+            {
+                _guidePanel.Close();
+            }
+
+            ReleaseFlightControls();
+            _flightInputSuppressed = false;
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+        }
+
+        _summaryPanel.Snapshot = snapshot;
+        _summaryPanel.Visible = true;
+    }
+
+    /// <summary>
+    /// Закрывает «Полётный лист» после применения <c>NextRunCommand</c> и сбрасывает локальное
+    /// состояние UI (панели, лента, сообщения, цель, полоса рендера), не пересоздавая сцену.
+    /// </summary>
+    private void CloseSummaryForActiveRun(SimulationSnapshot snapshot)
+    {
+        if (!_summaryOpen)
+        {
+            return;
+        }
+
+        _summaryOpen = false;
+        _nextRunRequested = false;
+        _summaryRunIndex = snapshot.Run.RunIndex;
+        _summaryPanel.Visible = false;
+        _missionOpen = false;
+        _marketOpen = false;
+        _computerOpen = false;
+        _guideOpen = false;
+        _mapOpen = false;
+        _missionPanel.Visible = false;
+        _marketPanel.Visible = false;
+        _computerPanel.Visible = false;
+        _mapOverlay.Visible = false;
+        _message = string.Empty;
+        _messageTimer = 0.0;
+        _runHud.ResetForNewRun();
+        _band = FlightRenderBand.Orbit;
+        _bandPlanet = -1;
+        _dustBand = FlightRenderBand.Orbit;
+        _dockCameraBlend = 0f;
+        _flightInputSuppressed = false;
+        _mouseDelta = Vector2.Zero;
+        _mouseRotation = Vector3D.Zero;
+        ReleaseFlightControls();
+        Input.MouseMode = Input.MouseModeEnum.Captured;
+
+        // Свежий рейс начинается так же, как первый запуск: цель — тело 0 (станция у планеты-хозяина).
+        if (_model.BodyCount > 0)
+        {
+            _client.Send(new SetTargetCommand(1, _commandSequence++, 0));
+        }
+
+        _warp.Play(0.5f);
+        Log.Info("SystemFlightView", $"Запущена новая смена #{snapshot.Run.RunIndex + 1}.");
     }
 
     private void CaptureLatestSnapshot()
@@ -769,7 +948,8 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_marketOpen || _computerOpen || _guideOpen || _mapOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
+        if (_marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _summaryOpen
+            || Input.MouseMode != Input.MouseModeEnum.Captured)
         {
             return;
         }
@@ -784,6 +964,59 @@ public partial class SystemFlightView : Node3D
 
     private void HandleCommands()
     {
+        // «Полётный лист»: полётные клавиши игнорируются; Enter — «Ещё рейс», Esc (в _Process) — в меню.
+        if (_summaryOpen)
+        {
+            if (!_nextRunRequested && (PressedOnce(Key.Enter) || PressedOnce(Key.KpEnter)))
+            {
+                _nextRunRequested = true;
+                _client.Send(new NextRunCommand(1, _commandSequence++));
+            }
+
+            return;
+        }
+
+        // Доска контрактов станции: выбор предложения, принятие, расторжение активного контракта.
+        if (_missionOpen)
+        {
+            bool closeMissionByEsc = PressedOnce(Key.Escape);
+            if (PressedOnce(Key.L) || closeMissionByEsc)
+            {
+                _ignoreEscapeUntilRelease = closeMissionByEsc;
+                _missionOpen = false;
+                _missionPanel.Visible = false;
+                Input.MouseMode = Input.MouseModeEnum.Captured;
+            }
+            else if (PressedOnce(Key.Up) || PressedOnce(Key.W))
+            {
+                int count = _client.Latest?.MissionOffers.Count ?? 0;
+                _missionPanel.Selected = System.Math.Clamp(_missionPanel.Selected - 1, 0, System.Math.Max(0, count - 1));
+            }
+            else if (PressedOnce(Key.Down) || PressedOnce(Key.S))
+            {
+                int count = _client.Latest?.MissionOffers.Count ?? 0;
+                _missionPanel.Selected = System.Math.Clamp(_missionPanel.Selected + 1, 0, System.Math.Max(0, count - 1));
+            }
+            else if (PressedOnce(Key.Enter) || PressedOnce(Key.KpEnter) || PressedOnce(Key.Space))
+            {
+                SimulationSnapshot? board = _client.Latest;
+                if (board is not null
+                    && _missionPanel.Selected >= 0
+                    && _missionPanel.Selected < board.MissionOffers.Count)
+                {
+                    // В команду передаётся абсолютный OfferIndex с доски, а не индекс слота.
+                    int offerIndex = board.MissionOffers[_missionPanel.Selected].OfferIndex;
+                    _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
+                }
+            }
+            else if (PressedOnce(Key.X))
+            {
+                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+            }
+
+            return;
+        }
+
         // Экран рынка: управление только выбором товара и торговлей.
         if (_marketOpen)
         {
@@ -986,6 +1219,33 @@ public partial class SystemFlightView : Node3D
         if (PressedOnce(Key.X))
         {
             HandleSupercruiseKey(latest);
+        }
+
+        if (PressedOnce(Key.L))
+        {
+            if (latest?.DockedStation ?? false)
+            {
+                ReleaseFlightControls();
+                _missionOpen = true;
+                _missionPanel.Selected = 0;
+                _missionPanel.Snapshot = latest;
+                _missionPanel.Model = _model;
+                _missionPanel.Visible = true;
+                Input.MouseMode = Input.MouseModeEnum.Visible;
+                return;
+            }
+
+            ShowMessage("ДОСКА КОНТРАКТОВ: СОСТЫКУЙТЕСЬ СО СТАНЦИЕЙ (G)");
+            _runHud.PushLocalToast(
+                NoticeKind.Warning,
+                "Доска контрактов доступна только на станции. Состыкуйтесь (G).");
+        }
+
+        // Заправка: команда уходит в ядро всегда, а ядро отвечает уведомлением (не на станции,
+        // бак полон, не хватает кредитов) — молчаливых отказов нет.
+        if (PressedOnce(Key.R))
+        {
+            _client.Send(new RefuelCommand(1, _commandSequence++));
         }
 
         if (PressedOnce(Key.M) && (latest?.DockedStation ?? false))
@@ -1826,7 +2086,7 @@ public partial class SystemFlightView : Node3D
         return "Цель не выбрана (T)";
     }
 
-    private void UpdateHud(SimulationSnapshot s, double delta)
+    private void UpdateHud(SimulationSnapshot s, SimulationSnapshot latest, double delta)
     {
         LandingSnapshot landing = s.Landing;
         bool inLanding = landing.Phase != LandingPhase.None;
@@ -1920,14 +2180,24 @@ public partial class SystemFlightView : Node3D
                 $"Топливо {s.Fuel:0.0}";
         }
 
-        // Рынок: если состыкованы — панель доступна, иначе закрывается.
-        if (!s.DockedStation)
+        // Рынок и доска контрактов: доступны только на состыкованном со станцией корабле.
+        if (!latest.DockedStation)
         {
             _marketOpen = false;
+            _missionOpen = false;
+            _missionPanel.Visible = false;
         }
 
         _marketPanel.Visible = _marketOpen;
-        _marketPanel.Snapshot = s;
+        _marketPanel.Snapshot = latest;
+        _missionPanel.Snapshot = latest;
+        _missionPanel.Model = _model;
+        _missionPanel.Visible = _missionOpen;
+        if (_missionOpen)
+        {
+            int offerCount = latest.MissionOffers.Count;
+            _missionPanel.Selected = System.Math.Clamp(_missionPanel.Selected, 0, System.Math.Max(0, offerCount - 1));
+        }
 
         string targetText;
         if (s.Destroyed)
@@ -1967,7 +2237,7 @@ public partial class SystemFlightView : Node3D
         }
         else if (s.DockedStation)
         {
-            targetText = $"СТЫКОВКА: «{s.StationName}»   → M: рынок   ·   Shift — отход";
+            targetText = $"СТЫКОВКА: «{s.StationName}»   → M: рынок · L: доска · Shift — отход";
         }
         else
         {

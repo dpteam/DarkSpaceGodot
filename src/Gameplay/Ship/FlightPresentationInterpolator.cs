@@ -99,7 +99,9 @@ public static class FlightPresentationInterpolator
 
     /// <summary>
     /// Возвращает презентационный снимок между <paramref name="previous"/> и <paramref name="current"/>
-    /// на долю <paramref name="alpha"/>; дискретные поля (флаги, цель, стыковка, рынок) берутся из текущего тика.
+    /// на долю <paramref name="alpha"/>; дискретные поля (флаги, цель, стыковка, рынок, а также поля M0
+    /// <c>Run</c>, <c>Mission</c>, <c>MissionOffers</c>, <c>Notices</c>, <c>Reputation</c>,
+    /// <c>TradeCargoCapacity</c>) берутся из текущего тика без смешивания.
     /// </summary>
     /// <param name="previous">Снимок предыдущего тика.</param>
     /// <param name="current">Снимок текущего тика.</param>
