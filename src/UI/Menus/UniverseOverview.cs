@@ -9,6 +9,7 @@ using DarkSpace.Core.Systems.Items;
 using DarkSpace.Core.Systems.Travel;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Overlays;
 using Godot;
 
 namespace DarkSpace.UI.Menus;
@@ -34,6 +35,16 @@ public partial class UniverseOverview : Control
 
         _output = GetNode<RichTextLabel>("Output");
         _output.Clear();
+
+        // Фон обзора — процедурный гиперпространственный кондуит (порт conduit.hlsl).
+        // Слой -1: под обычным CanvasLayer (0), затемнение Background лежит поверх туннеля.
+        ConduitBackdrop backdrop = GD.Load<PackedScene>("res://src/UI/Overlays/ConduitBackdrop.tscn")
+            .Instantiate<ConduitBackdrop>();
+        AddChild(backdrop);
+        backdrop.Layer = -1;
+        backdrop.Speed = 0.8f;
+        var background = GetNode<ColorRect>("Background");
+        background.Color = new Color(0.015f, 0.02f, 0.035f, 0.55f);
 
         Button backButton = GetNode<Button>("MenuButton");
         backButton.Pressed += OnBackPressed;

@@ -8,6 +8,7 @@ using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -53,6 +54,8 @@ public partial class SystemFlightView : Node3D
     private MeshInstance3D? _stationRing;
     private ShipHud _hud = null!;
     private MarketPanel _marketPanel = null!;
+    private WarpOverlay _warp = null!;
+    private bool _leaving;
     private bool _marketOpen;
     private bool _prevDockedStation;
     private Label _status = null!;
@@ -90,6 +93,9 @@ public partial class SystemFlightView : Node3D
         _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · Esc — меню";
         _marketPanel.Visible = false;
         Input.MouseMode = Input.MouseModeEnum.Captured;
+
+        _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
+        AddChild(_warp);
 
         StartLocalHost();
         BuildScene();
@@ -135,16 +141,33 @@ public partial class SystemFlightView : Node3D
     {
         // Процедурное небо: звёзды и галактическая полоса считаются из сида мира,
         // поэтому фон детерминирован и не требует текстур/скайбоксов.
+        // У холодных красных карликов (M) небо заменяется полярным сиянием.
+        bool auroraSky = _model.System.Star == SpectralClass.M;
         var skyMaterial = new ShaderMaterial
         {
-            Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
+            Shader = GD.Load<Shader>(auroraSky
+                ? "res://assets/shaders/aurora_sky.gdshader"
+                : "res://assets/shaders/space_sky.gdshader"),
         };
-        skyMaterial.SetShaderParameter("seed", (float)(GameContext.GetOrCreate().WorldSeed % 100000UL));
+        float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
+        skyMaterial.SetShaderParameter("seed", skySeed);
+        if (auroraSky)
+        {
+            skyMaterial.SetShaderParameter("intensity", 1.0f);
+            skyMaterial.SetShaderParameter("speed", 1.0f);
+        }
+
+        var sky = new Sky
+        {
+            SkyMaterial = skyMaterial,
+            RadianceSize = Sky.RadianceSizeEnum.Size256,
+            ProcessMode = Sky.ProcessModeEnum.Realtime,
+        };
 
         var environment = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Sky,
-            Sky = new Sky { SkyMaterial = skyMaterial, RadianceSize = Sky.RadianceSizeEnum.Size256 },
+            Sky = sky,
             BackgroundColor = new Color(0.004f, 0.005f, 0.014f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = new Color(0.18f, 0.20f, 0.28f),
@@ -406,11 +429,20 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        // Esc закрывает рынок, если он открыт; иначе — выход в меню.
-        if (Input.IsKeyPressed(Key.Escape) && !_marketOpen)
+        // Esc закрывает рынок, если он открыт; иначе — выход в меню через варп-переход.
+        if (Input.IsKeyPressed(Key.Escape) && !_marketOpen && !_leaving)
         {
+            _leaving = true;
+            _help.Visible = false;
+            _status.Visible = false;
+            _targetInfo.Visible = false;
             Input.MouseMode = Input.MouseModeEnum.Visible;
-            GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn");
+            _warp.Play(0.65f, () => GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn"));
+            return;
+        }
+
+        if (_leaving)
+        {
             return;
         }
 

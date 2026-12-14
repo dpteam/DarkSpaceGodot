@@ -29,6 +29,29 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Шейдеры DEMOMEME: варп, кондуит, сияние + кросс-платформенный digest — 2026-12-14
+
+- `assets/shaders/warp_tunnel.gdshader` + `src/UI/Overlays/WarpOverlay.cs/.tscn` — процедурный
+  звёздный тоннель (порт идей червоточины из `PROMPT.md` 22771–22957) со слоем 90 под `Ps1Overlay`.
+  API: `Play(duration, onComplete)`, `Stop()`, `IsPlaying`, `Duration`. Подключён к переходам
+  главного меню (новая игра / продолжение / карта / полёт) и выходу из полёта по Esc.
+- `assets/shaders/conduit_tunnel.gdshader` + `src/UI/Overlays/ConduitBackdrop.cs/.tscn` — порт
+  `conduit.hlsl` (гекс-туннель, 32 кольца, шоквейв от бита, гиперпрыжок на progress 0.505–0.665).
+  API: `Speed`, `Progress`/`SetProgress`, `Beat`/`PulseBeat`, `Paused`, `SetActive`. Фон в `UniverseOverview`
+  (слой -1 под затемняющим `Background`).
+- `assets/shaders/aurora_sky.gdshader` — `shader_type sky`, порт aurora из `PROMPT.md` 24909–25018.
+  В `SystemFlightView` выбирается у красных карликов (M) вместо `space_sky.gdshader`.
+- `SnapshotDigest` v2: double округляются до 6 знаков (`MidpointRounding.AwayFromZero`, `-0.0 → 0.0`),
+  чтобы Windows/Linux libm не давали разный golden. Golden обновлён на
+  `80aa52ce9bf238ddf0eb44e3d7e2a4e5285109a893c1ab1d4b2cdee6ee1d698e`, тест переименован в
+  `Digest_PreservesArrayOrderAndQuantizesDoubles`.
+- Исправления компиляции GDShader: `mat2(...)` только из двух `vec2`-столбцов, убрана
+  expression-bodied функция `ds_noise01`, `TAU` в `warp_tunnel` переименован в `WARP_TAU`.
+- Проверено: 294/294 unit, шейдеры скомпилированы в gl_compatibility (movie-capture варпа, кондуита, сияния).
+- 0x10c-ресёрч (оба досье): идеи для friendslop — «Архитектор-16» (детерминированная 16-битная ВМ
+  с бюджетом тактов на тик, 32×12 терминал, дискеты-лут), энергобаланс/перегрев, «Протоколы обороны»
+  карточками, прыжок через ЧД, кооп-головоломка «Аварийный ребут». Имена и код Mojang/0x10c не берём.
+
 #### Шейдеры DEMOMEME: библиотека и постобработка — 2026-12-14
 
 - Добавлена общая библиотека `assets/shaders/lib/common.gdshaderinc` (адаптация `common.hlsl`

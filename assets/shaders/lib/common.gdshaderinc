@@ -22,7 +22,7 @@ mat2 ds_rot2(float a)
 {
     float c = cos(a);
     float s = sin(a);
-    return mat2(c, -s, s, c);
+    return mat2(vec2(c, -s), vec2(s, c));
 }
 
 // --- Хэши без тригонометрии (Dave Hoskins) ---
@@ -84,7 +84,10 @@ float ds_noise1(vec2 p)
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float ds_noise01(vec2 p) => ds_noise1(p);
+float ds_noise01(vec2 p)
+{
+    return ds_noise1(p);
+}
 
 float ds_noise3(vec3 p)
 {

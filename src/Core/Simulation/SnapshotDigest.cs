@@ -10,14 +10,19 @@ namespace DarkSpace.Core.Simulation;
 
 /// <summary>Версионированный SHA-256 канонического представления наблюдаемого снимка.</summary>
 /// <remarks>
-/// Ключи JSON-объектов сортируются ordinal, порядок массивов сохраняется; числа не округляются.
-/// Hash чувствителен к точным double и схеме снимка. Это не доказательство детерминизма на всех CPU/ОС
-/// и не hash скрытого состояния мира (очереди команд, репутации, конфигурации интегратора).
+/// Ключи JSON-объектов сортируются ordinal, порядок массивов сохраняется.
+/// Числа округляются до <see cref="DecimalPlaces"/> знаков: разные libm (Windows/Linux) дают
+/// расхождения в младших битах double, а digest должен быть одинаковым на поддерживаемых платформах.
+/// Это не доказательство детерминизма на всех CPU/ОС и не hash скрытого состояния мира
+/// (очереди команд, репутации, конфигурации интегратора).
 /// </remarks>
 public static class SnapshotDigest
 {
     /// <summary>Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.</summary>
-    public const string FormatVersion = "darkspace-snapshot-v1";
+    public const string FormatVersion = "darkspace-snapshot-v2";
+
+    /// <summary>Сколько знаков после запятой сохраняется у вещественных чисел снимка.</summary>
+    public const int DecimalPlaces = 6;
 
     /// <summary>Возвращает SHA-256 в hex нижнего регистра, независимо от культуры и порядка ключей словарей.</summary>
     /// <param name="snapshot">Снимок, не содержащий NaN/Infinity.</param>
@@ -50,9 +55,20 @@ public static class SnapshotDigest
             return new JArray(array.Select(Canonicalize));
         }
 
-        if (token is JValue { Value: double number } && !double.IsFinite(number))
+        if (token is JValue { Value: double number })
         {
-            throw new ArgumentException("Cannot hash a snapshot containing NaN or Infinity.", "snapshot");
+            if (!double.IsFinite(number))
+            {
+                throw new ArgumentException("Cannot hash a snapshot containing NaN or Infinity.", "snapshot");
+            }
+
+            double rounded = Math.Round(number, DecimalPlaces, MidpointRounding.AwayFromZero);
+            if (rounded == 0.0)
+            {
+                rounded = 0.0; // нормализуем -0.0
+            }
+
+            return new JValue(rounded);
         }
 
         return token.DeepClone();

@@ -6,6 +6,7 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -32,6 +33,7 @@ public partial class MainMenu : Control
     private MenuTitle _title = null!;
     private MenuStatusBar _statusBar = null!;
     private SettingsPanel _settingsPanel = null!;
+    private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
@@ -59,6 +61,9 @@ public partial class MainMenu : Control
 
         _settingsPanel = GD.Load<PackedScene>(SettingsPanelScene).Instantiate<SettingsPanel>();
         AddChild(_settingsPanel);
+
+        _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
+        AddChild(_warp);
 
         WireButtons();
 
@@ -115,21 +120,46 @@ public partial class MainMenu : Control
 
     private void OnNewGame()
     {
+        if (_warp.IsPlaying)
+        {
+            return;
+        }
+
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         GameContext.StartNew(seed);
-        GetTree().ChangeSceneToFile(UniverseOverviewScene);
+        ChangeSceneWithWarp(UniverseOverviewScene);
     }
 
     private void OnSystemMap()
     {
+        if (_warp.IsPlaying)
+        {
+            return;
+        }
+
         GameContext.GetOrCreate();
-        GetTree().ChangeSceneToFile("res://src/Gameplay/Universe/StarSystemView.tscn");
+        ChangeSceneWithWarp("res://src/Gameplay/Universe/StarSystemView.tscn");
     }
 
     private void OnFlight()
     {
+        if (_warp.IsPlaying)
+        {
+            return;
+        }
+
         GameContext.GetOrCreate();
-        GetTree().ChangeSceneToFile("res://src/Gameplay/Ship/SystemFlightView.tscn");
+        ChangeSceneWithWarp("res://src/Gameplay/Ship/SystemFlightView.tscn");
+    }
+
+    private void ChangeSceneWithWarp(string scenePath)
+    {
+        if (_warp.IsPlaying)
+        {
+            return;
+        }
+
+        _warp.Play(0.75f, () => GetTree().ChangeSceneToFile(scenePath));
     }
 
     private void OnContinue()
@@ -146,7 +176,7 @@ public partial class MainMenu : Control
         {
             GameContext.StartNew(save.World.WorldSeed);
             Log.Info("MainMenu", $"Продолжение игры. Игрок «{save.Metadata.PlayerName}».");
-            GetTree().ChangeSceneToFile(UniverseOverviewScene);
+            ChangeSceneWithWarp(UniverseOverviewScene);
         }
         else
         {

@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/UI/Overlays/WarpOverlay.cs" id="1_warp"]
+
+[node name="WarpOverlay" type="CanvasLayer"]
+visible = false
+layer = 90
+script = ExtResource("1_warp")
