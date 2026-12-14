@@ -74,6 +74,13 @@ public static class CommandCodec
             case ChatCommand chat:
                 obj["text"] = chat.Text;
                 break;
+            case ComputerLoadCommand computerLoad:
+                obj["programId"] = computerLoad.ProgramId;
+                break;
+            case ComputerRunCommand:
+                break;
+            case ComputerStopCommand:
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -127,6 +134,9 @@ public static class CommandCodec
                 CommandType.BuyItem => new BuyItemCommand(playerId, sequence, (int?)obj["itemId"] ?? -1, (int?)obj["quantity"] ?? 0),
                 CommandType.SellItem => new SellItemCommand(playerId, sequence, (int?)obj["itemId"] ?? -1, (int?)obj["quantity"] ?? 0),
                 CommandType.Chat => new ChatCommand(playerId, sequence, (string?)obj["text"] ?? string.Empty),
+                CommandType.ComputerLoad => new ComputerLoadCommand(playerId, sequence, (int?)obj["programId"] ?? -1),
+                CommandType.ComputerRun => new ComputerRunCommand(playerId, sequence),
+                CommandType.ComputerStop => new ComputerStopCommand(playerId, sequence),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }

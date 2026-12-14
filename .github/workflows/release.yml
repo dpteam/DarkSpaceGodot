@@ -1,0 +1,129 @@
+name: Release Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+concurrency:
+  group: darkspace-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: '4.7.2'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: 'true'
+
+jobs:
+  windows-export:
+    name: Windows x64 export
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Download Godot .NET
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GODOT_VERSION
+          $zip = Join-Path $env:RUNNER_TEMP 'godot.zip'
+          $url = "https://github.com/godotengine/godot/releases/download/${version}-stable/Godot_v${version}-stable_mono_win64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $godot = Get-ChildItem $dir -Recurse -Filter '*_console.exe' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $godot) { throw 'Godot console executable not found.' }
+          "GODOT=$godot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-Item $godot | Select-Object FullName, Length
+
+      - name: Install Godot .NET export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GODOT_VERSION
+          $tpz = Join-Path $env:RUNNER_TEMP 'templates.tpz'
+          $zip = Join-Path $env:RUNNER_TEMP 'templates.zip'
+          $url = "https://github.com/godotengine/godot/releases/download/${version}-stable/Godot_v${version}-stable_mono_export_templates.tpz"
+          Invoke-WebRequest -Uri $url -OutFile $tpz
+          Copy-Item $tpz $zip -Force
+          $extract = Join-Path $env:RUNNER_TEMP 'templates'
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $dest = Join-Path $env:APPDATA "Godot\export_templates\${version}.stable.mono"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item -Path (Join-Path $extract 'templates\*') -Destination $dest -Recurse -Force
+          Get-ChildItem $dest | Select-Object -First 15 Name
+
+      - name: Build C# project
+        run: dotnet build DarkSpace.csproj -c Release --nologo
+
+      - name: Export Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godot = $env:GODOT
+          New-Item -ItemType Directory -Force -Path 'build/windows' | Out-Null
+          & $godot --headless --path . --import --quit
+          if ($LASTEXITCODE -ne 0) { throw "Godot import failed with exit code $LASTEXITCODE" }
+          & $godot --headless --path . --export-release 'Windows Desktop' 'build/windows/DarkSpace.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Godot export failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path 'build/windows/DarkSpace.exe')) { throw 'Export produced no DarkSpace.exe' }
+          Copy-Item 'tools/RELEASE-README.txt' 'build/windows/README.txt' -Force
+          Get-ChildItem 'build/windows' -Recurse | Select-Object FullName, Length
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
+          Compress-Archive -Path 'build/windows/*' -DestinationPath 'artifacts/DarkSpace-windows-x64.zip' -Force
+          Get-Item 'artifacts/DarkSpace-windows-x64.zip' | Select-Object Name, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: darkspace-windows-x64-${{ github.sha }}
+          path: artifacts/DarkSpace-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
+            $title = "Dark Space $tag"
+          } else {
+            $tag = 'nightly'
+            $title = 'Dark Space — nightly (свежая сборка с main)'
+          }
+          $notes = @"
+          Автоматическая сборка Windows x64 из коммита $env:GITHUB_SHA.
+
+          Как играть: распакуйте ``DarkSpace-windows-x64.zip`` и запустите ``DarkSpace.exe``.
+          Сборка сделана GitHub Actions из ветки ``main`` / тега ``$tag``.
+          "@
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $title --notes $notes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
+          } else {
+            gh release edit $tag --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed: $LASTEXITCODE" }
+          }
+          gh release upload $tag artifacts/DarkSpace-windows-x64.zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }

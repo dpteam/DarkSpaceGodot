@@ -7,7 +7,7 @@
 .mono/
 data_*/
 *.translation
-export_presets.cfg
+# export_presets.cfg коммитится: он нужен CI для сборки Windows-релиза (секретов не содержит)
 
 # Godot export builds
 build/

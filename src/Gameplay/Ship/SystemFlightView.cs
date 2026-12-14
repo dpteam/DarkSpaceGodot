@@ -8,6 +8,7 @@ using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -54,9 +55,14 @@ public partial class SystemFlightView : Node3D
     private MeshInstance3D? _stationRing;
     private ShipHud _hud = null!;
     private MarketPanel _marketPanel = null!;
+    private ComputerPanel _computerPanel = null!;
+    private GuidePanel _guidePanel = null!;
     private WarpOverlay _warp = null!;
     private bool _leaving;
     private bool _marketOpen;
+    private bool _computerOpen;
+    private bool _guideOpen;
+    private bool _ignoreEscapeUntilRelease;
     private bool _prevDockedStation;
     private Label _status = null!;
     private Label _targetInfo = null!;
@@ -78,6 +84,11 @@ public partial class SystemFlightView : Node3D
     private double _thrustLevel;
     private float _shakeTime;
     private readonly HashSet<Key> _pressedLastFrame = new();
+    private static readonly Key[] GuideKeys =
+    {
+        Key.Up, Key.Down, Key.Left, Key.Right, Key.W, Key.S,
+        Key.Enter, Key.Space, Key.Tab, Key.Backspace, Key.Pageup, Key.Pagedown,
+    };
 
     /// <inheritdoc />
     public override void _Ready()
@@ -87,11 +98,15 @@ public partial class SystemFlightView : Node3D
 
         _hud = GetNode<ShipHud>("Hud/Scanner");
         _marketPanel = GetNode<MarketPanel>("Hud/Market");
+        _computerPanel = GetNode<ComputerPanel>("Hud/Computer");
+        _guidePanel = GetNode<GuidePanel>("Hud/Guide");
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · Esc — меню";
+        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · C — борт. ПК · H — путеводитель · Esc — меню";
         _marketPanel.Visible = false;
+        _computerPanel.Visible = false;
+        _guidePanel.Visible = false;
         Input.MouseMode = Input.MouseModeEnum.Captured;
 
         _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
@@ -429,8 +444,14 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        // Esc закрывает рынок, если он открыт; иначе — выход в меню через варп-переход.
-        if (Input.IsKeyPressed(Key.Escape) && !_marketOpen && !_leaving)
+        if (!Input.IsKeyPressed(Key.Escape))
+        {
+            _ignoreEscapeUntilRelease = false;
+        }
+
+        // Esc закрывает рынок/терминал/путеводитель, если они открыты; иначе — выход в меню.
+        bool modalOpen = _marketOpen || _computerOpen || _guideOpen;
+        if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving)
         {
             _leaving = true;
             _help.Visible = false;
@@ -469,6 +490,7 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        _computerPanel.Snapshot = s;
         UpdatePlanets(s);
         UpdateCamera(s, delta);
         UpdateStardust(s, delta);
@@ -478,7 +500,7 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_marketOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
+        if (_marketOpen || _computerOpen || _guideOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
         {
             return;
         }
@@ -497,8 +519,10 @@ public partial class SystemFlightView : Node3D
         // Экран рынка: управление только выбором товара и торговлей.
         if (_marketOpen)
         {
-            if (PressedOnce(Key.M) || PressedOnce(Key.Escape))
+            bool closeMarketByEsc = PressedOnce(Key.Escape);
+            if (PressedOnce(Key.M) || closeMarketByEsc)
             {
+                _ignoreEscapeUntilRelease = closeMarketByEsc;
                 _marketOpen = false;
                 Input.MouseMode = Input.MouseModeEnum.Captured;
             }
@@ -523,6 +547,90 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        // Экран путеводителя: навигация по разделам и статьям.
+        if (_guideOpen)
+        {
+            bool closeGuideByEsc = PressedOnce(Key.Escape);
+            if (PressedOnce(Key.H) || PressedOnce(Key.F1) || closeGuideByEsc)
+            {
+                _ignoreEscapeUntilRelease = closeGuideByEsc;
+                _guideOpen = false;
+                _guidePanel.Close();
+                Input.MouseMode = Input.MouseModeEnum.Captured;
+            }
+            else
+            {
+                foreach (Key key in GuideKeys)
+                {
+                    if (PressedOnce(key))
+                    {
+                        _guidePanel.HandleKey(key);
+                        break;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        // Экран бортового ПК «Архитектор-16»: выбор встроенной прошивки и управление ей.
+        if (_computerOpen)
+        {
+            bool closeComputerByEsc = PressedOnce(Key.Escape);
+            if (PressedOnce(Key.C) || closeComputerByEsc)
+            {
+                _ignoreEscapeUntilRelease = closeComputerByEsc;
+                _computerOpen = false;
+                _computerPanel.Visible = false;
+                Input.MouseMode = Input.MouseModeEnum.Captured;
+            }
+            else if (PressedOnce(Key.Key1))
+            {
+                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 0));
+            }
+            else if (PressedOnce(Key.Key2))
+            {
+                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 1));
+            }
+            else if (PressedOnce(Key.Key3))
+            {
+                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 2));
+            }
+            else if (PressedOnce(Key.Key4))
+            {
+                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 3));
+            }
+            else if (PressedOnce(Key.R))
+            {
+                _client.Send(new ComputerRunCommand(1, _commandSequence++));
+            }
+            else if (PressedOnce(Key.S))
+            {
+                _client.Send(new ComputerStopCommand(1, _commandSequence++));
+            }
+
+            return;
+        }
+
+        if (PressedOnce(Key.C))
+        {
+            ReleaseFlightControls();
+            _computerOpen = true;
+            _computerPanel.Snapshot = _client.Latest;
+            _computerPanel.Visible = true;
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+            return;
+        }
+
+        if (PressedOnce(Key.H) || PressedOnce(Key.F1))
+        {
+            ReleaseFlightControls();
+            _guideOpen = true;
+            _guidePanel.Open();
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+            return;
+        }
+
         if (PressedOnce(Key.T))
         {
             CycleTarget();
@@ -540,6 +648,7 @@ public partial class SystemFlightView : Node3D
 
         if (PressedOnce(Key.M) && (_client.Latest?.DockedStation ?? false))
         {
+            ReleaseFlightControls();
             _marketOpen = true;
             _marketPanel.Selected = 0;
             Input.MouseMode = Input.MouseModeEnum.Visible;
@@ -558,6 +667,17 @@ public partial class SystemFlightView : Node3D
             _client.Send(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
             _lastThrust = thrust;
         }
+    }
+
+    /// <summary>Сбрасывает «залипшую» тягу/вращение при открытии модальной панели.</summary>
+    private void ReleaseFlightControls()
+    {
+        _client.Send(new MoveCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
+        _client.Send(new RotateCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
+        _lastThrust = Vector3D.Zero;
+        _lastRotation = Vector3D.Zero;
+        _thrustLevel = 0.0;
+        _mouseRotation = Vector3D.Zero;
     }
 
     private Vector3D ReadRotation()

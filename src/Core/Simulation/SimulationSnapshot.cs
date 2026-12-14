@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Systems.Physics;
 
@@ -40,6 +41,7 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="Destroyed">Уничтожен ли корабль.</param>
 /// <param name="Cargo">Содержимое трюма (id предмета → количество).</param>
 /// <param name="ChatLog">Последние сообщения чата.</param>
+/// <param name="Computer">Наблюдаемое состояние бортового ПК «Архитектор-16» (экран, регистры, заряд прыжка).</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -69,4 +71,5 @@ public sealed record SimulationSnapshot(
     FactionType Faction,
     bool Destroyed,
     IReadOnlyDictionary<int, int> Cargo,
-    IReadOnlyList<string> ChatLog);
+    IReadOnlyList<string> ChatLog,
+    Archi16Snapshot Computer);

@@ -29,6 +29,33 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Бортовой ПК «Архитектор-16», Путеводитель, релизные сборки — 2026-12-14
+
+- **«Архитектор-16»** (`src/Core/Computers/`): детерминированная 16-битная ВМ (4096 слов RAM,
+  8 регистров, 28 опкодов, фиксированные 4-словные инструкции, бюджет 1600 тактов/тик, экран
+  32×12 в окне RAM `0x0E00..0x0F7F`, порты `TICK/SPEED/FUEL/DOCKED/JUMP_CHARGE/CHARGE_ENABLE/ALARM/DEBUG`,
+  зарядка прыжка +1/тик до 1000). Ассемблер `Archi16Assembler` с метками и `.org/.word/.str`;
+  прошивки `Archi16Programs`: «ПРП-1 Заряд», «Тест экрана», «Сторож». Шутка лора: «Intel 4004 inside».
+  Спецификация — `docs/archi16.md`, 33 unit-теста (`Archi16Tests`).
+- Интеграция в `WorldSimulation`: `Archi16Machine Computer`, команды `ComputerLoad/Run/Stop`
+  (`CommandType`, `CommandCodec`), шаг ВМ после физики, `SimulationSnapshot.Computer`.
+  `SnapshotDigest` v3 (schema + `Computer`), новый golden
+  `600cd6a6de3d0814b7c0da7ccea66b824213f5da8bfa4114c4979ab876c4f945`, `WorldComputerTests`.
+- **CRT-терминал** `ComputerPanel` + собственный 5×7 битмап-шрифт `Archi16Font` (16 цветов, Image 256×144
+  → 512×288, nearest, скан-линии). Клавиша `C` в полёте: `1–4` прошивка, `R` пуск, `S` стоп, `C/Esc` выход.
+- **Путеводитель** (`src/Core/Guide/` + `src/UI/Guide/GuidePanel.cs/.tscn`): 8 разделов, 50 статей
+  (45 Article, 3 Teaser с фейковой загрузкой до 97% и «предзаказом» за 999 кр., 2 Redacted).
+  Факты курированы из корпуса DATASETS «После конца света» (269 файлов, 180 132 строки), смешаны
+  с лором и четвёртой стеной. Кнопка «Путеводитель» в главном меню, клавиши `H`/`F1` в меню и полёте.
+  В полёте при открытии модалок сбрасывается «залипшая» тяга и чинится закрытие по Esc
+  (`_ignoreEscapeUntilRelease`). 18 тестовых методов `GuideCatalogTests`.
+- **Релизные сборки:** `.github/workflows/release.yml` экспортирует Windows x64 (Godot 4.7.2 .NET +
+  export templates), пакует `DarkSpace-windows-x64.zip` и обновляет GitHub Release `nightly`
+  (теги `v*` — версионированные релизы), плюс artifact `darkspace-windows-x64-<sha>`.
+  Добавлены `export_presets.cfg`, `tools/RELEASE-README.txt`; `export_presets.cfg` больше не в `.gitignore`.
+- Проверено: 453 unit + 13 integration, сборка 0/0, headless smoke, movie-capture меню/путеводителя/
+  терминала в полёте.
+
 #### Шейдеры DEMOMEME: варп, кондуит, сияние + кросс-платформенный digest — 2026-12-14
 
 - `assets/shaders/warp_tunnel.gdshader` + `src/UI/Overlays/WarpOverlay.cs/.tscn` — процедурный

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Systems.Economy;
@@ -48,6 +49,9 @@ public sealed class WorldSimulation
     /// <summary>Максимальное число сообщений чата, хранимых в снапшоте.</summary>
     public const int MaxChatLog = 50;
 
+    /// <summary>Прошивка бортового ПК по умолчанию: «ПРП-1 Заряд» (id 0).</summary>
+    public const int DefaultComputerProgramId = 0;
+
     /// <summary>Точка появления корабля — над плоскостью системы, вдали от звезды.</summary>
     public static readonly Vector3D ShipSpawn = new(0.0, 0.0, SystemScale.InnerOrbit * 1.3);
 
@@ -57,6 +61,7 @@ public sealed class WorldSimulation
     private readonly List<string> _chatLog = new();
     private readonly Dictionary<FactionType, int> _reputation = new();
     private readonly ShipPhysicsProfile _profile;
+    private readonly Archi16Machine _computer = new();
 
     private Vector3D _position = Vector3D.Zero;
     private Vector3D _velocity = Vector3D.Zero;
@@ -175,6 +180,9 @@ public sealed class WorldSimulation
     /// <summary>Сколько команд находится в очереди на обработку.</summary>
     public int PendingCommandCount => _pending.Count;
 
+    /// <summary>Бортовой ПК «Архитектор-16» (детерминированная 16-битная ВМ).</summary>
+    public Archi16Machine Computer => _computer;
+
     /// <summary>
     /// Создаёт новую симуляцию.
     /// </summary>
@@ -187,6 +195,7 @@ public sealed class WorldSimulation
         AngularAssistDamping = _profile.AngularDamping;
         Fuel = _profile.FuelMass;
         SetCurrentSystem(0, 0);
+        _computer.TryLoadBuiltIn(DefaultComputerProgramId);
     }
 
     /// <summary>
@@ -270,8 +279,27 @@ public sealed class WorldSimulation
             IntegratePhysics(deltaSeconds);
         }
 
+        // Бортовой ПК исполняет фиксированный бюджет тактов за тик и видит состояние
+        // корабля на момент конца шага физики (до инкремента Tick/SimTime).
+        StepComputer();
+
         SimTime += deltaSeconds;
         Tick++;
+    }
+
+    private void StepComputer()
+    {
+        int speed = (int)Math.Round(_speed, MidpointRounding.AwayFromZero);
+        int fuelPermille = MaxFuel > 0.0
+            ? (int)Math.Round((Fuel / MaxFuel) * Archi16Machine.MaxJumpCharge, MidpointRounding.AwayFromZero)
+            : 0;
+
+        var inputs = new Archi16Inputs(
+            (ushort)(Tick & 0xFFFF),
+            (ushort)Math.Clamp(speed, 0, ushort.MaxValue),
+            (ushort)Math.Clamp(fuelPermille, 0, Archi16Machine.MaxJumpCharge),
+            DockedStation ? (ushort)1 : (ushort)0);
+        _computer.Step(inputs);
     }
 
     private void IntegratePhysics(double deltaSeconds)
@@ -437,7 +465,8 @@ public sealed class WorldSimulation
             Faction,
             Destroyed,
             new Dictionary<int, int>(_cargo),
-            new List<string>(_chatLog));
+            new List<string>(_chatLog),
+            _computer.CaptureSnapshot());
     }
 
     /// <summary>Возвращает репутацию игрока у фракции (0, если не задана).</summary>
@@ -537,6 +566,18 @@ public sealed class WorldSimulation
                     _chatLog.RemoveAt(0);
                 }
 
+                break;
+
+            case ComputerLoadCommand computerLoad:
+                _computer.TryLoadBuiltIn(computerLoad.ProgramId);
+                break;
+
+            case ComputerRunCommand:
+                _computer.Run();
+                break;
+
+            case ComputerStopCommand:
+                _computer.Stop();
                 break;
         }
     }

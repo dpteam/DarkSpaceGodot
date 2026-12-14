@@ -15,7 +15,7 @@ public sealed class SimulationReplayTests
 
     // Reviewed fixture: accelerate, pitch+roll, release rotation, brake, coast.
     // Never update this automatically: changes require reviewing physics and snapshot schema.
-    private const string EliteGolden = "80aa52ce9bf238ddf0eb44e3d7e2a4e5285109a893c1ab1d4b2cdee6ee1d698e";
+    private const string EliteGolden = "600cd6a6de3d0814b7c0da7ccea66b824213f5da8bfa4114c4979ab876c4f945";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]

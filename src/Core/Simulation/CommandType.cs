@@ -35,4 +35,13 @@ public enum CommandType
 
     /// <summary>Отправить сообщение в чат.</summary>
     Chat,
+
+    /// <summary>Загрузить встроенную прошивку в бортовой ПК «Архитектор-16».</summary>
+    ComputerLoad,
+
+    /// <summary>Перезапустить загруженную прошивку бортового ПК.</summary>
+    ComputerRun,
+
+    /// <summary>Остановить бортовой ПК.</summary>
+    ComputerStop,
 }

@@ -36,8 +36,25 @@
 - First-person кокпит по мотивам Elite: прицел, звёздная пыль, сканер, дашборд.
 - Элитовская модель полёта по умолчанию: скорость вдоль носа, тангаж/крен, разгон и торможение.
 - Геометрический масштаб систем, floating origin, процедурные станции и рынок из 17 товаров.
+- **Бортовой ПК «Архитектор-16»** (клавиша `C`): детерминированная 16-битная ВМ с ассемблером,
+  прошивками «ПРП-1 Заряд», «Тест экрана», «Сторож» и CRT-экраном 32×12 (`docs/archi16.md`).
+- **Путеводитель** (клавиша `H`/`F1` или кнопка меню): реальные факты из корпуса DATASETS,
+  лор Dark Space, шутки про DLC и «предзаказ» за 999 кр.
 - Детерминированная генерация и физика, проверяемая математическими инвариантами.
-- **262 unit + 13 integration tests**, сборка без предупреждений.
+- **453 unit + 13 integration tests**, сборка без предупреждений.
+
+### Готовые сборки (Windows x64)
+
+Свежая сборка с `main` автоматически публикуется в GitHub Releases:
+
+- **[Releases → nightly](https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly)** —
+  скачайте `DarkSpace-windows-x64.zip`, распакуйте и запустите `DarkSpace.exe`.
+- Теги `v*` создают отдельный версионированный релиз с тем же архивом.
+- Каждый запуск workflow [`Release Build`](.github/workflows/release.yml) также кладёт архив
+  в Actions artifacts (`darkspace-windows-x64-<sha>`).
+
+Управление в полёте: `W/S/A/D/Q/E` — полёт, `Shift/Ctrl` — тяга, `T` — цель, `F` — планета,
+`G` — станция, `M` — рынок, `C` — «Архитектор-16», `H`/`F1` — путеводитель, `Esc` — меню.
 
 План переделки и следующие приоритеты — в [`ROADMAP.md`](ROADMAP.md).
 
@@ -120,9 +137,13 @@ Workflow [`CI`](.github/workflows/ci.yml) запускается для push в 
 - Godot 4.7.2 .NET headless import и smoke-запуск главной сцены;
 - публикацию downloadable artifacts `darkspace-build-<sha>` и `test-reports-<sha>`.
 
-Артефакты доступны во вкладке **Actions → нужный workflow run → Artifacts** и хранятся 14 дней.
-`darkspace-build-<sha>` содержит сборки C# и метаданные, а не самостоятельный игровой EXE:
-для запуска пока нужны исходный проект и соответствующий Godot .NET.
+Workflow [`Release Build`](.github/workflows/release.yml) на каждый push в `main` (и теги `v*`)
+экспортирует Windows x64 через Godot 4.7.2 .NET + export templates, пакует
+`DarkSpace-windows-x64.zip` и обновляет релиз `nightly` (или релиз тега).
+
+Артефакты CI доступны во вкладке **Actions → нужный workflow run → Artifacts** и хранятся 14 дней.
+`darkspace-build-<sha>` содержит сборки C# и метаданные; готовый к запуску EXE — в релизе `nightly`
+или в артефакте `darkspace-windows-x64-<sha>`.
 
 ---
 
@@ -184,6 +205,7 @@ DarkSpace/
 | `PROMPT.md` | Исходное ТЗ harness |
 | `ROADMAP.md` | Приоритеты переделки и критерии качества |
 | [`docs/simulation-replay.md`](docs/simulation-replay.md) | Input replay, канонический snapshot hash и golden-регрессия |
+| [`docs/archi16.md`](docs/archi16.md) | Спецификация бортового ПК «Архитектор-16»: ISA, порты, прошивки, команды |
 | [`docs/friendslop-plan.md`](docs/friendslop-plan.md) | Концепт кооп-режима «Приход», сетевой стек и референсы |
 | [`docs/references.md`](docs/references.md) | Источники, лицензии и что именно заимствуем |
 

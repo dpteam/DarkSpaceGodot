@@ -1,8 +1,10 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://src/Gameplay/Ship/SystemFlightView.cs" id="1_flight"]
 [ext_resource type="Script" path="res://src/Gameplay/Ship/ShipHud.cs" id="2_hud"]
 [ext_resource type="Script" path="res://src/Gameplay/Ship/MarketPanel.cs" id="3_market"]
+[ext_resource type="Script" path="res://src/Gameplay/Ship/ComputerPanel.cs" id="4_computer"]
+[ext_resource type="Script" path="res://src/UI/Guide/GuidePanel.cs" id="5_guide"]
 
 [node name="SystemFlightView" type="Node3D"]
 script = ExtResource("1_flight")
@@ -18,17 +20,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_hud")
-
-[node name="Market" type="Control" parent="Hud"]
-visible = false
-layout_mode = 3
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-script = ExtResource("3_market")
 
 [node name="Status" type="Label" parent="Hud"]
 offset_left = 10.0
@@ -71,4 +62,37 @@ theme_override_colors/font_color = Color(0.5, 0.6, 0.7, 1)
 theme_override_font_sizes/font_size = 10
 autowrap_mode = 2
 text = "W/S тангаж · A/D крен · Q/E рыскание · мышь прицел · Shift/Ctrl тяга
-T цель · F планета · G станция · M рынок · Esc меню"
+T цель · F планета · G станция · M рынок · C борт. ПК · H путеводитель · Esc меню"
+
+[node name="Market" type="Control" parent="Hud"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_market")
+
+[node name="Computer" type="Control" parent="Hud"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("4_computer")
+
+[node name="Guide" type="Control" parent="Hud"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("5_guide")

@@ -19,7 +19,7 @@ namespace DarkSpace.Core.Simulation;
 public static class SnapshotDigest
 {
     /// <summary>Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.</summary>
-    public const string FormatVersion = "darkspace-snapshot-v2";
+    public const string FormatVersion = "darkspace-snapshot-v3";
 
     /// <summary>Сколько знаков после запятой сохраняется у вещественных чисел снимка.</summary>
     public const int DecimalPlaces = 6;

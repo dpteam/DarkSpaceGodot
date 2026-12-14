@@ -18,6 +18,9 @@ public sealed class CommandCodecTests
         yield return new object[] { new BuyItemCommand(3, 30, 7, 5) };
         yield return new object[] { new SellItemCommand(4, 40, 9, 2) };
         yield return new object[] { new ChatCommand(5, 50, "Привет, пилот!") };
+        yield return new object[] { new ComputerLoadCommand(1, 60, 0) };
+        yield return new object[] { new ComputerRunCommand(1, 61) };
+        yield return new object[] { new ComputerStopCommand(1, 62) };
     }
 
     [Theory]

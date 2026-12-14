@@ -6,6 +6,7 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -26,13 +27,15 @@ public partial class MainMenu : Control
     private const float SpinSpeed = 0.05f;
     private const string UniverseOverviewScene = "res://src/UI/Menus/UniverseOverview.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
-    private const string StatusHints = "↑↓ выбор · Enter подтвердить";
+    private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
+    private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
 
     private ColorRect _background = null!;
     private ShaderMaterial _material = null!;
     private MenuTitle _title = null!;
     private MenuStatusBar _statusBar = null!;
     private SettingsPanel _settingsPanel = null!;
+    private GuidePanel _guidePanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
 
@@ -62,6 +65,10 @@ public partial class MainMenu : Control
         _settingsPanel = GD.Load<PackedScene>(SettingsPanelScene).Instantiate<SettingsPanel>();
         AddChild(_settingsPanel);
 
+        _guidePanel = GD.Load<PackedScene>(GuidePanelScene).Instantiate<GuidePanel>();
+        _guidePanel.MouseFilter = MouseFilterEnum.Stop;
+        AddChild(_guidePanel);
+
         _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
         AddChild(_warp);
 
@@ -85,6 +92,7 @@ public partial class MainMenu : Control
         _continueButton.Pressed += OnContinue;
         GetNode<Button>("Layout/Menu/SystemMapButton").Pressed += OnSystemMap;
         GetNode<Button>("Layout/Menu/FlightButton").Pressed += OnFlight;
+        GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         GetNode<Button>("Layout/Menu/SettingsButton").Pressed += OnSettings;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += () => GetTree().Quit();
 
@@ -101,7 +109,49 @@ public partial class MainMenu : Control
         }
         else
         {
+            _guidePanel.Close();
             _settingsPanel.Open();
+        }
+    }
+
+    private void OnGuide()
+    {
+        if (_guidePanel.IsOpen)
+        {
+            _guidePanel.Close();
+            return;
+        }
+
+        if (_settingsPanel.IsOpen)
+        {
+            _settingsPanel.Close();
+        }
+
+        _guidePanel.Open();
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_guidePanel.IsOpen)
+        {
+            return;
+        }
+
+        // Пока открыт путеводитель, клавиатура принадлежит ему: гасим ввод до GUI,
+        // чтобы Enter/Space не нажимали кнопки меню под панелью.
+        if (@event is InputEventKey key && key.Pressed && !key.Echo)
+        {
+            if (key.Keycode is Key.H or Key.F1 or Key.Escape)
+            {
+                _guidePanel.Close();
+            }
+            else
+            {
+                _guidePanel.HandleKey(key.Keycode);
+            }
+
+            GetViewport().SetInputAsHandled();
         }
     }
 
@@ -120,7 +170,7 @@ public partial class MainMenu : Control
 
     private void OnNewGame()
     {
-        if (_warp.IsPlaying)
+        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
         {
             return;
         }
@@ -132,7 +182,7 @@ public partial class MainMenu : Control
 
     private void OnSystemMap()
     {
-        if (_warp.IsPlaying)
+        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
         {
             return;
         }
@@ -143,7 +193,7 @@ public partial class MainMenu : Control
 
     private void OnFlight()
     {
-        if (_warp.IsPlaying)
+        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
         {
             return;
         }
