@@ -238,7 +238,9 @@ public partial class SystemFlightView : Node3D
 
         if (_model.System.Star != SpectralClass.BlackHole)
         {
-            AddChild(new OmniLight3D
+            // Свет — ребёнок звезды: при floating origin звезда смещается на -ship,
+            // и источник света должен следовать за ней, а не висеть у корабля.
+            _starNode.AddChild(new OmniLight3D
             {
                 Name = "StarLight",
                 LightColor = starColor,
