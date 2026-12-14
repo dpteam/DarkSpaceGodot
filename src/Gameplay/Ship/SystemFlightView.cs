@@ -50,10 +50,15 @@ public partial class SystemFlightView : Node3D
     private const float EyeOffset = 0.002f;
     private const float BaseFov = 78.0f;
     private const float SpeedFovKick = 14.0f;
-    private const float MouseSensitivity = 0.035f;
+    // Калибровка под тиковый ввод: импульс мыши теперь применяется и затухает на фиксированном шаге 1/60,
+    // поэтому 0.035 * 0.92 даёт тот же суммарный угол поворота, что и прежняя 60-fps схема.
+    private const float MouseSensitivity = 0.0322f;
     private const float ScannerRange = 9000.0f;
     private const double VelocityMarkerThreshold = 0.05;
     private const double ThrustResponse = 9.0;
+    // Не больше ~83 мс симуляции за кадр: после хитча отбрасываем задолженность,
+    // иначе телепорт-рывок и риск спирали смерти (тик дороже бюджета кадра).
+    private const int MaxSimStepsPerFrame = 5;
 
     private GameServer _server = null!;
     private GameClient _client = null!;
@@ -95,8 +100,10 @@ public partial class SystemFlightView : Node3D
     private Vector3D _lastThrust = new(123.0, 123.0, 123.0);
     private Vector3D _lastRotation = new(123.0, 123.0, 123.0);
     private Vector3D _mouseRotation = Vector3D.Zero;
+    private Vector2 _mouseDelta = Vector2.Zero;
     private double _thrustLevel;
-    private float _shakeTime;
+    private SimulationSnapshot? _prevSnapshot;
+    private SimulationSnapshot? _currSnapshot;
     private readonly HashSet<Key> _pressedLastFrame = new();
     private static readonly Key[] GuideKeys =
     {
@@ -145,12 +152,13 @@ public partial class SystemFlightView : Node3D
         ulong worldSeed = GameContext.GetOrCreate().WorldSeed;
         _server = new GameServer(worldSeed);
 
-        LoopbackTransport.CreatePair(out LoopbackTransport clientEnd, out LoopbackTransport serverEnd);
-        _client = new GameClient(clientEnd);
-        _server.AddConnection(1, serverEnd);
-
         _commandSequence = 0;
         _accumulator = 0.0;
+        _prevSnapshot = null;
+        _currSnapshot = null;
+        _mouseDelta = Vector2.Zero;
+        _mouseRotation = Vector3D.Zero;
+        _thrustLevel = 0.0;
 
         // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
         GalaxyData galaxy = GameContext.GetOrCreate().GetGalaxy(0);
@@ -164,8 +172,16 @@ public partial class SystemFlightView : Node3D
             }
         }
 
+        // Сначала переключаем систему, затем подключаем клиента: стартовый снимок (тик 0) сразу
+        // относится к нужной системе и служит опорой интерполяции для первых же кадров.
         _server.SetCurrentSystem(0, systemIndex);
         _model = StarSystemModel.Create(galaxy, systemIndex);
+
+        LoopbackTransport.CreatePair(out LoopbackTransport clientEnd, out LoopbackTransport serverEnd);
+        _client = new GameClient(clientEnd);
+        _server.AddConnection(1, serverEnd);
+        _prevSnapshot = _client.Latest;
+        _currSnapshot = _client.Latest;
     }
 
     private void BuildScene()
@@ -579,36 +595,88 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        // Мышь работает как короткий импульс угловой скорости: после движения стик
-        // возвращается в центр, поэтому корабль не «уезжает» сам по себе.
-        _mouseRotation *= Math.Exp(-10.0 * delta);
-        if (_mouseRotation.Length < 0.002)
+        HandleCommands();
+        modalOpen = _marketOpen || _computerOpen || _guideOpen || _mapOpen;
+
+        // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
+        // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
+        _accumulator += delta;
+        double maxBacklog = FixedDelta * MaxSimStepsPerFrame;
+        if (_accumulator > maxBacklog)
         {
-            _mouseRotation = Vector3D.Zero;
+            // Хитч длиннее бюджета кадра: отбрасываем задолженность, симуляция чуть замедляется
+            // вместо многотыкового телепорта и спирали смерти.
+            _accumulator = maxBacklog;
         }
 
-        HandleCommands(delta);
-
-        _accumulator += delta;
-        while (_accumulator >= FixedDelta)
+        int steps = 0;
+        while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
+            if (!modalOpen)
+            {
+                ApplyTickInput(FixedDelta);
+            }
+
             _server.Step(FixedDelta);
             _accumulator -= FixedDelta;
+            steps++;
+            CaptureLatestSnapshot();
         }
 
-        SimulationSnapshot? s = _client.Latest;
-        if (s is null)
+        if (_accumulator >= FixedDelta)
+        {
+            _accumulator %= FixedDelta;
+        }
+
+        SimulationSnapshot? currentSnapshot = _currSnapshot;
+        if (currentSnapshot is null)
         {
             return;
         }
 
-        _computerPanel.Snapshot = s;
-        _mapOverlay.Snapshot = s;
+        // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
+        // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
+        // с реальным временем кадра независимо от того, сколько тиков выполнилось в кадре.
+        double alpha = FlightPresentationInterpolator.ComputeAlpha(_accumulator, FixedDelta);
+        SimulationSnapshot previousSnapshot = _prevSnapshot ?? currentSnapshot;
+        if (previousSnapshot.Tick != currentSnapshot.Tick - 1
+            || FlightPresentationInterpolator.IsDiscontinuity(previousSnapshot, currentSnapshot, FixedDelta))
+        {
+            // Первый снимок, телепорт, смена системы или аномальный скачок — без смешивания.
+            previousSnapshot = currentSnapshot;
+            alpha = 1.0;
+        }
+
+        SimulationSnapshot present = FlightPresentationInterpolator.Interpolate(previousSnapshot, currentSnapshot, alpha);
+
+        // ПК — дискретное состояние без интерполяции; карта, мир, камера, пыль и HUD — от present.
+        _computerPanel.Snapshot = currentSnapshot;
+        _mapOverlay.Snapshot = present;
         _mapOverlay.Model = _model;
-        UpdatePlanets(s);
-        UpdateCamera(s, delta);
-        UpdateStardust(s, delta);
-        UpdateHud(s);
+        UpdatePlanets(present);
+        UpdateCamera(present, delta);
+        UpdateStardust(present, delta);
+        UpdateHud(present);
+    }
+
+    private void CaptureLatestSnapshot()
+    {
+        SimulationSnapshot? snapshot = _client.Latest;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        if (_currSnapshot is null)
+        {
+            _prevSnapshot = snapshot;
+            _currSnapshot = snapshot;
+        }
+        else if (snapshot.Tick != _currSnapshot.Tick)
+        {
+            _prevSnapshot = _currSnapshot;
+            _currSnapshot = snapshot;
+        }
     }
 
     /// <inheritdoc />
@@ -621,14 +689,13 @@ public partial class SystemFlightView : Node3D
 
         if (@event is InputEventMouseMotion motion)
         {
-            _mouseRotation = new Vector3D(
-                Math.Clamp(_mouseRotation.X - (motion.Relative.Y * MouseSensitivity), -1.0, 1.0),
-                Math.Clamp(_mouseRotation.Y + (motion.Relative.X * MouseSensitivity), -1.0, 1.0),
-                0.0);
+            // Копим движение мыши до ближайшего фиксированного тика: без затухания и clamp на событие,
+            // иначе импульс зависит от FPS и числа событий в кадре.
+            _mouseDelta += motion.Relative;
         }
     }
 
-    private void HandleCommands(double delta)
+    private void HandleCommands()
     {
         // Экран рынка: управление только выбором товара и торговлей.
         if (_marketOpen)
@@ -816,20 +883,6 @@ public partial class SystemFlightView : Node3D
             _marketPanel.Selected = 0;
             Input.MouseMode = Input.MouseModeEnum.Visible;
         }
-
-        Vector3D rotation = ReadRotation();
-        if (rotation.X != _lastRotation.X || rotation.Y != _lastRotation.Y || rotation.Z != _lastRotation.Z)
-        {
-            _client.Send(new RotateCommand(1, _commandSequence++, rotation.X, rotation.Y, rotation.Z));
-            _lastRotation = rotation;
-        }
-
-        Vector3D thrust = ReadThrust(delta);
-        if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
-        {
-            _client.Send(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
-            _lastThrust = thrust;
-        }
     }
 
     /// <summary>Сбрасывает «залипшую» тягу/вращение при открытии модальной панели.</summary>
@@ -841,6 +894,61 @@ public partial class SystemFlightView : Node3D
         _lastRotation = Vector3D.Zero;
         _thrustLevel = 0.0;
         _mouseRotation = Vector3D.Zero;
+        _mouseDelta = Vector2.Zero;
+    }
+
+    /// <summary>
+    /// Применяет накопленный за кадры ввод полёта на одном фиксированном тике: шлёт Rotate/Move
+    /// ровно те значения, которые тик сейчас применит. Мышь затухает, тяга сглаживается по FixedDelta,
+    /// поэтому импульс и рампа не зависят от FPS; при 0 тиков в кадре ввод не теряется.
+    /// </summary>
+    private void ApplyTickInput(double tickSeconds)
+    {
+        // Мышь работает как короткий импульс угловой скорости: после движения стик
+        // возвращается в центр, поэтому корабль не «уезжает» сам по себе.
+        _mouseRotation = new Vector3D(
+            Math.Clamp(_mouseRotation.X - (_mouseDelta.Y * MouseSensitivity), -1.0, 1.0),
+            Math.Clamp(_mouseRotation.Y + (_mouseDelta.X * MouseSensitivity), -1.0, 1.0),
+            0.0);
+        _mouseDelta = Vector2.Zero;
+        _mouseRotation *= Math.Exp(-10.0 * tickSeconds);
+        if (_mouseRotation.Length < 0.002)
+        {
+            _mouseRotation = Vector3D.Zero;
+        }
+
+        Vector3D rotation = ReadRotation();
+        if (rotation.X != _lastRotation.X || rotation.Y != _lastRotation.Y || rotation.Z != _lastRotation.Z)
+        {
+            _client.Send(new RotateCommand(1, _commandSequence++, rotation.X, rotation.Y, rotation.Z));
+            _lastRotation = rotation;
+        }
+
+        // Аналоговая тяга: Shift/Ctrl задают цель, а уровень тяги плавно к ней подходит.
+        // Резкий «вкл/выкл» на полной тяге — главная причина ощущения телепорта.
+        double target = 0.0;
+        if (Input.IsKeyPressed(Key.Shift) || Input.IsKeyPressed(Key.Space))
+        {
+            target += 1.0;
+        }
+
+        if (Input.IsKeyPressed(Key.Ctrl))
+        {
+            target -= 1.0;
+        }
+
+        _thrustLevel += (target - _thrustLevel) * (1.0 - Math.Exp(-ThrustResponse * tickSeconds));
+        if (Math.Abs(_thrustLevel) < 0.002)
+        {
+            _thrustLevel = 0.0;
+        }
+
+        var thrust = new Vector3D(_thrustLevel, 0.0, 0.0);
+        if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
+        {
+            _client.Send(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
+            _lastThrust = thrust;
+        }
     }
 
     private Vector3D ReadRotation()
@@ -883,31 +991,6 @@ public partial class SystemFlightView : Node3D
             Math.Clamp(pitch + _mouseRotation.X, -1.0, 1.0),
             Math.Clamp(yaw + _mouseRotation.Y, -1.0, 1.0),
             Math.Clamp(roll, -1.0, 1.0));
-    }
-
-    private Vector3D ReadThrust(double delta)
-    {
-        // Аналоговая тяга: Shift/Ctrl задают цель, а уровень тяги плавно к ней подходит.
-        // Резкий «вкл/выкл» на полной тяге — главная причина ощущения телепорта.
-        double target = 0.0;
-        if (Input.IsKeyPressed(Key.Shift) || Input.IsKeyPressed(Key.Space))
-        {
-            target += 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.Ctrl))
-        {
-            target -= 1.0;
-        }
-
-        double response = 1.0 - Math.Exp(-ThrustResponse * delta);
-        _thrustLevel += (target - _thrustLevel) * response;
-        if (Math.Abs(_thrustLevel) < 0.002)
-        {
-            _thrustLevel = 0.0;
-        }
-
-        return new Vector3D(_thrustLevel, 0.0, 0.0);
     }
 
     private void CycleTarget()
@@ -992,17 +1075,11 @@ public partial class SystemFlightView : Node3D
         float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
         _camera.Fov = Mathf.Lerp(_camera.Fov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
 
-        // Микродрожь кабины от перегрузки и вращения — маленькая, иначе укачивает.
-        _shakeTime += (float)delta;
-        float shake = (float)((s.AngularVelocity.Length * 0.006) + (speedFraction * 0.01));
-        var jitter = new Vector3(
-            Mathf.Sin(_shakeTime * 37.0f) * shake,
-            Mathf.Cos(_shakeTime * 29.0f) * shake,
-            0.0f);
-
         // Камера в носу корабля (корабль в начале координат), смотрит вперёд — вид от первого лица.
+        // Никакого трансляционного jitter: прежняя «микродрожь» смещала глаз на 0.01–0.03 SU
+        // (2+ радиуса станции) на ~5 Гц и была главной причиной болтанки мира при манёврах.
         Basis basis = CameraBasis(forward, up);
-        Vector3 eye = (up * EyeOffset) + (basis.X * jitter.X) + (basis.Y * jitter.Y);
+        Vector3 eye = up * EyeOffset;
         _camera.GlobalTransform = new Transform3D(basis, eye);
     }
 
