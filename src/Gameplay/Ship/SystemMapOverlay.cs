@@ -794,8 +794,8 @@ public partial class SystemMapOverlay : Control
             selectedFields.Add(selectedTitleField);
             selectedFields.Add(new InfoField("Тип: ", PlanetTypeLabel(body.Planet.Type), TextMain, 1));
             selectedFields.Add(new InfoField("Гравитация: ", FormatInvariant($"{body.Planet.Gravity:0.00} g"), TextMain, 1));
-            selectedFields.Add(new InfoField("Радиус: ", FormatInvariant($"{body.Radius:0.0} SU"), TextMain, 1));
-            selectedFields.Add(new InfoField("До корабля: ", FormatInvariant($"{distance:0.0} SU"), TextMain, 1));
+            selectedFields.Add(new InfoField("Радиус: ", FormatInvariant($"{body.Radius:0.000} SU"), TextMain, 1));
+            selectedFields.Add(new InfoField("До корабля: ", FormatInvariant($"{FormatDistance(distance)} SU"), TextMain, 1));
             selectedFields.Add(
                 new InfoField("Температура: ", FormatInvariant($"{body.Planet.TemperatureCelsius:0} °C"), TextMain, 1));
             selectedFields.Add(resourcesField);
@@ -808,6 +808,7 @@ public partial class SystemMapOverlay : Control
         // ----- Блок 3: корабль -----
         var shipFields = new List<InfoField>();
         InfoField? dockedField = null;
+        InfoField? supercruiseField = null;
         int dockedBody = snapshot.DockedBodyIndex;
         if (snapshot.DockedStation || (dockedBody >= 0 && dockedBody < model.BodyCount))
         {
@@ -832,7 +833,16 @@ public partial class SystemMapOverlay : Control
             ? FormatInvariant($"{snapshot.TargetBodyIndex + 1}. {model.Body(snapshot.TargetBodyIndex).Planet.Name}")
             : NoTargetText;
         InfoField targetField = new("Цель: ", targetText, Accent, 2, truncatable: true);
-        shipFields.Add(new InfoField("Скорость: ", FormatInvariant($"{snapshot.Speed:0.0} SU/с"), TextMain, 1));
+        if (snapshot.Supercruise)
+        {
+            supercruiseField = new InfoField("Режим: ", "СУПЕРКРУИЗ", Accent, 1, droppable: true);
+            shipFields.Add(supercruiseField);
+        }
+
+        string speedText = snapshot.Supercruise
+            ? FormatInvariant($"{snapshot.Speed:0} SU/с")
+            : FormatInvariant($"{snapshot.Speed:0.00} SU/с");
+        shipFields.Add(new InfoField("Скорость: ", speedText, TextMain, 1));
         shipFields.Add(new InfoField("Топливо: ", FormatInvariant($"{snapshot.Fuel:0.0}"), TextMain, 1));
         shipFields.Add(
             new InfoField("Заряд прыжка: ", FormatInvariant($"{snapshot.Computer.JumpCharge / 10}%"), TextMain, 1));
@@ -849,6 +859,7 @@ public partial class SystemMapOverlay : Control
                 || TruncateField(systemNameField)
                 || TruncateField(targetField)
                 || TruncateField(selectedTitleField)
+                || DropField(supercruiseField)
                 || DropField(resourcesField)
                 || DropField(dockedField))
             {
@@ -1064,6 +1075,14 @@ public partial class SystemMapOverlay : Control
     };
 
     private static string FormatInvariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Адаптивная точность дистанции: 0.000 для &lt;1 SU, 0.00 для &lt;100 SU, 0 для больших.</summary>
+    private static string FormatDistance(double distance) => distance switch
+    {
+        < 1.0 => distance.ToString("0.000", CultureInfo.InvariantCulture),
+        < 100.0 => distance.ToString("0.00", CultureInfo.InvariantCulture),
+        _ => distance.ToString("0", CultureInfo.InvariantCulture),
+    };
 
     private static double NiceScaleValue(double raw)
     {

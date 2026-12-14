@@ -24,14 +24,21 @@ namespace DarkSpace.Gameplay.Universe;
 /// </remarks>
 public partial class StarSystemView : Node3D
 {
-    private const float MinDistance = 40.0f;
-    private const float MaxDistance = 24000.0f;
+    private const float MinDistance = 0.05f;
+    private const float MaxDistance = 30000.0f;
+    private const float CameraNear = 0.01f;
+    private const float CameraFar = 60000.0f;
+    private const float MinVisualRadius = 0.02f;
+    private const float PlanetVisualScale = 2.5f;
+    private const float MarkerAngularRadius = 0.004f;
+    private const float SelectionRingFactor = 0.008f;
 
     private sealed class PlanetNode
     {
         public required OrbitData Orbit { get; init; }
         public required PlanetData Data { get; init; }
         public required MeshInstance3D Mesh { get; init; }
+        public required MeshInstance3D Marker { get; init; }
         public required StandardMaterial3D Material { get; init; }
         public required float VisualRadius { get; init; }
         public Vector3 CurrentPosition { get; set; }
@@ -123,7 +130,8 @@ public partial class StarSystemView : Node3D
     {
         (Color starColor, float energy) = PlanetVisuals.Star(_system.Star);
 
-        float starRadius = (float)_model.StarRadius;
+        // Радиус звезды реальный; нижняя граница защищает от нулевого/крошечного масштаба.
+        float starRadius = Mathf.Max((float)_model.StarRadius, MinVisualRadius);
         var starMesh = new SphereMesh { Radius = starRadius, Height = starRadius * 2.0f, RadialSegments = 48, Rings = 24 };
         var starMaterial = new StandardMaterial3D
         {
@@ -161,7 +169,7 @@ public partial class StarSystemView : Node3D
             PlanetVisuals.Palette palette = PlanetVisuals.For(planet.Type);
 
             // На карте планеты — «звёздный график»: слегка увеличены для читаемости, но форма сферы реальная.
-            float radius = Mathf.Max((float)body.Radius * 2.5f, 6.0f);
+            float radius = Mathf.Max((float)body.Radius * PlanetVisualScale, MinVisualRadius);
 
             var mesh = new SphereMesh { Radius = radius, Height = radius * 2.0f, RadialSegments = 32, Rings = 16 };
             var material = new StandardMaterial3D { AlbedoColor = baseColor };
@@ -175,6 +183,22 @@ public partial class StarSystemView : Node3D
             var meshInstance = new MeshInstance3D { Name = $"Planet_{i}", Mesh = mesh, MaterialOverride = material };
             AddChild(meshInstance);
 
+            // Билборд-маркер постоянного углового размера: планеты 0.012 SU на обзорном зуме
+            // меньше пикселя, маркер не даёт им пропасть.
+            var markerMaterial = new StandardMaterial3D
+            {
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                AlbedoColor = baseColor.Lerp(Colors.White, 0.35f),
+            };
+            var marker = new MeshInstance3D
+            {
+                Name = $"PlanetMarker_{i}",
+                Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 8, Rings = 4 },
+                MaterialOverride = markerMaterial,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            AddChild(marker);
+
             AddChild(BuildOrbitRing(orbit));
 
             _planets.Add(new PlanetNode
@@ -182,6 +206,7 @@ public partial class StarSystemView : Node3D
                 Orbit = orbit,
                 Data = planet,
                 Mesh = meshInstance,
+                Marker = marker,
                 Material = material,
                 VisualRadius = radius,
             });
@@ -237,7 +262,7 @@ public partial class StarSystemView : Node3D
 
     private void BuildCamera()
     {
-        _camera = new Camera3D { Name = "Camera", Current = true, Fov = 60.0f, Near = 1.0f, Far = 60000.0f };
+        _camera = new Camera3D { Name = "Camera", Current = true, Fov = 60.0f, Near = CameraNear, Far = CameraFar };
         AddChild(_camera);
         UpdateCamera();
     }
@@ -257,6 +282,12 @@ public partial class StarSystemView : Node3D
             planet.Mesh.RotateY((float)delta * 0.6f);
             planet.CurrentPosition = position;
 
+            // Маркер держит постоянный угловой размер, чтобы планета читалась на любом зуме.
+            float cameraDistance = _camera.GlobalPosition.DistanceTo(position);
+            float markerRadius = Mathf.Max(planet.VisualRadius, cameraDistance * MarkerAngularRadius);
+            planet.Marker.Position = position;
+            planet.Marker.Scale = new Vector3(markerRadius, markerRadius, markerRadius);
+
             // Подсветка объекта под курсором (легче целиться).
             float scale = i == _hovered && i != _selected ? 1.3f : 1.0f;
             planet.Mesh.Scale = new Vector3(scale, scale, scale);
@@ -267,7 +298,10 @@ public partial class StarSystemView : Node3D
             Vector3 p = _planets[_selected].CurrentPosition;
             _selectionRing.Position = p;
             _selectionRing.RotateY((float)delta * 1.5f);
-            float ringScale = _planets[_selected].VisualRadius * 1.6f;
+            float selectedDistance = _camera.GlobalPosition.DistanceTo(p);
+            float ringScale = Mathf.Max(
+                _planets[_selected].VisualRadius * 1.6f,
+                selectedDistance * SelectionRingFactor);
             _selectionRing.Scale = new Vector3(ringScale, ringScale, ringScale);
             _selectionRing.Visible = true;
         }
@@ -485,7 +519,7 @@ public partial class StarSystemView : Node3D
             $"[b]{planet.Name}[/b]  ({planet.Type})",
             $"Гравитация {planet.Gravity:0.0}g · температура {planet.TemperatureCelsius:0.0}°C",
             $"Атмосфера: {planet.Atmosphere}",
-            $"Орбита: a = {orbit.SemiMajorAxis:0.0} · e = {orbit.Eccentricity:0.00} · период {orbit.PeriodSeconds:0.0} с",
+            $"Орбита: a = {orbit.SemiMajorAxis:0.00} SU · e = {orbit.Eccentricity:0.00} · период {orbit.PeriodSeconds:0.0} с",
             string.Empty,
             planet.Description,
         };

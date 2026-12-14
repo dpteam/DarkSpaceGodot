@@ -21,6 +21,8 @@ public sealed class CommandCodecTests
         yield return new object[] { new ComputerLoadCommand(1, 60, 0) };
         yield return new object[] { new ComputerRunCommand(1, 61) };
         yield return new object[] { new ComputerStopCommand(1, 62) };
+        yield return new object[] { new SetSupercruiseCommand(1, 70, true) };
+        yield return new object[] { new SetSupercruiseCommand(1, 71, false) };
     }
 
     [Theory]

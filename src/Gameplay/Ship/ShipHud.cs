@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.Physics;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -40,10 +42,13 @@ public partial class ShipHud : Control
     public Vector2 VelocityMarker;
 
     /// <summary>Дальность сканера в игровых единицах.</summary>
-    public float ScannerRange = 90.0f;
+    public float ScannerRange = 9000.0f;
 
-    /// <summary>Максимальная скорость (для шкалы скорости).</summary>
-    public double MaxSpeed = 60.0;
+    /// <summary>Максимальная скорость обычного полёта (для шкалы скорости).</summary>
+    public double MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
+
+    /// <summary>Опорная дистанция логарифмической шкалы сканера (SU): ближние планеты не слипаются в центре.</summary>
+    public const float ScannerLogBase = 50.0f;
 
     /// <summary>Текущий предел скорости вблизи тел (для отметки на шкале).</summary>
     public double SpeedLimit = double.PositiveInfinity;
@@ -112,7 +117,10 @@ public partial class ShipHud : Control
     private void DrawSpeed(Vector2 size, float top)
     {
         double speed = Snapshot?.Speed ?? 0.0;
-        float frac = (float)Mathf.Clamp(speed / MaxSpeed, 0.0, 1.0);
+        bool supercruise = Snapshot?.Supercruise ?? false;
+        double scaleMax = supercruise ? WorldSimulation.SupercruiseMaxSpeed : MaxSpeed;
+        float frac = (float)Mathf.Clamp(speed / scaleMax, 0.0, 1.0);
+        Color speedColor = supercruise ? Cyan : Green;
 
         // Левый блок: скорость, тяга, перегрузка. Ширина рассчитана на 640×480.
         float x = 18f;
@@ -123,12 +131,15 @@ public partial class ShipHud : Control
         DrawRect(frame, DimGreen, false, 1f);
 
         float fill = barHeight * frac;
-        DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 14f, Mathf.Max(0f, fill - 3f)), Green);
-        DrawTextSmall(new Vector2(x, top + 30f), "СПД");
-        DrawTextSmall(new Vector2(x, top + 18f), $"{speed:0}");
+        DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 14f, Mathf.Max(0f, fill - 3f)), speedColor);
+        DrawTextSmall(new Vector2(x, top + 30f), supercruise ? "СВХ" : "СПД");
+        string speedText = supercruise
+            ? speed.ToString("0", CultureInfo.InvariantCulture)
+            : speed.ToString("0.00", CultureInfo.InvariantCulture);
+        DrawTextSmall(new Vector2(x, top + 18f), speedText, supercruise ? Cyan : new Color(0.55f, 0.75f, 0.55f));
 
-        // Отметка локального предела скорости (подлёт к станции/планете).
-        if (double.IsFinite(SpeedLimit) && SpeedLimit < MaxSpeed)
+        // Отметка локального предела скорости (подлёт к станции/планете); в суперкруизе не нужна.
+        if (!supercruise && double.IsFinite(SpeedLimit) && SpeedLimit < MaxSpeed)
         {
             float limitFrac = (float)Mathf.Clamp(SpeedLimit / MaxSpeed, 0.0, 1.0);
             float limitY = barTop + (barHeight * (1.0f - limitFrac));
@@ -203,8 +214,8 @@ public partial class ShipHud : Control
 
         foreach (ScannerBlip blip in Blips)
         {
-            float nx = Mathf.Clamp(blip.Right / ScannerRange, -1f, 1f);
-            float nf = Mathf.Clamp(blip.Forward / ScannerRange, -1f, 1f);
+            float nx = NormalizeScannerValue(blip.Right);
+            float nf = NormalizeScannerValue(blip.Forward);
             float bx = center.X + (nx * rx);
             float by = Mathf.Clamp(
                 blip.Ahead ? center.Y - (nf * ry) : center.Y + ry,
@@ -215,7 +226,7 @@ public partial class ShipHud : Control
             DrawRect(new Rect2(bx - r, by - r, r * 2f, r * 2f), col);
 
             // Высота объекта: короткий штрих вверх или вниз от блипа.
-            float up = Mathf.Clamp(blip.Up / ScannerRange, -1f, 1f);
+            float up = NormalizeScannerValue(blip.Up);
             if (Mathf.Abs(up) > 0.02f)
             {
                 DrawLine(new Vector2(bx, by), new Vector2(bx, by - (up * 7f)), col, 1f);
@@ -225,7 +236,7 @@ public partial class ShipHud : Control
             {
                 DrawRect(new Rect2(bx - 5f, by - 5f, 10f, 10f), Green, false, 1f);
                 // Подпись дистанции — над сканером, чтобы не перекрывать блипы.
-                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), $"{blip.Distance:0} ед.");
+                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), $"{FormatDistance(blip.Distance)} ед.");
             }
         }
 
@@ -234,6 +245,25 @@ public partial class ShipHud : Control
         DrawTextSmall(new Vector2(sx + 4f, sy + 10f), "СКАНЕР");
         DrawTextSmall(new Vector2(sx + sw - 40f, sy + 10f), $"{ScannerRange:0}");
     }
+
+    /// <summary>
+    /// Логарифмическая радиальная шкала сканера <c>sign(v)·ln(1 + |v|/d0)</c>, нормированная
+    /// на <see cref="ScannerRange"/>, чтобы внутренние орбиты (200–1000 SU) не слипались в центре.
+    /// </summary>
+    private float NormalizeScannerValue(float value)
+    {
+        float sign = value < 0f ? -1f : 1f;
+        float magnitude = Mathf.Log(1f + (Mathf.Abs(value) / ScannerLogBase))
+            / Mathf.Log(1f + (ScannerRange / ScannerLogBase));
+        return Mathf.Clamp(sign * magnitude, -1f, 1f);
+    }
+
+    private static string FormatDistance(float distance) => distance switch
+    {
+        < 1f => distance.ToString("0.000", CultureInfo.InvariantCulture),
+        < 100f => distance.ToString("0.00", CultureInfo.InvariantCulture),
+        _ => distance.ToString("0", CultureInfo.InvariantCulture),
+    };
 
     private void DrawEllipse(Vector2 center, float rx, float ry, Color color)
     {
@@ -253,7 +283,7 @@ public partial class ShipHud : Control
         // Правый блок: только реальные показатели из снимка (топливо).
         // Энергия и щиты пока не смоделированы — не рисуем фальшивые бары.
         double fuelFrac = Snapshot is { } s
-            ? Mathf.Clamp(s.Fuel / DarkSpace.Core.Systems.Physics.ShipPhysicsProfile.Default.FuelMass, 0.0, 1.0)
+            ? Mathf.Clamp(s.Fuel / ShipPhysicsProfile.Default.FuelMass, 0.0, 1.0)
             : 0.0;
 
         float width = 108f;

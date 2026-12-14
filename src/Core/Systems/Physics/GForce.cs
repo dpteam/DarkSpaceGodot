@@ -13,14 +13,16 @@ namespace DarkSpace.Core.Systems.Physics;
 /// Без него HUD в <c>EliteAligned</c> показывал бы почти ноль при манёвре.
 /// </para>
 /// <para>
-/// <c>g₀</c> — игровая опорная величина в условных единицах (SU/с²), а не физические 9.80665 м/с²:
-/// масштаб системы условный, поэтому важна согласованность, а не абсолютная величина.
+/// <c>g₀ = 1.0 SU/с²</c> — игровая опорная величина в условных единицах, а не физические
+/// 9.80665 м/с² (<see cref="Astro.StandardGravity"/> — физическая константа для связи Isp и v_e,
+/// она здесь не используется). При новом профиле полная тяга даёт 0.5 g, максимальный разворот
+/// на 4 SU/с — 1.8·4/1.0 = 7.2 g (жёлтая зона предупреждения 6 g, критическая 9 g).
 /// </para>
 /// </remarks>
 public static class GForce
 {
-    /// <summary>Опорное ускорение «одна перегрузка» в игровых единицах (SU/с²).</summary>
-    public const double StandardGravity = 9.80665;
+    /// <summary>Игровое опорное ускорение «одна перегрузка» (1 SU/с²); не путать с <see cref="Astro.StandardGravity"/>.</summary>
+    public const double StandardGravity = 1.0;
 
     /// <summary>
     /// Считает вектор перегрузки в локальных осях корабля.
@@ -48,11 +50,11 @@ public static class GForce
         => Local(orientation, velocity, accelerationWorld, angularVelocity).Length;
 
     /// <summary>
-    /// Порог «красной зоны» перегрузки для предупреждения в кокпите.
-    /// Полная тяга стандартного профиля в EliteAligned даёт ≈11.2 g, поэтому порог выше неё.
+    /// Порог «жёлтой зоны» предупреждения в кокпите (6 g): полная тяга даёт 0.5 g,
+    /// максимальный разворот на 4 SU/с — 7.2 g.
     /// </summary>
-    public const double WarningThreshold = 12.0;
+    public const double WarningThreshold = 6.0;
 
-    /// <summary>Порог опасной перегрузки (потеря сознания в лоре).</summary>
-    public const double CriticalThreshold = 18.0;
+    /// <summary>Порог опасной перегрузки (красная зона, потеря сознания в лоре): 9 g.</summary>
+    public const double CriticalThreshold = 9.0;
 }

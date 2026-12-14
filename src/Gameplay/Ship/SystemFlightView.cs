@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
@@ -38,11 +39,20 @@ public partial class SystemFlightView : Node3D
 {
     private const double FixedDelta = 1.0 / 60.0;
     private const int DustCount = 420;
-    private const float DustBox = 120.0f;
+    private const float DustBox = 8.0f;
+    private const float DustStreakSpeedFactor = 0.5f;
+    private const float DustStreakMin = 0.1f;
+    private const float DustStreakMax = 4.0f;
+    // 0.001 при Far=40000 ломает depth-преcision в Compatibility/ANGLE: вся геометрия пропадает.
+    // 0.01 достаточно близко для станции (0.006 SU) и планет (0.012+ SU).
+    private const float CameraNear = 0.01f;
     private const float CameraFar = 40000.0f;
+    private const float EyeOffset = 0.002f;
     private const float BaseFov = 78.0f;
     private const float SpeedFovKick = 14.0f;
     private const float MouseSensitivity = 0.035f;
+    private const float ScannerRange = 9000.0f;
+    private const double VelocityMarkerThreshold = 0.05;
     private const double ThrustResponse = 9.0;
 
     private GameServer _server = null!;
@@ -76,6 +86,7 @@ public partial class SystemFlightView : Node3D
     private readonly List<(int BodyIndex, ShaderMaterial Material)> _atmosphereMaterials = new();
 
     private MultiMesh _dust = null!;
+    private MultiMeshInstance3D _dustNode = null!;
     private Vector3[] _dustPositions = null!;
     private DeterministicRandom _dustRandom = null!;
 
@@ -107,7 +118,7 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · Tab — карта · C — борт. ПК · H — путеводитель · Esc — меню";
+        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · X — суперкруиз · T — цель · F — планета · G — станция · M — рынок · Tab — карта · C — борт. ПК · H — путеводитель · Esc — меню";
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
@@ -311,7 +322,7 @@ public partial class SystemFlightView : Node3D
         }
 
         BuildStation();
-        _camera = new Camera3D { Name = "Camera", Current = true, Fov = 78.0f, Near = 0.1f, Far = CameraFar };
+        _camera = new Camera3D { Name = "Camera", Current = true, Fov = BaseFov, Near = CameraNear, Far = CameraFar };
         AddChild(_camera);
     }
 
@@ -415,7 +426,7 @@ public partial class SystemFlightView : Node3D
     {
         // Тонкие вытянутые «искры» вместо квадратов: при скорости они дают streaks,
         // а не равномерные точки. Геометрия — процедурная, без текстур.
-        var shard = new BoxMesh { Size = new Vector3(0.035f, 0.035f, 1.0f) };
+        var shard = new BoxMesh { Size = new Vector3(0.0015f, 0.0015f, 0.35f) };
         shard.Material = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
@@ -431,7 +442,8 @@ public partial class SystemFlightView : Node3D
             InstanceCount = DustCount,
         };
 
-        AddChild(new MultiMeshInstance3D { Name = "Stardust", Multimesh = _dust });
+        _dustNode = new MultiMeshInstance3D { Name = "Stardust", Multimesh = _dust };
+        AddChild(_dustNode);
 
         // Детерминированное поле пыли: одинаковый мир — одинаковое звёздное окружение.
         _dustRandom = new DeterministicRandom(GameContext.GetOrCreate().WorldSeed, 0x5DA57UL);
@@ -699,6 +711,12 @@ public partial class SystemFlightView : Node3D
             _client.Send(new DockStationCommand(1, _commandSequence++));
         }
 
+        if (PressedOnce(Key.X))
+        {
+            bool engage = !(_client.Latest?.Supercruise ?? false);
+            _client.Send(new SetSupercruiseCommand(1, _commandSequence++, engage));
+        }
+
         if (PressedOnce(Key.M) && (_client.Latest?.DockedStation ?? false))
         {
             ReleaseFlightControls();
@@ -834,13 +852,13 @@ public partial class SystemFlightView : Node3D
     private void UpdatePlanets(SimulationSnapshot s)
     {
         // Floating origin: корабль в начале координат, тела рисуются относительно него.
-        Vector3 ship = ToGodot(s.Position);
-        Vector3 starRelative = -ship;
+        // Вычитаем позиции в double до приведения к float: на масштабе планет 0.012 SU это критично.
+        Vector3 starRelative = ToGodot(Vector3D.Zero - s.Position);
         _starNode.Position = starRelative;
 
         for (int i = 0; i < _planetNodes.Count; i++)
         {
-            Vector3 position = ToGodot(_model.BodyPosition(i, s.SimTime)) - ship;
+            Vector3 position = ToGodot(_model.BodyPosition(i, s.SimTime) - s.Position);
             _planetNodes[i].Position = position;
 
             // Направление на звезду в мировых координатах: терминатор и закат считаются в шейдере.
@@ -859,7 +877,7 @@ public partial class SystemFlightView : Node3D
 
         if (_model.HasStation)
         {
-            _stationNode.Position = ToGodot(_model.StationPosition(s.SimTime)) - ship;
+            _stationNode.Position = ToGodot(_model.StationPosition(s.SimTime) - s.Position);
         }
 
         // Станция медленно вращается вокруг своей оси — визуальный признак жизни.
@@ -875,8 +893,10 @@ public partial class SystemFlightView : Node3D
         Vector3 forward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
         Vector3 up = ToGodot(s.Orientation.Rotate(ShipAxes.Up));
 
-        // FOV-kick: на скорости мир «расширяется», но без резких скачков.
-        float speedFraction = (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
+        // FOV-kick: на обычной скорости мир «расширяется»; в суперкруизе FOV фиксирован.
+        float speedFraction = s.Supercruise
+            ? 0.0f
+            : (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
         float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
         _camera.Fov = Mathf.Lerp(_camera.Fov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
 
@@ -890,7 +910,7 @@ public partial class SystemFlightView : Node3D
 
         // Камера в носу корабля (корабль в начале координат), смотрит вперёд — вид от первого лица.
         Basis basis = CameraBasis(forward, up);
-        Vector3 eye = (up * 0.35f) + (basis.X * jitter.X) + (basis.Y * jitter.Y);
+        Vector3 eye = (up * EyeOffset) + (basis.X * jitter.X) + (basis.Y * jitter.Y);
         _camera.GlobalTransform = new Transform3D(basis, eye);
     }
 
@@ -909,6 +929,15 @@ public partial class SystemFlightView : Node3D
 
     private void UpdateStardust(SimulationSnapshot s, double delta)
     {
+        // В суперкруизе шаг 200 SU/с даёт 3.33 SU/кадр — пыль мигала бы; скрываем её.
+        if (s.Supercruise)
+        {
+            _dustNode.Visible = false;
+            return;
+        }
+
+        _dustNode.Visible = true;
+
         // Floating origin: корабль стоит в центре, поэтому пыль летит навстречу (минус скорость)
         // и заворачивается по границам бокса — бесконечное поле пыли, дающее ощущение скорости.
         Vector3 v = ToGodot(s.Velocity);
@@ -917,7 +946,7 @@ public partial class SystemFlightView : Node3D
 
         // Streaks вытянуты вдоль экранной проекции скорости. При движении «вперёд» это
         // радиальные искры от центра — тот самый эффект звёздной пыли из Elite.
-        float streak = Mathf.Clamp(speed * 0.02f, 0.12f, 3.0f);
+        float streak = Mathf.Clamp(speed * DustStreakSpeedFactor, DustStreakMin, DustStreakMax);
         Basis dustBasis = Basis.Identity;
         if (speed > 0.01f)
         {
@@ -956,18 +985,18 @@ public partial class SystemFlightView : Node3D
     private void UpdateHud(SimulationSnapshot s)
     {
         _hud.MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
-        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned
+        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned && !s.Supercruise
             ? _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
             : double.PositiveInfinity;
-        _hud.ScannerRange = 900f;
+        _hud.ScannerRange = ScannerRange;
         _hud.ThrustLevel = (float)Math.Abs(s.Thrust.X);
         _hud.Snapshot = s;
 
         (double forward, double strafe, double lift) velocityLocal =
             ShipAxes.WorldToLocal(s.Orientation, s.Velocity);
         double speed = s.Velocity.Length;
-        _hud.HasVelocityMarker = speed > 0.5;
-        _hud.VelocityMarker = speed > 0.5
+        _hud.HasVelocityMarker = speed > VelocityMarkerThreshold;
+        _hud.VelocityMarker = speed > VelocityMarkerThreshold
             ? new Vector2((float)(velocityLocal.strafe / speed), (float)(velocityLocal.lift / speed))
             : Vector2.Zero;
 
@@ -990,10 +1019,13 @@ public partial class SystemFlightView : Node3D
                 local.forward > 0, false));
         }
 
+        string speedLine = s.Supercruise
+            ? $"СУПЕРКРУИЗ {s.Speed.ToString("0", CultureInfo.InvariantCulture)} SU/с"
+            : $"Скорость {s.Speed.ToString("0.00", CultureInfo.InvariantCulture)}";
         _status.Text =
             $"Тяга {s.Thrust.X * 100.0:0}%\n" +
-            $"Скорость {s.Speed:0.0}\n" +
-            $"Δv {s.RemainingDeltaV:0}\n" +
+            speedLine + "\n" +
+            $"Δv {s.RemainingDeltaV:0.00}\n" +
             $"Топливо {s.Fuel:0.0}";
 
         // Рынок: если состыкованы — панель доступна, иначе закрывается.
@@ -1023,13 +1055,13 @@ public partial class SystemFlightView : Node3D
             double stationDistance = _model.DistanceToStation(s.Position, s.SimTime);
             if (stationDistance <= _model.StationDockRadius)
             {
-                _targetInfo.Text = $"Станция «{s.StationName}» · {stationDistance:0.0} ед.   → G: стыковка";
+                _targetInfo.Text = $"Станция «{s.StationName}» · {FormatDistance(stationDistance)} ед.   → G: стыковка";
                 return;
             }
 
             if (stationDistance <= _model.StationDockRadius * 4.0)
             {
-                _targetInfo.Text = $"Станция «{s.StationName}» · {stationDistance:0.0} ед.   → подойдите ближе для стыковки";
+                _targetInfo.Text = $"Станция «{s.StationName}» · {FormatDistance(stationDistance)} ед.   → подойдите ближе для стыковки";
                 return;
             }
         }
@@ -1039,13 +1071,20 @@ public partial class SystemFlightView : Node3D
             SystemBody body = _model.Body(s.TargetBodyIndex);
             double distance = _model.DistanceToBody(s.TargetBodyIndex, s.Position, s.SimTime);
             string prompt = distance <= _model.DockRadius(s.TargetBodyIndex) ? "   → F: посадка" : string.Empty;
-            _targetInfo.Text = $"Цель: {body.Planet.Name}  ·  {distance:0.0} ед.{prompt}";
+            _targetInfo.Text = $"Цель: {body.Planet.Name}  ·  {FormatDistance(distance)} ед.{prompt}";
         }
         else
         {
             _targetInfo.Text = "Цель не выбрана (T)";
         }
     }
+
+    private static string FormatDistance(double distance) => distance switch
+    {
+        < 1.0 => distance.ToString("0.000", CultureInfo.InvariantCulture),
+        < 100.0 => distance.ToString("0.00", CultureInfo.InvariantCulture),
+        _ => distance.ToString("0", CultureInfo.InvariantCulture),
+    };
 
     private static Vector3 ToGodot(Vector3D v) => new((float)v.X, (float)v.Z, (float)v.Y);
 }

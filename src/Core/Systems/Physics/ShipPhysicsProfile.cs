@@ -55,19 +55,19 @@ public readonly record struct ShipPhysicsProfile(
     double YawAuthority = 0.35,
     double RollAuthority = 0.9)
 {
-    /// <summary>Профиль корабля игрока по умолчанию.</summary>
+    /// <summary>Профиль корабля игрока по умолчанию: m₀=100, m_f=50, F=50, v_e=60, 60 с полной тяги, Δv≈41.59 SU/с.</summary>
     public static ShipPhysicsProfile Default => new(
         DryMass: 50.0,
         FuelMass: 50.0,
-        Thrust: 4000.0,
-        ExhaustVelocity: 1500.0,
+        Thrust: 50.0,
+        ExhaustVelocity: 60.0,
         AngularAcceleration: 5.0,
         MaxAngularRate: 1.8,
         AngularDamping: 3.0,
         LateralThrustFactor: 1.0,
         ReverseThrustFactor: 1.0,
-        MaxSpeed: 220.0,
-        SpeedAcceleration: 110.0,
+        MaxSpeed: 4.0,
+        SpeedAcceleration: 0.5,
         TurnResponsiveness: 14.0,
         PitchAuthority: 1.0,
         YawAuthority: 0.35,

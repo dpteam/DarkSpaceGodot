@@ -44,4 +44,7 @@ public enum CommandType
 
     /// <summary>Остановить бортовой ПК.</summary>
     ComputerStop,
+
+    /// <summary>Включить или выключить детерминированный суперкруиз.</summary>
+    SetSupercruise,
 }

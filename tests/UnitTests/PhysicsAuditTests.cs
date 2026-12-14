@@ -33,7 +33,7 @@ public sealed class PhysicsAuditTests
     {
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0, 0.0));
         int guard = 0;
-        while (sim.Fuel > 0.0 && guard++ < 4000)
+        while (sim.Fuel > 0.0 && guard++ < 6000)
         {
             sim.Advance(Dt);
             Assert.True(double.IsFinite(sim.Fuel));
@@ -105,7 +105,8 @@ public sealed class PhysicsAuditTests
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
         Assert.True(snapshot.DockedStation);
-        Assert.True((snapshot.Position - dockedPosition).Length > 1.0, "Корабль должен двигаться вместе со станцией.");
+        Assert.True((snapshot.Position - dockedPosition).Length > SystemScale.StationRadius,
+            "Корабль должен двигаться вместе со станцией.");
         double distance = sim.SystemModel.DistanceToStation(snapshot.Position, snapshot.SimTime);
         Assert.True(distance <= sim.SystemModel.StationDockRadius + 1e-6,
             $"Состыкованный корабль отстал от станции: {distance}");
@@ -119,7 +120,9 @@ public sealed class PhysicsAuditTests
         var sim = new WorldSimulation(1234);
         Vector3D bodyPosition = sim.SystemModel.BodyPosition(0, sim.SimTime);
         double bodyRadius = sim.SystemModel.BodyRadius(0);
-        sim.InitializeShip(bodyPosition + (new Vector3D(1.0, 0.0, 0.0) * (bodyRadius + 1.0)), new Vector3D(5.0, 0.0, 0.0));
+        sim.InitializeShip(
+            bodyPosition + (new Vector3D(1.0, 0.0, 0.0) * (bodyRadius + (SystemScale.DockingMargin * 0.5))),
+            new Vector3D(5.0, 0.0, 0.0));
         sim.Enqueue(new SetTargetCommand(1, 0, 0));
         sim.Enqueue(new DockCommand(1, 1));
         sim.Advance(Dt);
@@ -307,7 +310,7 @@ public sealed class PhysicsAuditTests
     {
         var sim = new WorldSimulation(4242) { ApproachAssistEnabled = false };
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0, 0.0));
-        for (int i = 0; i < 30; i++)
+        for (int i = 0; i < 60; i++)
         {
             sim.Advance(Dt);
         }
@@ -320,7 +323,7 @@ public sealed class PhysicsAuditTests
         }
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        Assert.True(snapshot.Speed > 1.0);
+        Assert.True(snapshot.Speed > 0.1);
         Assert.True(snapshot.AngularVelocity.Length > 0.1);
         double expected = Vector3D.Cross(snapshot.AngularVelocity, snapshot.Velocity).Length / GForce.StandardGravity;
         Assert.Equal(expected, snapshot.GForce.Length, precision: 6);

@@ -43,11 +43,15 @@ public static class StationGenerator
         var random = new DeterministicRandom(seed);
 
         StationType type = random.Pick(Types);
-        double orbitRadius = hostPlanetRadius + SystemScale.StationOrbitMargin;
+        double orbitRadius = SystemScale.StationOrbitRadius(hostPlanetRadius);
         double phase = random.NextDouble(0.0, Math.Tau);
-        double period = random.NextDouble(
-            SystemScale.StationPeriodMinSeconds,
-            SystemScale.StationPeriodMaxSeconds);
+
+        // Кинематическая скорость станции 0.002..0.008 SU/с; период следует из T = 2πR/v.
+        // TODO: [TECH] станция остаётся кинематической (не Кеплер вокруг μ планеты): см. MEMORY.md.
+        double orbitSpeed = random.NextDouble(
+            SystemScale.StationOrbitSpeedMin,
+            SystemScale.StationOrbitSpeedMax);
+        double period = Math.Tau * orbitRadius / orbitSpeed;
 
         string name = $"{NameGenerator.CityName(random)}-{system.Name}";
 

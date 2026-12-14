@@ -21,7 +21,10 @@ namespace DarkSpace.Core.Systems.Physics;
 /// </remarks>
 public static class Astro
 {
-    /// <summary>Стандартное ускорение свободного падения (для связи Isp и скорости истечения).</summary>
+    /// <summary>
+    /// Физическая константа g₀ = 9.80665 м/с² (для связи Isp и скорости истечения).
+    /// Не путать с игровой <see cref="GForce.StandardGravity"/> = 1.0 SU/с².
+    /// </summary>
     public const double StandardGravity = 9.80665;
 
     /// <summary>Круговая орбитальная скорость на радиусе r: v = √(μ/r).</summary>

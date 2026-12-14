@@ -17,7 +17,7 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="SimTime">Модельное время симуляции в секундах.</param>
 /// <param name="Position">Позиция корабля игрока в системе (3D).</param>
 /// <param name="Velocity">Скорость корабля игрока (3D).</param>
-/// <param name="Speed">Скалярная скорость корабля (для элитовской модели).</param>
+/// <param name="Speed">Скалярная скорость корабля: обычная (до 4 SU/с) или суперкруиза (до 200 SU/с, см. <c>Supercruise</c>).</param>
 /// <param name="Orientation">Ориентация корабля (кватернион).</param>
 /// <param name="AngularVelocity">Угловая скорость корабля (3D).</param>
 /// <param name="GForce">Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g.</param>
@@ -42,6 +42,7 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="Cargo">Содержимое трюма (id предмета → количество).</param>
 /// <param name="ChatLog">Последние сообщения чата.</param>
 /// <param name="Computer">Наблюдаемое состояние бортового ПК «Архитектор-16» (экран, регистры, заряд прыжка).</param>
+/// <param name="Supercruise">Активен ли детерминированный суперкруиз (в снимке <see cref="Speed"/> тогда в SU/с до 200).</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -72,4 +73,5 @@ public sealed record SimulationSnapshot(
     bool Destroyed,
     IReadOnlyDictionary<int, int> Cargo,
     IReadOnlyList<string> ChatLog,
-    Archi16Snapshot Computer);
+    Archi16Snapshot Computer,
+    bool Supercruise);

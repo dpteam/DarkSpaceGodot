@@ -11,7 +11,7 @@
 - По решению пользователя остаёмся на **Godot 4.7.2 stable .NET / net8.0**; dev-релизы не используем.
 - Актуализация документации: **2026-10-15**.
 - `main` — единственная ветка; main-only процесс по решению DartPower.
-- Последняя локальная проверка: **262 unit + 13 integration tests** в Debug/Release, сборка без предупреждений и ошибок.
+- Последняя локальная проверка: **500 unit + 13 integration tests**, сборка без предупреждений и ошибок (Windows, Debug).
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -28,6 +28,78 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Реалистичный масштаб + суперкруиз (вариант C, фазы S + M) — 2026-12-14
+
+- **Геометрия (`SystemScale`, `StationGenerator`):** `InnerOrbit 200`, `OrbitRatio 1.4`,
+  `MaxOrbit 9000`, `GravitySoftening 0.05`, `DockingMargin 0.01`, `StationRadius 0.006`,
+  `StationDockMargin 0.008` (док станции 0.014), `StationOrbitScale 1.5`,
+  `StationOrbitClearance 0.05`, `StationOrbitRadius(R)=1.5R+0.05`, скорость станции
+  0.002..0.008 SU/с (`T=2πR/v`), `LocalFrameRadius(R)=max(2.5·R_орб, 8·R)`.
+  Новые таблицы: звёзды O 3.0, B 2.6, A 2.2, F 1.7, G 1.4, K 1.0, M 0.6, Binary 1.6,
+  NS/BH 0.05, default 1.2; планеты GasGiant 0.24, Ice 0.07, Oceanic 0.025, Jungle 0.022,
+  Exotic/Toxic 0.018, Radioactive 0.016, Volcanic 0.015, Desert 0.014, Rocky 0.012,
+  default 0.015; μ не менялись. Орбиты 200…8099.1 SU (jitter ≤1.08 → <9000).
+- **Профиль корабля (`ShipPhysicsProfile.Default`, `GForce`):** `DryMass 50`, `FuelMass 50`,
+  `Thrust 50`, `ExhaustVelocity 60`, `MaxSpeed 4.0`, `SpeedAcceleration 0.5`; вращение прежнее.
+  `mdot = 50/60 = 0.8333/с`, полное горение **60 с**, `Δv = 60·ln2 = 41.58883083359672 SU/с`
+  (10.4× MaxSpeed, 16.4× escape внутренней орбиты G). `GForce.StandardGravity = 1.0` (игровая g₀,
+  не путать с `Astro.StandardGravity = 9.80665`), пороги Warning/Critical = 6/9 g:
+  полная тяга 0.5 g, максимальный разворот на 4 SU/с — 7.2 g (жёлтая зона).
+- **Лимитер подлёта (`StarSystemModel.SpeedLimitAt`):** учитывает звезду (`|p|−StarRadius`),
+  планеты и станцию; тормозная формула `min(maxSpeed, √(ApproachMinSpeed² + 2·ApproachDecel·max(0,clearance)))`
+  с `ApproachMinSpeed 0.02`, `ApproachDecel 0.5`; конверт 16 SU; док станции 0.008 → лимит 0.092 SU/с.
+  Линейный `ApproachSpeedFactor` удалён.
+- **Локальный фрейм (`WorldSimulation`, только `EliteAligned`):** планета-хозяин с
+  `LocalFrameRadius = max(2.5·R_орб_станции, 8·R)`; позиция/скорость корабля считаются
+  относительно планеты (`_frameBodyIndex`, `_frameOffset`), позиция в снимке — на конце тика
+  (`body(SimTime+dt)+offset`), поэтому `DistanceToBody` точен; сброс в `ResetKinematics`,
+  `SetCurrentSystem`, `InitializeShip`, `ApplyDock*`, `ApplyMove` (отстыковка), при переходе
+  в `Newtonian` фрейма нет.
+- **Суперкруиз (фаза M):** `SetSupercruiseCommand(PlayerId, Sequence, Engage)`,
+  `CommandType.SetSupercruise`, `CommandCodec` (`engage`), `WorldSimulation.SupercruiseActive`,
+  константы `SupercruiseMaxSpeed 200`, `SupercruiseAcceleration 40`, `SupercruiseFuelRate 0.05`.
+  Включение только при `!Destroyed`, не в доке/на планете, `Fuel > 0`, не активно, в
+  `EliteAligned` и вне 16-SU конверта (`SpeedLimitAt >= MaxSpeed`); выключение всегда.
+  Интегрирование: throttle clamp, расход пропорционален газу, скорость вдоль носа, без
+  гравитации/governor; автосброс на границе конверта (`SpeedLimitAt(next, SimTime+dt) < MaxSpeed`)
+  и при `Fuel == 0` с переходом на `min(speed, MaxSpeed)` и один обычный шаг. В снимок добавлено
+  поле `Supercruise`, `SnapshotDigest.FormatVersion = "darkspace-snapshot-v4"`.
+- **Представление:** `SystemFlightView` — `Near 0.001`, eye `0.002`, `DustBox 8`, shard
+  `0.0015×0.0015×0.35`, streak `clamp(speed·0.5, 0.1, 4)`, пыль скрыта в суперкруизе, FOV без
+  kick в суперкруизе, вычитание позиций в `double`, сканер 9000 (лог-шкала `d0=50`), клавиша
+  `X` (вкл/выкл суперкруиз) через `SetSupercruiseCommand`, статус «СУПЕРКРУИЗ N SU/с»,
+  адаптивные дистанции, порог маркера скорости 0.05. `ShipHud` — скорость `0.00`/`0`,
+  шкала 200 в суперкруизе, топливо/макс. скорость из профиля. `SystemMapOverlay` — радиус
+  `0.000`, адаптивная дистанция, скорость `0.00`/`0`, строка режима «СУПЕРКРУИЗ».
+  `StarSystemView` — `MinDistance 0.05`, `MaxDistance 30000`, `Near 0.01`, `Far 60000`,
+  визуальный радиус планет `max(R·2.5, 0.02)`, маркер постоянного углового размера, защита
+  масштаба звезды/кольца выделения.
+- **Тесты:** обновлены `FlightModelTests` (смещение 0.5 SU, допуск ±0.05, Newtonian `>0.1`,
+  отпускать тягу перед разворотом), `NavigationDockingTests` (контроллер с тормозной кривой
+  `v=min(4,√(2·a·0.5·d))`, break `DockRadius·0.5`), `PhysicsAuditTests` (guard 6000,
+  смещение станции `> StationRadius`, посадка `R+margin/2`, разгон 60 тиков),
+  `SimulationReplayTests` (новый сценарий 660 тиков, `Fuel 45`, `Speed 0`,
+  `Supercruise=false`, литеральный golden
+  `e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8`; проверено вручную:
+  старт (77.30597486814072, 232.3699171085504, −4.59565714732075), финал
+  (73.92621905412611, 234.80777636355376, −1.7468959097322223), масса 95, Δv 38.511,
+  ПК 660 тиков/заряд 660/экран `FUEL: 90% SPEED: 0`). Добавлены `ScalePhysicsTests` (19 тестов:
+  профиль/Δv/сгорание, лимитер и монотонность, звезда, 7.96 с подхода, локальный фрейм
+  Elite/Newtonian/станция, суперкруиз 200 за 5 с/500 SU, расход, все запреты, выключение,
+  автосброс у 16 SU и при нуле топлива, replay+codec, digest v4, чувствительность hash).
+  Также +2 в `SystemScaleTests`, +4 (3 класса + таблица) в `OrbitalMechanicsTests`,
+  +2 round-trip в `CommandCodecTests`. Итого **500 unit + 13 integration**, сборка 0/0.
+  `WorldComputerTests` не менялись и проходят (SPEED-порт теперь 0..4 в обычном полёте).
+- **Проверки:** `dotnet build DarkSpace.sln` (0 предупреждений/ошибок), `dotnet test` обоих
+  проектов, Godot headless smoke `--headless --path . --quit-after 120` и
+  `--headless --path . res://src/Gameplay/Ship/SystemFlightView.tscn --quit-after 120` —
+  без ошибок. Кроссплатформенный golden через CI ещё не перепроверялся.
+- **Ограничения/долг:** станция остаётся кинематической (`TODO: [TECH]` → TECH-005);
+  в `Newtonian` нет проверки относительной скорости при стыковке; `EliteAligned` использует
+  `SpeedAcceleration` из профиля (не `F/m`); суперкруиз — игровая абстракция только
+  `EliteAligned`; локальный фрейм не включает гравитацию планет. План —
+  `docs/scale-physics-plan.md`, канонизация и golden — `docs/simulation-replay.md`.
 
 #### Единый режим: «Новая игра» → полёт, карта как оверлей (Phase 1) — 2026-12-14
 
@@ -405,6 +477,7 @@ changelog ниже сохраняются как история и не счит
 | TECH-002 | Техдолг | Процедурные 3D-меши кораблей/планет (в духе Frontier: Elite II) ещё не генерируются — только данные. | `src/Gameplay/Universe`, `src/Gameplay/Ship` | Средний | Открыт |
 | TECH-003 | Техдолг | Мультиплеер: нет реального сокет-транспорта (ENet/WebSocket), нет предсказания и лаг-компенсации. | `src/Core/Network` | Средний | Открыт (Этап 4) |
 | TECH-004 | Техдолг | Физика симуляции переведена на 3D (тяга/гравитация/стыковка); нет столкновений, посадки на поверхность и топливной экономики полёта. | `src/Core/Simulation/WorldSimulation.cs` | Средний | Открыт (Этап 3) |
+| TECH-005 | Техдолг | Станция обращается вокруг планеты кинематически (`T = 2πR/v`, скорость 0.002..0.008 SU/с), а не по Кеплеру от μ планеты; в будущем — `μ_host = v²·R_орб` или гравитация планеты. | `src/Core/Generation/StationGenerator.cs` | Низкий | Открыт |
 
 ### ENV-001 — Краш Forward+ (Vulkan) под RDP
 

@@ -102,4 +102,76 @@ public sealed class SystemScaleTests
         var model = new StarSystemModel(system);
         Assert.Equal(model.Body(0).Radius + SystemScale.DockingMargin, model.DockRadius(0));
     }
+
+    [Fact]
+    public void RealisticProportions_VariantC_InvariantsHold()
+    {
+        foreach (SpectralClass star in Enum.GetValues<SpectralClass>())
+        {
+            if (CompactObjects.Contains(star))
+            {
+                continue;
+            }
+
+            Assert.True(SystemScale.StarRadius(star) <= 0.015 * SystemScale.InnerOrbit,
+                $"Звезда {star} должна занимать не более 1.5% внутренней орбиты.");
+        }
+
+        foreach (PlanetType type in Enum.GetValues<PlanetType>())
+        {
+            Assert.True(SystemScale.PlanetRadius(type) <= 0.0015 * SystemScale.InnerOrbit,
+                $"Планета {type} должна занимать не более 0.15% внутренней орбиты.");
+            Assert.True(SystemScale.StationRadius < SystemScale.PlanetRadius(type),
+                "Станция должна быть меньше любой планеты.");
+        }
+
+        double largestPlanet = Enum.GetValues<PlanetType>().Max(SystemScale.PlanetRadius);
+        Assert.True(SystemScale.InnerOrbit >= 50.0 * largestPlanet);
+        Assert.True(SystemScale.OrbitSemiMajorAxis(11) * 1.08 < SystemScale.MaxOrbit);
+
+        for (int i = 1; i <= 11; i++)
+        {
+            Assert.True(SystemScale.OrbitSemiMajorAxis(i) > SystemScale.OrbitSemiMajorAxis(i - 1),
+                "Большие полуоси орбит должны строго возрастать без плато на MaxOrbit.");
+        }
+    }
+
+    [Fact]
+    public void StationOrbitAndSpeed_FollowNewScale()
+    {
+        Assert.Equal(0.068, SystemScale.StationOrbitRadius(0.012), precision: 12);
+        Assert.Equal(0.41, SystemScale.StationOrbitRadius(0.24), precision: 12);
+
+        foreach (PlanetType type in Enum.GetValues<PlanetType>())
+        {
+            double radius = SystemScale.PlanetRadius(type);
+            Assert.True(SystemScale.LocalFrameRadius(radius) > SystemScale.StationOrbitRadius(radius),
+                "Зона локального фрейма должна включать орбиту станции.");
+        }
+
+        var system = new StarSystemData(
+            0,
+            0,
+            "StationTest",
+            SpectralClass.G,
+            1,
+            false,
+            true,
+            EconomyType.Industrial,
+            FactionType.EmpireOfDawn,
+            0.0,
+            0.0,
+            0.0,
+            777UL);
+        var model = new StarSystemModel(system);
+        Assert.NotNull(model.Station);
+
+        double expectedOrbit = SystemScale.StationOrbitRadius(model.Body(0).Radius);
+        Assert.InRange(model.Station!.OrbitRadius, expectedOrbit - 1e-4, expectedOrbit + 1e-4);
+        double speed = Math.Tau * model.Station.OrbitRadius / model.Station.PeriodSeconds;
+        Assert.InRange(
+            speed,
+            SystemScale.StationOrbitSpeedMin - 1e-4,
+            SystemScale.StationOrbitSpeedMax + 1e-4);
+    }
 }

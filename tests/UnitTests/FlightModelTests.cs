@@ -162,9 +162,11 @@ public sealed class FlightModelTests
     {
         var sim = new WorldSimulation(1);
         Vector3D station = sim.SystemModel.StationPosition(sim.SimTime);
-        sim.InitializeShip(station + new Vector3D(30.0, 0.0, 0.0), Vector3D.Zero);
+        // 0.5 SU от станции — внутри тормозного конверта (16 SU), но вне дока.
+        Vector3D start = station + new Vector3D(0.5, 0.0, 0.0);
+        sim.InitializeShip(start, Vector3D.Zero);
         double limit = sim.SystemModel.SpeedLimitAt(
-            station + new Vector3D(30.0, 0.0, 0.0), sim.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
+            start, sim.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
 
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
         for (int i = 0; i < 180; i++)
@@ -172,8 +174,12 @@ public sealed class FlightModelTests
             sim.Advance(Dt);
         }
 
+        SimulationSnapshot snapshot = sim.CaptureSnapshot();
+        double finalLimit = sim.SystemModel.SpeedLimitAt(
+            snapshot.Position, snapshot.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
         Assert.True(limit < ShipPhysicsProfile.Default.MaxSpeed);
-        Assert.InRange(sim.Speed, limit - 0.5, limit + 0.5);
+        Assert.True(finalLimit < ShipPhysicsProfile.Default.MaxSpeed);
+        Assert.InRange(sim.Speed, finalLimit - 0.05, finalLimit + 0.05);
     }
 
     [Fact]
@@ -181,7 +187,7 @@ public sealed class FlightModelTests
     {
         var sim = new WorldSimulation(1) { FlightMode = FlightMode.Newtonian };
         Vector3D station = sim.SystemModel.StationPosition(sim.SimTime);
-        sim.InitializeShip(station + new Vector3D(30.0, 0.0, 0.0), Vector3D.Zero);
+        sim.InitializeShip(station + new Vector3D(0.5, 0.0, 0.0), Vector3D.Zero);
 
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
         for (int i = 0; i < 60; i++)
@@ -189,7 +195,8 @@ public sealed class FlightModelTests
             sim.Advance(Dt);
         }
 
-        Assert.True(sim.Speed > 20.0, "В Newtonian ограничитель подлёта не должен резать скорость.");
+        // В Newtonian ограничитель подлёта не режет скорость: a = F/m = 0.5 SU/с², за 0.5 с ≈ 0.25.
+        Assert.True(sim.Speed > 0.1, "В Newtonian ограничитель подлёта не должен резать скорость.");
     }
 
     [Fact]
@@ -380,7 +387,7 @@ public sealed class FlightModelTests
     public void Elite_SpeedIsCappedAtMax()
     {
         // Approach assist у станции ограничивает скорость ниже MaxSpeed — отключаем его,
-        // чтобы проверить именно глобальный предел 220 SU/с.
+        // чтобы проверить именно глобальный предел 4 SU/с.
         var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
         Assert.Equal(FlightMode.EliteAligned, sim.FlightMode);
 
@@ -454,8 +461,10 @@ public sealed class FlightModelTests
         double speedBefore = before.Speed;
         Assert.True(speedBefore > 0);
 
-        // Разворот тангажом (крен задаёт только «банк», направление меняет тангаж), тяга держится.
-        sim.Enqueue(new RotateCommand(1, 1, 1.0, 0.0, 0.0));
+        // Отпускаем тягу (иначе на новом профиле скорость продолжает расти) и разворачиваемся
+        // тангажом (крен задаёт только «банк», направление меняет тангаж).
+        sim.Enqueue(new MoveCommand(1, 1, 0.0, 0.0, 0.0));
+        sim.Enqueue(new RotateCommand(1, 2, 1.0, 0.0, 0.0));
         for (int i = 0; i < 120; i++)
         {
             sim.Advance(1.0 / 60.0);

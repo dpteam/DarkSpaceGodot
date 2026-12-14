@@ -1,6 +1,7 @@
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Systems.Physics;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
@@ -125,5 +126,55 @@ public sealed class OrbitalMechanicsTests
     {
         Assert.Throws<ArgumentNullException>(() => OrbitalMechanics.PositionAt(null!, 0));
         Assert.Throws<ArgumentNullException>(() => OrbitalMechanics.RadiusAt(null!, 0));
+    }
+
+    [Theory]
+    [InlineData(SpectralClass.G)]
+    [InlineData(SpectralClass.O)]
+    [InlineData(SpectralClass.M)]
+    public void GeneratedOrbits_FollowKeplersThirdLaw_WithModelMu(SpectralClass star)
+    {
+        var system = new StarSystemData(
+            0,
+            0,
+            "KeplerTest",
+            star,
+            12,
+            false,
+            false,
+            EconomyType.Industrial,
+            FactionType.EmpireOfDawn,
+            0.0,
+            0.0,
+            0.0,
+            1234UL);
+        var model = new StarSystemModel(system);
+        double expectedRatio = (4.0 * Math.PI * Math.PI) / model.Mu;
+
+        Assert.Equal(12, model.BodyCount);
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            OrbitData orbit = model.Body(i).Orbit;
+            double ratio = (orbit.PeriodSeconds * orbit.PeriodSeconds)
+                / (orbit.SemiMajorAxis * orbit.SemiMajorAxis * orbit.SemiMajorAxis);
+            double relativeError = Math.Abs(ratio - expectedRatio) / expectedRatio;
+            Assert.True(relativeError < 1e-3,
+                $"T²/a³ для {star} орбиты {i} расходится с 4π²/μ на {relativeError:E2}.");
+
+            double circularFromOrbit = Math.Tau * orbit.SemiMajorAxis / orbit.PeriodSeconds;
+            double circularFromModel = model.CircularSpeed(orbit.SemiMajorAxis);
+            Assert.True(Math.Abs(circularFromOrbit - circularFromModel) / circularFromModel < 1e-3,
+                $"v = 2πa/T должен совпадать с √(μ/a) для {star} орбиты {i}.");
+        }
+    }
+
+    [Fact]
+    public void KeplerTable_GInnerOrbitPeriodAndSpeed()
+    {
+        double mu = SystemScale.GravitationalParameter(SpectralClass.G);
+        double period = Astro.OrbitalPeriod(mu, SystemScale.InnerOrbit);
+        double speed = Astro.CircularSpeed(mu, SystemScale.InnerOrbit);
+        Assert.InRange(period, 702.4, 702.6);
+        Assert.InRange(speed, 1.788, 1.790);
     }
 }

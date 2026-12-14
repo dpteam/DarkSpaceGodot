@@ -11,11 +11,11 @@ public sealed class SimulationReplayTests
 {
     private const ulong Seed = 0x51A7UL;
     private const double Dt = 1.0 / 60.0;
-    private const int Ticks = 480;
+    private const int Ticks = 660;
 
-    // Reviewed fixture: accelerate, pitch+roll, release rotation, brake, coast.
+    // Reviewed fixture v4: accelerate 60% for 5 s, pitch+roll 1..3 s, brake 60% for 5 s, coast 1 s.
     // Never update this automatically: changes require reviewing physics and snapshot schema.
-    private const string EliteGolden = "b3c26ae0f3d4ffea49caa52a47fd2618294cb6d1a20b9e48f357fd1bf1826330";
+    private const string EliteGolden = "e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]
@@ -51,9 +51,11 @@ public sealed class SimulationReplayTests
         Assert.True(result.SnapshotHash == EliteGolden,
             $"Observed golden: {result.SnapshotHash}; speed={result.Snapshot.Speed:R}; fuel={result.Snapshot.Fuel:R}");
         Assert.Equal(0.0, result.Snapshot.Speed, precision: 9);
-        // 5 s at 80% + 2 s braking at 100%: burn = (4 + 2) * Thrust / ExhaustVelocity = 16.
-        Assert.Equal(34.0, result.Snapshot.Fuel, precision: 9);
-        Assert.NotEqual(WorldSimulation.ShipSpawn, result.Snapshot.Position);    }
+        // 5 s at 60% + 5 s braking at 60%: burn = 10 * 0.6 * (50 / 60) = 5.0 -> Fuel 45.
+        Assert.Equal(45.0, result.Snapshot.Fuel, precision: 9);
+        Assert.False(result.Snapshot.Supercruise);
+        Assert.NotEqual(WorldSimulation.ShipSpawn, result.Snapshot.Position);
+    }
 
     [Fact]
     public void Run_ChangedInputOrSeedChangesDigest()
@@ -204,10 +206,10 @@ public sealed class SimulationReplayTests
 
     private static ReplayCommand[] FlightScript() => new[]
     {
-        new ReplayCommand(0, new MoveCommand(1, 0, 0.8, 0.0)),
+        new ReplayCommand(0, new MoveCommand(1, 0, 0.6, 0.0)),
         new ReplayCommand(60, new RotateCommand(1, 1, 0.4, 0.0, 0.25)),
         new ReplayCommand(180, new RotateCommand(1, 2, 0.0, 0.0, 0.0)),
-        new ReplayCommand(300, new MoveCommand(1, 3, -1.0, 0.0)),
-        new ReplayCommand(420, new MoveCommand(1, 4, 0.0, 0.0)),
+        new ReplayCommand(300, new MoveCommand(1, 3, -0.6, 0.0)),
+        new ReplayCommand(600, new MoveCommand(1, 4, 0.0, 0.0)),
     };
 }

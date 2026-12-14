@@ -81,6 +81,9 @@ public static class CommandCodec
                 break;
             case ComputerStopCommand:
                 break;
+            case SetSupercruiseCommand supercruise:
+                obj["engage"] = supercruise.Engage;
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -137,6 +140,7 @@ public static class CommandCodec
                 CommandType.ComputerLoad => new ComputerLoadCommand(playerId, sequence, (int?)obj["programId"] ?? -1),
                 CommandType.ComputerRun => new ComputerRunCommand(playerId, sequence),
                 CommandType.ComputerStop => new ComputerStopCommand(playerId, sequence),
+                CommandType.SetSupercruise => new SetSupercruiseCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }

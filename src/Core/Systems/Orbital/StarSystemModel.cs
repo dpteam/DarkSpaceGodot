@@ -142,34 +142,72 @@ public sealed class StarSystemModel
         => (StationPosition(timeSeconds) - position).Length;
 
     /// <summary>
-    /// Рекомендуемый предел скорости вблизи тел системы (SU/с). Чем меньше зазор до поверхности
-    /// станции или планеты, тем ниже предел. Это игровой assist против «проскакивания» цели
-    /// на полной тяге; в чистом Newtonian он не применяется.
+    /// Радиус локальной системы отсчёта планеты (SU) для <c>EliteAligned</c>:
+    /// <c>max(2.5 · R_орбиты_станции, 8 · R_планеты)</c>.
+    /// </summary>
+    /// <param name="bodyIndex">Индекс планеты.</param>
+    public double LocalFrameRadius(int bodyIndex) => SystemScale.LocalFrameRadius(Body(bodyIndex).Radius);
+
+    /// <summary>
+    /// Возвращает индекс ближайшей планеты, в локальную зону которой попадает точка, либо -1.
+    /// Зона планеты — шар радиуса <see cref="LocalFrameRadius"/> вокруг её текущей позиции.
+    /// </summary>
+    /// <param name="position">Позиция корабля.</param>
+    /// <param name="timeSeconds">Модельное время.</param>
+    public int LocalFrameBodyAt(Vector3D position, double timeSeconds)
+    {
+        int best = -1;
+        double bestDistance = double.MaxValue;
+
+        for (int i = 0; i < _bodies.Count; i++)
+        {
+            double distance = DistanceToBody(i, position, timeSeconds);
+            if (distance <= LocalFrameRadius(i) && distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = i;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Рекомендуемый предел скорости вблизи тел системы (SU/с): звезда, планеты и станция.
+    /// Формула тормозного пути: <c>min(maxSpeed, √(v_min² + 2·a·max(0, clearance)))</c>,
+    /// где <c>v_min = ApproachMinSpeed</c>, <c>a = ApproachDecel</c>. При зазоре ≥ 16 SU
+    /// (для maxSpeed = 4 SU/с и a = 0.5) предел равен maxSpeed. Это игровой assist против
+    /// «проскакивания» цели на полной тяге; в чистом Newtonian он не применяется.
     /// </summary>
     /// <param name="position">Позиция корабля.</param>
     /// <param name="timeSeconds">Модельное время.</param>
     /// <param name="maxSpeed">Предел скорости в открытом космосе.</param>
     public double SpeedLimitAt(Vector3D position, double timeSeconds, double maxSpeed)
     {
-        double limit = maxSpeed;
+        double limit = ApproachLimit(position.Length - StarRadius, maxSpeed);
 
         for (int i = 0; i < _bodies.Count; i++)
         {
             double clearance = DistanceToBody(i, position, timeSeconds) - _bodies[i].Radius;
-            limit = Math.Min(limit, ApproachLimit(clearance));
+            limit = Math.Min(limit, ApproachLimit(clearance, maxSpeed));
         }
 
         if (Station is not null)
         {
             double clearance = DistanceToStation(position, timeSeconds) - SystemScale.StationRadius;
-            limit = Math.Min(limit, ApproachLimit(clearance));
+            limit = Math.Min(limit, ApproachLimit(clearance, maxSpeed));
         }
 
         return Math.Min(limit, maxSpeed);
     }
 
-    private static double ApproachLimit(double clearance)
-        => SystemScale.ApproachMinSpeed + (SystemScale.ApproachSpeedFactor * Math.Max(0.0, clearance));
+    private static double ApproachLimit(double clearance, double maxSpeed)
+    {
+        double minSpeed = SystemScale.ApproachMinSpeed;
+        double square = (minSpeed * minSpeed)
+            + (2.0 * SystemScale.ApproachDecel * Math.Max(0.0, clearance));
+        return Math.Min(maxSpeed, Math.Sqrt(square));
+    }
 
     /// <summary>
     /// Возвращает индекс ближайшей планеты к точке, либо -1, если планет нет.

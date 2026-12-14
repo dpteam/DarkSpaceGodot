@@ -112,11 +112,17 @@ public sealed class NavigationDockingTests
     }
 
     /// <summary>
-    /// PD-контроллер с feed-forward скорости планеты: подводит корабль к планете и удерживает
-    /// рядом с ней (иначе пропорциональное управление даёт стационарное отставание).
+    /// Контроллер сближения с движущейся планетой: feed-forward скорости тела, тормозная кривая
+    /// <c>v_сбл = min(Vmax, √(2·a·k·d))</c> и ограничение тяги располагаемым ускорением F/m.
+    /// Не жжёт полный газ на всей дистанции, поэтому 60-секундного бака хватает на перелёт.
     /// </summary>
     private static void ApproachBody(WorldSimulation sim, int bodyIndex)
     {
+        const double MaxClosingSpeed = 4.0; // SU/с — крейсерская скорость сближения
+        const double BrakingReserve = 0.5; // доля располагаемого ускорения на торможение
+        const double VelocityGain = 1.0; // 1/с
+        ShipPhysicsProfile profile = ShipPhysicsProfile.Default;
+
         long seq = 0;
         for (int i = 0; i < 40000; i++)
         {
@@ -125,7 +131,13 @@ public sealed class NavigationDockingTests
             Vector3D toTarget = targetPos - snap.Position;
             double distance = toTarget.Length;
 
-            if (distance <= 3.0)
+            if (distance <= sim.SystemModel.DockRadius(bodyIndex) * 0.5)
+            {
+                break;
+            }
+
+            double maxAcceleration = profile.Acceleration(profile.Thrust, sim.Fuel);
+            if (maxAcceleration <= 0.0)
             {
                 break;
             }
@@ -134,11 +146,15 @@ public sealed class NavigationDockingTests
             Vector3D prevPos = sim.SystemModel.BodyPosition(bodyIndex, sim.SimTime - Dt);
             Vector3D bodyVelocity = (targetPos - prevPos) * (1.0 / Dt);
 
-            Vector3D desiredVelocity = bodyVelocity + (toTarget.Normalized() * Math.Min(30.0, distance * 3.0));
-            Vector3D accelCommand = (desiredVelocity - snap.Velocity) * 0.5;
-            Vector3D worldThrust = accelCommand.Length > 1.0 ? accelCommand.Normalized() : accelCommand;
+            double brakingSpeed = Math.Sqrt(2.0 * maxAcceleration * BrakingReserve * distance);
+            double closingSpeed = Math.Min(MaxClosingSpeed, brakingSpeed);
+            Vector3D desiredVelocity = bodyVelocity + (toTarget.Normalized() * closingSpeed);
+            Vector3D accelCommand = (desiredVelocity - snap.Velocity) * VelocityGain;
+            Vector3D worldThrust = accelCommand.Length > maxAcceleration
+                ? accelCommand.Normalized()
+                : accelCommand * (1.0 / maxAcceleration);
 
-            // Тяга теперь в локальной системе корабля — раскладываем мировой вектор по ориентации.
+            // Тяга в локальной системе корабля — раскладываем мировой вектор по ориентации.
             (double forward, double strafe, double lift) = ShipAxes.WorldToLocal(snap.Orientation, worldThrust);
             sim.Enqueue(new MoveCommand(1, seq++, forward, strafe, lift));
             sim.Advance(Dt);
