@@ -29,6 +29,31 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### M0 «Смена», 3D-интро станции и UI-интеграция — 2026-12-15
+
+- **Ядро M0 (`183c561`):** `RunStatus`/`RunSnapshot`, `RunIndex`/`RunSeed`, таймер 900 с, квота 2500 кр.
+  только с контрактов (старт 1000 кр.), `MissionGenerator` (3 предложения, Доставка/Разведка/Снабжение),
+  `AcceptMissionCommand`/`AbandonMissionCommand`/`RefuelCommand`/`NextRunCommand`/`AbandonRunCommand`,
+  `TradeCargoCapacity = 50`, `Notices` с монотонным Id, сводка для «Полётного листа»; зона разведки
+  учитывает дрейф планеты, guided capture станции разворачивает нос наружу; `RunFeasibilityTests`
+  подтверждает прохождение рейса автопилотом. Digest `darkspace-snapshot-v6`, golden
+  `933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e` (v5 `413e1644…` — история).
+  Док: `docs/gameplay-m0-implementation.md`, обновлён `docs/simulation-replay.md`.
+- **3D-интро станции (`4a71fa8`):** `src/Gameplay/Intro/StationIntroView.*` + `IntroHudOverlay`/`IntroCrtBoard`
+  + `assets/shaders/station_intro_sky.gdshader` — low-poly 3D-конкорс (окно с планетой/колесом станции,
+  CRT-табло, «Приём грехов», пассажиры), 3D-«колобки» с walk-cycle (2–4 через `crewCount`), шлюз «ШЛЮЗ 3»,
+  сцена старта корабля «Утренняя Звезда» с отходом по дуге; API `Begin(...)`, `Skip()`, `Cancel()`,
+  `Finished`/`Cancelled`; ~11.85 с; проверено movie-прогоном 360 кадров, 0 ошибок. Док:
+  `docs/station-intro-plan.md`.
+- **UI M0 и связка (`74942cb`):** `MainMenu` «Новая игра» → 3D-интро → портал → полёт, Esc в интро
+  возвращает меню, «Продолжить» без интро; `src/UI/Gameplay/{RunHudOverlay,MissionPanel,RunSummaryPanel,RunUiFormat}.cs`,
+  `MarketPanel` под 640×480 (17 товаров, трюм 50), `ShipHud` (топливо/кредиты/трюм/заряд ПК),
+  `FlightPresentationInterpolator` сохраняет M0-поля; клавиши `L` — доска контрактов (W/S, Enter, X),
+  `R` — заправка, `M` — рынок; «Полётный лист» на `QuotaMet/TimeExpired/ShipDestroyed/Abandoned`,
+  Enter — «Ещё рейс» (`NextRunCommand` без перезагрузки), Esc — портал в меню. Проверено: сборка 0/0,
+  **647 unit + 14 integration**, headless smoke, movie-кадры меню→интро→портал→полёт, доски/рынка/заправки/сводки.
+  Док: `docs/gameplay-m0-ui.md`.
+
 #### Физика V2, реальный масштаб, коллизии/посадка и фикс дёрганья — 2026-12-14
 
 - **Физика V2 (ядро, `cbf634a`):** `1 SU = 1 AU`, κ = 52 596 (год = 600 игровых с);

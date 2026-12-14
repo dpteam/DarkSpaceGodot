@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.2%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.2 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-588%20unit%20%2B%2013%20integration-brightgreen" alt="588 unit + 13 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-647%20unit%20%2B%2014%20integration-brightgreen" alt="647 unit + 14 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.2 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 588 unit + 13 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v5` в CI |
+| **Проверки** | 647 unit + 14 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v6` в CI |
 | **Статус** | активная разработка; ветка одна — `main` |
 
 ---
@@ -90,6 +90,14 @@
 - **Посадка и взлёт (`F`):** вблизи планеты (≤ 40R) — заход на посадку `Descent` 8 с → `Landed` → `TakeOff` 4 с; полноэкранная процедурная сцена снижения `landing_descent` и биомный пейзаж `landing_*_terrain`, HUD с высотой/вертикальной скоростью/`g` в м/с²; газовые гиганты не сажают; полётные команды в посадке блокируются. Коллизии — непрерывный swept-свип по относительному отрезку тика (сквозь планеты/звезду/станцию не пролететь).
 - **HUD и карта:** скорость/Δv в а.е./с, дистанции в км (< 0.01 а.е.) и а.е., перегрузка, крен, лог-сканер 45 а.е., маркер вектора скорости, маркеры тел/станции/цели с прижатием к краю, подсказки стыковки/посадки и тосты отказов.
 - **Небо:** процедурный скайбокс `space_sky` с объёмными туманностями, тёмными пылевыми складками, тёплыми HII-карманами и широким Млечным Путём; у красных карликов (M) — полярное сияние `aurora_sky`; звезда — `star_surface` с короной `star_corona` и светом-ребёнком (дружит с floating origin).
+
+### Смена (M0) и старт на станции
+
+- **3D-интро станции:** «Новая игра» запускает low-poly 3D-конкорс (панорамное окно с планетой/станцией, CRT-табло, «Приём грехов», пассажиры), 3D-«колобок» идёт к шлюзу, створки открываются, затем 3D-корабль «Утренняя Звезда» отстыковывается и уходит над планетой; Enter/Space/клик — старт/пропуск, Esc — отмена в меню; после интро — портал в полёт. «Продолжить» идёт сразу в полёт.
+- **Рейс «Смена»:** 15:00 игрового времени, квота 2500 кр. только с контрактов (старт 1000 кр.), таймер 60/10 с, `RunIndex` и «Ещё рейс» (`NextRunCommand`) без перезагрузки, «Полётный лист» с итогами/репутацией/званием.
+- **Контракты на станции (`L`):** 3 детерминированных предложения — «Доставка» (сесть на целевую планету → вернуться на станцию), «Разведка» (удержаться 3 с в зоне планеты или сесть на неё → сдать на станции), «Снабжение» (купить товар на станции C, доставить и сесть на планету X → сдать на станции); только один активный контракт, `X` на доске — расторгнуть.
+- **Трюм и заправка:** ёмкость трюма 50 ед. (частичная покупка/отказ «трюм полон»), заправка на станции `R` по 2 кр./ед. (`RefuelCommand`), учёт торговой прибыли и расходов на топливо в сводке.
+- **HUD смены:** квота и таймер, трекер контракта с целью/дистанцией/прогрессом/дедлайном/наградой, лента уведомлений (id, важность, затухание), топливо/кредиты/трюм/заряд ПК, маркер цели и подсказки `L`/`R`.
 
 ### Карта, станция и рынок
 
@@ -140,8 +148,8 @@
 - Собственный PRNG **SplitMix64** (`DeterministicRandom`) и смешивание сидов `SeedHelper` (FNV-1a + SplitMix64); `System.Random` в ядре запрещён.
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
-- **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v5`, 12 знаков после запятой под AU-масштаб; golden `413e1644…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 588 unit + 13 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v6`, 12 знаков после запятой под AU-масштаб; golden `933bf2c4…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
+- **Тесты:** 647 unit + 14 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 
 ---
@@ -163,8 +171,9 @@
 | `T` | Циклически сменить цель |
 | `F` | Заход на посадку к планете в радиусе 40R (8 с снижение → поверхность → `F` — взлёт 4 с); газовые гиганты не сажают |
 | `G` | Стыковка со станцией в 0.05 а.е. (guided capture) |
-| `M` | Рынок (только на состыкованном корабле) |
-| `Tab` | Живая карта системы |
+| `L` | Доска контрактов (на станции в доке): `W/S` выбор, `Enter` принять, `X` расторгнуть активный, `L/Esc` закрыть |
+| `R` | Заправка на станции (2 кр./ед. до полного бака) |
+| `M` | Рынок (только на состыкованном корабле; трюм 50 ед.) |
 | `C` | Бортовой ПК «Архитектор-16» |
 | `H` / `F1` | Путеводитель |
 | `Esc` | Закрыть открытую панель, иначе — выход в меню через портал |
@@ -359,6 +368,9 @@ flowchart LR
 | [`docs/archi16.md`](docs/archi16.md) | реализовано | спецификация «Архитектора-16»: ISA, порты, прошивки, команды |
 | [`docs/physics-v2-implementation.md`](docs/physics-v2-implementation.md) | реализовано | физика V2: AU-масштаб, Кеплер/гравитация, swept-коллизии, посадка, digest v5 |
 | [`docs/presentation-v2-integration.md`](docs/presentation-v2-integration.md) | реализовано | полосы масштаба O/P/L, HUD/карта в AU/км, оверлей посадки |
+| [`docs/gameplay-m0-implementation.md`](docs/gameplay-m0-implementation.md) | реализовано | ядро M0 «Смена»: контракты, квота/таймер, трюм, заправка, уведомления, сводка |
+| [`docs/gameplay-m0-ui.md`](docs/gameplay-m0-ui.md) | реализовано | UI «Смены»: доска, HUD, уведомления, «Полётный лист», связка с 3D-интро |
+| [`docs/station-intro-plan.md`](docs/station-intro-plan.md) | реализовано | 3D-интро станции: зал, «колобки», шлюз, старт корабля; API и таймлайн |
 | [`docs/ref-physics-formulas.md`](docs/ref-physics-formulas.md) | референс | формулы с Википедии/NASA, золотая таблица, аудит физики |
 | [`docs/physics-fix-diagnostics.md`](docs/physics-fix-diagnostics.md) | диагностика | причины дёрганья полёта и план фикса интерполяции/ввода |
 | [`docs/physics-fix-scale-landing.md`](docs/physics-fix-scale-landing.md) | исследование | реальные масштабы, орбиты, коллизии и посадка (дизайн V2) |
@@ -400,7 +412,7 @@ flowchart LR
 - **Космические исследования:** октодеревья и quadtree, воксельные планеты и cube-sphere, L-системы и суперформула для жизни, Kepler/N-body/ОТО, климат и сиды, SpaceEngine-подобный рендеринг — [`docs/cosmos-study-generation.md`](docs/cosmos-study-generation.md), [`docs/cosmos-study-physics.md`](docs/cosmos-study-physics.md), [`docs/cosmos-study-rendering.md`](docs/cosmos-study-rendering.md), [`docs/cosmos-study-seeds-climate.md`](docs/cosmos-study-seeds-climate.md), [`docs/cosmos-study-voxel-planets.md`](docs/cosmos-study-voxel-planets.md), [`docs/cosmos-study-life.md`](docs/cosmos-study-life.md).
 - **Полётная модель V2:** 6DOF твёрдое тело, Flight Assist ON/OFF, масса, ENG и буст, профили `ClassicElite` и `Frontier6DOF`, настройки чувствительности и кривых — [`docs/flight-model-dynamics.md`](docs/flight-model-dynamics.md), [`docs/flight-model-gameplay-ui.md`](docs/flight-model-gameplay-ui.md).
 - **Процедурный звук:** тихий космос, портал, меню, UI, двигатель, суперкруиз, биомы и посадка — синтез без единого аудиофайла — [`docs/audio-architecture.md`](docs/audio-architecture.md), [`docs/audio-soundscape.md`](docs/audio-soundscape.md), [`docs/audio-integration.md`](docs/audio-integration.md).
-- **Игровой цикл «Смена»:** контракты «Доставка», «Разведка», «Снабжение», квота 2500 кр. за 15 минут, доска контрактов, уведомления, «Полётный лист» и «Ещё рейс» — [`docs/gameplay-audit.md`](docs/gameplay-audit.md).
+- **Кооперативные сходки (M1+):** сеть ENet listen-server, 2–4 игрока на одном корабле (две вахты), лобби на станции, «Соборная десятина», «Тихий груз», «Аварийный ребут», «Восемь секунд до тверди» — [`docs/friendslop-runs-catalog.md`](docs/friendslop-runs-catalog.md), [`docs/friendslop-runs-roles-loop.md`](docs/friendslop-runs-roles-loop.md), [`docs/friendslop-runs-tech.md`](docs/friendslop-runs-tech.md).
 - **Атлас, гиперпрыжки и торговый цикл между системами**, бой, дальний сканер, честные сохранения прогресса.
 - **Мультиплеер:** ENet-транспорт вместо loopback, кооп «Приход» на 2–4 колобков — [`docs/friendslop-plan.md`](docs/friendslop-plan.md).
 - Полный чек-лист и критерии готовности — в [`ROADMAP.md`](ROADMAP.md).
