@@ -24,6 +24,7 @@ public static class OrbitalMechanics
     public static Vector3D PositionAt(OrbitData orbit, double timeSeconds)
     {
         ArgumentNullException.ThrowIfNull(orbit);
+        ValidateOrbit(orbit, timeSeconds);
 
         double meanAnomaly = Wrap(orbit.MeanAnomalyAtEpoch + (TwoPi * timeSeconds / orbit.PeriodSeconds));
         double eccentricAnomaly = SolveKepler(meanAnomaly, orbit.Eccentricity);
@@ -44,6 +45,7 @@ public static class OrbitalMechanics
     public static double RadiusAt(OrbitData orbit, double timeSeconds)
     {
         ArgumentNullException.ThrowIfNull(orbit);
+        ValidateOrbit(orbit, timeSeconds);
         double meanAnomaly = Wrap(orbit.MeanAnomalyAtEpoch + (TwoPi * timeSeconds / orbit.PeriodSeconds));
         double eccentricAnomaly = SolveKepler(meanAnomaly, orbit.Eccentricity);
         return orbit.SemiMajorAxis * (1.0 - (orbit.Eccentricity * Math.Cos(eccentricAnomaly)));
@@ -56,6 +58,16 @@ public static class OrbitalMechanics
     /// <param name="eccentricity">Эксцентриситет e.</param>
     public static double SolveKepler(double meanAnomaly, double eccentricity)
     {
+        if (!double.IsFinite(meanAnomaly))
+        {
+            throw new ArgumentOutOfRangeException(nameof(meanAnomaly), meanAnomaly, "Средняя аномалия должна быть конечной.");
+        }
+
+        if (!double.IsFinite(eccentricity) || eccentricity < 0.0 || eccentricity >= 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(eccentricity), eccentricity, "Эксцентриситет должен быть в диапазоне [0, 1).");
+        }
+
         double e = Math.Clamp(eccentricity, 0.0, 0.95);
         double m = Wrap(meanAnomaly);
 
@@ -75,6 +87,29 @@ public static class OrbitalMechanics
         }
 
         return eccAnomaly;
+    }
+
+    private static void ValidateOrbit(OrbitData orbit, double timeSeconds)
+    {
+        if (!double.IsFinite(timeSeconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeSeconds), timeSeconds, "Время должно быть конечным.");
+        }
+
+        if (!double.IsFinite(orbit.PeriodSeconds) || orbit.PeriodSeconds <= 0.0)
+        {
+            throw new ArgumentException("Период орбиты должен быть положительным и конечным.", nameof(orbit));
+        }
+
+        if (!double.IsFinite(orbit.SemiMajorAxis) || orbit.SemiMajorAxis <= 0.0)
+        {
+            throw new ArgumentException("Большая полуось должна быть положительной и конечной.", nameof(orbit));
+        }
+
+        if (!double.IsFinite(orbit.Eccentricity) || orbit.Eccentricity < 0.0 || orbit.Eccentricity >= 1.0)
+        {
+            throw new ArgumentException("Эксцентриситет орбиты должен быть в диапазоне [0, 1).", nameof(orbit));
+        }
     }
 
     private static Vector3D RotateToEcliptic(Vector3D inPlane, OrbitData orbit)

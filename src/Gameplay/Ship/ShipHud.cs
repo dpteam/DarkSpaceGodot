@@ -250,7 +250,8 @@ public partial class ShipHud : Control
 
     private void DrawSystems(Vector2 size, float top)
     {
-        // Правый блок: топливо/энергия/щиты. Ширина подобрана под 640×480.
+        // Правый блок: только реальные показатели из снимка (топливо).
+        // Энергия и щиты пока не смоделированы — не рисуем фальшивые бары.
         double fuelFrac = Snapshot is { } s
             ? Mathf.Clamp(s.Fuel / DarkSpace.Core.Systems.Physics.ShipPhysicsProfile.Default.FuelMass, 0.0, 1.0)
             : 0.0;
@@ -258,8 +259,6 @@ public partial class ShipHud : Control
         float width = 108f;
         float x = size.X - width - 18f;
         DrawBar(new Vector2(x, top + 20f), width, 6f, (float)fuelFrac, Green, "ТОПЛИВО");
-        DrawBar(new Vector2(x, top + 44f), width, 6f, 0.85f, Cyan, "ЭНЕРГИЯ");
-        DrawBar(new Vector2(x, top + 68f), width, 6f, 1.0f, Cyan, "ЩИТЫ");
     }
 
     private void DrawBar(Vector2 pos, float width, float height, float fraction, Color color, string label)

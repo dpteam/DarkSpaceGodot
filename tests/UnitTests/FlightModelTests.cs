@@ -379,7 +379,9 @@ public sealed class FlightModelTests
     [Fact]
     public void Elite_SpeedIsCappedAtMax()
     {
-        var sim = new WorldSimulation(1); // по умолчанию FlightMode.EliteAligned
+        // Approach assist у станции ограничивает скорость ниже MaxSpeed — отключаем его,
+        // чтобы проверить именно глобальный предел 220 SU/с.
+        var sim = new WorldSimulation(1) { ApproachAssistEnabled = false };
         Assert.Equal(FlightMode.EliteAligned, sim.FlightMode);
 
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));

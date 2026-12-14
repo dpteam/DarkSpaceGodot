@@ -29,6 +29,32 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### P0-аудит физики + отчёты по объединению режимов и геймплею — 2026-12-14
+
+- Добавлены отчёты субагентов: `docs/physics-audit.md`, `docs/unification-plan.md`, `docs/gameplay-audit.md`.
+- `WorldSimulation` P0-фиксы:
+  - топливо реально ограничивает тягу в `EliteAligned` и `Newtonian` (нет топлива — нет импульса;
+    ускорение масштабируется долей фактически сожжённого топлива, `Fuel >= 0`);
+  - `ResetKinematics()` и обнуление `_speed`/`_gForce` при стыковке, посадке, гибели; флаги
+    `DockedStation`/`DockedBodyIndex` взаимоисключающие; `InitializeShip` сбрасывает `DockedStation`;
+  - состыкованный корабль следует за движущимся родителем (`_dockOffset` + `UpdateDockedPosition`),
+    посадка ставит корабль на док-сферу (`DockRadius`) вместо центра планеты;
+  - безопасный спавн: `StationPosition(SimTime)`, отход от планеты-хозяина, проверка зазоров до
+    звезды/планет/станции (`FindSafeSpawn`/`IsSpawnSafe`);
+  - `ApplyJump`: цена `MaxFuel * 0.25` обязательна, запрет из стыковки/дока и при `Destroyed`,
+    валидация галактики 0..255, очистка кинематики при разрушении; торговля/покупки запрещены при `Destroyed`;
+  - валидация NaN/Inf в `Move/Rotate/InitializeShip`, `ShipPhysicsProfile.Validate()` в конструкторе,
+    сеттеры `FlightMode`/`FlightAssistDrag`/`AngularAssistDamping`, проверки `OrbitalMechanics`;
+  - `GForce`: в `EliteAligned` центробежная составляющая считается один раз, в `Newtonian` —
+    только собственная тяга (свободное падение = 0 g); пороги 12 g / 18 g под полную тягу Elite (~11.2 g).
+- UI P0: кольцо станции вращается абсолютным углом от `SimTime` (без квадратичного разгона);
+  убраны фальшивые бары «ЭНЕРГИЯ»/«ЩИТЫ»; лимит скорости показывается только в `EliteAligned`;
+  исправлены подсказки стыковки («Shift — отход», «подойдите ближе»).
+- Новый golden: `b3c26ae0f3d4ffea49caa52a47fd2618294cb6d1a20b9e48f357fd1bf1826330` (изменилась
+  стартовая позиция из-за спавна от планеты-хозяина; скорость 0, топливо 34).
+- Тесты: `tests/UnitTests/PhysicsAuditTests.cs` (+20 кейсов), `FlightModelTests.Elite_SpeedIsCappedAtMax`
+  теперь отключает approach assist; всего **473 unit + 13 integration**.
+
 #### Бортовой ПК «Архитектор-16», Путеводитель, релизные сборки — 2026-12-14
 
 - **«Архитектор-16»** (`src/Core/Computers/`): детерминированная 16-битная ВМ (4096 слов RAM,

@@ -53,6 +53,7 @@ public partial class SystemFlightView : Node3D
     private MeshInstance3D _starNode = null!;
     private Node3D _stationNode = null!;
     private MeshInstance3D? _stationRing;
+    private Basis _stationRingBaseBasis = Basis.Identity;
     private ShipHud _hud = null!;
     private MarketPanel _marketPanel = null!;
     private ComputerPanel _computerPanel = null!;
@@ -376,6 +377,7 @@ public partial class SystemFlightView : Node3D
         ring.RotateX(Mathf.Pi * 0.5f);
         _stationNode.AddChild(ring);
         _stationRing = ring;
+        _stationRingBaseBasis = ring.Basis;
 
         // Доковый коридор и огни.
         var dock = new MeshInstance3D
@@ -810,9 +812,10 @@ public partial class SystemFlightView : Node3D
         }
 
         // Станция медленно вращается вокруг своей оси — визуальный признак жизни.
+        // Угол абсолютный от SimTime: накопление RotateY каждый кадр давало квадратичный разгон.
         if (_stationRing is not null)
         {
-            _stationRing.RotateY((float)(0.35 * s.SimTime));
+            _stationRing.Basis = _stationRingBaseBasis.Rotated(Vector3.Up, (float)(0.35 * s.SimTime));
         }
     }
 
@@ -902,9 +905,11 @@ public partial class SystemFlightView : Node3D
     private void UpdateHud(SimulationSnapshot s)
     {
         _hud.MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
-        _hud.SpeedLimit = _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed);
+        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned
+            ? _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
+            : double.PositiveInfinity;
         _hud.ScannerRange = 900f;
-        _hud.ThrustLevel = (float)Math.Abs(_thrustLevel);
+        _hud.ThrustLevel = (float)Math.Abs(s.Thrust.X);
         _hud.Snapshot = s;
 
         (double forward, double strafe, double lift) velocityLocal =
@@ -935,7 +940,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _status.Text =
-            $"Тяга {_thrustLevel * 100.0:0}%\n" +
+            $"Тяга {s.Thrust.X * 100.0:0}%\n" +
             $"Скорость {s.Speed:0.0}\n" +
             $"Δv {s.RemainingDeltaV:0}\n" +
             $"Топливо {s.Fuel:0.0}";
@@ -951,7 +956,7 @@ public partial class SystemFlightView : Node3D
 
         if (s.DockedStation)
         {
-            _targetInfo.Text = $"СТЫКОВКА: «{s.StationName}»   → M: рынок   ·   тангаж для отхода";
+            _targetInfo.Text = $"СТЫКОВКА: «{s.StationName}»   → M: рынок   ·   Shift — отход";
             return;
         }
 
@@ -965,9 +970,15 @@ public partial class SystemFlightView : Node3D
         if (_model.HasStation)
         {
             double stationDistance = _model.DistanceToStation(s.Position, s.SimTime);
-            if (stationDistance <= _model.StationDockRadius * 3.0)
+            if (stationDistance <= _model.StationDockRadius)
             {
                 _targetInfo.Text = $"Станция «{s.StationName}» · {stationDistance:0.0} ед.   → G: стыковка";
+                return;
+            }
+
+            if (stationDistance <= _model.StationDockRadius * 4.0)
+            {
+                _targetInfo.Text = $"Станция «{s.StationName}» · {stationDistance:0.0} ед.   → подойдите ближе для стыковки";
                 return;
             }
         }

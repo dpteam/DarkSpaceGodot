@@ -73,6 +73,87 @@ public readonly record struct ShipPhysicsProfile(
         YawAuthority: 0.35,
         RollAuthority: 0.9);
 
+    /// <summary>
+    /// Проверяет корректность профиля: все величины конечны, массы/тяга/скорости в допустимых диапазонах.
+    /// </summary>
+    /// <exception cref="ArgumentException">Если хотя бы один параметр недопустим.</exception>
+    public void Validate()
+    {
+        RequireFinite(DryMass, nameof(DryMass));
+        RequireFinite(FuelMass, nameof(FuelMass));
+        RequireFinite(Thrust, nameof(Thrust));
+        RequireFinite(ExhaustVelocity, nameof(ExhaustVelocity));
+        RequireFinite(AngularAcceleration, nameof(AngularAcceleration));
+        RequireFinite(MaxAngularRate, nameof(MaxAngularRate));
+        RequireFinite(AngularDamping, nameof(AngularDamping));
+        RequireFinite(LateralThrustFactor, nameof(LateralThrustFactor));
+        RequireFinite(ReverseThrustFactor, nameof(ReverseThrustFactor));
+        RequireFinite(MaxSpeed, nameof(MaxSpeed));
+        RequireFinite(SpeedAcceleration, nameof(SpeedAcceleration));
+        RequireFinite(TurnResponsiveness, nameof(TurnResponsiveness));
+        RequireFinite(PitchAuthority, nameof(PitchAuthority));
+        RequireFinite(YawAuthority, nameof(YawAuthority));
+        RequireFinite(RollAuthority, nameof(RollAuthority));
+
+        if (DryMass <= 0.0)
+        {
+            throw new ArgumentException("Сухая масса должна быть положительной.", nameof(DryMass));
+        }
+
+        if (FuelMass < 0.0)
+        {
+            throw new ArgumentException("Масса топлива не может быть отрицательной.", nameof(FuelMass));
+        }
+
+        if (Thrust < 0.0)
+        {
+            throw new ArgumentException("Тяга не может быть отрицательной.", nameof(Thrust));
+        }
+
+        if (ExhaustVelocity <= 0.0)
+        {
+            throw new ArgumentException("Скорость истечения должна быть положительной.", nameof(ExhaustVelocity));
+        }
+
+        if (AngularAcceleration < 0.0 || MaxAngularRate < 0.0 || AngularDamping < 0.0)
+        {
+            throw new ArgumentException("Вращательные параметры не могут быть отрицательными.", nameof(AngularAcceleration));
+        }
+
+        if (LateralThrustFactor is < 0.0 or > 1.0 || ReverseThrustFactor is < 0.0 or > 1.0)
+        {
+            throw new ArgumentException("Доли боковой/обратной тяги должны быть в диапазоне 0..1.", nameof(LateralThrustFactor));
+        }
+
+        if (MaxSpeed <= 0.0)
+        {
+            throw new ArgumentException("Максимальная скорость должна быть положительной.", nameof(MaxSpeed));
+        }
+
+        if (SpeedAcceleration < 0.0)
+        {
+            throw new ArgumentException("Ускорение разгона не может быть отрицательным.", nameof(SpeedAcceleration));
+        }
+
+        if (TurnResponsiveness <= 0.0)
+        {
+            throw new ArgumentException("Отзывчивость разворота должна быть положительной.", nameof(TurnResponsiveness));
+        }
+
+        if (PitchAuthority is < 0.0 or > 1.0 || YawAuthority is < 0.0 or > 1.0 || RollAuthority is < 0.0 or > 1.0)
+        {
+            throw new ArgumentException("Полномочия осей вращения должны быть в диапазоне 0..1.", nameof(PitchAuthority));
+        }
+    }
+
+    private static void RequireFinite(double value, string name)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new ArgumentException($"Параметр {name} должен быть конечным числом.");
+        }
+    }
+
     /// <summary>Полная масса снаряжённого корабля.</summary>
     public double TotalMass => DryMass + FuelMass;
 

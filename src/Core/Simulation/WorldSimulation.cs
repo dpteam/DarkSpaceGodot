@@ -74,6 +74,14 @@ public sealed class WorldSimulation
     private Vector3D _thrustCommand = Vector3D.Zero;   // (forward, strafe, lift)
     private Vector3D _rotationCommand = Vector3D.Zero; // (pitch, yaw, roll)
 
+    // Смещение корабля относительно станции или планеты, пока он состыкован:
+    // позиция каждый тик пересчитывается от движущегося родителя.
+    private Vector3D _dockOffset = Vector3D.Zero;
+
+    private double _flightAssistDrag;
+    private double _angularAssistDamping;
+    private FlightMode _flightMode = FlightMode.EliteAligned;
+
     private ShipData? _jumpShip;
 
     /// <summary>Мировой сид вселенной.</summary>
@@ -118,19 +126,55 @@ public sealed class WorldSimulation
     /// <summary>
     /// Коэффициент линейного «ассистента полёта» (в секунду). По умолчанию 0 — чистый вакуум.
     /// </summary>
-    public double FlightAssistDrag { get; set; }
+    public double FlightAssistDrag
+    {
+        get => _flightAssistDrag;
+        set
+        {
+            if (!double.IsFinite(value) || value < 0.0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Демпфирование должно быть конечным и неотрицательным.");
+            }
+
+            _flightAssistDrag = value;
+        }
+    }
 
     /// <summary>
     /// Коэффициент углового демпфирования (стабилизаторы). По умолчанию — из профиля; 0 — чистый Ньютон
     /// (угловой момент сохраняется, корабль «кувыркается»).
     /// </summary>
-    public double AngularAssistDamping { get; set; }
+    public double AngularAssistDamping
+    {
+        get => _angularAssistDamping;
+        set
+        {
+            if (!double.IsFinite(value) || value < 0.0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Угловое демпфирование должно быть конечным и неотрицательным.");
+            }
+
+            _angularAssistDamping = value;
+        }
+    }
 
     /// <summary>
     /// Модель полёта. По умолчанию — <see cref="FlightMode.EliteAligned"/> (элитовская: скорость вдоль носа,
     /// макс. скорость, тангаж/крен). <see cref="FlightMode.Newtonian"/> включает полную инерцию и гравитацию.
     /// </summary>
-    public FlightMode FlightMode { get; set; } = FlightMode.EliteAligned;
+    public FlightMode FlightMode
+    {
+        get => _flightMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Неизвестный режим полёта.");
+            }
+
+            _flightMode = value;
+        }
+    }
 
     /// <summary>
     /// Мягкий ограничитель скорости вблизи станций и планет в <see cref="FlightMode.EliteAligned"/>.
@@ -192,6 +236,7 @@ public sealed class WorldSimulation
     {
         WorldSeed = worldSeed;
         _profile = profile ?? ShipPhysicsProfile.Default;
+        _profile.Validate();
         AngularAssistDamping = _profile.AngularDamping;
         Fuel = _profile.FuelMass;
         SetCurrentSystem(0, 0);
@@ -229,22 +274,26 @@ public sealed class WorldSimulation
         TargetBodyIndex = -1;
         DockedBodyIndex = -1;
         DockedStation = false;
+        _dockOffset = Vector3D.Zero;
 
         // Старт у станции, как в Elite: игрок выходит из станции у планеты, а не висит
-        // вплотную к звезде. Без станции — прежняя точка над плоскостью системы.
+        // вплотную к звезде. Позиция станции и её планеты берётся на текущем времени SimTime,
+        // а отход — от планеты-хозяина, чтобы не загнать корабль в звезду или планету.
         Vector3D lookAt = Vector3D.Zero;
-        _position = ShipSpawn;
-        if (model.HasStation)
+        if (model.HasStation && model.Station is { } stationData)
         {
-            Vector3D station = model.StationPosition(0.0);
-            Vector3D outward = station.Normalized();
-            if (outward.Length < 1e-9)
-            {
-                outward = ShipAxes.Up;
-            }
+            Vector3D station = model.StationPosition(SimTime);
+            Vector3D host = model.BodyPosition(stationData.HostBodyIndex, SimTime);
+            Vector3D outward = station - host;
+            outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
 
-            _position = station + (outward * (SystemScale.StationRadius * 10.0));
+            Vector3D candidate = station + (outward * (SystemScale.StationRadius * 10.0));
+            _position = FindSafeSpawn(model, candidate, outward, SimTime);
             lookAt = station;
+        }
+        else
+        {
+            _position = FindSafeSpawn(model, ShipSpawn, ShipAxes.Up, SimTime);
         }
 
         _velocity = Vector3D.Zero;
@@ -255,6 +304,41 @@ public sealed class WorldSimulation
         _gForce = Vector3D.Zero;
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
+    }
+
+    private static Vector3D FindSafeSpawn(StarSystemModel model, Vector3D candidate, Vector3D outward, double timeSeconds)
+    {
+        Vector3D position = candidate;
+        for (int step = 0; step < 64 && !IsSpawnSafe(model, position, timeSeconds); step++)
+        {
+            position += outward * SystemScale.StationRadius;
+        }
+
+        return position;
+    }
+
+    private static bool IsSpawnSafe(StarSystemModel model, Vector3D position, double timeSeconds)
+    {
+        double clearance = SystemScale.DockingMargin;
+        if (position.Length <= model.StarRadius + clearance)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            if (model.DistanceToBody(i, position, timeSeconds) <= model.BodyRadius(i) + clearance)
+            {
+                return false;
+            }
+        }
+
+        if (model.HasStation && model.DistanceToStation(position, timeSeconds) <= model.StationDockRadius + clearance)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -285,6 +369,29 @@ public sealed class WorldSimulation
 
         SimTime += deltaSeconds;
         Tick++;
+
+        if (!Destroyed && (DockedBodyIndex >= 0 || DockedStation))
+        {
+            UpdateDockedPosition();
+        }
+    }
+
+    private void UpdateDockedPosition()
+    {
+        // Состыкованный корабль движется вместе с родителем (станцией или планетой),
+        // иначе станция «улетает» от замороженного в инерциальной точке корабля.
+        if (DockedBodyIndex >= 0)
+        {
+            _position = SystemModel.BodyPosition(DockedBodyIndex, SimTime) + _dockOffset;
+        }
+        else if (DockedStation)
+        {
+            _position = SystemModel.StationPosition(SimTime) + _dockOffset;
+        }
+
+        _velocity = Vector3D.Zero;
+        _speed = 0.0;
+        _gForce = Vector3D.Zero;
     }
 
     private void StepComputer()
@@ -304,23 +411,28 @@ public sealed class WorldSimulation
 
     private void IntegratePhysics(double deltaSeconds)
     {
-        Vector3D previousVelocity = _velocity;
-
+        double previousSpeed = _speed;
         IntegrateRotation(deltaSeconds);
 
         if (FlightMode == FlightMode.Newtonian)
         {
-            IntegrateTranslationNewtonian(deltaSeconds);
+            Vector3D thrustAcceleration = IntegrateTranslationNewtonian(deltaSeconds);
+
+            // В свободном падении пилот не чувствует гравитацию: перегрузка создаётся только
+            // собственной тягой (proper acceleration). Центробежный член от ω×v здесь не добавляем —
+            // свободный инерциальный полёт не должен давать перегрузку.
+            _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, thrustAcceleration, Vector3D.Zero);
         }
         else
         {
             IntegrateTranslationElite(deltaSeconds);
-        }
 
-        // Перегрузка = тангенциальное ускорение + ω×v. Считается по фактическому изменению
-        // скорости за тик, поэтому одинаково верна для обеих моделей полёта.
-        Vector3D acceleration = (_velocity - previousVelocity) * (1.0 / deltaSeconds);
-        _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, acceleration, _angularVelocity);
+            // В EliteAligned направление скорости следует за носом, поэтому тангенциальное
+            // ускорение — изменение модуля скорости вдоль носа; центробежное ω×v GForce.Local
+            // добавляет ровно один раз.
+            Vector3D tangential = _orientation.Rotate(ShipAxes.Forward) * ((_speed - previousSpeed) / deltaSeconds);
+            _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, tangential, _angularVelocity);
+        }
     }
 
     private void IntegrateRotation(double deltaSeconds)
@@ -372,14 +484,16 @@ public sealed class WorldSimulation
     {
         // Органы управления: forward (throttle) увеличивает/уменьшает скорость, strafe/lift — нет.
         double throttle = Math.Clamp(_thrustCommand.X, -1.0, 1.0);
-        if (throttle != 0.0)
+        if (throttle != 0.0 && Fuel > 0.0)
         {
-            _speed += throttle * _profile.SpeedAcceleration * deltaSeconds;
-            _speed = Math.Clamp(_speed, 0.0, _profile.MaxSpeed);
+            // Нет топлива — нет импульса: ускорение масштабируется долей фактически сожжённого топлива.
+            double requestedBurn = _profile.MassFlowRate(Math.Abs(throttle) * _profile.Thrust) * deltaSeconds;
+            double burned = Math.Min(requestedBurn, Fuel);
+            double availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
 
-            // Расход топлива пропорционален модулю тяги.
-            double burn = _profile.MassFlowRate(Math.Abs(throttle) * _profile.Thrust) * deltaSeconds;
-            Fuel = Math.Max(0.0, Fuel - burn);
+            _speed += throttle * _profile.SpeedAcceleration * deltaSeconds * availability;
+            _speed = Math.Clamp(_speed, 0.0, _profile.MaxSpeed);
+            Fuel = Math.Max(0.0, Fuel - burned);
         }
 
         // В элитовской модели поворот разворачивает вектор движения вместе с носом:
@@ -401,7 +515,8 @@ public sealed class WorldSimulation
     /// <summary>
     /// Ньютоновская модель: скорость интегрируется независимо от ориентации, действует гравитация.
     /// </summary>
-    private void IntegrateTranslationNewtonian(double deltaSeconds)
+    /// <returns>Собственное ускорение от тяги в мировых осях (для перегрузки; без гравитации).</returns>
+    private Vector3D IntegrateTranslationNewtonian(double deltaSeconds)
     {
         double forward = _thrustCommand.X;
         double strafe = _thrustCommand.Y * _profile.LateralThrustFactor;
@@ -418,19 +533,26 @@ public sealed class WorldSimulation
         }
 
         double thrustMagnitude = localThrust.Length * _profile.Thrust;
-        Vector3D thrustAcceleration = _orientation.Rotate(localThrust) * _profile.Acceleration(_profile.Thrust, Fuel);
+        Vector3D thrustAcceleration = Vector3D.Zero;
+        if (thrustMagnitude > 1e-6 && Fuel > 0.0)
+        {
+            // Тяга ограничена фактическим расходом топлива: при нуле топлива двигатель молчит.
+            double requestedBurn = _profile.MassFlowRate(thrustMagnitude) * deltaSeconds;
+            double burned = Math.Min(requestedBurn, Fuel);
+            double availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
+
+            thrustAcceleration = _orientation.Rotate(localThrust)
+                * (_profile.Acceleration(_profile.Thrust, Fuel) * availability);
+            Fuel = Math.Max(0.0, Fuel - burned);
+        }
+
         Vector3D gravity = Astro.SoftenedGravityAcceleration(SystemModel.Mu, _position, GravitySoftening);
         Vector3D acceleration = thrustAcceleration + gravity;
 
         _velocity = (_velocity + (acceleration * deltaSeconds)) * Math.Max(0.0, 1.0 - (FlightAssistDrag * deltaSeconds));
         _position += _velocity * deltaSeconds;
         _speed = _velocity.Length;
-
-        if (thrustMagnitude > 1e-6)
-        {
-            double burn = _profile.MassFlowRate(thrustMagnitude) * deltaSeconds;
-            Fuel = Math.Max(0.0, Fuel - burn);
-        }
+        return thrustAcceleration;
     }
 
     /// <summary>Возвращает неизменяемый снимок текущего состояния.</summary>
@@ -505,6 +627,18 @@ public sealed class WorldSimulation
     /// <param name="angularVelocity">Угловая скорость корабля.</param>
     public void InitializeShip(Vector3D position, Vector3D velocity, Quaternion orientation, Vector3D angularVelocity)
     {
+        if (!IsFinite(position) || !IsFinite(velocity) || !IsFinite(angularVelocity)
+            || !double.IsFinite(orientation.X) || !double.IsFinite(orientation.Y)
+            || !double.IsFinite(orientation.Z) || !double.IsFinite(orientation.W))
+        {
+            throw new ArgumentOutOfRangeException(nameof(position), "Начальное состояние корабля должно быть конечным.");
+        }
+
+        if (orientation.Length < 1e-9)
+        {
+            throw new ArgumentOutOfRangeException(nameof(orientation), "Кватернион ориентации не может быть нулевым.");
+        }
+
         _position = position;
         _velocity = velocity;
         _speed = velocity.Length;
@@ -512,7 +646,24 @@ public sealed class WorldSimulation
         _angularVelocity = angularVelocity;
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
+        _gForce = Vector3D.Zero;
         DockedBodyIndex = -1;
+        DockedStation = false;
+        _dockOffset = Vector3D.Zero;
+    }
+
+    private static bool IsFinite(Vector3D value)
+        => double.IsFinite(value.X) && double.IsFinite(value.Y) && double.IsFinite(value.Z);
+
+    private void ResetKinematics()
+    {
+        _velocity = Vector3D.Zero;
+        _speed = 0.0;
+        _thrustCommand = Vector3D.Zero;
+        _rotationCommand = Vector3D.Zero;
+        _angularVelocity = Vector3D.Zero;
+        _gForce = Vector3D.Zero;
+        _dockOffset = Vector3D.Zero;
     }
 
     private void Apply(IGameCommand command)
@@ -524,7 +675,11 @@ public sealed class WorldSimulation
                 break;
 
             case RotateCommand rotate:
-                _rotationCommand = new Vector3D(rotate.Pitch, rotate.Yaw, rotate.Roll);
+                if (double.IsFinite(rotate.Pitch) && double.IsFinite(rotate.Yaw) && double.IsFinite(rotate.Roll))
+                {
+                    _rotationCommand = new Vector3D(rotate.Pitch, rotate.Yaw, rotate.Roll);
+                }
+
                 break;
 
             case SetTargetCommand target:
@@ -584,17 +739,24 @@ public sealed class WorldSimulation
 
     private void ApplyMove(MoveCommand move)
     {
+        if (!double.IsFinite(move.Forward) || !double.IsFinite(move.Strafe) || !double.IsFinite(move.Lift))
+        {
+            return;
+        }
+
         var thrust = new Vector3D(move.Forward, move.Strafe, move.Lift);
         if (thrust.Length > 1e-6 && DockedBodyIndex >= 0)
         {
             // Любая тяга снимает корабль со стыковки.
             DockedBodyIndex = -1;
+            _dockOffset = Vector3D.Zero;
         }
 
         if (thrust.Length > 1e-6 && Math.Abs(move.Forward) > 1e-6 && DockedStation)
         {
             // Отход от станции по тяге вперёд.
             DockedStation = false;
+            _dockOffset = Vector3D.Zero;
         }
 
         _thrustCommand = thrust.Length > 1.0 ? thrust.Normalized() : thrust;
@@ -617,13 +779,17 @@ public sealed class WorldSimulation
         double distance = SystemModel.DistanceToBody(TargetBodyIndex, _position, SimTime);
         if (distance <= SystemModel.DockRadius(TargetBodyIndex))
         {
+            DockedStation = false;
             DockedBodyIndex = TargetBodyIndex;
-            _position = SystemModel.BodyPosition(TargetBodyIndex, SimTime);
-            _velocity = Vector3D.Zero;
-            _thrustCommand = Vector3D.Zero;
-            _rotationCommand = Vector3D.Zero;
-            _angularVelocity = Vector3D.Zero;
-            _gForce = Vector3D.Zero;
+
+            // Сажаем корабль на поверхность (с зазором док-радиуса), а не в центр планеты:
+            // направление сохраняется от точки подхода, иначе корабль окажется внутри тела.
+            Vector3D bodyPosition = SystemModel.BodyPosition(TargetBodyIndex, SimTime);
+            Vector3D approach = _position - bodyPosition;
+            Vector3D direction = approach.Length > 1e-9 ? approach.Normalized() : ShipAxes.Up;
+            ResetKinematics();
+            _dockOffset = direction * SystemModel.DockRadius(TargetBodyIndex);
+            _position = bodyPosition + _dockOffset;
         }
     }
 
@@ -637,19 +803,19 @@ public sealed class WorldSimulation
         double distance = SystemModel.DistanceToStation(_position, SimTime);
         if (distance <= SystemModel.StationDockRadius)
         {
-            DockedStation = true;
             DockedBodyIndex = -1;
-            _position = SystemModel.StationPosition(SimTime);
-            _velocity = Vector3D.Zero;
-            _thrustCommand = Vector3D.Zero;
-            _rotationCommand = Vector3D.Zero;
-            _angularVelocity = Vector3D.Zero;
+            DockedStation = true;
+
+            Vector3D stationPosition = SystemModel.StationPosition(SimTime);
+            ResetKinematics();
+            _dockOffset = _position - stationPosition;
+            _position = stationPosition + _dockOffset;
         }
     }
 
     private void ApplyBuyCommodity(BuyCommodityCommand buy)
     {
-        if (!DockedStation || buy.Quantity <= 0 || buy.CommodityId < 0 || buy.CommodityId >= CommodityCatalog.Count)
+        if (Destroyed || !DockedStation || buy.Quantity <= 0 || buy.CommodityId < 0 || buy.CommodityId >= CommodityCatalog.Count)
         {
             return;
         }
@@ -682,7 +848,7 @@ public sealed class WorldSimulation
 
     private void ApplySellCommodity(SellCommodityCommand sell)
     {
-        if (!DockedStation || sell.Quantity <= 0 || sell.CommodityId < 0 || sell.CommodityId >= CommodityCatalog.Count)
+        if (Destroyed || !DockedStation || sell.Quantity <= 0 || sell.CommodityId < 0 || sell.CommodityId >= CommodityCatalog.Count)
         {
             return;
         }
@@ -709,7 +875,13 @@ public sealed class WorldSimulation
 
     private void ApplyJump(JumpCommand jump)
     {
-        if (Destroyed || DockedBodyIndex >= 0 || Fuel <= 0.0)
+        double cost = MaxFuel * JumpFuelFraction;
+        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || !double.IsFinite(Fuel) || Fuel + 1e-12 < cost)
+        {
+            return;
+        }
+
+        if (jump.TargetGalaxyIndex < 0 || jump.TargetGalaxyIndex >= GalaxyGenerator.MaxGalaxyCount)
         {
             return;
         }
@@ -718,25 +890,23 @@ public sealed class WorldSimulation
         ulong seed = SeedHelper.Combine(WorldSeed, "jump", (ulong)Tick ^ (ulong)jump.Sequence);
         JumpResult result = BlackHoleTravel.ComputeJump(seed, _jumpShip, jump.TargetGalaxyIndex);
 
-        Fuel = Math.Max(0.0, Fuel - (MaxFuel * JumpFuelFraction));
+        Fuel = Math.Max(0.0, Fuel - cost);
 
         if (result.Outcome == JumpOutcome.Destroyed)
         {
             Destroyed = true;
-            _thrustCommand = Vector3D.Zero;
-            _rotationCommand = Vector3D.Zero;
-            _velocity = Vector3D.Zero;
-            _angularVelocity = Vector3D.Zero;
             DockedBodyIndex = -1;
+            DockedStation = false;
+            ResetKinematics();
             return;
         }
 
-        SetCurrentSystem(Math.Clamp(jump.TargetGalaxyIndex, 0, GalaxyGenerator.MaxGalaxyCount - 1), 0);
+        SetCurrentSystem(jump.TargetGalaxyIndex, 0);
     }
 
     private void ApplyBuy(BuyItemCommand buy)
     {
-        if (buy.Quantity <= 0 || buy.ItemId < 0 || buy.ItemId >= ItemCatalog.Count)
+        if (Destroyed || buy.Quantity <= 0 || buy.ItemId < 0 || buy.ItemId >= ItemCatalog.Count)
         {
             return;
         }
@@ -756,7 +926,7 @@ public sealed class WorldSimulation
 
     private void ApplySell(SellItemCommand sell)
     {
-        if (sell.Quantity <= 0 || sell.ItemId < 0 || sell.ItemId >= ItemCatalog.Count)
+        if (Destroyed || sell.Quantity <= 0 || sell.ItemId < 0 || sell.ItemId >= ItemCatalog.Count)
         {
             return;
         }

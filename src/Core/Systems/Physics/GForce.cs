@@ -47,9 +47,12 @@ public static class GForce
     public static double Magnitude(Quaternion orientation, Vector3D velocity, Vector3D accelerationWorld, Vector3D angularVelocity)
         => Local(orientation, velocity, accelerationWorld, angularVelocity).Length;
 
-    /// <summary>Порог «красной зоны» перегрузки для предупреждения в кокпите.</summary>
-    public const double WarningThreshold = 6.0;
+    /// <summary>
+    /// Порог «красной зоны» перегрузки для предупреждения в кокпите.
+    /// Полная тяга стандартного профиля в EliteAligned даёт ≈11.2 g, поэтому порог выше неё.
+    /// </summary>
+    public const double WarningThreshold = 12.0;
 
     /// <summary>Порог опасной перегрузки (потеря сознания в лоре).</summary>
-    public const double CriticalThreshold = 9.0;
+    public const double CriticalThreshold = 18.0;
 }
