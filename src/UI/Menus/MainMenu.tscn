@@ -66,22 +66,6 @@ theme_override_font_sizes/font_size = 14
 text = "Продолжить"
 script = ExtResource("5_button")
 
-[node name="SystemMapButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
-text = "Карта системы"
-script = ExtResource("5_button")
-
-[node name="FlightButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
-text = "Полёт по системе"
-script = ExtResource("5_button")
-
 [node name="GuideButton" type="Button" parent="Layout/Menu"]
 custom_minimum_size = Vector2(210, 30)
 layout_mode = 2

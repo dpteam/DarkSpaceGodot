@@ -1,7 +1,7 @@
 # Аудит физики полёта и космической симуляции Dark Space
 
-**Дата:** 2026-12-14  
-**Режим:** read-only аудит (изменён только этот файл).  
+**Дата:** 2026-12-14
+**Режим:** read-only аудит (изменён только этот файл).
 **Область:** `src/Core/Simulation/WorldSimulation.cs`, `src/Core/Systems/Physics/*`, `src/Core/Systems/Orbital/*`,
 `src/Core/Systems/Travel/BlackHoleTravel.cs`, `src/Gameplay/Ship/SystemFlightView.cs`, `src/Gameplay/Ship/ShipHud.cs`,
 `src/Gameplay/Universe/StarSystemView.cs`, тесты физики/реплея, `docs/simulation-replay.md`, `docs/friendslop-plan.md`.

@@ -58,11 +58,13 @@ public partial class SystemFlightView : Node3D
     private MarketPanel _marketPanel = null!;
     private ComputerPanel _computerPanel = null!;
     private GuidePanel _guidePanel = null!;
+    private SystemMapOverlay _mapOverlay = null!;
     private WarpOverlay _warp = null!;
     private bool _leaving;
     private bool _marketOpen;
     private bool _computerOpen;
     private bool _guideOpen;
+    private bool _mapOpen;
     private bool _ignoreEscapeUntilRelease;
     private bool _prevDockedStation;
     private Label _status = null!;
@@ -101,13 +103,15 @@ public partial class SystemFlightView : Node3D
         _marketPanel = GetNode<MarketPanel>("Hud/Market");
         _computerPanel = GetNode<ComputerPanel>("Hud/Computer");
         _guidePanel = GetNode<GuidePanel>("Hud/Guide");
+        _mapOverlay = GetNode<SystemMapOverlay>("Hud/MapOverlay");
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · C — борт. ПК · H — путеводитель · Esc — меню";
+        _help.Text = "W/S — тангаж · A/D — крен · Q/E — рыскание · мышь — прицел · Shift/Ctrl — тяга · T — цель · F — планета · G — станция · M — рынок · Tab — карта · C — борт. ПК · H — путеводитель · Esc — меню";
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
+        _mapOverlay.Visible = false;
         Input.MouseMode = Input.MouseModeEnum.Captured;
 
         _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
@@ -451,8 +455,8 @@ public partial class SystemFlightView : Node3D
             _ignoreEscapeUntilRelease = false;
         }
 
-        // Esc закрывает рынок/терминал/путеводитель, если они открыты; иначе — выход в меню.
-        bool modalOpen = _marketOpen || _computerOpen || _guideOpen;
+        // Esc закрывает карту/рынок/терминал/путеводитель, если они открыты; иначе — выход в меню.
+        bool modalOpen = _marketOpen || _computerOpen || _guideOpen || _mapOpen;
         if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving)
         {
             _leaving = true;
@@ -493,6 +497,8 @@ public partial class SystemFlightView : Node3D
         }
 
         _computerPanel.Snapshot = s;
+        _mapOverlay.Snapshot = s;
+        _mapOverlay.Model = _model;
         UpdatePlanets(s);
         UpdateCamera(s, delta);
         UpdateStardust(s, delta);
@@ -502,7 +508,7 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_marketOpen || _computerOpen || _guideOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
+        if (_marketOpen || _computerOpen || _guideOpen || _mapOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
         {
             return;
         }
@@ -544,6 +550,36 @@ public partial class SystemFlightView : Node3D
             else if (PressedOnce(Key.N))
             {
                 _client.Send(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+            }
+
+            return;
+        }
+
+        // Живая карта системы: выбор тела и назначение цели без выхода из полёта.
+        if (_mapOpen)
+        {
+            bool closeMapByEsc = PressedOnce(Key.Escape);
+            if (PressedOnce(Key.Tab) || closeMapByEsc)
+            {
+                _ignoreEscapeUntilRelease = closeMapByEsc;
+                _mapOpen = false;
+                _mapOverlay.Visible = false;
+                Input.MouseMode = Input.MouseModeEnum.Captured;
+            }
+            else if (PressedOnce(Key.Up) || PressedOnce(Key.W) || PressedOnce(Key.Left))
+            {
+                _mapOverlay.SelectNext(-1);
+            }
+            else if (PressedOnce(Key.Down) || PressedOnce(Key.S) || PressedOnce(Key.Right))
+            {
+                _mapOverlay.SelectNext(1);
+            }
+            else if (PressedOnce(Key.Enter) || PressedOnce(Key.T) || PressedOnce(Key.Space))
+            {
+                if (_mapOverlay.SelectedBody >= 0)
+                {
+                    _client.Send(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
+                }
             }
 
             return;
@@ -629,6 +665,19 @@ public partial class SystemFlightView : Node3D
             ReleaseFlightControls();
             _guideOpen = true;
             _guidePanel.Open();
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+            return;
+        }
+
+        if (PressedOnce(Key.Tab))
+        {
+            ReleaseFlightControls();
+            _mapOpen = true;
+            _mapOverlay.Snapshot = _client.Latest;
+            _mapOverlay.Model = _model;
+            _mapOverlay.SelectedBody = _client.Latest?.TargetBodyIndex ?? 0;
+            _mapOverlay.ClampSelection();
+            _mapOverlay.Visible = true;
             Input.MouseMode = Input.MouseModeEnum.Visible;
             return;
         }

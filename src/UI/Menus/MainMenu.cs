@@ -25,7 +25,7 @@ namespace DarkSpace.UI.Menus;
 public partial class MainMenu : Control
 {
     private const float SpinSpeed = 0.05f;
-    private const string UniverseOverviewScene = "res://src/UI/Menus/UniverseOverview.tscn";
+    private const string GameScene = "res://src/Gameplay/Ship/SystemFlightView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
@@ -90,8 +90,6 @@ public partial class MainMenu : Control
     {
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
-        GetNode<Button>("Layout/Menu/SystemMapButton").Pressed += OnSystemMap;
-        GetNode<Button>("Layout/Menu/FlightButton").Pressed += OnFlight;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         GetNode<Button>("Layout/Menu/SettingsButton").Pressed += OnSettings;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += () => GetTree().Quit();
@@ -177,29 +175,7 @@ public partial class MainMenu : Control
 
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         GameContext.StartNew(seed);
-        ChangeSceneWithWarp(UniverseOverviewScene);
-    }
-
-    private void OnSystemMap()
-    {
-        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
-        {
-            return;
-        }
-
-        GameContext.GetOrCreate();
-        ChangeSceneWithWarp("res://src/Gameplay/Universe/StarSystemView.tscn");
-    }
-
-    private void OnFlight()
-    {
-        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
-        {
-            return;
-        }
-
-        GameContext.GetOrCreate();
-        ChangeSceneWithWarp("res://src/Gameplay/Ship/SystemFlightView.tscn");
+        ChangeSceneWithWarp(GameScene);
     }
 
     private void ChangeSceneWithWarp(string scenePath)
@@ -226,7 +202,7 @@ public partial class MainMenu : Control
         {
             GameContext.StartNew(save.World.WorldSeed);
             Log.Info("MainMenu", $"Продолжение игры. Игрок «{save.Metadata.PlayerName}».");
-            ChangeSceneWithWarp(UniverseOverviewScene);
+            ChangeSceneWithWarp(GameScene);
         }
         else
         {
