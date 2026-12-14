@@ -61,6 +61,13 @@ public partial class Ps1Overlay : Node
             Shader = GD.Load<Shader>("res://assets/shaders/ps1_postprocess.gdshader"),
         };
 
+        // Материал не возвращает значения шейдера по умолчанию через GetShaderParameter,
+        // поэтому задаём их явно — иначе переключатель в настройках видит «выключено».
+        _material.SetShaderParameter("pixel_size", 2);
+        _material.SetShaderParameter("color_levels", 14.0f);
+        _material.SetShaderParameter("dither_strength", 0.35f);
+        _material.SetShaderParameter("enabled", true);
+
         _rect = new ColorRect
         {
             Name = "Ps1PostProcess",

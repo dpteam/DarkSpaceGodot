@@ -24,15 +24,15 @@ public partial class MainMenu : Control
 {
     private const float SpinSpeed = 0.05f;
     private const string UniverseOverviewScene = "res://src/UI/Menus/UniverseOverview.tscn";
+    private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
+    private const string StatusHints = "↑↓ выбор · Enter подтвердить";
 
     private ColorRect _background = null!;
     private ShaderMaterial _material = null!;
-    private Label _title = null!;
-    private Label _planetInfo = null!;
-    private PanelContainer _settingsPanel = null!;
+    private MenuTitle _title = null!;
+    private MenuStatusBar _statusBar = null!;
+    private SettingsPanel _settingsPanel = null!;
     private Button _continueButton = null!;
-    private CheckButton _spinToggle = null!;
-    private CheckButton _starsToggle = null!;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
     private ulong _backgroundSeed;
@@ -49,24 +49,29 @@ public partial class MainMenu : Control
 
         GameContext.SaveDirectory = ProjectSettings.GlobalizePath("user://saves");
 
+        Theme = PsxMenuTheme.Create();
+
         _background = GetNode<ColorRect>("Background");
         _material = (ShaderMaterial)_background.Material;
-        _title = GetNode<Label>("Layout/Title");
-        _planetInfo = GetNode<Label>("PlanetInfo");
-        _settingsPanel = GetNode<PanelContainer>("SettingsPanel");
+        _title = GetNode<MenuTitle>("Layout/Title");
+        _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
-        _spinToggle = GetNode<CheckButton>("SettingsPanel/Content/SpinToggle");
-        _starsToggle = GetNode<CheckButton>("SettingsPanel/Content/StarsToggle");
+
+        _settingsPanel = GD.Load<PackedScene>(SettingsPanelScene).Instantiate<SettingsPanel>();
+        AddChild(_settingsPanel);
 
         WireButtons();
 
-        _settingsPanel.Visible = false;
+        _statusBar.SetHints(StatusHints);
+        _statusBar.SetText(string.Empty, animate: false);
         UpdateContinueAvailability();
 
-        _title.Text = "DARK SPACE";
+        _title.Title = "DARK SPACE";
 
         RefreshBackground();
         Log.Info("MainMenu", "Главное меню загружено.");
+
+        GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
     }
 
     private void WireButtons()
@@ -75,14 +80,24 @@ public partial class MainMenu : Control
         _continueButton.Pressed += OnContinue;
         GetNode<Button>("Layout/Menu/SystemMapButton").Pressed += OnSystemMap;
         GetNode<Button>("Layout/Menu/FlightButton").Pressed += OnFlight;
-        GetNode<Button>("Layout/Menu/SettingsButton").Pressed += () => _settingsPanel.Visible = !_settingsPanel.Visible;
+        GetNode<Button>("Layout/Menu/SettingsButton").Pressed += OnSettings;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += () => GetTree().Quit();
 
-        GetNode<Button>("SettingsPanel/Content/RerollButton").Pressed += RefreshBackground;
-        GetNode<Button>("SettingsPanel/Content/CloseButton").Pressed += () => _settingsPanel.Visible = false;
+        _settingsPanel.SpinToggled += on => _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
+        _settingsPanel.StarsToggled += on => _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
+        _settingsPanel.RerollRequested += RefreshBackground;
+    }
 
-        _spinToggle.Toggled += on => _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
-        _starsToggle.Toggled += on => _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
+    private void OnSettings()
+    {
+        if (_settingsPanel.IsOpen)
+        {
+            _settingsPanel.Close();
+        }
+        else
+        {
+            _settingsPanel.Open();
+        }
     }
 
     /// <inheritdoc />
@@ -163,7 +178,8 @@ public partial class MainMenu : Control
         PlanetData planet = PlanetGenerator.GeneratePlanet(system, planetIndex);
 
         ApplyPlanet(planet);
-        _planetInfo.Text = $"Система «{system.Name}» · {planet.Name} · {planet.Type} · сигнал 0x{planet.Seed & 0xFFFFFF:X6}";
+        _statusBar.SetText(
+            $"Система «{system.Name}» · {planet.Name} · {planet.Type} · сигнал 0x{planet.Seed & 0xFFFFFF:X6}");
         Log.Info("MainMenu", $"Фон меню: {system.Name} / {planet.Name} ({planet.Type}).");
     }
 
@@ -185,8 +201,8 @@ public partial class MainMenu : Control
         _material.SetShaderParameter("cloud_amount", palette.Clouds);
         _material.SetShaderParameter("emissive", palette.Emissive);
         _material.SetShaderParameter("emissive_color", ToVec3(palette.EmissiveColor));
-        _material.SetShaderParameter("spin_speed", _spinToggle.ButtonPressed ? SpinSpeed : 0.0f);
-        _material.SetShaderParameter("star_amount", _starsToggle.ButtonPressed ? 1.0f : 0.0f);
+        _material.SetShaderParameter("spin_speed", _settingsPanel.SpinEnabled ? SpinSpeed : 0.0f);
+        _material.SetShaderParameter("star_amount", _settingsPanel.StarsEnabled ? 1.0f : 0.0f);
     }
 
     private static Vector3 ToVec3(Color c) => new(c.R, c.G, c.B);
