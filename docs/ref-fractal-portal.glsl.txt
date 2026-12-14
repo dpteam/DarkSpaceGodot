@@ -1,0 +1,11 @@
+// Reference sent by project owner: fractal tunnel portal (Shadertoy) — replacement for menu/loading portal.
+// Key formulas:
+//   T = TIME*6.0
+//   P(z) = vec3(cos(z*.05)*16, cos(z*.1)*8, z)
+//   R(a) = mat2(cos(a + vec4(0,33,11,0)))  // GLSL mat2(vec4) => columns (cos a, cos(a+33)), (cos(a+11), cos a)
+//   orb(p): q=P(p.z); length(p - vec3(q.x + sin(p.z*.4)*.4, q.y + sin(sin(p.z*.3)+T)*.5, 5.+T+tan(cos(T*.2)*.5)*3.2))
+//   Menger layer: s/=scale; p=abs(fract(q/s)*s - s*.5); d=minmax(d, min(max(p.x,p.y), min(max(p.y,p.z), max(p.x,p.z))) - s/hole)
+//   fractal(q): s=4; d=9e9; layer(1,min,6); layer(4,max,3.5)
+//   map(p): q=p; p.xy-=P(p.z).xy; p.y+=.1; s=max(1-abs(p.x), 1-abs(p.y)); s=min(s,fractal(p)); s=min(s, o=orb(q)-.01); light += 1/max(o,.001); return min(o, max(-q.y-5.35, s))
+//   camera: ro=P(T); Z=normalize(P(T+3)-ro); X=normalize(vec3(Z.z,0,-Z)); D=vec3(R(sin(T*.2)*.3)*(uv-res/2)/res.y, 1)*mat3(-X, cross(X,Z), Z)
+//   march: for i<50 && d<50: p=ro+D*d; d+=s=.01+.65*abs(map(p)); o += vec4(2,1e1,4,0)/s + 60*vec4(2,1,8,0)*light/d; final o=tanh(o*o/4e8)

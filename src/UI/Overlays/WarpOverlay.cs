@@ -4,8 +4,10 @@ using Godot;
 namespace DarkSpace.UI.Overlays;
 
 /// <summary>
-/// Полноэкранный оверлей гиперпространственного перехода («варп»): процедурный звёздный
-/// туннель на шейдере <c>assets/shaders/warp_tunnel.gdshader</c>.
+/// Полноэкранный оверлей гиперпространственного перехода («варп»): процедурный
+/// фрактальный портал (туннель Менгера со светящимся орбом) на шейдере
+/// <c>assets/shaders/fractal_portal.gdshader</c> (референс владельца —
+/// <c>docs/ref-fractal-portal.glsl.txt</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,18 +36,16 @@ public partial class WarpOverlay : CanvasLayer
     /// <summary>Минимально допустимая длительность перехода, секунды.</summary>
     public const float MinDuration = 0.05f;
 
-    private const string ShaderPath = "res://assets/shaders/warp_tunnel.gdshader";
+    private const string ShaderPath = "res://assets/shaders/fractal_portal.gdshader";
 
     // Доли таймлайна: 0..0.25 — плавное появление, 0.25..0.75 — удержание, 0.75..1 — затухание.
     private const float FadeInEnd = 0.25f;
     private const float FadeOutStart = 0.75f;
 
     // Стартовые значения uniform-ов (продублированы в шейдере, чтобы C# и GLSL не разъезжались).
-    private const float InitialTravelSpeed = 3.0f;
-    private const float InitialStreakBrightness = 1.7f;
-    private const float InitialRayStrength = 0.45f;
-    private const float InitialBandStrength = 0.55f;
-    private const float InitialCenterGlow = 1.4f;
+    private const int PortalQuality = 2; // 20 / 32 / 44 / 50 шагов марша (quality 1..4)
+    private const float InitialSpeed = 1.0f;
+    private const float InitialExposure = 1.0f;
 
     private ColorRect? _rect;
     private ShaderMaterial? _material;
@@ -89,11 +89,9 @@ public partial class WarpOverlay : CanvasLayer
         };
         _material.SetShaderParameter("progress", 0.0f);
         _material.SetShaderParameter("intensity", 0.0f);
-        _material.SetShaderParameter("travel_speed", InitialTravelSpeed);
-        _material.SetShaderParameter("streak_brightness", InitialStreakBrightness);
-        _material.SetShaderParameter("ray_strength", InitialRayStrength);
-        _material.SetShaderParameter("band_strength", InitialBandStrength);
-        _material.SetShaderParameter("center_glow", InitialCenterGlow);
+        _material.SetShaderParameter("quality", PortalQuality);
+        _material.SetShaderParameter("speed", InitialSpeed);
+        _material.SetShaderParameter("exposure", InitialExposure);
 
         _rect = new ColorRect
         {

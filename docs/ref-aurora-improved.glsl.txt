@@ -1,0 +1,26 @@
+// Reference sent by project owner: improved polar aurora + snowy terrain (Shadertoy).
+// Aurora curtains (tri/fbmAurora with 50 layered samples), star field, derivative-noise snowy terrain raymarch,
+// teal/green light, camera gliding over snow. Key formulas:
+//   MAX_MARCHING_STEPS=256; MAX_DIST=6; EPSILON=.001
+//   random(p): fract hash (p3=.fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); fract((x+y)z))
+//   noise(p): value noise with analytic derivatives df=20*f^2*(f(f-2)+1), f=f^3*(f(f*6-15)+10); returns vec3(n, df*(b-a+k*f.y, c-a+k*f.x))
+//   terrainProps=mat2(.8,-.4,.5,.8)
+//   fbmM(p) 8 octaves, fbmH(p) 12 octaves, fbmL(p) 2 octaves: df=0; f=0; w=.5; loop: n=noise(p); df+=n.yz; f+=abs(w*n.x/(1+dot(df,df))); w*=.5; p=2*terrainProps*p
+//   map(p)=p.y - fbmM(p.xz)
+//   raymarch: d=0,t=0; loop 256: d=map(ro+t*rd); stop d<EPSILON*t || t>MAX_DIST; t+=0.5*d; return t if hit else -1
+//   normal(pos,t): eps=vec2(.002*t,0); normalize(vec3(fbmH(pos.xz-eps.xy)-fbmH(pos.xz+eps.xy), 2*eps.x, fbmH(pos.xz-eps.yx)-fbmH(pos.xz+eps.yx)))
+//   lights: lightPos=(ro+(10,150,100)); ambientColor=(.931,.975,.906)*.412; directColor=(.254,1,.777); directIntensity=(.162,.555,.560)
+//   setColor(p,n): a=smoothstep(.440*n.y,.816*n.y,fbmM(p.xz)); ground=(.046,.043,.100); color=mix(1, ground, a)
+//   fbmAurora(p,spd): z=1.8,z2=2.5,rz=0; p*=mm2(p.x*.06); bp=p;
+//     for i<5: dg=tri2(bp*1.85)*.75; dg*=mm2(TIME*spd); p-=dg/z2; bp*=1.3; z2*=.45; z*=.42; p*=1.21+(rz-1)*.02;
+//       rz+=tri(p.x+tri(p.y))*z; p*=sin(TIME*.05)*cos(TIME*.01); return clamp(1/pow(rz*20,1.3),0,1)
+//   tri(x)=clamp(abs(fract(x)-.5),.01,.49); tri2(p)=vec2(tri(p.x)+tri(p.y), tri(p.y+tri(p.x))); mm2(a)=mat2(c,s,-s,c)
+//   aurora(rd): 50 layers: of=.006*random(gl_FragCoord.xy)*smoothstep(0,15,i);
+//     pt=(.8+pow(i,1.4)*.002)/(rd.y*2+.4)-of; bpos=5.5+pt*rd; p=bpos.zx; rzt=fbmAurora(p,.06);
+//     col2.rgb=(sin(1-vec3(2.15,-.5,1.2)+i*.043)*.5+.5)*rzt; avgCol=mix(avgCol,col2,.5); col+=avgCol*exp2(-i*.065-2.5)*smoothstep(0,5,i);
+//     col*=clamp(rd.y*15+.4,0,1); return smoothstep(0,1.1,pow(col,1)*1.5)
+//   stars(p): r=fbmL(p*20); step(.707,r)*vec3(r)
+//   sky: mix(vec3(.006,.026,.095), vec3(.007,.011,.035), uv.y) + stars(dir.xz/dir.y) + aurora(dir)
+//   camera: speed=.002; ro=(mix(0,100,abs(sin(TIME*speed))), 0.2+1.1*fbmL(ro.xz), same z); target=ro+(mix(.9,1.64,sin(TIME*.25)), mix(-.1,.1,abs(sin(TIME*.125+cos(TIME*.0125)))), sin(TIME*speed*2));
+//     calcLookAtMatrix; rd=cam*normalize(vec3(p.xy,1.064)); p=(-res+2*fragCoord)/res.y
+//   post: pow(color,1/2.2); smoothstep(0,1,color)
