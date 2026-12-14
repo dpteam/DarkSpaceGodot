@@ -44,6 +44,15 @@ public sealed class GameServer
     public SimulationSnapshot CurrentSnapshot => _simulation.CaptureSnapshot();
 
     /// <summary>
+    /// Административно переставляет корабль игрока (точка спавна/загрузка/тесты):
+    /// делегирует <see cref="WorldSimulation.InitializeShip(DarkSpace.Core.Data.Vector3D, DarkSpace.Core.Data.Vector3D)"/>.
+    /// </summary>
+    /// <param name="position">Позиция корабля в системе, AU.</param>
+    /// <param name="velocity">Скорость корабля, AU/с.</param>
+    public void InitializeShip(DarkSpace.Core.Data.Vector3D position, DarkSpace.Core.Data.Vector3D velocity)
+        => _simulation.InitializeShip(position, velocity);
+
+    /// <summary>
     /// Гравитационный параметр μ текущей системы — клиенты используют его для отрисовки орбит
     /// и предсказания движения (единая физика клиента и сервера).
     /// </summary>

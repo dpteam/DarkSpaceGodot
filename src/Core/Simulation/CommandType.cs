@@ -47,4 +47,7 @@ public enum CommandType
 
     /// <summary>Включить или выключить детерминированный суперкруиз.</summary>
     SetSupercruise,
+
+    /// <summary>Взлететь с поверхности планеты (из фазы Landed).</summary>
+    TakeOff,
 }

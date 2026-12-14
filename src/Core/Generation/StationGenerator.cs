@@ -1,19 +1,41 @@
 using System;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Generation;
 
 /// <summary>
-/// Процедурный генератор космических станций.
+/// Процедурный генератор космических станций V2: честная кеплерова орбита вокруг планеты-хозяина.
 /// </summary>
 /// <remarks>
-/// Станция обращается вокруг планеты системы и детерминирована по сиду системы. Есть не во всех
-/// системах: наличие определяется флагом <see cref="StarSystemData.HasStation"/>.
+/// <para>
+/// Детерминирован по сиду системы (тег <c>"station-v2"</c>). Наличие станции задаётся флагом
+/// <see cref="StarSystemData.HasStation"/>. Станция есть не во всех системах.
+/// </para>
+/// <para>
+/// Орбита: желаемый период <c>T_target = 100 + 80·U(0,1)</c> с; большая полуось
+/// <c>a = clamp(∛(T_target²·μ_host/(4π²)), 1.25·R_host, 0.5·R_Hill)</c>; фактический период
+/// <c>T = 2π·√(a³/μ_host)</c>. Наклонение = наклонение орбиты планеты + 0.15·(−1..1) рад,
+/// узел и фаза — из сида. Позиция/скорость считаются в <see cref="StarSystemModel"/> через
+/// <see cref="OrbitalMechanics.PositionAt"/> и <see cref="OrbitalMechanics.VelocityAt"/>.
+/// </para>
 /// </remarks>
 public static class StationGenerator
 {
+    /// <summary>Тег сида станции V2.</summary>
+    public const string StationSeedTag = "station-v2";
+
+    /// <summary>Минимальный желаемый период станции, с.</summary>
+    public const double MinTargetPeriodSeconds = 100.0;
+
+    /// <summary>Максимальный желаемый период станции, с.</summary>
+    public const double MaxTargetPeriodSeconds = 180.0;
+
+    /// <summary>Амплитуда отклонения наклонения орбиты станции от плоскости орбиты планеты, рад.</summary>
+    public const double InclinationSpread = 0.15;
+
     private static readonly StationType[] Types =
     {
         StationType.Coriolis,
@@ -27,43 +49,50 @@ public static class StationGenerator
     /// Генерирует станцию для системы (или <see langword="null"/>, если станции нет).
     /// </summary>
     /// <param name="system">Данные системы.</param>
-    /// <param name="hostPlanetRadius">Радиус планеты-хозяина (для вычисления орбиты станции).</param>
-    /// <param name="hostBodyIndex">Индекс планеты-хозяина.</param>
-    /// <exception cref="ArgumentNullException">Если <paramref name="system"/> равен <see langword="null"/>.</exception>
-    public static StationData? GenerateStation(StarSystemData system, double hostPlanetRadius, int hostBodyIndex = 0)
+    /// <param name="host">Планета-хозяин (орбита, тип, радиус и μ уже вычислены моделью V2).</param>
+    /// <param name="muStar">Гравитационный параметр звезды, AU³/с² (для сферы Хилла).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="system"/> или <paramref name="host"/> равен <see langword="null"/>.</exception>
+    public static StationData? GenerateStation(StarSystemData system, SystemBody host, double muStar)
     {
         ArgumentNullException.ThrowIfNull(system);
+        ArgumentNullException.ThrowIfNull(host);
 
         if (!system.HasStation || system.PlanetCount == 0)
         {
             return null;
         }
 
-        ulong seed = SeedHelper.Combine(system.Seed, "station");
+        ulong seed = SeedHelper.Combine(system.Seed, StationSeedTag);
         var random = new DeterministicRandom(seed);
 
         StationType type = random.Pick(Types);
-        double orbitRadius = SystemScale.StationOrbitRadius(hostPlanetRadius);
+        double targetPeriod = MinTargetPeriodSeconds
+            + ((MaxTargetPeriodSeconds - MinTargetPeriodSeconds) * random.NextDouble());
+        double inclinationOffset = InclinationSpread * ((random.NextDouble() * 2.0) - 1.0);
+        double node = random.NextDouble(0.0, Math.Tau);
         double phase = random.NextDouble(0.0, Math.Tau);
-
-        // Кинематическая скорость станции 0.002..0.008 SU/с; период следует из T = 2πR/v.
-        // TODO: [TECH] станция остаётся кинематической (не Кеплер вокруг μ планеты): см. MEMORY.md.
-        double orbitSpeed = random.NextDouble(
-            SystemScale.StationOrbitSpeedMin,
-            SystemScale.StationOrbitSpeedMax);
-        double period = Math.Tau * orbitRadius / orbitSpeed;
-
         string name = $"{NameGenerator.CityName(random)}-{system.Name}";
+
+        double hostMu = host.Mu > 0.0 ? host.Mu : ScaleModelV2.PlanetMu(host.Planet.Type);
+        double hill = ScaleModelV2.HillRadius(host.Orbit.SemiMajorAxis, host.Planet.Type, system.Star);
+        double semiMajorAxis = ScaleModelV2.StationOrbitRadius(targetPeriod, hostMu, host.Radius, hill);
+        double period = Astro.OrbitalPeriod(hostMu, semiMajorAxis);
+        double inclination = host.Orbit.Inclination + inclinationOffset;
 
         return new StationData(
             name,
             type,
-            hostBodyIndex,
-            Math.Round(orbitRadius, 4),
-            Math.Round(phase, 4),
-            Math.Round(period, 3),
+            host.Index,
+            semiMajorAxis,
+            Math.Round(phase, 6),
+            period,
             system.ControllingFaction,
             system.Economy,
-            seed);
+            seed)
+        {
+            Inclination = Math.Round(inclination, 6),
+            LongitudeOfAscendingNode = Math.Round(node, 6),
+            HostMu = hostMu,
+        };
     }
 }

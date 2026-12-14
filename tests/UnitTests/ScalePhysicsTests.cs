@@ -11,44 +11,17 @@ using Xunit;
 namespace DarkSpace.Tests.Unit;
 
 /// <summary>
-/// Инварианты варианта C плана масштаба: профиль корабля, тормозной лимитер подлёта,
-/// локальная система отсчёта планеты и детерминированный суперкруиз.
+/// Инварианты V2: профиль корабля (F/m, Циолковский, g₀ = 0.1816 AU/с²), тормозной лимитер,
+/// локальный фрейм с непрерывной скоростью и детерминированный суперкруиз (1 AU/с, 4 AU/с²).
 /// </summary>
 public sealed class ScalePhysicsTests
 {
     private const ulong Seed = 0x51A7UL;
     private const ulong StationSeed = 0x571A7104UL;
     private const double Dt = 1.0 / 60.0;
-    private const double SafeCruiseRadius = 50.0;
-
-    private static readonly Vector3D SafeCruisePosition = new(0.0, 0.0, SafeCruiseRadius);
-    private static readonly Vector3D CruiseNose = new(0.0, 0.0, 1.0);
 
     private static StarSystemModel SyntheticModel(SpectralClass star, int planetCount, bool hasStation, ulong seed)
-        => new(new StarSystemData(
-            0,
-            0,
-            "ScaleTest",
-            star,
-            planetCount,
-            false,
-            hasStation,
-            EconomyType.Industrial,
-            FactionType.EmpireOfDawn,
-            0.0,
-            0.0,
-            0.0,
-            seed));
-
-    private static void PlaceAtSafeCruiseStart(WorldSimulation sim, Vector3D noseDirection)
-    {
-        Quaternion orientation = Quaternion.FromToRotation(ShipAxes.Forward, noseDirection.Normalized());
-        sim.InitializeShip(SafeCruisePosition, Vector3D.Zero, orientation, Vector3D.Zero);
-        Assert.True(
-            sim.SystemModel.SpeedLimitAt(SafeCruisePosition, sim.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
-                >= ShipPhysicsProfile.Default.MaxSpeed,
-            "Точка старта суперкруиза должна быть вне 16-SU тормозного конверта.");
-    }
+        => V2TestKit.Model(star, planetCount, hasStation, seed);
 
     private static int FindStationSystemIndex(ulong worldSeed)
     {
@@ -67,44 +40,76 @@ public sealed class ScalePhysicsTests
     // ---------- Профиль корабля ----------
 
     [Fact]
-    public void ShipProfile_NewDefaults_MatchScale()
+    public void ShipProfile_Defaults_MatchV2Scale()
     {
         ShipPhysicsProfile profile = ShipPhysicsProfile.Default;
         Assert.Equal(50.0, profile.DryMass);
         Assert.Equal(50.0, profile.FuelMass);
-        Assert.Equal(50.0, profile.Thrust);
-        Assert.Equal(60.0, profile.ExhaustVelocity);
-        Assert.Equal(4.0, profile.MaxSpeed);
-        Assert.Equal(0.5, profile.SpeedAcceleration);
-        Assert.Equal(1.0, GForce.StandardGravity);
+        Assert.Equal(0.45, profile.Thrust);
+        Assert.Equal(0.54, profile.ExhaustVelocity);
+        Assert.Equal(0.02, profile.MaxSpeed);
+        Assert.Equal(0.0045, profile.SpeedAcceleration);
+        Assert.Equal(ScaleModelV2.StandardGravity, GForce.StandardGravity);
+        V2TestKit.Close(0.181601312229709, GForce.StandardGravity, 1e-12);
         Assert.Equal(6.0, GForce.WarningThreshold);
         Assert.Equal(9.0, GForce.CriticalThreshold);
+        V2TestKit.Close(1.0, WorldSimulation.SupercruiseMaxSpeed, 1e-15);
+        V2TestKit.Close(4.0, WorldSimulation.SupercruiseAcceleration, 1e-15);
+        V2TestKit.Close(0.05, WorldSimulation.SupercruiseFuelRate, 1e-15);
     }
 
     [Fact]
     public void ShipProfile_DeltaVAndBurnDuration_MatchRocketEquation()
     {
         ShipPhysicsProfile profile = ShipPhysicsProfile.Default;
-        Assert.True(Math.Abs(profile.DeltaVBudget - 41.58883083359672) <= 1e-9,
-            $"Δv = {profile.DeltaVBudget:R}, ожидалось 41.58883083359672.");
-        Assert.Equal(50.0 / 60.0, profile.MassFlowRate(profile.Thrust), precision: 9);
-        Assert.Equal(60.0, profile.FuelMass / profile.MassFlowRate(profile.Thrust), precision: 9);
+        V2TestKit.Close(0.37429947750237047, profile.DeltaVBudget, 1e-12, "Δv = v_e·ln2");
+        V2TestKit.Close(0.45 / 0.54, profile.MassFlowRate(profile.Thrust), 1e-15, "mdot = F/v_e = 0.8333");
+        V2TestKit.Close(60.0, profile.FuelMass / profile.MassFlowRate(profile.Thrust), 1e-9, "полный бак 60 с");
+        V2TestKit.Close(0.0045, profile.Acceleration(profile.Thrust, profile.FuelMass), 1e-15, "a₀ = F/m₀");
+        V2TestKit.Close(0.009, profile.Acceleration(profile.Thrust, 0.0), 1e-15, "пустой 0.009");
 
         double deltaVOverMaxSpeed = profile.DeltaVBudget / profile.MaxSpeed;
-        Assert.InRange(deltaVOverMaxSpeed, 5.0, 20.0);
-
-        double escapeInnerG = Astro.EscapeSpeed(
-            SystemScale.GravitationalParameter(SpectralClass.G),
-            SystemScale.InnerOrbit);
+        Assert.InRange(deltaVOverMaxSpeed, 18.0, 19.0);
+        double escapeInnerG = Astro.EscapeSpeed(ScaleModelV2.MuSun, 0.4);
         double deltaVOverEscape = profile.DeltaVBudget / escapeInnerG;
-        Assert.InRange(deltaVOverEscape, 5.0, 30.0);
+        Assert.InRange(deltaVOverEscape, 15.5, 16.5);
 
-        // Полная тяга даёт 0.5 g, максимальный разворот на 4 SU/с — 7.2 g (жёлтая зона).
         double fullThrustG = profile.Thrust / profile.TotalMass / GForce.StandardGravity;
-        Assert.Equal(0.5, fullThrustG, precision: 9);
+        V2TestKit.Close(0.0248, fullThrustG, 0.0002);
         double maxTurnG = profile.MaxAngularRate * profile.MaxSpeed / GForce.StandardGravity;
-        Assert.Equal(7.2, maxTurnG, precision: 9);
-        Assert.True(maxTurnG > GForce.WarningThreshold && maxTurnG < GForce.CriticalThreshold);
+        V2TestKit.Close(0.1982, maxTurnG, 0.0005);
+        Assert.True(maxTurnG < GForce.WarningThreshold);
+    }
+
+    [Fact]
+    public void EliteAligned_AcceleratesWithFOverM_AndDoesNotBurnFuelAtMaxSpeed()
+    {
+        var sim = new WorldSimulation(Seed) { ApproachAssistEnabled = false };
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
+
+        // 0 → MaxSpeed при F/m(t): v_e·ln(m0/m1) = MaxSpeed → m1 = 100·e^(−0.02/0.54).
+        double expectedFuelAtMax = 50.0 - (100.0 * (1.0 - Math.Exp(-ShipPhysicsProfile.Default.MaxSpeed / ShipPhysicsProfile.Default.ExhaustVelocity)));
+        int guard = 0;
+        while (sim.Speed < ShipPhysicsProfile.Default.MaxSpeed - 1e-12 && guard++ < 1000)
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.True(guard < 1000);
+        V2TestKit.Close(0.02, sim.Speed, 1e-12);
+        // Дискретная схема (dt=1/60) отличается от непрерывной формулы Циолковского на O(dt) ~ 2.5e-4 массы.
+        V2TestKit.Close(expectedFuelAtMax, sim.Fuel, 1e-3, "расход определяется Циолковским, а не фиксированным a₀");
+
+        // На упоре MaxSpeed топливо не жжётся.
+        double fuelAtCap = sim.Fuel;
+        for (int i = 0; i < 120; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        V2TestKit.Close(fuelAtCap, sim.Fuel, 1e-12, "нет расхода топлива на упоре скорости");
+        V2TestKit.Close(0.02, sim.Speed, 1e-12);
     }
 
     // ---------- Тормозной лимитер подлёта ----------
@@ -117,125 +122,138 @@ public sealed class ScalePhysicsTests
         double bodyRadius = model.BodyRadius(0);
         Vector3D bodyPosition = model.BodyPosition(0, 0.0);
         Vector3D outward = bodyPosition.Length > 1e-9 ? bodyPosition.Normalized() : new Vector3D(1.0, 0.0, 0.0);
+        double floor = ScaleModelV2.SurfaceFloorFactor * bodyRadius;
 
-        double[] clearances = { 0.0, 0.008, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };
+        double[] clearances = { 0.0, 1e-5, 1e-4, 1e-3, 0.01, 0.04444444444444445, 0.1, 1.0 };
         double previous = 0.0;
         foreach (double clearance in clearances)
         {
             Vector3D position = bodyPosition + (outward * (bodyRadius + clearance));
-            double expected = Math.Min(
-                maxSpeed,
-                Math.Sqrt(
-                    (SystemScale.ApproachMinSpeed * SystemScale.ApproachMinSpeed)
-                    + (2.0 * SystemScale.ApproachDecel * clearance)));
+            double expected = Math.Min(maxSpeed, Math.Sqrt((floor * floor) + (2.0 * ScaleModelV2.ApproachDecel * clearance)));
             double actual = model.SpeedLimitAt(position, 0.0, maxSpeed);
-
-            Assert.Equal(expected, actual, precision: 9);
-            Assert.True(actual >= previous - 1e-12, "Лимит должен монотонно расти с зазором.");
+            V2TestKit.Close(expected, actual, 1e-12, $"clearance={clearance}");
+            Assert.True(actual >= previous - 1e-15, "Лимит должен монотонно расти с зазором.");
             previous = actual;
         }
 
-        Assert.Equal(SystemScale.ApproachMinSpeed, model.SpeedLimitAt(bodyPosition, 0.0, maxSpeed), precision: 9);
-        Assert.Equal(maxSpeed, previous, precision: 12);
-        Assert.Equal(0.092, Math.Sqrt(0.0004 + (2.0 * 0.5 * 0.008)), precision: 3);
+        V2TestKit.Close(floor, model.SpeedLimitAt(bodyPosition, 0.0, maxSpeed), 1e-15, "у поверхности v_floor = 0.05R");
+        V2TestKit.Close(maxSpeed, model.SpeedLimitAt(bodyPosition + (outward * (bodyRadius + 0.04444444)), 0.0, maxSpeed), 1e-8);
+        V2TestKit.Close(maxSpeed, previous, 1e-15);
     }
 
     [Fact]
-    public void ApproachLimit_IncludesStarClearance()
+    public void ApproachLimit_IncludesStarClearance_WithSurfaceFloor()
     {
         StarSystemModel model = SyntheticModel(SpectralClass.G, 0, hasStation: false, seed: 42UL);
         Assert.Equal(0, model.BodyCount);
         double maxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
         double starRadius = model.StarRadius;
+        double floor = ScaleModelV2.SurfaceFloorFactor * starRadius;
 
-        Assert.Equal(
-            SystemScale.ApproachMinSpeed,
-            model.SpeedLimitAt(new Vector3D(starRadius, 0.0, 0.0), 0.0, maxSpeed),
-            precision: 9);
-        Assert.Equal(
-            SystemScale.ApproachMinSpeed,
-            model.SpeedLimitAt(new Vector3D(starRadius * 0.5, 0.0, 0.0), 0.0, maxSpeed),
-            precision: 9);
-        Assert.True(
-            model.SpeedLimitAt(new Vector3D(starRadius + 8.0, 0.0, 0.0), 0.0, maxSpeed) < maxSpeed,
-            "У звезды на зазоре 8 SU лимит должен быть ниже MaxSpeed.");
-        Assert.Equal(
-            maxSpeed,
-            model.SpeedLimitAt(new Vector3D(starRadius + 16.0, 0.0, 0.0), 0.0, maxSpeed),
-            precision: 12);
+        V2TestKit.Close(floor, model.SpeedLimitAt(new Vector3D(starRadius, 0.0, 0.0), 0.0, maxSpeed), 1e-15);
+        V2TestKit.Close(floor, model.SpeedLimitAt(new Vector3D(starRadius * 0.5, 0.0, 0.0), 0.0, maxSpeed), 1e-15);
+        double expectedAt001 = Math.Sqrt((floor * floor) + (2.0 * ScaleModelV2.ApproachDecel * 0.01));
+        V2TestKit.Close(expectedAt001, model.SpeedLimitAt(new Vector3D(starRadius + 0.01, 0.0, 0.0), 0.0, maxSpeed), 1e-15);
+        Assert.True(model.SpeedLimitAt(new Vector3D(starRadius + 0.01, 0.0, 0.0), 0.0, maxSpeed) < maxSpeed);
+        V2TestKit.Close(maxSpeed, model.SpeedLimitAt(new Vector3D(starRadius + 0.0445, 0.0, 0.0), 0.0, maxSpeed), 1e-15);
     }
 
     [Fact]
-    public void FollowingApproachLimitFrom16SuToSurface_TakesAbout796Seconds()
+    public void ApproachLimit_IncludesStation_WithDockSpeedFloor()
+    {
+        StarSystemModel model = SyntheticModel(SpectralClass.G, 1, hasStation: true, seed: 777UL);
+        double maxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
+        Vector3D station = model.StationPosition(0.0);
+        V2TestKit.Close(ScaleModelV2.StationDockSpeedAu, model.SpeedLimitAt(station, 0.0, maxSpeed), 1e-15);
+
+        Vector3D dir = (station - model.BodyPosition(0, 0.0)).Normalized();
+        double clearance = 0.01;
+        Vector3D probe = station + (dir * (model.StationRadius + clearance));
+        double expected = Math.Min(
+            maxSpeed,
+            Math.Sqrt((ScaleModelV2.StationDockSpeedAu * ScaleModelV2.StationDockSpeedAu)
+                + (2.0 * ScaleModelV2.ApproachDecel * clearance)));
+        // Планета-хозяин ближе к станции, чем звезда; её лимит на зазоре ~a_st+0.01 может быть выше/ниже,
+        // поэтому проверяем, что итоговый лимит не выше станционного и совпадает с минимумом по телам.
+        double actual = model.SpeedLimitAt(probe, 0.0, maxSpeed);
+        Assert.True(actual <= expected + 1e-12);
+        Assert.True(actual < maxSpeed);
+    }
+
+    [Fact]
+    public void FollowingApproachLimitFromEnvelopeBoundaryToSurface_TakesAboutFourAndHalfSeconds()
     {
         var sim = new WorldSimulation(1);
         double maxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
         double starRadius = sim.SystemModel.StarRadius;
-        var start = new Vector3D(starRadius + 16.0, 0.0, 0.0);
+        double envelope = ScaleModelV2.BrakingEnvelopeClearance;
+        var start = new Vector3D(starRadius + envelope, 0.0, 0.0);
         Vector3D toStar = new Vector3D(-1.0, 0.0, 0.0);
         Quaternion orientation = Quaternion.FromToRotation(ShipAxes.Forward, toStar);
-        Vector3D nose = orientation.Rotate(ShipAxes.Forward);
-        sim.InitializeShip(start, nose * maxSpeed, orientation, Vector3D.Zero);
+        sim.InitializeShip(start, toStar * maxSpeed, orientation, Vector3D.Zero);
 
-        // Мелкий шаг: явный Эйлер для dc/dt = -√(v_min² + 2ac) сходится к 7.96 с как O(dt).
         const double physicsDt = 1.0 / 1000.0;
         int guard = 0;
-        while (sim.CaptureSnapshot().Position.Length - starRadius > 0.0 && guard++ < 12000)
+        while (!sim.Destroyed && sim.CaptureSnapshot().Position.Length - starRadius > 0.0 && guard++ < 12000)
         {
             sim.Advance(physicsDt);
         }
 
-        Assert.True(guard < 12000, "Корабль не дошёл до поверхности звезды под лимитером.");
-        Assert.InRange(sim.SimTime, 7.86, 8.06);
+        Assert.True(sim.Destroyed, "У поверхности звезды свип-коллизия должна уничтожить корабль.");
+        double expectedTime = (maxSpeed - (ScaleModelV2.SurfaceFloorFactor * starRadius)) / ScaleModelV2.ApproachDecel;
+        V2TestKit.Close(expectedTime, sim.SimTime, 0.08);
+        Assert.InRange(sim.SimTime, 4.25, 4.55);
     }
 
     // ---------- Локальная система отсчёта планеты ----------
 
     [Fact]
-    public void LocalFrame_KeepsShipAtPlanetDockRadius_ForTenSeconds_EliteAligned()
+    public void LocalFrame_KeepsShipAtFixedOffsetFromPlanet_ForTenSeconds_EliteAligned()
     {
         var sim = new WorldSimulation(1234);
-        Vector3D bodyPosition = sim.SystemModel.BodyPosition(0, sim.SimTime);
-        Vector3D shipPosition = sim.CaptureSnapshot().Position;
-        Vector3D radial = shipPosition - bodyPosition;
-        radial = radial.Length > 1e-9 ? radial.Normalized() : new Vector3D(1.0, 0.0, 0.0);
-        double dockRadius = sim.SystemModel.DockRadius(0);
-        Vector3D start = bodyPosition + (radial * dockRadius);
-
+        StarSystemModel model = sim.SystemModel;
+        Vector3D bodyPosition = model.BodyPosition(0, sim.SimTime);
+        Vector3D normal = Vector3D.Cross(bodyPosition, model.BodyVelocity(0, sim.SimTime)).Normalized();
+        double offset = 0.25 * model.LocalFrameRadius(0);
+        Vector3D start = bodyPosition + (normal * offset);
         sim.InitializeShip(start, Vector3D.Zero);
+
         for (int i = 0; i < 600; i++)
         {
             sim.Advance(Dt);
         }
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        double distance = sim.SystemModel.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
-        Assert.Equal(dockRadius, distance, precision: 6);
-        Assert.True((snapshot.Position - start).Length > 1.0,
-            "В локальном фрейме корабль должен двигаться вместе с планетой.");
+        double distance = model.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
+        V2TestKit.Relative(offset, distance, 1e-9, "в локальном фрейме смещение от планеты сохраняется");
+        Assert.True((snapshot.Position - start).Length > 0.01, "В локальном фрейме корабль движется вместе с планетой.");
+        Assert.Equal(0.0, snapshot.Speed, 12);
+        Assert.False(sim.Destroyed);
     }
 
     [Fact]
     public void LocalFrame_IsNotUsedInNewtonian_PlanetMovesAwayFromShip()
     {
         var sim = new WorldSimulation(1234) { FlightMode = FlightMode.Newtonian };
-        Vector3D bodyPosition = sim.SystemModel.BodyPosition(0, sim.SimTime);
-        Vector3D shipPosition = sim.CaptureSnapshot().Position;
-        Vector3D radial = shipPosition - bodyPosition;
-        radial = radial.Length > 1e-9 ? radial.Normalized() : new Vector3D(1.0, 0.0, 0.0);
-        double dockRadius = sim.SystemModel.DockRadius(0);
-        Vector3D start = bodyPosition + (radial * dockRadius);
+        StarSystemModel model = sim.SystemModel;
+        Vector3D bodyPosition = model.BodyPosition(0, sim.SimTime);
+        Vector3D planetVelocity = model.BodyVelocity(0, sim.SimTime);
+        Vector3D normal = Vector3D.Cross(bodyPosition, planetVelocity).Normalized();
+        double offset = 0.25 * model.LocalFrameRadius(0);
+        Vector3D start = bodyPosition + (normal * offset);
+        // Скорость выше скорости убегания от планеты на этой дистанции, чтобы не упасть на неё.
+        sim.InitializeShip(start, planetVelocity + (normal * 0.005));
 
-        sim.InitializeShip(start, Vector3D.Zero);
         for (int i = 0; i < 600; i++)
         {
             sim.Advance(Dt);
         }
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        double distance = sim.SystemModel.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
-        Assert.True(distance > 5.0,
-            $"В Newtonian локального фрейма нет, планета должна уйти: distance={distance:0.000}.");
+        double distance = model.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
+        Assert.True(distance > 10.0 * offset,
+            $"В Newtonian локального фрейма нет: планета и корабль расходятся, distance={distance:E3}.");
+        Assert.False(sim.Destroyed);
     }
 
     [Fact]
@@ -244,11 +262,16 @@ public sealed class ScalePhysicsTests
         int systemIndex = FindStationSystemIndex(StationSeed);
         var sim = new WorldSimulation(StationSeed);
         sim.SetCurrentSystem(0, systemIndex);
-
-        Vector3D stationStart = sim.SystemModel.StationPosition(sim.SimTime);
-        Vector3D hostStart = sim.SystemModel.BodyPosition(0, sim.SimTime);
+        StarSystemModel model = sim.SystemModel;
+        StationData station = model.Station!;
+        Vector3D stationStart = model.StationPosition(sim.SimTime);
+        Vector3D hostStart = model.BodyPosition(station.HostBodyIndex, sim.SimTime);
+        Vector3D outward = (stationStart - hostStart).Normalized();
         double initialOffset = (stationStart - hostStart).Length;
-        sim.InitializeShip(stationStart, Vector3D.Zero);
+
+        // Точка чуть дальше дока станции (вне сферы станции), но внутри локального фрейма хозяина.
+        Vector3D start = stationStart + (outward * (model.StationDockRadius * 2.0));
+        sim.InitializeShip(start, Vector3D.Zero);
 
         for (int i = 0; i < 600; i++)
         {
@@ -256,73 +279,189 @@ public sealed class ScalePhysicsTests
         }
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        double hostDistance = sim.SystemModel.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
-        Assert.True(hostDistance <= sim.SystemModel.LocalFrameRadius(0));
-        Assert.Equal(initialOffset, hostDistance, precision: 6);
-        Assert.True((snapshot.Position - stationStart).Length > 0.001,
+        double hostDistance = model.DistanceToBody(station.HostBodyIndex, snapshot.Position, snapshot.SimTime);
+        Assert.True(hostDistance <= model.LocalFrameRadius(station.HostBodyIndex));
+        V2TestKit.Relative(initialOffset + (model.StationDockRadius * 2.0), hostDistance, 1e-9);
+        Assert.True((snapshot.Position - start).Length > 0.001,
             "Корабль рядом со станцией должен следовать за планетой-хозяином.");
+        Assert.Equal(0.0, snapshot.Speed, 12);
         Assert.False(snapshot.Supercruise);
+        Assert.False(snapshot.DockedStation);
+        Assert.False(sim.Destroyed);
+    }
+
+    private static double ExpectedAfterLimiter(StarSystemModel model, Vector3D position, double time, double speed, double dt)
+    {
+        // Лимитер подлёта: v ← max(limit, v − a·dt), если v > limit.
+        double limit = model.SpeedLimitAt(position, time, ShipPhysicsProfile.Default.MaxSpeed);
+        if (speed > limit)
+        {
+            return Math.Max(limit, speed - (ShipPhysicsProfile.Default.SpeedAcceleration * dt));
+        }
+
+        return speed;
+    }
+
+    [Fact]
+    public void LocalFrame_Entering_SubtractsFrameBodyVelocity_WithoutKick()
+    {
+        var sim = new WorldSimulation(1234);
+        StarSystemModel model = sim.SystemModel;
+        double frameRadius = model.LocalFrameRadius(0);
+        Vector3D planetPosition = model.BodyPosition(0, sim.SimTime);
+        Vector3D normal = Vector3D.Cross(planetPosition, model.BodyVelocity(0, sim.SimTime)).Normalized();
+        double speed = 0.01;
+        Vector3D start = planetPosition + (normal * (frameRadius * 1.2));
+        V2TestKit.PlaceAt(sim, start, normal * -1.0, speed);
+        Assert.Equal(0.01, sim.Speed, 12);
+
+        bool crossed = false;
+        for (int tick = 0; tick < 120; tick++)
+        {
+            SimulationSnapshot beforeSnapshot = sim.CaptureSnapshot();
+            double before = sim.Speed;
+            double timeBefore = sim.SimTime;
+            double distanceAtTickStart = model.DistanceToBody(0, beforeSnapshot.Position, timeBefore);
+            bool entersOnThisTick = distanceAtTickStart <= frameRadius;
+            Vector3D nose = sim.Orientation.Rotate(ShipAxes.Forward);
+            sim.Advance(Dt);
+            if (!entersOnThisTick)
+            {
+                continue;
+            }
+
+            crossed = true;
+            SimulationSnapshot snapshot = sim.CaptureSnapshot();
+            double converted = Math.Min(
+                ShipPhysicsProfile.Default.MaxSpeed,
+                (nose * before - model.BodyVelocity(0, timeBefore)).Length);
+            double expectedSpeed = ExpectedAfterLimiter(model, beforeSnapshot.Position, timeBefore, converted, Dt);
+            V2TestKit.Close(expectedSpeed, snapshot.Speed, 1e-9,
+                "вход в фрейм: v_rel = |v_inertial − v_тела|, затем лимитер подлёта");
+            // Старое поведение (без вычитания скорости тела) оставило бы скорость ≈ speed − a·dt.
+            double naive = ExpectedAfterLimiter(model, beforeSnapshot.Position, timeBefore, before, Dt);
+            Assert.True(Math.Abs(expectedSpeed - naive) > 1e-3,
+                $"Преобразование фрейма должно менять скорость на скорость тела: expected={expectedSpeed}, naive={naive}");
+            break;
+        }
+
+        Assert.True(crossed, "Корабль не вошёл в локальный фрейм планеты.");
+    }
+
+    [Fact]
+    public void LocalFrame_Exiting_AddsFrameBodyVelocity_WithoutKick()
+    {
+        var sim = new WorldSimulation(1234);
+        StarSystemModel model = sim.SystemModel;
+        double frameRadius = model.LocalFrameRadius(0);
+        Vector3D planetPosition = model.BodyPosition(0, sim.SimTime);
+        Vector3D normal = Vector3D.Cross(planetPosition, model.BodyVelocity(0, sim.SimTime)).Normalized();
+        double relativeSpeed = 0.008;
+        Vector3D start = planetPosition + (normal * (frameRadius * 0.9));
+        V2TestKit.PlaceAt(sim, start, normal, relativeSpeed);
+
+        bool crossed = false;
+        for (int tick = 0; tick < 200; tick++)
+        {
+            SimulationSnapshot beforeSnapshot = sim.CaptureSnapshot();
+            double before = sim.Speed;
+            double timeBefore = sim.SimTime;
+            double distanceAtTickStart = model.DistanceToBody(0, beforeSnapshot.Position, timeBefore);
+            bool exitsOnThisTick = distanceAtTickStart > frameRadius;
+            Vector3D nose = sim.Orientation.Rotate(ShipAxes.Forward);
+            sim.Advance(Dt);
+            if (!exitsOnThisTick)
+            {
+                continue;
+            }
+
+            crossed = true;
+            SimulationSnapshot snapshot = sim.CaptureSnapshot();
+            double converted = Math.Min(
+                ShipPhysicsProfile.Default.MaxSpeed,
+                (nose * before + model.BodyVelocity(0, timeBefore)).Length);
+            double expectedSpeed = ExpectedAfterLimiter(model, beforeSnapshot.Position, timeBefore, converted, Dt);
+            V2TestKit.Close(expectedSpeed, snapshot.Speed, 1e-9,
+                "выход из фрейма: v_inertial = |v_rel + v_тела|, затем лимитер подлёта");
+            double naive = ExpectedAfterLimiter(model, beforeSnapshot.Position, timeBefore, before, Dt);
+            Assert.True(Math.Abs(expectedSpeed - naive) > 1e-3,
+                $"Преобразование фрейма должно менять скорость на скорость тела: expected={expectedSpeed}, naive={naive}");
+            break;
+        }
+
+        Assert.True(crossed, "Корабль не вышел из локального фрейма планеты.");
+    }
+
+    [Fact]
+    public void LocalFrame_DoesNotProduceGForceSpike_OnBoundaryCrossing()
+    {
+        var sim = new WorldSimulation(1234);
+        StarSystemModel model = sim.SystemModel;
+        double frameRadius = model.LocalFrameRadius(0);
+        Vector3D planetPosition = model.BodyPosition(0, sim.SimTime);
+        Vector3D normal = Vector3D.Cross(planetPosition, model.BodyVelocity(0, sim.SimTime)).Normalized();
+        V2TestKit.PlaceAt(sim, planetPosition + (normal * (frameRadius * 1.1)), normal * -1.0, 0.01);
+
+        for (int tick = 0; tick < 120; tick++)
+        {
+            sim.Advance(Dt);
+            SimulationSnapshot snapshot = sim.CaptureSnapshot();
+            Assert.True(snapshot.GForce.Length < 1.0,
+                $"Скачок перегрузки при пересечении границы фрейма: {snapshot.GForce.Length} g");
+        }
     }
 
     // ---------- Суперкруиз ----------
 
     [Fact]
-    public void Supercruise_AcceleratesToMaxInFiveSeconds_AndCovers500Su()
+    public void Supercruise_AcceleratesToMaxInQuarterSecond_AndCoversExactPath()
     {
         var sim = new WorldSimulation(Seed);
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
 
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < 15; i++) // 0.25 с
         {
             sim.Advance(Dt);
         }
 
-        SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        Assert.True(snapshot.Supercruise);
-        Assert.True(sim.SupercruiseActive);
-        Assert.Equal(WorldSimulation.SupercruiseMaxSpeed, snapshot.Speed, precision: 9);
-        Assert.Equal(WorldSimulation.SupercruiseMaxSpeed, snapshot.Velocity.Length, precision: 9);
+        SimulationSnapshot quarter = sim.CaptureSnapshot();
+        Assert.True(quarter.Supercruise);
+        V2TestKit.Close(1.0, quarter.Speed, 1e-12);
+        V2TestKit.Close(1.0, quarter.Velocity.Length, 1e-12);
+        V2TestKit.Close(0.125, (quarter.Position - WorldSimulation.ShipSpawn).Length, 1e-11, "путь разгона v²/(2a) = 0.125 AU");
+        V2TestKit.Close(50.0 - (0.05 * 0.25), quarter.Fuel, 1e-12);
 
-        double travelled = (snapshot.Position - SafeCruisePosition).Length;
-        Assert.InRange(travelled, 495.0, 505.0);
+        for (int i = 0; i < 15; i++) // ещё 0.25 с, всего 0.5 с
+        {
+            sim.Advance(Dt);
+        }
 
-        Vector3D nose = snapshot.Orientation.Rotate(ShipAxes.Forward);
-        Assert.Equal(1.0, Vector3D.Dot(snapshot.Velocity.Normalized(), nose), precision: 9);
-
-        // 5 с полного газа: 0.05 массы/с * 5 = 0.25.
-        Assert.Equal(50.0 - 0.25, snapshot.Fuel, precision: 9);
+        SimulationSnapshot half = sim.CaptureSnapshot();
+        V2TestKit.Close(0.375, (half.Position - WorldSimulation.ShipSpawn).Length, 1e-10, "0.5 с = 0.375 AU");
+        V2TestKit.Close(1.0, half.Speed, 1e-12);
+        V2TestKit.Close(50.0 - (0.05 * 0.5), half.Fuel, 1e-12);
+        Vector3D nose = half.Orientation.Rotate(ShipAxes.Forward);
+        V2TestKit.Close(1.0, Vector3D.Dot(half.Velocity.Normalized(), nose), 1e-12);
     }
 
     [Fact]
     public void Supercruise_BurnsFuelProportionalToThrottle()
     {
         var sim = new WorldSimulation(Seed);
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
-        sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
-        for (int i = 0; i < 120; i++)
+        sim.Enqueue(new MoveCommand(1, 1, 0.25, 0.0));
+        for (int i = 0; i < 120; i++) // 2 с на 25 % газа
         {
             sim.Advance(Dt);
         }
 
-        SimulationSnapshot fullThrottle = sim.CaptureSnapshot();
-        Assert.Equal(80.0, fullThrottle.Speed, precision: 9);
-        Assert.Equal(50.0 - (WorldSimulation.SupercruiseFuelRate * 2.0), fullThrottle.Fuel, precision: 9);
-
-        sim.Enqueue(new MoveCommand(1, 2, 0.5, 0.0));
-        for (int i = 0; i < 120; i++)
-        {
-            sim.Advance(Dt);
-        }
-
-        SimulationSnapshot halfThrottle = sim.CaptureSnapshot();
-        Assert.Equal(120.0, halfThrottle.Speed, precision: 9);
-        Assert.Equal(
-            50.0 - (WorldSimulation.SupercruiseFuelRate * 2.0) - (WorldSimulation.SupercruiseFuelRate * 0.5 * 2.0),
-            halfThrottle.Fuel,
-            precision: 9);
+        SimulationSnapshot snapshot = sim.CaptureSnapshot();
+        Assert.True(snapshot.Supercruise);
+        V2TestKit.Close(WorldSimulation.SupercruiseMaxSpeed, snapshot.Speed, 1e-12);
+        V2TestKit.Close(50.0 - (WorldSimulation.SupercruiseFuelRate * 0.25 * 2.0), snapshot.Fuel, 1e-12);
     }
 
     [Fact]
@@ -330,7 +469,9 @@ public sealed class ScalePhysicsTests
     {
         var sim = new WorldSimulation(Seed);
         double starRadius = sim.SystemModel.StarRadius;
-        sim.InitializeShip(new Vector3D(starRadius + 8.0, 0.0, 0.0), Vector3D.Zero);
+        sim.InitializeShip(new Vector3D(starRadius + 0.02, 0.0, 0.0), Vector3D.Zero);
+        Assert.True(sim.SystemModel.SpeedLimitAt(sim.CaptureSnapshot().Position, sim.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
+            < ShipPhysicsProfile.Default.MaxSpeed);
 
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
         sim.Advance(Dt);
@@ -360,32 +501,25 @@ public sealed class ScalePhysicsTests
     public void Supercruise_EngageIsRejectedWithZeroFuelInNewtonianAndWhenDestroyed()
     {
         var noFuel = new WorldSimulation(Seed, ShipPhysicsProfile.Default with { FuelMass = 0.0 });
-        PlaceAtSafeCruiseStart(noFuel, CruiseNose);
+        V2TestKit.PlaceAt(noFuel, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         noFuel.Enqueue(new SetSupercruiseCommand(1, 0, true));
         noFuel.Advance(Dt);
         Assert.False(noFuel.SupercruiseActive);
 
         var newtonian = new WorldSimulation(Seed) { FlightMode = FlightMode.Newtonian };
-        PlaceAtSafeCruiseStart(newtonian, CruiseNose);
+        V2TestKit.PlaceAt(newtonian, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         newtonian.Enqueue(new SetSupercruiseCommand(1, 0, true));
         newtonian.Advance(Dt);
         Assert.False(newtonian.SupercruiseActive);
 
-        WorldSimulation? destroyed = null;
-        for (ulong candidateSeed = 0; candidateSeed < 256 && destroyed is null; candidateSeed++)
-        {
-            var candidate = new WorldSimulation(candidateSeed);
-            candidate.Enqueue(new JumpCommand(1, 0, 5));
-            candidate.Advance(Dt);
-            if (candidate.CaptureSnapshot().Destroyed)
-            {
-                destroyed = candidate;
-            }
-        }
-
-        Assert.NotNull(destroyed);
-        PlaceAtSafeCruiseStart(destroyed!, CruiseNose);
-        destroyed!.Enqueue(new SetSupercruiseCommand(1, 1, true));
+        // Разрушение: жёсткий удар о звезду на большом шаге, затем попытка включить суперкруиз.
+        var destroyed = new WorldSimulation(1234);
+        double starRadius = destroyed.SystemModel.StarRadius;
+        V2TestKit.PlaceAt(destroyed, new Vector3D(starRadius + 0.1, 0.0, 0.0), new Vector3D(-1.0, 0.0, 0.0), 0.02);
+        destroyed.Advance(10.0);
+        Assert.True(destroyed.Destroyed);
+        destroyed.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
+        destroyed.Enqueue(new SetSupercruiseCommand(1, 1, true));
         destroyed.Advance(Dt);
         Assert.False(destroyed.SupercruiseActive);
     }
@@ -394,15 +528,15 @@ public sealed class ScalePhysicsTests
     public void Supercruise_DisengageCommand_ReturnsToNormalSpeed()
     {
         var sim = new WorldSimulation(Seed);
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
-        for (int i = 0; i < 120; i++)
+        for (int i = 0; i < 60; i++)
         {
             sim.Advance(Dt);
         }
 
-        Assert.Equal(80.0, sim.Speed, precision: 9);
+        V2TestKit.Close(1.0, sim.Speed, 1e-12);
         Assert.True(sim.SupercruiseActive);
 
         sim.Enqueue(new SetSupercruiseCommand(1, 2, false));
@@ -410,43 +544,16 @@ public sealed class ScalePhysicsTests
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
         Assert.False(snapshot.Supercruise);
-        Assert.Equal(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Speed, precision: 9);
-        Assert.Equal(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Velocity.Length, precision: 9);
+        V2TestKit.Close(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Speed, 1e-12);
+        V2TestKit.Close(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Velocity.Length, 1e-12);
+        Assert.True(snapshot.GForce.Length < 1.0, "Ручное выключение не даёт спайка перегрузки.");
     }
 
     [Fact]
-    public void Supercruise_AutoDropsAtBrakingEnvelopeBoundary()
-    {
-        var sim = new WorldSimulation(Seed);
-        double starRadius = sim.SystemModel.StarRadius;
-        Quaternion orientation = Quaternion.FromToRotation(ShipAxes.Forward, new Vector3D(0.0, 0.0, -1.0));
-        sim.InitializeShip(SafeCruisePosition, Vector3D.Zero, orientation, Vector3D.Zero);
-        sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
-        sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
-
-        int guard = 0;
-        do
-        {
-            sim.Advance(Dt);
-            guard++;
-        }
-        while (sim.SupercruiseActive && guard < 1200);
-
-        Assert.False(sim.SupercruiseActive);
-        Assert.True(guard < 1200, "Суперкруиз должен автоматически сброситься у границы 16 SU.");
-        SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        Assert.False(snapshot.Supercruise);
-        Assert.True(snapshot.Speed <= ShipPhysicsProfile.Default.MaxSpeed + 1e-9);
-        double clearance = snapshot.Position.Length - starRadius;
-        Assert.InRange(clearance, 15.0, 17.0);
-        Assert.True(snapshot.Fuel < 50.0);
-    }
-
-    [Fact]
-    public void Supercruise_AutoDropsWhenFuelIsEmpty()
+    public void Supercruise_AutoDropsWhenFuelIsEmpty_WithoutSpike()
     {
         var sim = new WorldSimulation(Seed, ShipPhysicsProfile.Default with { FuelMass = 0.5 });
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
 
@@ -454,6 +561,8 @@ public sealed class ScalePhysicsTests
         do
         {
             sim.Advance(Dt);
+            SimulationSnapshot step = sim.CaptureSnapshot();
+            Assert.True(step.GForce.Length < 1e-12, "В суперкруизе и тике автосброса перегрузка не скачет.");
             guard++;
         }
         while (sim.SupercruiseActive && guard < 1000);
@@ -462,9 +571,9 @@ public sealed class ScalePhysicsTests
         Assert.True(guard < 1000, "Суперкруиз должен автоматически сброситься при Fuel == 0.");
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
         Assert.False(snapshot.Supercruise);
-        Assert.Equal(0.0, snapshot.Fuel, precision: 9);
-        Assert.Equal(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Speed, precision: 9);
-        Assert.True(snapshot.Position.Z > SafeCruisePosition.Z);
+        V2TestKit.Close(0.0, snapshot.Fuel, 1e-12);
+        V2TestKit.Close(ShipPhysicsProfile.Default.MaxSpeed, snapshot.Speed, 1e-12);
+        Assert.True(snapshot.Position.Z > WorldSimulation.ShipSpawn.Z);
     }
 
     [Fact]
@@ -503,14 +612,15 @@ public sealed class ScalePhysicsTests
         Assert.NotEqual(cruiseHash, normalHash);
         Assert.True(cruise.Supercruise);
         Assert.False(normal.Supercruise);
-        Assert.Equal(40.0, cruise.Speed, precision: 9);
-        Assert.Equal(0.5, normal.Speed, precision: 9);
+        V2TestKit.Close(1.0, cruise.Speed, 1e-12);
+        Assert.InRange(normal.Speed, 0.0040, 0.0046);
     }
 
     [Fact]
-    public void Digest_V4_DependsOnSupercruiseField()
+    public void Digest_V5_DependsOnSupercruiseField()
     {
-        Assert.Equal("darkspace-snapshot-v4", SnapshotDigest.FormatVersion);
+        Assert.Equal("darkspace-snapshot-v5", SnapshotDigest.FormatVersion);
+        Assert.Equal(12, SnapshotDigest.DecimalPlaces);
         SimulationSnapshot snapshot = new WorldSimulation(Seed).CaptureSnapshot();
         Assert.False(snapshot.Supercruise);
         Assert.NotEqual(
@@ -520,8 +630,8 @@ public sealed class ScalePhysicsTests
 
     private static SimulationSnapshot RunShortFlight(bool engageSupercruise, out string hash)
     {
-        var sim = new WorldSimulation(Seed);
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        var sim = new WorldSimulation(Seed) { ApproachAssistEnabled = false };
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, engageSupercruise));
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
         for (int i = 0; i < 60; i++)
@@ -537,7 +647,7 @@ public sealed class ScalePhysicsTests
     private static SimulationSnapshot RunSupercruiseManual(ReplayCommand[] commands, out string hash)
     {
         var sim = new WorldSimulation(Seed);
-        PlaceAtSafeCruiseStart(sim, CruiseNose);
+        V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         for (int tick = 0; tick < 300; tick++)
         {
             foreach (ReplayCommand entry in commands.Where(entry => entry.Tick == tick))

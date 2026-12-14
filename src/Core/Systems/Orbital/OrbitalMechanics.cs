@@ -4,15 +4,28 @@ using DarkSpace.Core.Data;
 namespace DarkSpace.Core.Systems.Orbital;
 
 /// <summary>
-/// Кеплерова орбитальная механика: положение тела на орбите в заданный момент времени.
+/// Кеплерова орбитальная механика V2: положение и скорость тела на эллиптической орбите.
 /// </summary>
 /// <remarks>
-/// Детерминирована и не зависит от Godot. Задача Кеплера решается методом Ньютона —
-/// число итераций фиксировано, поэтому результат воспроизводим.
+/// <para>
+/// Детерминирована и не зависит от Godot. Поддерживаются эллиптические орбиты <c>0 ≤ e &lt; 1</c>;
+/// для <c>e ≥ 1</c> (парабола/гипербола) методы явно бросают <see cref="ArgumentOutOfRangeException"/>
+/// (универсальные переменные/гиперболические орбиты в V2 не используются генератором).
+/// </para>
+/// <para>
+/// Уравнение Кеплера <c>E − e·sinE = M</c> решается методом Галлея (кубическая сходимость):
+/// стартер <c>M + e·sinM</c> при <c>e &lt; 0.8</c> и Данби <c>M + 0.85·e·sign(sinM)</c> при <c>e ≥ 0.8</c>;
+/// не более 20 итераций; остановка при <c>|δ| ≤ 2e-15·(1 + |E|)</c> или <c>|f(E)| ≤ 1e-14</c>.
+/// Никакого молчаливого ограничения эксцентриситета.
+/// </para>
+/// <para>
+/// Поворот из перифокальной плоскости в инерциальную: <c>R = Rz(Ω)·Rx(i)·Rz(ω)</c> (активные
+/// повороты против часовой стрелки, сначала <c>Rz(ω)</c>, затем <c>Rx(i)</c>, затем <c>Rz(Ω)</c>).
+/// </para>
 /// </remarks>
 public static class OrbitalMechanics
 {
-    private const int KeplerIterations = 8;
+    private const int MaxKeplerIterations = 20;
     private const double TwoPi = Math.Tau;
 
     /// <summary>
@@ -21,6 +34,8 @@ public static class OrbitalMechanics
     /// <param name="orbit">Кеплеровы элементы орбиты.</param>
     /// <param name="timeSeconds">Время с начала отсчёта, в секундах.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="orbit"/> равен <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Если время не конечно или <c>e ≥ 1</c>.</exception>
+    /// <exception cref="ArgumentException">Если элементы орбиты некорректны.</exception>
     public static Vector3D PositionAt(OrbitData orbit, double timeSeconds)
     {
         ArgumentNullException.ThrowIfNull(orbit);
@@ -29,19 +44,77 @@ public static class OrbitalMechanics
         double meanAnomaly = Wrap(orbit.MeanAnomalyAtEpoch + (TwoPi * timeSeconds / orbit.PeriodSeconds));
         double eccentricAnomaly = SolveKepler(meanAnomaly, orbit.Eccentricity);
 
-        // Положение в плоскости орбиты (перицентр — вдоль +X).
         double cosE = Math.Cos(eccentricAnomaly);
         double sinE = Math.Sin(eccentricAnomaly);
         double x = orbit.SemiMajorAxis * (cosE - orbit.Eccentricity);
         double y = orbit.SemiMajorAxis * Math.Sqrt(1.0 - (orbit.Eccentricity * orbit.Eccentricity)) * sinE;
-        var inPlane = new Vector3D(x, y, 0.0);
-
-        return RotateToEcliptic(inPlane, orbit);
+        return RotateToEcliptic(new Vector3D(x, y, 0.0), orbit);
     }
 
     /// <summary>
-    /// Возвращает расстояние от звезды в заданный момент времени.
+    /// Возвращает скорость тела на орбите в заданный момент времени (в инерциальной системе).
     /// </summary>
+    /// <remarks>
+    /// Среднее движение берётся из сохранённого периода <c>n = 2π/T</c>, что согласовано с
+    /// <see cref="PositionAt"/> (период хранится без округления). В перифокальной плоскости:
+    /// <c>vx = −a·n·sinE/(1 − e·cosE)</c>, <c>vy = a·n·√(1−e²)·cosE/(1 − e·cosE)</c>.
+    /// </remarks>
+    /// <param name="orbit">Кеплеровы элементы орбиты.</param>
+    /// <param name="timeSeconds">Время с начала отсчёта, в секундах.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="orbit"/> равен <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Если время не конечно или <c>e ≥ 1</c>.</exception>
+    /// <exception cref="ArgumentException">Если элементы орбиты некорректны.</exception>
+    public static Vector3D VelocityAt(OrbitData orbit, double timeSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(orbit);
+        ValidateOrbit(orbit, timeSeconds);
+
+        double meanAnomaly = Wrap(orbit.MeanAnomalyAtEpoch + (TwoPi * timeSeconds / orbit.PeriodSeconds));
+        double eccentricAnomaly = SolveKepler(meanAnomaly, orbit.Eccentricity);
+
+        double cosE = Math.Cos(eccentricAnomaly);
+        double sinE = Math.Sin(eccentricAnomaly);
+        double e = orbit.Eccentricity;
+        double n = TwoPi / orbit.PeriodSeconds;
+        double denominator = 1.0 - (e * cosE);
+        double scale = orbit.SemiMajorAxis * n / denominator;
+        double vx = -scale * sinE;
+        double vy = scale * Math.Sqrt(1.0 - (e * e)) * cosE;
+        return RotateToEcliptic(new Vector3D(vx, vy, 0.0), orbit);
+    }
+
+    /// <summary>
+    /// Возвращает положение и скорость тела за один вызов решателя Кеплера.
+    /// </summary>
+    /// <param name="orbit">Кеплеровы элементы орбиты.</param>
+    /// <param name="timeSeconds">Время с начала отсчёта, в секундах.</param>
+    public static (Vector3D Position, Vector3D Velocity) StateAt(OrbitData orbit, double timeSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(orbit);
+        ValidateOrbit(orbit, timeSeconds);
+
+        double meanAnomaly = Wrap(orbit.MeanAnomalyAtEpoch + (TwoPi * timeSeconds / orbit.PeriodSeconds));
+        double eccentricAnomaly = SolveKepler(meanAnomaly, orbit.Eccentricity);
+
+        double cosE = Math.Cos(eccentricAnomaly);
+        double sinE = Math.Sin(eccentricAnomaly);
+        double e = orbit.Eccentricity;
+        double sqrtOneMinusE2 = Math.Sqrt(1.0 - (e * e));
+        double x = orbit.SemiMajorAxis * (cosE - e);
+        double y = orbit.SemiMajorAxis * sqrtOneMinusE2 * sinE;
+        double n = TwoPi / orbit.PeriodSeconds;
+        double scale = orbit.SemiMajorAxis * n / (1.0 - (e * cosE));
+        double vx = -scale * sinE;
+        double vy = scale * sqrtOneMinusE2 * cosE;
+
+        return (RotateToEcliptic(new Vector3D(x, y, 0.0), orbit), RotateToEcliptic(new Vector3D(vx, vy, 0.0), orbit));
+    }
+
+    /// <summary>
+    /// Возвращает расстояние от фокуса (звезды) в заданный момент времени.
+    /// </summary>
+    /// <param name="orbit">Кеплеровы элементы орбиты.</param>
+    /// <param name="timeSeconds">Время с начала отсчёта, в секундах.</param>
     public static double RadiusAt(OrbitData orbit, double timeSeconds)
     {
         ArgumentNullException.ThrowIfNull(orbit);
@@ -52,10 +125,11 @@ public static class OrbitalMechanics
     }
 
     /// <summary>
-    /// Решает уравнение Кеплера E − e·sinE = M методом Ньютона.
+    /// Решает уравнение Кеплера E − e·sinE = M методом Галлея с ограничением 20 итераций.
     /// </summary>
     /// <param name="meanAnomaly">Средняя аномалия M, в радианах.</param>
-    /// <param name="eccentricity">Эксцентриситет e.</param>
+    /// <param name="eccentricity">Эксцентриситет e в диапазоне [0, 1).</param>
+    /// <exception cref="ArgumentOutOfRangeException">Если M не конечно, e вне [0, 1) или не конечно.</exception>
     public static double SolveKepler(double meanAnomaly, double eccentricity)
     {
         if (!double.IsFinite(meanAnomaly))
@@ -68,22 +142,38 @@ public static class OrbitalMechanics
             throw new ArgumentOutOfRangeException(nameof(eccentricity), eccentricity, "Эксцентриситет должен быть в диапазоне [0, 1).");
         }
 
-        double e = Math.Clamp(eccentricity, 0.0, 0.95);
-        double m = Wrap(meanAnomaly);
-
-        // Хорошее начальное приближение.
-        double eccAnomaly = e < 0.8 ? m : Math.PI;
-
-        for (int i = 0; i < KeplerIterations; i++)
+        double m = WrapSigned(meanAnomaly);
+        if (eccentricity == 0.0 || m == 0.0)
         {
-            double f = eccAnomaly - (e * Math.Sin(eccAnomaly)) - m;
-            double fPrime = 1.0 - (e * Math.Cos(eccAnomaly));
-            if (Math.Abs(fPrime) < 1e-12)
+            return m;
+        }
+
+        // Стартер: для умеренных e — M + e·sinM; для e ≥ 0.8 — приближение Данби.
+        double eccAnomaly = eccentricity < 0.8
+            ? m + (eccentricity * Math.Sin(m))
+            : m + (0.85 * eccentricity * Math.Sign(Math.Sin(m)));
+
+        for (int i = 0; i < MaxKeplerIterations; i++)
+        {
+            double sinE = Math.Sin(eccAnomaly);
+            double cosE = Math.Cos(eccAnomaly);
+            double f = eccAnomaly - (eccentricity * sinE) - m;
+            double fPrime = 1.0 - (eccentricity * cosE);
+            if (Math.Abs(f) <= 1e-14)
             {
                 break;
             }
 
-            eccAnomaly -= f / fPrime;
+            // Галлей: δ = −f / (f' − f·f''/(2·f')), f'' = e·sinE.
+            double fSecond = eccentricity * sinE;
+            double halleyDenominator = fPrime - (f * fSecond / (2.0 * fPrime));
+            double delta = halleyDenominator != 0.0 ? -f / halleyDenominator : -f / fPrime;
+            eccAnomaly += delta;
+
+            if (Math.Abs(delta) <= 2e-15 * (1.0 + Math.Abs(eccAnomaly)))
+            {
+                break;
+            }
         }
 
         return eccAnomaly;
@@ -149,5 +239,11 @@ public static class OrbitalMechanics
         }
 
         return wrapped;
+    }
+
+    private static double WrapSigned(double angle)
+    {
+        double wrapped = Wrap(angle);
+        return wrapped > Math.PI ? wrapped - TwoPi : wrapped;
     }
 }

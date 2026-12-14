@@ -1,3 +1,4 @@
+using DarkSpace.Core.Data;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
@@ -22,7 +23,14 @@ public sealed class MultiplayerLoopbackIntegrationTests
         var client = new GameClient(clientTransport);
         server.AddConnection(1, serverTransport);
 
-        client.Send(new MoveCommand(1, 0, 0.7, 0.2));
+        // Сначала отворачиваем нос от станции (питч), чтобы не врезаться в неё на первом же импульсе тяги.
+        client.Send(new RotateCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 15; i++)
+        {
+            server.Step(Dt);
+        }
+
+        client.Send(new MoveCommand(1, 1, 0.7, 0.2));
         for (int i = 0; i < 120; i++)
         {
             server.Step(Dt);
@@ -34,6 +42,7 @@ public sealed class MultiplayerLoopbackIntegrationTests
         // Позиция, вычисленная сервером, доходит до клиента без искажений.
         Assert.Equal(server.CurrentSnapshot.Position, client.Latest.Position);
         Assert.True(client.Latest.Speed > 0, "После тяги вперёд в элитовской модели должна быть скорость.");
+        Assert.False(client.Latest.Destroyed);
         Assert.True((client.Latest.Position - WorldSimulation.ShipSpawn).Length > 0);
     }
 
@@ -126,8 +135,9 @@ public sealed class MultiplayerLoopbackIntegrationTests
         var client = new GameClient(clientTransport);
         server.AddConnection(1, serverTransport);
 
-        // Разворот (крен) + тяга вперёд: корабль летит туда, куда смотрит.
-        client.Send(new RotateCommand(1, 0, 0.0, 0.0, 1.0));
+        // Разворот по тангажу (нос уходит от станции) + тяга вперёд: корабль летит туда, куда смотрит.
+        Vector3D initialPosition = server.CurrentSnapshot.Position;
+        client.Send(new RotateCommand(1, 0, 1.0, 0.0, 0.0));
         for (int i = 0; i < 20; i++)
         {
             server.Step(Dt);
@@ -142,7 +152,9 @@ public sealed class MultiplayerLoopbackIntegrationTests
         Assert.NotNull(client.Latest);
         Assert.Equal(server.CurrentSnapshot.Position, client.Latest!.Position);
         Assert.True(client.Latest.Speed > 0, "После тяги вперёд должна быть скорость.");
-        Assert.True((client.Latest.Position - WorldSimulation.ShipSpawn).Length > 0, "Корабль должен сместиться.");
+        Assert.False(client.Latest.Destroyed);
+        Assert.True((client.Latest.Position - initialPosition).Length > 0.001, "Корабль должен сместиться.");
+        Assert.True((client.Latest.Position - WorldSimulation.ShipSpawn).Length > 0);
     }
 
     [Fact]
@@ -157,11 +169,16 @@ public sealed class MultiplayerLoopbackIntegrationTests
         double mu = server.GravitationalParameter;
         double Energy(SimulationSnapshot s) => Astro.SoftenedSpecificEnergy(mu, WorldSimulation.GravitySoftening, s.Position, s.Velocity);
 
-        // Придаём импульс один раз, затем обнуляем тягу и даём двигаться только под гравитацией.
-        clientTransport.Send(new NetworkMessage(NetMessageType.Command, 1, 0, CommandCodec.Encode(new MoveCommand(1, 0, 1.0, 0.0, 0.3))));
+        // V2: в Newtonian гравитация всех планет не консервативна в звёздной системе, а спавн у станции
+        // падал бы на планету. Ставим корабль вдали от планет (20 AU над плоскостью эклиптики).
+        server.InitializeShip(new DarkSpace.Core.Data.Vector3D(0.0, 0.0, 20.0), DarkSpace.Core.Data.Vector3D.Zero);
+
+        // Придаём импульс один раз, затем обнуляем тягу и даём двигаться только под гравитацией звезды.
+        clientTransport.Send(new NetworkMessage(NetMessageType.Command, 1, 0, CommandCodec.Encode(new MoveCommand(1, 0, 1.0, 0.2, 0.0))));
         server.Step(Dt);
         clientTransport.Send(new NetworkMessage(NetMessageType.Command, 1, 1, CommandCodec.Encode(new MoveCommand(1, 1, 0.0, 0.0, 0.0))));
         server.Step(Dt);
+        Assert.False(server.CurrentSnapshot.Destroyed);
         double e0 = Energy(server.CurrentSnapshot);
 
         for (int i = 0; i < 2000; i++)

@@ -4,11 +4,12 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.Systems.Planets;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
 
-/// <summary>Регрессии P0-аудита физики: топливо, стыковка, спавн, прыжок, NaN, перегрузка.</summary>
+/// <summary>Регрессии P0-аудита физики V2: топливо, стыковка, посадка, спавн, прыжок, NaN, перегрузка.</summary>
 public sealed class PhysicsAuditTests
 {
     private const double Dt = 1.0 / 60.0;
@@ -29,8 +30,9 @@ public sealed class PhysicsAuditTests
         throw new Xunit.Sdk.XunitException("Не найдено системы со станцией для теста.");
     }
 
-    private static void BurnFuelToZero(WorldSimulation sim)
+    private static void BurnFuelToZeroInNewtonian(WorldSimulation sim)
     {
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0, 0.0));
         int guard = 0;
         while (sim.Fuel > 0.0 && guard++ < 6000)
@@ -41,17 +43,16 @@ public sealed class PhysicsAuditTests
         }
 
         Assert.Equal(0.0, sim.Fuel);
+        Assert.True(guard < 6000);
     }
 
-    [Theory]
-    [InlineData(FlightMode.EliteAligned)]
-    [InlineData(FlightMode.Newtonian)]
-    public void ZeroFuel_ThrustHasNoEffect(FlightMode mode)
+    [Fact]
+    public void ZeroFuel_ThrustHasNoEffect_Newtonian()
     {
-        var idle = new WorldSimulation(4242) { FlightMode = mode };
-        var thrusting = new WorldSimulation(4242) { FlightMode = mode };
-        BurnFuelToZero(idle);
-        BurnFuelToZero(thrusting);
+        var idle = new WorldSimulation(4242) { FlightMode = FlightMode.Newtonian };
+        var thrusting = new WorldSimulation(4242) { FlightMode = FlightMode.Newtonian };
+        BurnFuelToZeroInNewtonian(idle);
+        BurnFuelToZeroInNewtonian(thrusting);
         AssertSameMotion(idle.CaptureSnapshot(), thrusting.CaptureSnapshot());
 
         idle.Enqueue(new MoveCommand(1, 2, 0.0, 0.0, 0.0));
@@ -65,7 +66,27 @@ public sealed class PhysicsAuditTests
         // Команда тяги в снимке отличается, но при нулевом топливе она не влияет на движение.
         Assert.Equal(0.0, idle.CaptureSnapshot().Fuel);
         Assert.Equal(0.0, thrusting.CaptureSnapshot().Fuel);
+        AssertNotEqualThrust(idle.CaptureSnapshot(), thrusting.CaptureSnapshot());
         AssertSameMotion(idle.CaptureSnapshot(), thrusting.CaptureSnapshot());
+    }
+
+    [Fact]
+    public void ZeroFuel_EliteAligned_ThrustHasNoEffect()
+    {
+        var sim = new WorldSimulation(4242, ShipPhysicsProfile.Default with { FuelMass = 0.0 });
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
+        SimulationSnapshot before = sim.CaptureSnapshot();
+        sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
+        for (int i = 0; i < 60; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        SimulationSnapshot after = sim.CaptureSnapshot();
+        Assert.Equal(0.0, after.Speed, 12);
+        Assert.Equal(before.Position, after.Position);
+        Assert.Equal(0.0, after.Fuel, 12);
+        Assert.Equal(0.0, after.GForce.Length, 12);
     }
 
     private static void AssertSameMotion(SimulationSnapshot expected, SimulationSnapshot actual)
@@ -77,25 +98,32 @@ public sealed class PhysicsAuditTests
         Assert.Equal(expected.GForce, actual.GForce);
     }
 
+    private static void AssertNotEqualThrust(SimulationSnapshot a, SimulationSnapshot b)
+    {
+        Assert.NotEqual(a.Thrust, b.Thrust);
+    }
+
     [Fact]
     public void DockStation_FollowsMovingStationAfterTime()
     {
         (int systemIndex, _) = FindStationSystem();
         var sim = new WorldSimulation(StationSeed);
         sim.SetCurrentSystem(0, systemIndex);
-
-        // Сначала прокручиваем время, чтобы станция ушла с начальной позиции.
         for (int i = 0; i < 300; i++)
         {
             sim.Advance(Dt);
         }
 
         Vector3D stationNow = sim.SystemModel.StationPosition(sim.SimTime);
-        sim.InitializeShip(stationNow, Vector3D.Zero);
+        Vector3D hostNow = sim.SystemModel.BodyPosition(sim.SystemModel.Station!.HostBodyIndex, sim.SimTime);
+        Vector3D outward = (stationNow - hostNow).Normalized();
+        sim.InitializeShip(stationNow + (outward * (sim.SystemModel.StationDockRadius * 4.0)), Vector3D.Zero);
         sim.Enqueue(new DockStationCommand(1, 1));
         sim.Advance(Dt);
         Assert.True(sim.DockedStation);
         Assert.Equal(-1, sim.DockedBodyIndex);
+        V2TestKit.Close(sim.SystemModel.StationDockRadius,
+            sim.SystemModel.DistanceToStation(sim.CaptureSnapshot().Position, sim.SimTime), 1e-11);
         Vector3D dockedPosition = sim.CaptureSnapshot().Position;
 
         for (int i = 0; i < 600; i++)
@@ -105,39 +133,54 @@ public sealed class PhysicsAuditTests
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
         Assert.True(snapshot.DockedStation);
-        Assert.True((snapshot.Position - dockedPosition).Length > SystemScale.StationRadius,
+        Assert.True((snapshot.Position - dockedPosition).Length > sim.SystemModel.StationRadius,
             "Корабль должен двигаться вместе со станцией.");
         double distance = sim.SystemModel.DistanceToStation(snapshot.Position, snapshot.SimTime);
-        Assert.True(distance <= sim.SystemModel.StationDockRadius + 1e-6,
+        Assert.True(distance <= sim.SystemModel.StationDockRadius + 1e-10,
             $"Состыкованный корабль отстал от станции: {distance}");
         Assert.Equal(0.0, snapshot.Velocity.Length, precision: 9);
         Assert.Equal(0.0, snapshot.GForce.Length, precision: 9);
+        Assert.False(snapshot.Landing.Phase == LandingPhase.Landed);
     }
 
     [Fact]
-    public void DockBody_PutsShipOnDockSphereAndFollowsOrbit()
+    public void DockCommand_InCorridor_StartsDescentAndLandsOnSurface_FollowsOrbit()
     {
-        var sim = new WorldSimulation(1234);
-        Vector3D bodyPosition = sim.SystemModel.BodyPosition(0, sim.SimTime);
-        double bodyRadius = sim.SystemModel.BodyRadius(0);
-        sim.InitializeShip(
-            bodyPosition + (new Vector3D(1.0, 0.0, 0.0) * (bodyRadius + (SystemScale.DockingMargin * 0.5))),
-            new Vector3D(5.0, 0.0, 0.0));
+        ulong landingSeed = V2TestKit.FindWorldSeed(
+            type => type != PlanetType.GasGiant && type != PlanetType.Ice,
+            requireStation: true);
+        var sim = new WorldSimulation(landingSeed);
+        StarSystemModel model = sim.SystemModel;
+        double bodyRadius = model.BodyRadius(0);
+        (Vector3D start, Vector3D nose) = V2TestKit.PlanetNormalApproach(sim, 0, clearance: 10.0 * bodyRadius);
+        V2TestKit.PlaceAt(sim, start, nose, speed: 0.0);
         sim.Enqueue(new SetTargetCommand(1, 0, 0));
         sim.Enqueue(new DockCommand(1, 1));
         sim.Advance(Dt);
 
-        SimulationSnapshot docked = sim.CaptureSnapshot();
-        Assert.Equal(0, docked.DockedBodyIndex);
-        Assert.False(docked.DockedStation);
-        double dockRadius = sim.SystemModel.DockRadius(0);
-        Assert.Equal(dockRadius, sim.SystemModel.DistanceToBody(0, docked.Position, docked.SimTime), precision: 6);
-        Assert.True(sim.SystemModel.DistanceToBody(0, docked.Position, docked.SimTime) > bodyRadius,
-            "Посадка не должна телепортировать корабль в центр планеты.");
-        Assert.Equal(0.0, docked.Velocity.Length, precision: 9);
-        Assert.Equal(0.0, docked.GForce.Length, precision: 9);
+        SimulationSnapshot descending = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Descent, descending.Landing.Phase);
+        Assert.Equal(-1, descending.DockedBodyIndex);
+        V2TestKit.Close(50.0 - LandingProfile.LandingFuelCost, descending.Fuel, 1e-12);
 
-        Vector3D dockedPosition = docked.Position;
+        for (int i = 1; i < 480; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        SimulationSnapshot landed = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Landed, landed.Landing.Phase);
+        Assert.Equal(0, landed.DockedBodyIndex);
+        Assert.False(landed.DockedStation);
+        double surfaceDistance = model.DistanceToBody(0, landed.Position, landed.SimTime);
+        double maxElevationAu = PlanetTerrain.MaxElevationKm / ScaleModelV2.AuKm;
+        Assert.InRange(surfaceDistance, bodyRadius - 1e-12, bodyRadius + maxElevationAu + 1e-9);
+        Assert.True(surfaceDistance >= bodyRadius - 1e-12, "Посадка не должна телепортировать корабль в центр планеты.");
+        Assert.Equal(0.0, landed.Velocity.Length, precision: 9);
+        Assert.Equal(0.0, landed.GForce.Length, precision: 9);
+
+        Vector3D landedPosition = landed.Position;
+        double landedDistance = surfaceDistance;
         for (int i = 0; i < 300; i++)
         {
             sim.Advance(Dt);
@@ -145,8 +188,10 @@ public sealed class PhysicsAuditTests
 
         SimulationSnapshot later = sim.CaptureSnapshot();
         Assert.Equal(0, later.DockedBodyIndex);
-        Assert.True((later.Position - dockedPosition).Length > 0.1, "Посаженный корабль должен двигаться по орбите планеты.");
-        Assert.Equal(dockRadius, sim.SystemModel.DistanceToBody(0, later.Position, later.SimTime), precision: 6);
+        Assert.Equal(LandingPhase.Landed, later.Landing.Phase);
+        Assert.True((later.Position - landedPosition).Length > bodyRadius * 10.0,
+            "Севший корабль должен двигаться по орбите планеты.");
+        V2TestKit.Close(landedDistance, model.DistanceToBody(0, later.Position, later.SimTime), 1e-9);
     }
 
     [Fact]
@@ -168,6 +213,13 @@ public sealed class PhysicsAuditTests
                     double distance = sim.SystemModel.DistanceToBody(b, snapshot.Position, snapshot.SimTime);
                     Assert.True(distance > sim.SystemModel.BodyRadius(b),
                         $"Спавн внутри тела {b}: seed={seed} system={s} distance={distance}");
+                }
+
+                if (sim.SystemModel.HasStation)
+                {
+                    double stationDistance = sim.SystemModel.DistanceToStation(snapshot.Position, snapshot.SimTime);
+                    Assert.True(stationDistance > sim.SystemModel.StationRadius,
+                        $"Спавн внутри станции: seed={seed} system={s}");
                 }
             }
         }
@@ -191,14 +243,17 @@ public sealed class PhysicsAuditTests
         Vector3D forward = snapshot.Orientation.Rotate(ShipAxes.Forward);
         Assert.True(Vector3D.Dot(forward, toStation) > 0.999, "Корабль должен смотреть на станцию.");
         double distance = (station - snapshot.Position).Length;
-        Assert.True(distance >= (SystemScale.StationRadius * 10.0) - 1e-6,
+        Assert.True(distance >= (SystemScale.StationRadius * 10.0) - 1e-12,
             $"Спавн слишком близко к станции: {distance}");
+        Assert.True(distance <= (SystemScale.StationRadius * 10.0) + 1e-12,
+            "Спавн должен быть на 10 радиусах станции (20 км).");
     }
 
     [Fact]
     public void Jump_InsufficientFuel_RejectedWithoutStateChange()
     {
-        var sim = new WorldSimulation(777);
+        var sim = new WorldSimulation(777) { FlightMode = FlightMode.Newtonian };
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         double cost = sim.MaxFuel * WorldSimulation.JumpFuelFraction;
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0, 0.0));
         int guard = 0;
@@ -208,6 +263,7 @@ public sealed class PhysicsAuditTests
         }
 
         Assert.True(sim.Fuel < cost);
+        Assert.False(sim.Destroyed);
         sim.Enqueue(new MoveCommand(1, 2, 0.0, 0.0, 0.0));
         sim.Advance(Dt);
         double fuelBefore = sim.Fuel;
@@ -309,6 +365,7 @@ public sealed class PhysicsAuditTests
     public void GForce_EliteTurn_CountsCentripetalOnce()
     {
         var sim = new WorldSimulation(4242) { ApproachAssistEnabled = false };
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0, 0.0));
         for (int i = 0; i < 60; i++)
         {
@@ -323,10 +380,11 @@ public sealed class PhysicsAuditTests
         }
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        Assert.True(snapshot.Speed > 0.1);
+        Assert.True(snapshot.Speed > 0.001);
         Assert.True(snapshot.AngularVelocity.Length > 0.1);
         double expected = Vector3D.Cross(snapshot.AngularVelocity, snapshot.Velocity).Length / GForce.StandardGravity;
-        Assert.Equal(expected, snapshot.GForce.Length, precision: 6);
+        V2TestKit.Relative(expected, snapshot.GForce.Length, 1e-9, "ω×v учитывается один раз и делится на g₀ = 0.1816");
+        Assert.True(expected < GForce.WarningThreshold);
     }
 
     [Fact]
@@ -339,10 +397,9 @@ public sealed class PhysicsAuditTests
         sim.Enqueue(new MoveCommand(1, 2, 1.0, 0.0, 0.0));
         sim.Advance(Dt);
         SimulationSnapshot after = sim.CaptureSnapshot();
-        double expected = sim.ShipMass > 0
-            ? ShipPhysicsProfile.Default.Thrust / (ShipPhysicsProfile.Default.DryMass + sim.Fuel) / GForce.StandardGravity
-            : 0.0;
-        Assert.Equal(expected, after.GForce.Length, precision: 2);
+        double expected = ShipPhysicsProfile.Default.Thrust / (ShipPhysicsProfile.Default.DryMass + sim.Fuel)
+            / GForce.StandardGravity;
+        V2TestKit.Relative(expected, after.GForce.Length, 1e-9);
     }
 
     [Fact]
@@ -353,6 +410,8 @@ public sealed class PhysicsAuditTests
         Assert.Throws<ArgumentException>(() => OrbitalMechanics.PositionAt(orbit with { PeriodSeconds = 0.0 }, 1.0));
         Assert.Throws<ArgumentException>(() => OrbitalMechanics.PositionAt(orbit with { SemiMajorAxis = -1.0 }, 1.0));
         Assert.Throws<ArgumentException>(() => OrbitalMechanics.PositionAt(orbit with { Eccentricity = 1.0 }, 1.0));
+        Assert.Throws<ArgumentException>(() => OrbitalMechanics.VelocityAt(orbit with { Eccentricity = 1.0 }, 1.0));
+        Assert.Throws<ArgumentException>(() => OrbitalMechanics.VelocityAt(orbit with { PeriodSeconds = -5.0 }, 1.0));
         Assert.Throws<ArgumentOutOfRangeException>(() => OrbitalMechanics.SolveKepler(1.0, 1.0));
         Assert.Throws<ArgumentOutOfRangeException>(() => OrbitalMechanics.SolveKepler(double.NaN, 0.1));
     }

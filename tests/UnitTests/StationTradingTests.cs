@@ -55,6 +55,28 @@ public sealed class StationTradingTests
     }
 
     [Fact]
+    public void DockStation_RequiresCaptureRange_005Au()
+    {
+        int systemIndex = FindStationSystemIndex();
+        var sim = new WorldSimulation(0x571A7104UL);
+        sim.SetCurrentSystem(sim.GalaxyIndex, systemIndex);
+        StarSystemModel model = sim.SystemModel;
+        Vector3D station = model.StationPosition(sim.SimTime);
+        Vector3D host = model.BodyPosition(model.Station!.HostBodyIndex, sim.SimTime);
+        Vector3D outward = (station - host).Normalized();
+
+        sim.InitializeShip(station + (outward * 0.06), Vector3D.Zero);
+        sim.Enqueue(new DockStationCommand(1, 0));
+        sim.Advance(Dt);
+        Assert.False(sim.DockedStation, "Вне зоны 0.05 AU стыковка должна быть отклонена.");
+
+        sim.InitializeShip(station + (outward * 0.049), Vector3D.Zero);
+        sim.Enqueue(new DockStationCommand(1, 1));
+        sim.Advance(Dt);
+        Assert.True(sim.DockedStation, "Внутри зоны 0.05 AU guided capture должна срабатывать.");
+    }
+
+    [Fact]
     public void DockStation_WhenFar_DoesNothing()
     {
         var sim = new WorldSimulation(0x571A7104UL);

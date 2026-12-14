@@ -61,6 +61,7 @@ public sealed class WorldSimulationTests
     public void Move_ThrustsAlongNose()
     {
         var sim = new WorldSimulation(1);
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         Vector3D spawn = sim.CaptureSnapshot().Position;
         // Тяга вперёд должна разгонять корабль вдоль его носа (а не по мировым осям).
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
@@ -80,6 +81,7 @@ public sealed class WorldSimulationTests
     public void Thrust_IsClampedToUnitLength()
     {
         var sim = new WorldSimulation(1);
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new MoveCommand(1, 0, 100.0, 0.0));
         sim.Advance(Dt);
         SimulationSnapshot snap = sim.CaptureSnapshot();
@@ -171,7 +173,8 @@ public sealed class WorldSimulationTests
 
     private static SimulationSnapshot RunScripted(out WorldSimulation sim)
     {
-        sim = new WorldSimulation(0x5151);
+        sim = new WorldSimulation(0x5151) { ApproachAssistEnabled = false };
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new MoveCommand(1, 0, 0.5, 0.5));
         sim.Enqueue(new BuyItemCommand(1, 1, 12, 3));
         sim.Enqueue(new ChatCommand(1, 2, "Полёт нормальный."));

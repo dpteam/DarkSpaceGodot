@@ -15,9 +15,9 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="WorldSeed">Мировой сид вселенной.</param>
 /// <param name="Tick">Номер тика.</param>
 /// <param name="SimTime">Модельное время симуляции в секундах.</param>
-/// <param name="Position">Позиция корабля игрока в системе (3D).</param>
-/// <param name="Velocity">Скорость корабля игрока (3D).</param>
-/// <param name="Speed">Скалярная скорость корабля: обычная (до 4 SU/с) или суперкруиза (до 200 SU/с, см. <c>Supercruise</c>).</param>
+/// <param name="Position">Позиция корабля игрока в системе (3D, инерциальные AU).</param>
+/// <param name="Velocity">Скорость корабля в активной системе отсчёта (3D, AU/с): инерциальная вне локального фрейма, относительно планеты-фрейма в EliteAligned; в доке/на поверхности — ноль.</param>
+/// <param name="Speed">Скалярная скорость корабля в активной системе отсчёта: обычная (до 0.02 AU/с) или суперкруиза (до 1.0 AU/с, см. <c>Supercruise</c>).</param>
 /// <param name="Orientation">Ориентация корабля (кватернион).</param>
 /// <param name="AngularVelocity">Угловая скорость корабля (3D).</param>
 /// <param name="GForce">Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g.</param>
@@ -42,7 +42,8 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="Cargo">Содержимое трюма (id предмета → количество).</param>
 /// <param name="ChatLog">Последние сообщения чата.</param>
 /// <param name="Computer">Наблюдаемое состояние бортового ПК «Архитектор-16» (экран, регистры, заряд прыжка).</param>
-/// <param name="Supercruise">Активен ли детерминированный суперкруиз (в снимке <see cref="Speed"/> тогда в SU/с до 200).</param>
+/// <param name="Supercruise">Активен ли детерминированный суперкруиз (в снимке <see cref="Speed"/> тогда в AU/с до 1.0).</param>
+/// <param name="Landing">Состояние посадки/взлёта (фаза, тело, прогресс, высота, площадка); добавляется последним в v5.</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -74,4 +75,5 @@ public sealed record SimulationSnapshot(
     IReadOnlyDictionary<int, int> Cargo,
     IReadOnlyList<string> ChatLog,
     Archi16Snapshot Computer,
-    bool Supercruise);
+    bool Supercruise,
+    LandingSnapshot Landing);

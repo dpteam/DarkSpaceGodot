@@ -18,7 +18,15 @@ namespace DarkSpace.Core.Systems.Physics;
 /// (реакционная система): при 0 вращение чисто ньютоновское (угловой момент сохраняется),
 /// при &gt;0 угловая скорость выходит на заданную с откликом <see cref="TurnResponsiveness"/>.
 /// </para>
-/// <para>Единицы самосогласованы: масса — условные единицы, тяга — масса·SU/с², v_e — SU/с.</para>
+/// <para>
+/// Единицы V2 самосогласованы: длина — AU, время — игровые секунды (κ = 52 596), масса — условные
+/// единицы (50 + 50), тяга — масса·AU/с², v_e — AU/с. Профиль по умолчанию:
+/// <c>F = 0.45</c>, <c>v_e = 0.54</c>, <c>m₀ = 100</c>, <c>m_f = 50</c>;
+/// <c>mdot = F/v_e = 0.8333 массы/с</c> (полный бак горит 60 с),
+/// <c>Δv = v_e·ln 2 = 0.37429948 AU/с</c>,
+/// <c>a₀ = F/m₀ = 0.0045 AU/с²</c> (= <see cref="SpeedAcceleration"/>), пустой корабль 0.009 AU/с²,
+/// <c>MaxSpeed = 0.02 AU/с</c>. Полная тяга даёт 0.0045/0.1816 ≈ 0.0248 g (g₀ = 9.82 м/с²).
+/// </para>
 /// </remarks>
 /// <param name="DryMass">Сухая масса (без топлива).</param>
 /// <param name="FuelMass">Начальная масса топлива.</param>
@@ -31,8 +39,8 @@ namespace DarkSpace.Core.Systems.Physics;
 /// <param name="AngularDamping">Коэффициент углового демпфирования (1/с): 0 — чистый Ньютон, &gt;0 — стабилизаторы.</param>
 /// <param name="LateralThrustFactor">Доля тяги латеральных/вертикальных двигателей от основной (0..1).</param>
 /// <param name="ReverseThrustFactor">Доля тяги обратного хода от основной (0..1).</param>
-/// <param name="MaxSpeed">Максимальная скорость в элитовской модели полёта (SU/с).</param>
-/// <param name="SpeedAcceleration">Ускорение изменения скорости в элитовской модели (SU/с²).</param>
+/// <param name="MaxSpeed">Максимальная скорость в элитовской модели полёта (AU/с).</param>
+/// <param name="SpeedAcceleration">Ускорение изменения скорости в элитовской модели (AU/с²); в V2 равно F/m₀ = 0.0045 и совпадает с тормозным ускорением лимитера подлёта.</param>
 /// <param name="TurnResponsiveness">Отзывчивость разворота в элитовской модели (1/с): скорость, с которой
 /// угловая скорость выходит на заданную.</param>
 /// <param name="PitchAuthority">Доля максимальной угловой скорости на тангаже (0..1).</param>
@@ -55,19 +63,22 @@ public readonly record struct ShipPhysicsProfile(
     double YawAuthority = 0.35,
     double RollAuthority = 0.9)
 {
-    /// <summary>Профиль корабля игрока по умолчанию: m₀=100, m_f=50, F=50, v_e=60, 60 с полной тяги, Δv≈41.59 SU/с.</summary>
+    /// <summary>
+    /// Профиль корабля игрока V2: m₀ = 100, m_f = 50, F = 0.45, v_e = 0.54 AU/с, 60 с полной тяги,
+    /// Δv = 0.37429948 AU/с, MaxSpeed = 0.02 AU/с, a₀ = F/m₀ = 0.0045 AU/с².
+    /// </summary>
     public static ShipPhysicsProfile Default => new(
         DryMass: 50.0,
         FuelMass: 50.0,
-        Thrust: 50.0,
-        ExhaustVelocity: 60.0,
+        Thrust: 0.45,
+        ExhaustVelocity: 0.54,
         AngularAcceleration: 5.0,
         MaxAngularRate: 1.8,
         AngularDamping: 3.0,
         LateralThrustFactor: 1.0,
         ReverseThrustFactor: 1.0,
-        MaxSpeed: 4.0,
-        SpeedAcceleration: 0.5,
+        MaxSpeed: 0.02,
+        SpeedAcceleration: 0.0045,
         TurnResponsiveness: 14.0,
         PitchAuthority: 1.0,
         YawAuthority: 0.35,

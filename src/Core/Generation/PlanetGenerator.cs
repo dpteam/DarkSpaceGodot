@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Generation;
@@ -54,8 +55,10 @@ public static class PlanetGenerator
 
         string name = $"{system.Name} {RomanNumeral(planetIndex + 1)}";
         PlanetType type = PickPlanetType(random, system.Star);
-        double gravity = Math.Round(random.NextGaussian(1.0, 0.6) + (type == PlanetType.GasGiant ? 1.2 : 0.0), 2);
-        gravity = Math.Max(0.05, gravity);
+        // V2: гравитация поверхности детерминированно следует из типа (радиус и плотность → μ/R²),
+        // а не из случайной величины. В единицах g (1.0 = земная).
+        double gravity = Math.Round(ScaleModelV2.PlanetSurfaceGravityG(type), 2);
+        gravity = Math.Max(0.01, gravity);
 
         string atmosphere = type == PlanetType.GasGiant
             ? "водорода, гелия и чьего-то самолюбия"

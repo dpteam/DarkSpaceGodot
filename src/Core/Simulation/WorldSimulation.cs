@@ -8,13 +8,14 @@ using DarkSpace.Core.Systems.Factions;
 using DarkSpace.Core.Systems.Items;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Core.Systems.Travel;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Simulation;
 
 /// <summary>
-/// Детерминированная тик-симуляция мира: единый источник истины для геймплея и мультиплеера.
+/// Детерминированная тик-симуляция мира V2: единый источник истины для геймплея и мультиплеера.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,21 +24,33 @@ namespace DarkSpace.Core.Simulation;
 /// шаг физики на фиксированный интервал времени.
 /// </para>
 /// <para>
-/// Полёт — 6-степенная модель в духе Frontier/Elite: у корабля есть положение, <b>ориентация</b>
-/// (кватернион) и угловая скорость. Тяга идёт вдоль <b>носа корабля</b> в его локальной системе
-/// (<see cref="ShipAxes"/>), а не в мировых осях. Вращение — угловая динамика: управление задаёт
-/// угловое ускорение, ориентация интегрируется по угловой скорости. При <see cref="AngularAssistDamping"/> = 0
-/// угловой момент сохраняется (чистый Ньютон), при &gt;0 работают стабилизаторы (как в игре).
+/// Единицы V2: длина — AU, время — игровые секунды (κ = 52 596: земной год = 600 с), μ — AU³/с²,
+/// g₀ перегрузки = 0.1816013122 AU/с² (≡ 9.82 м/с²). Полёт — 6-степенная модель: положение,
+/// ориентация (кватернион), угловая скорость; тяга вдоль носа в локальных осях (<see cref="ShipAxes"/>).
 /// </para>
 /// <para>
-/// Поступательная динамика — второй закон Ньютона (a = F/m, масса растёт с топливом), сглаженная
-/// гравитация звезды с единым гравитационным параметром μ, и ракетное уравнение Циолковского.
-/// Интегратор — полушаговый Эйлера (симплектический).
+/// Поступательная динамика:
+/// <list type="bullet">
+/// <item><description><see cref="FlightMode.Newtonian"/> — инерция, тяга F/m с расходом топлива по
+/// Циолковскому, ньютоновская гравитация звезды и всех планет (<see cref="GravitySolver"/>),
+/// интегратор velocity Verlet (kick-drift-kick).</description></item>
+/// <item><description><see cref="FlightMode.EliteAligned"/> — скорость вдоль носа с ограничением
+/// положения РУД; ускорение F/m(t), топливо тратится только на реальное изменение скорости
+/// (нет расхода на упоре MaxSpeed); тормозной лимитер подлёта; локальный фрейм планеты с
+/// непрерывным преобразованием скорости при входе/выходе.</description></item>
+/// <item><description>Суперкруиз — игровая абстракция ядра (1.0 AU/с, 4.0 AU/с², 0.05 массы/с) с
+/// автоторможением по кривой и автосбросом на границе c_norm = 0.04444 AU без скачка перегрузки.</description></item>
+/// </list>
+/// </para>
+/// <para>
+/// Столкновения — непрерывный свип-тест сферы по относительному отрезку тика (звезда, планеты,
+/// станция); «пролететь сквозь планету» нельзя ни в одном режиме. Посадка/взлёт — детерминированные
+/// последовательности ядра (<see cref="LandingPhase"/>) в <c>WorldSimulation.Landing.cs</c>.
 /// </para>
 /// </remarks>
-public sealed class WorldSimulation
+public sealed partial class WorldSimulation
 {
-    /// <summary>Длина сглаживания гравитации (делает притяжение конечным вблизи ядра звезды).</summary>
+    /// <summary>Длина сглаживания гравитации, AU (1e-6 AU = 150 км ≪ R⊕).</summary>
     public const double GravitySoftening = SystemScale.GravitySoftening;
 
     /// <summary>Стартовый баланс кредитов.</summary>
@@ -46,16 +59,16 @@ public sealed class WorldSimulation
     /// <summary>Доля топлива, расходуемая на один межгалактический прыжок.</summary>
     public const double JumpFuelFraction = 0.25;
 
-    /// <summary>Максимальная скорость суперкруиза (SU/с).</summary>
-    public const double SupercruiseMaxSpeed = 200.0;
+    /// <summary>Максимальная скорость суперкруиза, AU/с.</summary>
+    public const double SupercruiseMaxSpeed = ScaleModelV2.SupercruiseMaxSpeed;
 
-    /// <summary>Ускорение разгона/торможения в суперкруизе (SU/с²): 0→200 за 5 с, путь разгона 500 SU.</summary>
-    public const double SupercruiseAcceleration = 40.0;
+    /// <summary>Ускорение разгона/торможения суперкруиза, AU/с² (0→max за 0.25 с, путь 0.125 AU).</summary>
+    public const double SupercruiseAcceleration = ScaleModelV2.SupercruiseAcceleration;
 
-    /// <summary>Расход топлива в суперкруизе на полном газе (массы/с): 50 массы хватает на 1000 с.</summary>
-    public const double SupercruiseFuelRate = 0.05;
+    /// <summary>Расход топлива в суперкруизе на полном газу (массы/с).</summary>
+    public const double SupercruiseFuelRate = ScaleModelV2.SupercruiseFuelRate;
 
-    /// <summary>Множитель радиуса станции для стартовой точки спавна.</summary>
+    /// <summary>Множитель радиуса станции для стартовой точки спавна (10·R_st = 20 км от центра).</summary>
     private const double SpawnStationDistanceFactor = 10.0;
 
     /// <summary>Максимальное число сообщений чата, хранимых в снапшоте.</summary>
@@ -64,8 +77,8 @@ public sealed class WorldSimulation
     /// <summary>Прошивка бортового ПК по умолчанию: «ПРП-1 Заряд» (id 0).</summary>
     public const int DefaultComputerProgramId = 0;
 
-    /// <summary>Точка появления корабля — над плоскостью системы, вдали от звезды.</summary>
-    public static readonly Vector3D ShipSpawn = new(0.0, 0.0, SystemScale.InnerOrbit * 1.3);
+    /// <summary>Точка появления корабля вне системы, если станции нет: за пределами всех орбит и конвертов.</summary>
+    public static readonly Vector3D ShipSpawn = new(0.0, 0.0, ScaleModelV2.MaxOrbit * 1.3);
 
     private readonly Queue<IGameCommand> _pending = new();
     private readonly Dictionary<int, int> _cargo = new();
@@ -80,11 +93,12 @@ public sealed class WorldSimulation
     private Quaternion _orientation = Quaternion.Identity;
     private Vector3D _angularVelocity = Vector3D.Zero;
     private Vector3D _gForce = Vector3D.Zero;
-    private double _speed; // скалярная скорость: обычная (≤ MaxSpeed) или суперкруиза (≤ SupercruiseMaxSpeed)
+    private double _speed; // скалярная скорость в активной системе: обычная (≤ MaxSpeed) или суперкруиза
     private double _supercruiseSpeed;
 
     // Локальная система отсчёта планеты в EliteAligned: позиция/скорость относительно неё.
-    // Планета в своём фрейме неподвижна, станция движется по орбите 0.002..0.008 SU/с.
+    // В локальном фрейме _speed — скорость относительно планеты, _velocity — относительная скорость вдоль носа;
+    // инерциальная скорость корабля = _velocity + скорость планеты (см. UpdateLocalFrame).
     private int _frameBodyIndex = -1;
     private Vector3D _frameOffset = Vector3D.Zero;
 
@@ -92,7 +106,7 @@ public sealed class WorldSimulation
     private Vector3D _thrustCommand = Vector3D.Zero;   // (forward, strafe, lift)
     private Vector3D _rotationCommand = Vector3D.Zero; // (pitch, yaw, roll)
 
-    // Смещение корабля относительно станции или планеты, пока он состыкован:
+    // Смещение корабля относительно станции или планеты, пока он состыкован/на поверхности:
     // позиция каждый тик пересчитывается от движущегося родителя.
     private Vector3D _dockOffset = Vector3D.Zero;
 
@@ -133,8 +147,9 @@ public sealed class WorldSimulation
     public Vector3D AngularVelocity => _angularVelocity;
 
     /// <summary>
-    /// Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g.
-    /// Учитывает тангенциальное ускорение и центробежную составляющую ω×v.
+    /// Перегрузка в локальных осях корабля (вправо, вверх, вперёд) в единицах g (1 g = 0.1816 AU/с²).
+    /// Учитывает собственное ускорение и центростремительную составляющую ω×v в EliteAligned;
+    /// в суперкруизе равна нулю (отдельный режим), в Newtonian — только тяга (свободное падение 0 g).
     /// </summary>
     public Vector3D GForce => _gForce;
 
@@ -210,13 +225,13 @@ public sealed class WorldSimulation
 
     /// <summary>
     /// Мягкий ограничитель скорости вблизи станций и планет в <see cref="FlightMode.EliteAligned"/>.
-    /// Не влияет на <see cref="FlightMode.Newtonian"/>.
+    /// Не влияет на <see cref="FlightMode.Newtonian"/> и не заменяет столкновения.
     /// </summary>
     public bool ApproachAssistEnabled { get; set; } = true;
 
     /// <summary>
-    /// Текущая скалярная скорость корабля: в обычном полёте ≤ <see cref="ShipPhysicsProfile.MaxSpeed"/>,
-    /// в суперкруизе — до <see cref="SupercruiseMaxSpeed"/>.
+    /// Текущая скалярная скорость корабля в активной системе отсчёта: в обычном полёте ≤
+    /// <see cref="ShipPhysicsProfile.MaxSpeed"/>, в суперкруизе — до <see cref="SupercruiseMaxSpeed"/>.
     /// </summary>
     public double Speed => _speed;
 
@@ -229,7 +244,7 @@ public sealed class WorldSimulation
     /// <summary>Индекс текущей звёздной системы.</summary>
     public int SystemIndex { get; private set; }
 
-    /// <summary>Модель текущей системы (звезда и планеты с орбитами).</summary>
+    /// <summary>Модель текущей системы (звезда, планеты с орбитами, станция).</summary>
     public StarSystemModel SystemModel { get; private set; } = null!;
 
     /// <summary>Название текущей системы.</summary>
@@ -244,7 +259,7 @@ public sealed class WorldSimulation
     /// <summary>Индекс выбранной планеты-цели, либо -1.</summary>
     public int TargetBodyIndex { get; private set; } = -1;
 
-    /// <summary>Индекс планеты, с которой корабль состыкован, либо -1.</summary>
+    /// <summary>Индекс планеты, с которой корабль состыкован/на которой сидит, либо -1.</summary>
     public int DockedBodyIndex { get; private set; } = -1;
 
     /// <summary>Состыкован ли корабль со станцией (открывает доступ к рынку).</summary>
@@ -256,7 +271,7 @@ public sealed class WorldSimulation
     /// <summary>Торговый трюм: id товара → количество (только для чтения, для UI).</summary>
     public IReadOnlyDictionary<int, int> TradeCargo => _tradeCargo;
 
-    /// <summary>Уничтожен ли корабль (после неудачного прыжка).</summary>
+    /// <summary>Уничтожен ли корабль (после неудачного прыжка или жёсткого столкновения).</summary>
     public bool Destroyed { get; private set; }
 
     /// <summary>Сколько команд находится в очереди на обработку.</summary>
@@ -294,6 +309,7 @@ public sealed class WorldSimulation
 
     /// <summary>
     /// Перемещает симуляцию в заданную систему вселенной, обновляя экономику, фракцию и модель системы.
+    /// Сбрасывает посадку/док/суперкруиз и ставит корабль у станции (или в безопасной точке вне системы).
     /// </summary>
     /// <param name="galaxyIndex">Индекс галактики.</param>
     /// <param name="systemIndex">Индекс системы.</param>
@@ -316,10 +332,10 @@ public sealed class WorldSimulation
         SupercruiseActive = false;
         _supercruiseSpeed = 0.0;
         ResetLocalFrame();
+        ResetLanding();
 
-        // Старт у станции, как в Elite: игрок выходит из станции у планеты, а не висит
-        // вплотную к звезде. Позиция станции и её планеты берётся на текущем времени SimTime,
-        // а отход — от планеты-хозяина, чтобы не загнать корабль в звезду или планету.
+        // Старт у станции, как в Elite: игрок выходит из станции у планеты-хозяина.
+        // Позиция станции и планеты берётся на текущем времени SimTime.
         Vector3D lookAt = Vector3D.Zero;
         if (model.HasStation && model.Station is { } stationData)
         {
@@ -328,7 +344,7 @@ public sealed class WorldSimulation
             Vector3D outward = station - host;
             outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
 
-            Vector3D candidate = station + (outward * (SystemScale.StationRadius * SpawnStationDistanceFactor));
+            Vector3D candidate = station + (outward * (ScaleModelV2.StationRadiusAu * SpawnStationDistanceFactor));
             _position = FindSafeSpawn(model, candidate, outward, SimTime);
             lookAt = station;
         }
@@ -339,12 +355,35 @@ public sealed class WorldSimulation
 
         _velocity = Vector3D.Zero;
         _speed = 0.0;
-        // Нос к станции (или к звезде): игрок сразу видит систему, а не пустоту.
         _orientation = Quaternion.FromToRotation(ShipAxes.Forward, lookAt - _position);
         _angularVelocity = Vector3D.Zero;
         _gForce = Vector3D.Zero;
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
+        if (_flightMode == FlightMode.EliteAligned)
+        {
+            AttachLocalFrameAtCurrentPosition(SimTime);
+        }
+    }
+
+    /// <summary>
+    /// Привязывает корабль к локальному фрейму планеты в текущей позиции без преобразования скорости:
+    /// используется для начальных состояний (спавн, InitializeShip, отстыковка, конец взлёта), когда
+    /// заданная скорость уже является скоростью в активной системе отсчёта.
+    /// </summary>
+    private void AttachLocalFrameAtCurrentPosition(double timeSeconds)
+    {
+        int frameBody = SystemModel.LocalFrameBodyAt(_position, timeSeconds);
+        if (frameBody >= 0)
+        {
+            _frameBodyIndex = frameBody;
+            _frameOffset = _position - SystemModel.BodyPosition(frameBody, timeSeconds);
+        }
+        else
+        {
+            _frameBodyIndex = -1;
+            _frameOffset = Vector3D.Zero;
+        }
     }
 
     private static Vector3D FindSafeSpawn(StarSystemModel model, Vector3D candidate, Vector3D outward, double timeSeconds)
@@ -352,7 +391,7 @@ public sealed class WorldSimulation
         Vector3D position = candidate;
         for (int step = 0; step < 64 && !IsSpawnSafe(model, position, timeSeconds); step++)
         {
-            position += outward * SystemScale.StationRadius;
+            position += outward * ScaleModelV2.StationRadiusAu;
         }
 
         return position;
@@ -360,7 +399,7 @@ public sealed class WorldSimulation
 
     private static bool IsSpawnSafe(StarSystemModel model, Vector3D position, double timeSeconds)
     {
-        double clearance = SystemScale.DockingMargin;
+        double clearance = Math.Max(ScaleModelV2.HullClearanceAu, ScaleModelV2.KmToAu(1.0));
         if (position.Length <= model.StarRadius + clearance)
         {
             return false;
@@ -374,7 +413,7 @@ public sealed class WorldSimulation
             }
         }
 
-        if (model.HasStation && model.DistanceToStation(position, timeSeconds) <= model.StationDockRadius + clearance)
+        if (model.HasStation && model.DistanceToStation(position, timeSeconds) <= model.StationRadius + clearance)
         {
             return false;
         }
@@ -399,9 +438,16 @@ public sealed class WorldSimulation
             Apply(_pending.Dequeue());
         }
 
-        if (!Destroyed && DockedBodyIndex < 0 && !DockedStation)
+        if (!Destroyed)
         {
-            IntegratePhysics(deltaSeconds);
+            if (LandingPhase is LandingPhase.Descent or LandingPhase.Takeoff)
+            {
+                AdvanceLanding(deltaSeconds);
+            }
+            else if (DockedBodyIndex < 0 && !DockedStation)
+            {
+                IntegratePhysics(deltaSeconds);
+            }
         }
 
         // Бортовой ПК исполняет фиксированный бюджет тактов за тик и видит состояние
@@ -419,8 +465,8 @@ public sealed class WorldSimulation
 
     private void UpdateDockedPosition()
     {
-        // Состыкованный корабль движется вместе с родителем (станцией или планетой),
-        // иначе станция «улетает» от замороженного в инерциальной точке корабля.
+        // Состыкованный/севший корабль движется вместе с родителем (станцией или планетой):
+        // позиция = позиция родителя на конце тика + смещение; скорость в активной системе = 0.
         if (DockedBodyIndex >= 0)
         {
             _position = SystemModel.BodyPosition(DockedBodyIndex, SimTime) + _dockOffset;
@@ -437,7 +483,9 @@ public sealed class WorldSimulation
 
     private void StepComputer()
     {
-        int speed = (int)Math.Round(_speed, MidpointRounding.AwayFromZero);
+        // SPEED-порт ВМ: доля от MaxSpeed в промилле (0…1000; в суперкруизе насыщение 1000).
+        double ratio = _profile.MaxSpeed > 0.0 ? Math.Clamp(_speed / _profile.MaxSpeed, 0.0, 1.0) : 0.0;
+        int speed = (int)Math.Round(ratio * 1000.0, MidpointRounding.AwayFromZero);
         int fuelPermille = MaxFuel > 0.0
             ? (int)Math.Round((Fuel / MaxFuel) * Archi16Machine.MaxJumpCharge, MidpointRounding.AwayFromZero)
             : 0;
@@ -452,35 +500,44 @@ public sealed class WorldSimulation
 
     private void IntegratePhysics(double deltaSeconds)
     {
-        double previousSpeed = _speed;
         IntegrateRotation(deltaSeconds);
+        Vector3D shipStart = _position;
+        double t0 = SimTime;
+        double t1 = SimTime + deltaSeconds;
+        Vector3D inertialVelocity;
 
         if (FlightMode == FlightMode.Newtonian)
         {
             Vector3D thrustAcceleration = IntegrateTranslationNewtonian(deltaSeconds);
 
             // В свободном падении пилот не чувствует гравитацию: перегрузка создаётся только
-            // собственной тягой (proper acceleration). Центробежный член от ω×v здесь не добавляем —
-            // свободный инерциальный полёт не должен давать перегрузку.
+            // собственной тягой (proper acceleration). В Newtonian скорость не следует за носом,
+            // поэтому член ω×v в перегрузку не входит.
             _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, thrustAcceleration, Vector3D.Zero);
+            inertialVelocity = _velocity;
+        }
+        else if (SupercruiseActive)
+        {
+            IntegrateTranslationSupercruise(deltaSeconds);
+
+            // Суперкруиз — отдельный режим без инерционной перегрузки (и без спайка при автосбросе).
+            _gForce = Vector3D.Zero;
+            inertialVelocity = _velocity;
         }
         else
         {
-            if (SupercruiseActive)
-            {
-                IntegrateTranslationSupercruise(deltaSeconds);
-            }
-            else
-            {
-                IntegrateTranslationElite(deltaSeconds);
-            }
+            Vector3D tangential = IntegrateTranslationElite(deltaSeconds);
 
-            // В EliteAligned (и суперкруизе) направление скорости следует за носом, поэтому
-            // тангенциальное ускорение — изменение модуля скорости вдоль носа; центробежное ω×v
-            // GForce.Local добавляет ровно один раз.
-            Vector3D tangential = _orientation.Rotate(ShipAxes.Forward) * ((_speed - previousSpeed) / deltaSeconds);
+            // В EliteAligned направление скорости в активной системе следует за носом; центростремительное
+            // ω×v GForce.Local добавляет ровно один раз. Тангенциальное ускорение берётся только от
+            // тяги и лимитера (преобразование фрейма и ограничение MaxSpeed не считаются перегрузкой).
             _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, tangential, _angularVelocity);
+            inertialVelocity = _frameBodyIndex >= 0
+                ? _velocity + SystemModel.BodyVelocity(_frameBodyIndex, t1)
+                : _velocity;
         }
+
+        ResolveContacts(shipStart, _position, inertialVelocity, t0, t1);
     }
 
     private void IntegrateRotation(double deltaSeconds)
@@ -525,32 +582,46 @@ public sealed class WorldSimulation
     }
 
     /// <summary>
-    /// Элитовская модель: скорость всегда направлена вдоль носа, скаляр скорости меняется тягой
-    /// (тангаж/крен — для разворота). Корабль «летит туда, куда смотрит», как в Elite.
-    /// Вблизи планет позиция и скорость считаются в локальной системе отсчёта планеты.
+    /// Элитовская модель: скорость направлена вдоль носа, скаляр скорости меняется тягой F/m(t)
+    /// (и тормозным лимитером подлёта). Топливо тратится только на фактическое изменение скорости
+    /// (на упоре MaxSpeed или нуле топливо не жжётся). Вблизи планеты позиция и скорость считаются
+    /// в локальной системе отсчёта планеты.
     /// </summary>
-    private void IntegrateTranslationElite(double deltaSeconds)
+    /// <returns>Собственное тангенциальное ускорение вдоль носа (тяга + лимитер) для GForce.</returns>
+    private Vector3D IntegrateTranslationElite(double deltaSeconds)
     {
         UpdateLocalFrame(SimTime);
+        if (_speed > _profile.MaxSpeed)
+        {
+            // Ограничение MaxSpeed после преобразования фрейма — не перегрузка.
+            _speed = _profile.MaxSpeed;
+        }
 
-        // Органы управления: forward (throttle) увеличивает/уменьшает скорость, strafe/lift — нет.
+        double startSpeed = _speed;
         double throttle = Math.Clamp(_thrustCommand.X, -1.0, 1.0);
         if (throttle != 0.0 && Fuel > 0.0)
         {
-            // Нет топлива — нет импульса: ускорение масштабируется долей фактически сожжённого топлива.
-            double requestedBurn = _profile.MassFlowRate(Math.Abs(throttle) * _profile.Thrust) * deltaSeconds;
-            double burned = Math.Min(requestedBurn, Fuel);
-            double availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
-
-            _speed += throttle * _profile.SpeedAcceleration * deltaSeconds * availability;
-            _speed = Math.Clamp(_speed, 0.0, _profile.MaxSpeed);
-            Fuel = Math.Max(0.0, Fuel - burned);
+            double magnitude = Math.Abs(throttle) * _profile.Thrust;
+            double requestedBurn = _profile.MassFlowRate(magnitude) * deltaSeconds;
+            double acceleration = _profile.Acceleration(magnitude, Fuel);
+            double desiredDeltaV = Math.Sign(throttle) * acceleration * deltaSeconds;
+            if (requestedBurn > 0.0 && desiredDeltaV != 0.0)
+            {
+                double availableBurn = Math.Min(requestedBurn, Fuel);
+                double fuelFraction = availableBurn / requestedBurn;
+                double fuelLimitedDeltaV = desiredDeltaV * fuelFraction;
+                double newSpeed = Math.Clamp(_speed + fuelLimitedDeltaV, 0.0, _profile.MaxSpeed);
+                double appliedDeltaV = newSpeed - _speed;
+                double burn = Math.Min(
+                    Fuel,
+                    requestedBurn * (Math.Abs(appliedDeltaV) / Math.Abs(desiredDeltaV)));
+                Fuel = Math.Max(0.0, Fuel - burn);
+                _speed = newSpeed;
+            }
         }
 
-        // В элитовской модели поворот разворачивает вектор движения вместе с носом:
-        // скорость всегда направлена вдоль носа корабля.
-        // Мягкий ограничитель вблизи тел не даёт проскочить станцию/планету на полной тяге:
-        // он тормозит с тем же ускорением, а не обнуляет скорость телепортом.
+        // Мягкий ограничитель вблизи тел не даёт проскочить цель на полной тяге:
+        // он тормозит с SpeedAcceleration (= ApproachDecel), а не обнуляет скорость.
         double speedLimit = ApproachAssistEnabled
             ? SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed)
             : _profile.MaxSpeed;
@@ -559,6 +630,7 @@ public sealed class WorldSimulation
             _speed = Math.Max(speedLimit, _speed - (_profile.SpeedAcceleration * deltaSeconds));
         }
 
+        double controlledDelta = _speed - startSpeed;
         Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
         _velocity = nose * _speed;
         if (_frameBodyIndex >= 0)
@@ -572,11 +644,14 @@ public sealed class WorldSimulation
         {
             _position += _velocity * deltaSeconds;
         }
+
+        return nose * (controlledDelta / deltaSeconds);
     }
 
     /// <summary>
     /// Обновляет локальную систему отсчёта планеты (только <see cref="FlightMode.EliteAligned"/>):
-    /// входит в зону ближайшей планеты или выходит из неё, сохраняя непрерывность позиции.
+    /// входит в зону ближайшей планеты, выходит из неё или меняет планету, сохраняя непрерывность
+    /// позиции и преобразуя скорость вычитанием/сложением скорости тела-фрейма.
     /// </summary>
     private void UpdateLocalFrame(double timeSeconds)
     {
@@ -587,19 +662,31 @@ public sealed class WorldSimulation
         }
 
         int frameBody = SystemModel.LocalFrameBodyAt(_position, timeSeconds);
+        if (frameBody == _frameBodyIndex)
+        {
+            return;
+        }
+
+        Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
+        Vector3D inertialVelocity = _frameBodyIndex >= 0
+            ? (nose * _speed) + SystemModel.BodyVelocity(_frameBodyIndex, timeSeconds)
+            : nose * _speed;
+
         if (frameBody >= 0)
         {
-            if (frameBody != _frameBodyIndex)
-            {
-                _frameBodyIndex = frameBody;
-                _frameOffset = _position - SystemModel.BodyPosition(frameBody, timeSeconds);
-            }
+            // Вход в фрейм (или смена тела): v_rel = v_inertial − v_тела; скорость в новом фрейме
+            // не наследует скачок скорости планеты/станции.
+            Vector3D relativeVelocity = inertialVelocity - SystemModel.BodyVelocity(frameBody, timeSeconds);
+            _frameBodyIndex = frameBody;
+            _frameOffset = _position - SystemModel.BodyPosition(frameBody, timeSeconds);
+            _speed = Math.Max(0.0, relativeVelocity.Length);
         }
-        else if (_frameBodyIndex >= 0)
+        else
         {
-            // Выход из зоны: позиция остаётся текущей (непрерывность в инерциальной системе).
+            // Выход из фрейма: v_inertial = v_body + v_rel; позиция непрерывна.
             _frameBodyIndex = -1;
             _frameOffset = Vector3D.Zero;
+            _speed = Math.Max(0.0, inertialVelocity.Length);
         }
     }
 
@@ -610,39 +697,53 @@ public sealed class WorldSimulation
     }
 
     /// <summary>
-    /// Детерминированный суперкруиз: разгон/торможение по throttle, расход топлива
-    /// <see cref="SupercruiseFuelRate"/>, скорость вдоль носа; без гравитации и governor.
-    /// Автосброс на границе тормозного конверта (16 SU для maxSpeed = 4) и при нуле топлива.
+    /// Детерминированный суперкруиз V2: разгон/торможение по throttle (1.0 AU/с, 4.0 AU/с²),
+    /// расход топлива <see cref="SupercruiseFuelRate"/>, скорость вдоль носа; без гравитации и governor.
+    /// Автоторможение по кривой <see cref="StarSystemModel.SupercruiseSpeedLimitAt"/>; автосброс на
+    /// границе c_norm = 0.04444 AU и при нуле топлива без скачка перегрузки; позиция интегрируется
+    /// трапецией скорости (аналитически точно для постоянного ускорения) и затем проверяется свип-тестом.
     /// </summary>
     private void IntegrateTranslationSupercruise(double deltaSeconds)
     {
+        double startSpeed = _supercruiseSpeed;
+        double speed = _supercruiseSpeed;
         double throttle = Math.Clamp(_thrustCommand.X, -1.0, 1.0);
         if (throttle != 0.0 && Fuel > 0.0)
         {
             double requestedBurn = SupercruiseFuelRate * Math.Abs(throttle) * deltaSeconds;
             double burned = Math.Min(requestedBurn, Fuel);
             double availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
-
-            _supercruiseSpeed = Math.Clamp(
-                _supercruiseSpeed + (throttle * SupercruiseAcceleration * deltaSeconds * availability),
+            speed = Math.Clamp(
+                speed + (throttle * SupercruiseAcceleration * deltaSeconds * availability),
                 0.0,
                 SupercruiseMaxSpeed);
             Fuel = Math.Max(0.0, Fuel - burned);
         }
 
         Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
-        _velocity = nose * _supercruiseSpeed;
-        Vector3D next = _position + (_velocity * deltaSeconds);
+        double t1 = SimTime + deltaSeconds;
+        Vector3D predicted = _position + (nose * (((startSpeed + speed) * 0.5) * deltaSeconds));
+        for (int iteration = 0; iteration < 3; iteration++)
+        {
+            double allowed = SystemModel.SupercruiseSpeedLimitAt(predicted, t1);
+            if (speed <= allowed)
+            {
+                break;
+            }
+
+            speed = allowed;
+            predicted = _position + (nose * (((startSpeed + speed) * 0.5) * deltaSeconds));
+        }
 
         bool fuelEmpty = Fuel <= 0.0;
-        bool enterBrakingEnvelope = SystemModel.SpeedLimitAt(next, SimTime + deltaSeconds, _profile.MaxSpeed)
-            < _profile.MaxSpeed;
+        bool enterBrakingEnvelope = SystemModel.SpeedLimitAt(predicted, t1, _profile.MaxSpeed) < _profile.MaxSpeed;
         if (fuelEmpty || enterBrakingEnvelope)
         {
-            // Автосброс без проскока: гасим сверхсветовую скорость до обычного MaxSpeed
-            // и делаем один обычный шаг вперёд.
+            // Автосброс без проскока: скорость становится не выше нормального лимита,
+            // тик доигрывается обычным шагом; GForce в тике суперкруиза — ноль (без спайка).
             SupercruiseActive = false;
-            _speed = Math.Min(_supercruiseSpeed, _profile.MaxSpeed);
+            double normalLimit = SystemModel.SpeedLimitAt(predicted, t1, _profile.MaxSpeed);
+            _speed = Math.Min(speed, normalLimit);
             _supercruiseSpeed = 0.0;
             _velocity = nose * _speed;
             _position += _velocity * deltaSeconds;
@@ -650,12 +751,15 @@ public sealed class WorldSimulation
             return;
         }
 
-        _position = next;
-        _speed = _supercruiseSpeed;
+        _position = predicted;
+        _supercruiseSpeed = speed;
+        _speed = speed;
+        _velocity = nose * speed;
     }
 
     /// <summary>
-    /// Ньютоновская модель: скорость интегрируется независимо от ориентации, действует гравитация.
+    /// Ньютоновская модель: скорость интегрируется независимо от ориентации, действует гравитация
+    /// звезды и всех планет. Интегратор — velocity Verlet (kick-drift-kick) с тягой F/m(t).
     /// </summary>
     /// <returns>Собственное ускорение от тяги в мировых осях (для перегрузки; без гравитации).</returns>
     private Vector3D IntegrateTranslationNewtonian(double deltaSeconds)
@@ -675,26 +779,176 @@ public sealed class WorldSimulation
         }
 
         double thrustMagnitude = localThrust.Length * _profile.Thrust;
-        Vector3D thrustAcceleration = Vector3D.Zero;
+        double fuelBefore = Fuel;
+        double fuelAfter = Fuel;
+        double availability = 0.0;
+        Vector3D thrustDirection = Vector3D.Zero;
         if (thrustMagnitude > 1e-6 && Fuel > 0.0)
         {
             // Тяга ограничена фактическим расходом топлива: при нуле топлива двигатель молчит.
+            // Расход считается один раз до шага; на второй половине шага масса уже меньше.
             double requestedBurn = _profile.MassFlowRate(thrustMagnitude) * deltaSeconds;
             double burned = Math.Min(requestedBurn, Fuel);
-            double availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
-
-            thrustAcceleration = _orientation.Rotate(localThrust)
-                * (_profile.Acceleration(_profile.Thrust, Fuel) * availability);
-            Fuel = Math.Max(0.0, Fuel - burned);
+            availability = requestedBurn > 0.0 ? burned / requestedBurn : 0.0;
+            fuelAfter = Math.Max(0.0, Fuel - burned);
+            Fuel = fuelAfter;
+            thrustDirection = _orientation.Rotate(localThrust);
         }
 
-        Vector3D gravity = Astro.SoftenedGravityAcceleration(SystemModel.Mu, _position, GravitySoftening);
-        Vector3D acceleration = thrustAcceleration + gravity;
+        Vector3D thrustAcceleration0 = thrustDirection * (_profile.Acceleration(thrustMagnitude, fuelBefore) * availability);
+        Vector3D thrustAcceleration1 = thrustDirection * (_profile.Acceleration(thrustMagnitude, fuelAfter) * availability);
 
-        _velocity = (_velocity + (acceleration * deltaSeconds)) * Math.Max(0.0, 1.0 - (FlightAssistDrag * deltaSeconds));
-        _position += _velocity * deltaSeconds;
-        _speed = _velocity.Length;
-        return thrustAcceleration;
+        // Velocity Verlet: v½ = v + a(t)·dt/2; x' = x + v½·dt; a' = a(x', t+dt); v' = v½ + a'·dt/2.
+        Vector3D gravity0 = GravitySolver.Acceleration(SystemModel, _position, SimTime);
+        Vector3D acceleration0 = gravity0 + thrustAcceleration0;
+        Vector3D halfVelocity = _velocity + (acceleration0 * (deltaSeconds * 0.5));
+        Vector3D newPosition = _position + (halfVelocity * deltaSeconds);
+        Vector3D gravity1 = GravitySolver.Acceleration(SystemModel, newPosition, SimTime + deltaSeconds);
+        Vector3D acceleration1 = gravity1 + thrustAcceleration1;
+        Vector3D newVelocity = halfVelocity + (acceleration1 * (deltaSeconds * 0.5));
+
+        // Ассист-демпфирование — отдельная диссипативная поправка после симплектического шага.
+        if (_flightAssistDrag > 0.0)
+        {
+            newVelocity *= Math.Max(0.0, 1.0 - (_flightAssistDrag * deltaSeconds));
+        }
+
+        _position = newPosition;
+        _velocity = newVelocity;
+        _speed = newVelocity.Length;
+        return thrustAcceleration1;
+    }
+
+    /// <summary>Небольшое смещение наружу после контакта, чтобы корабль не оставался на границе сферы, AU.</summary>
+    private const double ContactSurfaceEpsilon = 1e-12;
+
+    /// <summary>
+    /// Разрешает столкновения за тик: непрерывный свип по отрезку [shipStart, shipEnd] относительно
+    /// движущихся по Кеплеру тел. Контакт с планетой может закончиться посадкой (мягкое касание),
+    /// отскоком (средняя скорость) или разрушением; газовый гигант и звезда — разрушение.
+    /// </summary>
+    private void ResolveContacts(Vector3D shipStart, Vector3D shipEnd, Vector3D shipInertialVelocity, double t0, double t1)
+    {
+        Contact contact = CollisionSystem.FindEarliest(SystemModel, shipStart, shipEnd, shipInertialVelocity, t0, t1);
+        if (contact.Kind == ContactKind.None)
+        {
+            return;
+        }
+
+        // Точка контакта — на сфере тела в конце тика (нормаль из относительного свипа):
+        // так исключается ошибка кривизны орбиты тела при больших dt (линейная интерполяция отрезка).
+        Vector3D bodyPositionAtEnd = contact.Kind switch
+        {
+            ContactKind.Planet => SystemModel.BodyPosition(contact.BodyIndex, t1),
+            ContactKind.Station => SystemModel.StationPosition(t1),
+            _ => Vector3D.Zero,
+        };
+        Vector3D hitPoint = bodyPositionAtEnd + (contact.Normal * contact.Radius);
+        Vector3D position = hitPoint + (contact.Normal * ContactSurfaceEpsilon);
+        switch (contact.Kind)
+        {
+            case ContactKind.Star:
+                DestroyShip(position);
+                break;
+            case ContactKind.Planet:
+                ResolvePlanetContact(contact, position, t1);
+                break;
+            case ContactKind.Station:
+                ResolveStationContact(contact, position, t1);
+                break;
+        }
+    }
+
+    private void ResolvePlanetContact(Contact contact, Vector3D position, double t1)
+    {
+        SystemBody body = SystemModel.Body(contact.BodyIndex);
+        if (body.Planet.Type == PlanetType.GasGiant)
+        {
+            // Газовый гигант не имеет твёрдой поверхности: вход в плотные слои = разрушение.
+            DestroyShip(position);
+            return;
+        }
+
+        if (contact.RelativeSpeed <= LandingProfile.MaxTouchdownSpeed
+            && contact.ClosingSpeed <= LandingProfile.MaxTouchdownRadialSpeed)
+        {
+            BeginTouchdown(contact.BodyIndex, contact.Normal, t1);
+            return;
+        }
+
+        if (contact.RelativeSpeed <= LandingProfile.CrashSpeed)
+        {
+            if (_flightMode == FlightMode.Newtonian)
+            {
+                Vector3D relative = contact.RelativeVelocity;
+                double normalComponent = Vector3D.Dot(relative, contact.Normal);
+                Vector3D tangent = relative - (contact.Normal * normalComponent);
+                Vector3D reflected = (tangent * 0.5)
+                    + (contact.Normal * (Math.Max(0.0, -normalComponent) * 0.25));
+                _velocity = SystemModel.BodyVelocity(contact.BodyIndex, t1) + reflected;
+                _speed = _velocity.Length;
+                _position = position;
+            }
+            else
+            {
+                // В EliteAligned скорость снова вдоль носа: отскок с четвертью скорости сближения.
+                _speed = Math.Min(_profile.MaxSpeed, 0.25 * contact.ClosingSpeed);
+                _velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
+                _position = position;
+            }
+
+            SyncFrameOffsetAfterContact(t1);
+            return;
+        }
+
+        DestroyShip(position);
+    }
+
+    private void ResolveStationContact(Contact contact, Vector3D position, double t1)
+    {
+        if (contact.RelativeSpeed > ScaleModelV2.StationCrashSpeed)
+        {
+            DestroyShip(position);
+            return;
+        }
+
+        if (_flightMode == FlightMode.Newtonian)
+        {
+            Vector3D relative = contact.RelativeVelocity;
+            double normalComponent = Vector3D.Dot(relative, contact.Normal);
+            Vector3D tangent = relative - (contact.Normal * normalComponent);
+            Vector3D reflected = (tangent * 0.5)
+                + (contact.Normal * (Math.Max(0.0, -normalComponent) * 0.25));
+            _velocity = SystemModel.StationVelocity(t1) + reflected;
+            _speed = _velocity.Length;
+            _position = position;
+        }
+        else
+        {
+            _speed = 0.0;
+            _velocity = Vector3D.Zero;
+            _position = position;
+        }
+
+        SyncFrameOffsetAfterContact(t1);
+    }
+
+    private void SyncFrameOffsetAfterContact(double t1)
+    {
+        if (_frameBodyIndex >= 0)
+        {
+            _frameOffset = _position - SystemModel.BodyPosition(_frameBodyIndex, t1);
+        }
+    }
+
+    private void DestroyShip(Vector3D position)
+    {
+        Destroyed = true;
+        DockedBodyIndex = -1;
+        DockedStation = false;
+        ResetKinematics();
+        ResetLanding();
+        _position = position;
     }
 
     /// <summary>Возвращает неизменяемый снимок текущего состояния.</summary>
@@ -731,7 +985,8 @@ public sealed class WorldSimulation
             new Dictionary<int, int>(_cargo),
             new List<string>(_chatLog),
             _computer.CaptureSnapshot(),
-            SupercruiseActive);
+            SupercruiseActive,
+            CaptureLandingSnapshot());
     }
 
     /// <summary>Возвращает репутацию игрока у фракции (0, если не задана).</summary>
@@ -757,15 +1012,19 @@ public sealed class WorldSimulation
     /// <summary>
     /// Устанавливает состояние корабля (положение и скорость). Используется загрузкой сохранений,
     /// точками спавна и тестами физических законов. Ориентация — единичная, вращение/тяга сброшены.
+    /// Сбрасывает док, посадку, суперкруиз и локальный фрейм.
     /// </summary>
     /// <param name="position">Позиция корабля в системе.</param>
-    /// <param name="velocity">Скорость корабля.</param>
+    /// <param name="velocity">Скорость корабля (инерциальная, AU/с).</param>
     public void InitializeShip(Vector3D position, Vector3D velocity)
         => InitializeShip(position, velocity, Quaternion.Identity, Vector3D.Zero);
 
-    /// <summary>Устанавливает полное состояние корабля (положение, скорость, ориентацию, угловую скорость).</summary>
+    /// <summary>
+    /// Устанавливает полное состояние корабля (положение, скорость, ориентацию, угловую скорость).
+    /// Сбрасывает док, посадку, суперкруиз и локальный фрейм.
+    /// </summary>
     /// <param name="position">Позиция корабля в системе.</param>
-    /// <param name="velocity">Скорость корабля.</param>
+    /// <param name="velocity">Скорость корабля (инерциальная, AU/с).</param>
     /// <param name="orientation">Ориентация корабля.</param>
     /// <param name="angularVelocity">Угловая скорость корабля.</param>
     public void InitializeShip(Vector3D position, Vector3D velocity, Quaternion orientation, Vector3D angularVelocity)
@@ -796,6 +1055,13 @@ public sealed class WorldSimulation
         SupercruiseActive = false;
         _supercruiseSpeed = 0.0;
         ResetLocalFrame();
+        ResetLanding();
+        if (_flightMode == FlightMode.EliteAligned)
+        {
+            // Скорость InitializeShip в EliteAligned — скорость в активной системе отсчёта;
+            // если точка уже внутри зоны планеты, сразу привязываемся к её фрейму.
+            AttachLocalFrameAtCurrentPosition(SimTime);
+        }
     }
 
     private static bool IsFinite(Vector3D value)
@@ -824,7 +1090,8 @@ public sealed class WorldSimulation
                 break;
 
             case RotateCommand rotate:
-                if (double.IsFinite(rotate.Pitch) && double.IsFinite(rotate.Yaw) && double.IsFinite(rotate.Roll))
+                if (LandingPhase == LandingPhase.None
+                    && double.IsFinite(rotate.Pitch) && double.IsFinite(rotate.Yaw) && double.IsFinite(rotate.Roll))
                 {
                     _rotationCommand = new Vector3D(rotate.Pitch, rotate.Yaw, rotate.Roll);
                 }
@@ -841,6 +1108,10 @@ public sealed class WorldSimulation
 
             case DockStationCommand:
                 ApplyDockStation();
+                break;
+
+            case TakeOffCommand:
+                ApplyTakeOff();
                 break;
 
             case BuyCommodityCommand buyCommodity:
@@ -901,23 +1172,20 @@ public sealed class WorldSimulation
                 _supercruiseSpeed = 0.0;
                 _speed = Math.Min(_speed, _profile.MaxSpeed);
                 _velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
-                _gForce = Systems.Physics.GForce.Local(
-                    _orientation,
-                    _velocity,
-                    Vector3D.Zero,
-                    _angularVelocity);
+                ResetLocalFrame();
+                _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, Vector3D.Zero, _angularVelocity);
             }
 
             return;
         }
 
-        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || Fuel <= 0.0 || SupercruiseActive
-            || _flightMode != FlightMode.EliteAligned)
+        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || LandingPhase != LandingPhase.None
+            || Fuel <= 0.0 || SupercruiseActive || _flightMode != FlightMode.EliteAligned)
         {
             return;
         }
 
-        // Включать суперкруиз можно только вне тормозного конверта любого тела (16 SU).
+        // Включать суперкруиз можно только вне тормозного конверта любого тела (c_norm = 0.04444 AU).
         double speedLimit = SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed);
         if (speedLimit < _profile.MaxSpeed)
         {
@@ -925,7 +1193,20 @@ public sealed class WorldSimulation
         }
 
         SupercruiseActive = true;
-        _supercruiseSpeed = _speed;
+        if (_frameBodyIndex >= 0)
+        {
+            // Выход из локального фрейма в суперкруиз: сохраняем инерциальную скорость
+            // (v_inertial = v_rel + v_тела), чтобы не потерять скорость планеты при сбросе фрейма.
+            Vector3D inertialVelocity = (_orientation.Rotate(ShipAxes.Forward) * _speed)
+                + SystemModel.BodyVelocity(_frameBodyIndex, SimTime);
+            _supercruiseSpeed = inertialVelocity.Length;
+            _speed = _supercruiseSpeed;
+        }
+        else
+        {
+            _supercruiseSpeed = _speed;
+        }
+
         ResetLocalFrame();
     }
 
@@ -936,10 +1217,17 @@ public sealed class WorldSimulation
             return;
         }
 
+        if (LandingPhase != LandingPhase.None)
+        {
+            // В посадке/на поверхности/на взлёте ручное управление тягой игнорируется.
+            _thrustCommand = Vector3D.Zero;
+            return;
+        }
+
         var thrust = new Vector3D(move.Forward, move.Strafe, move.Lift);
         if (thrust.Length > 1e-6 && DockedBodyIndex >= 0)
         {
-            // Любая тяга снимает корабль со стыковки.
+            // Любая тяга снимает корабль со стыковки (легаси-путь; посадка V2 использует TakeOffCommand).
             DockedBodyIndex = -1;
             _dockOffset = Vector3D.Zero;
             ResetLocalFrame();
@@ -947,10 +1235,15 @@ public sealed class WorldSimulation
 
         if (thrust.Length > 1e-6 && Math.Abs(move.Forward) > 1e-6 && DockedStation)
         {
-            // Отход от станции по тяге вперёд.
+            // Отход от станции по тяге вперёд: корабль стартует с нулевой относительной
+            // скоростью в локальном фрейме планеты-хозяина.
             DockedStation = false;
             _dockOffset = Vector3D.Zero;
             ResetLocalFrame();
+            if (_flightMode == FlightMode.EliteAligned)
+            {
+                AttachLocalFrameAtCurrentPosition(SimTime);
+            }
         }
 
         _thrustCommand = thrust.Length > 1.0 ? thrust.Normalized() : thrust;
@@ -958,51 +1251,36 @@ public sealed class WorldSimulation
 
     private void ApplySetTarget(SetTargetCommand target)
     {
+        if (LandingPhase != LandingPhase.None)
+        {
+            return;
+        }
+
         TargetBodyIndex = target.BodyIndex >= 0 && target.BodyIndex < SystemModel.BodyCount
             ? target.BodyIndex
             : -1;
     }
 
-    private void ApplyDock(DockCommand dock)
-    {
-        if (Destroyed || TargetBodyIndex < 0 || TargetBodyIndex >= SystemModel.BodyCount)
-        {
-            return;
-        }
-
-        double distance = SystemModel.DistanceToBody(TargetBodyIndex, _position, SimTime);
-        if (distance <= SystemModel.DockRadius(TargetBodyIndex))
-        {
-            DockedStation = false;
-            DockedBodyIndex = TargetBodyIndex;
-
-            // Сажаем корабль на поверхность (с зазором док-радиуса), а не в центр планеты:
-            // направление сохраняется от точки подхода, иначе корабль окажется внутри тела.
-            Vector3D bodyPosition = SystemModel.BodyPosition(TargetBodyIndex, SimTime);
-            Vector3D approach = _position - bodyPosition;
-            Vector3D direction = approach.Length > 1e-9 ? approach.Normalized() : ShipAxes.Up;
-            ResetKinematics();
-            _dockOffset = direction * SystemModel.DockRadius(TargetBodyIndex);
-            _position = bodyPosition + _dockOffset;
-        }
-    }
-
     private void ApplyDockStation()
     {
-        if (Destroyed || DockedStation || !SystemModel.HasStation)
+        if (Destroyed || DockedStation || DockedBodyIndex >= 0 || LandingPhase != LandingPhase.None || !SystemModel.HasStation)
         {
             return;
         }
 
+        // Guided capture: команда G принимается в зоне 0.05 AU (7.5 млн км) от станции.
+        // Ручной подлёт к 2-км станции в AU-единицах при 60 Гц невозможен (тик тяги = 187 км),
+        // поэтому ядро детерминированно ставит корабль в док-точку станции.
         double distance = SystemModel.DistanceToStation(_position, SimTime);
-        if (distance <= SystemModel.StationDockRadius)
+        if (distance <= SystemModel.StationCaptureRadius)
         {
+            Vector3D stationPosition = SystemModel.StationPosition(SimTime);
+            Vector3D outward = _position - stationPosition;
+            outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
             DockedBodyIndex = -1;
             DockedStation = true;
-
-            Vector3D stationPosition = SystemModel.StationPosition(SimTime);
             ResetKinematics();
-            _dockOffset = _position - stationPosition;
+            _dockOffset = outward * SystemModel.StationDockRadius;
             _position = stationPosition + _dockOffset;
         }
     }
@@ -1070,7 +1348,8 @@ public sealed class WorldSimulation
     private void ApplyJump(JumpCommand jump)
     {
         double cost = MaxFuel * JumpFuelFraction;
-        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || !double.IsFinite(Fuel) || Fuel + 1e-12 < cost)
+        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || LandingPhase != LandingPhase.None
+            || !double.IsFinite(Fuel) || Fuel + 1e-12 < cost)
         {
             return;
         }
@@ -1092,6 +1371,7 @@ public sealed class WorldSimulation
             DockedBodyIndex = -1;
             DockedStation = false;
             ResetKinematics();
+            ResetLanding();
             return;
         }
 

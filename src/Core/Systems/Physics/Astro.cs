@@ -8,9 +8,10 @@ namespace DarkSpace.Core.Systems.Physics;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Единицы измерения самосогласованы: длина — условные единицы (SU), время — секунды, масса —
-/// условные единицы. Гравитационный параметр μ задаётся в SU³/с². Все формулы размерно корректны,
-/// поэтому физика игры «сходится» с законами нашей вселенной и проверяется тестами-инвариантами.
+/// Единицы измерения самосогласованы: длина — астрономические единицы (AU), время — игровые
+/// секунды (κ = 52 596), гравитационный параметр μ — AU³/с². Все формулы размерно корректны и
+/// одинаковы в любой согласованной системе единиц, поэтому физика игры «сходится» с законами
+/// нашей вселенной и проверяется тестами-инвариантами.
 /// </para>
 /// <para>
 /// Соответствие законам Кеплера/Ньютона:
@@ -22,8 +23,8 @@ namespace DarkSpace.Core.Systems.Physics;
 public static class Astro
 {
     /// <summary>
-    /// Физическая константа g₀ = 9.80665 м/с² (для связи Isp и скорости истечения).
-    /// Не путать с игровой <see cref="GForce.StandardGravity"/> = 1.0 SU/с².
+    /// Физическая константа g₀ = 9.80665 м/с² (для связи Isp и скорости истечения в СИ).
+    /// Не путать с игровой <see cref="GForce.StandardGravity"/> = 0.1816013122 AU/с² (≡ 9.82 м/с²).
     /// </summary>
     public const double StandardGravity = 9.80665;
 
@@ -126,17 +127,62 @@ public static class Astro
     /// <summary>Ускорение от сглаженной гравитации: a = −μ·r̅/(r²+ε²)^(3/2).</summary>
     /// <param name="mu">Гравитационный параметр.</param>
     /// <param name="position">Вектор от тела к точке.</param>
-    /// <param name="softening">Длина сглаживания.</param>
+    /// <param name="softening">Длина сглаживания (не отрицательна).</param>
+    /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="softening"/> отрицательна.</exception>
     public static Vector3D SoftenedGravityAcceleration(double mu, Vector3D position, double softening)
     {
+        if (softening < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(softening), softening, "Длина сглаживания не может быть отрицательной.");
+        }
+
         double r = position.Length;
-        if (r < 1e-9)
+        if (r < 1e-12)
         {
             return Vector3D.Zero;
         }
 
         double denominator = Math.Pow((r * r) + (softening * softening), 1.5);
         return position * (-mu / denominator);
+    }
+
+    /// <summary>
+    /// Чистое ньютоновское ускорение точечной массы: a = −μ·Δr/|Δr|³ (без сглаживания).
+    /// </summary>
+    /// <param name="mu">Гравитационный параметр тела, AU³/с².</param>
+    /// <param name="delta">Вектор от тела к пробной точке, AU.</param>
+    public static Vector3D PointMassAcceleration(double mu, Vector3D delta)
+    {
+        double r = delta.Length;
+        if (r < 1e-12)
+        {
+            return Vector3D.Zero;
+        }
+
+        return delta * (-mu / (r * r * r));
+    }
+
+    /// <summary>
+    /// Радиус сферы Хилла: R_H = a·∛(m / (3·(M + m))) ≈ a·∛(m/(3M)) для m ≪ M.
+    /// </summary>
+    /// <param name="semiMajorAxis">Большая полуось орбиты вторичного тела.</param>
+    /// <param name="secondaryMass">Масса вторичного тела (в тех же единицах, что и первичная).</param>
+    /// <param name="primaryMass">Масса первичного тела.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Если полуось не положительна или массы отрицательны.</exception>
+    public static double HillRadius(double semiMajorAxis, double secondaryMass, double primaryMass)
+    {
+        RequirePositive(semiMajorAxis, nameof(semiMajorAxis));
+        if (!double.IsFinite(secondaryMass) || secondaryMass < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(secondaryMass), secondaryMass, "Масса должна быть неотрицательной и конечной.");
+        }
+
+        if (!double.IsFinite(primaryMass) || primaryMass <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(primaryMass), primaryMass, "Масса первичного тела должна быть положительной и конечной.");
+        }
+
+        return semiMajorAxis * Math.Cbrt(secondaryMass / (3.0 * (primaryMass + secondaryMass)));
     }
 
     /// <summary>Ракетное уравнение Циолковского: Δv = v_e·ln(m₀/m_f).</summary>

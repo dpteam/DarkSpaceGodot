@@ -8,17 +8,24 @@ using DarkSpace.Core.Systems.Physics;
 namespace DarkSpace.Core.Systems.Orbital;
 
 /// <summary>
-/// Полная модель звёздной системы: звезда и планеты с орбитами, а также быстрые запросы
-/// положения и ближайших тел по времени.
+/// Полная модель звёздной системы V2: звезда, планеты и станция с физически согласованными
+/// размерами, μ, орбитами и скоростями (AU, игровые секунды, κ-масштабирование).
 /// </summary>
 /// <remarks>
-/// Модель детерминирована (строится из сида системы) и не зависит от Godot, поэтому
-/// используется и симуляцией (ядро), и слоем представления (3D-карта и полёт), без дублирования
-/// логики генерации.
+/// <para>
+/// Модель детерминирована (строится из сида системы) и не зависит от Godot, поэтому используется
+/// и симуляцией (ядро), и слоем представления (карта, полёт) без дублирования логики.
+/// </para>
+/// <para>
+/// Планеты движутся по аналитическому Кеплеру вокруг звезды (<c>μ = Mu</c>), станция — по
+/// аналитическому Кеплеру вокруг планеты-хозяина (<c>μ = μ_host</c>, плоскость наклонена к орбите
+/// планеты). Это задача двух тел (patched conics): взаимные возмущения планет не моделируются.
+/// </para>
 /// </remarks>
 public sealed class StarSystemModel
 {
     private readonly List<SystemBody> _bodies;
+    private readonly OrbitData? _stationOrbit;
 
     /// <summary>Модель создаётся из готовых данных системы.</summary>
     /// <param name="system">Данные звёздной системы.</param>
@@ -27,22 +34,39 @@ public sealed class StarSystemModel
     {
         ArgumentNullException.ThrowIfNull(system);
         System = system;
-        Mu = SystemScale.GravitationalParameter(system.Star);
-        StarRadius = SystemScale.StarRadius(system.Star);
+        Mu = ScaleModelV2.StarMu(system.Star);
+        StarRadius = ScaleModelV2.StarRadius(system.Star);
+        StarMassSolar = ScaleModelV2.StarMassSolar(system.Star);
 
+        IReadOnlyList<OrbitData> orbits = OrbitGeneratorV2.GenerateOrbits(system, Mu);
         _bodies = new List<SystemBody>(system.PlanetCount);
         for (int i = 0; i < system.PlanetCount; i++)
         {
-            OrbitData orbit = OrbitGenerator.GenerateOrbit(system, i, Mu);
+            OrbitData orbit = orbits[i];
             PlanetData planet = PlanetGenerator.GeneratePlanet(system, i);
-            double radius = SystemScale.PlanetRadius(planet.Type);
-            _bodies.Add(new SystemBody(i, orbit, planet, radius));
+            double radius = ScaleModelV2.PlanetRadiusAu(planet.Type);
+            double planetMu = ScaleModelV2.PlanetMu(planet.Type);
+            double massSolar = ScaleModelV2.PlanetMassSolar(planet.Type);
+            _bodies.Add(new SystemBody(i, orbit, planet, radius, planetMu, massSolar));
         }
 
-        // Станция (если есть) обращается вокруг первой планеты.
+        // Станция (если есть) обращается вокруг первой планеты по кеплеровой орбите.
         if (_bodies.Count > 0)
         {
-            Station = StationGenerator.GenerateStation(system, _bodies[0].Radius, 0);
+            Station = StationGenerator.GenerateStation(system, _bodies[0], Mu);
+            if (Station is { } station)
+            {
+                _stationOrbit = new OrbitData(
+                    station.HostBodyIndex,
+                    station.OrbitRadius,
+                    0.0,
+                    station.Inclination,
+                    station.LongitudeOfAscendingNode,
+                    0.0,
+                    station.OrbitPhase,
+                    station.PeriodSeconds,
+                    station.Seed);
+            }
         }
 
         Market = new StationMarket(system.Economy, system.Seed);
@@ -51,10 +75,13 @@ public sealed class StarSystemModel
     /// <summary>Данные системы.</summary>
     public StarSystemData System { get; }
 
-    /// <summary>Гравитационный параметр звезды μ (SU³/с²). Единый для орбит планет и гравитации корабля.</summary>
+    /// <summary>Гравитационный параметр звезды μ★, AU³/с². Единый для орбит планет и гравитации корабля.</summary>
     public double Mu { get; }
 
-    /// <summary>Радиус звезды в условных единицах системы.</summary>
+    /// <summary>Масса звезды в массах Солнца.</summary>
+    public double StarMassSolar { get; }
+
+    /// <summary>Радиус звезды в AU (G ≈ 0.0046505 AU).</summary>
     public double StarRadius { get; }
 
     /// <summary>Космическая станция системы (или <see langword="null"/>, если станции нет).</summary>
@@ -93,11 +120,23 @@ public sealed class StarSystemModel
         return _bodies[index];
     }
 
-    /// <summary>Положение планеты в заданный момент времени.</summary>
+    /// <summary>Положение планеты в заданный момент времени (инерциальная система, AU).</summary>
     /// <param name="bodyIndex">Индекс планеты.</param>
-    /// <param name="timeSeconds">Время, сек.</param>
+    /// <param name="timeSeconds">Время, с.</param>
     public Vector3D BodyPosition(int bodyIndex, double timeSeconds)
         => OrbitalMechanics.PositionAt(Body(bodyIndex).Orbit, timeSeconds);
+
+    /// <summary>Скорость планеты в заданный момент времени (инерциальная система, AU/с).</summary>
+    /// <param name="bodyIndex">Индекс планеты.</param>
+    /// <param name="timeSeconds">Время, с.</param>
+    public Vector3D BodyVelocity(int bodyIndex, double timeSeconds)
+        => OrbitalMechanics.VelocityAt(Body(bodyIndex).Orbit, timeSeconds);
+
+    /// <summary>Положение и скорость планеты за один вызов решателя Кеплера.</summary>
+    /// <param name="bodyIndex">Индекс планеты.</param>
+    /// <param name="timeSeconds">Время, с.</param>
+    public (Vector3D Position, Vector3D Velocity) BodyState(int bodyIndex, double timeSeconds)
+        => OrbitalMechanics.StateAt(Body(bodyIndex).Orbit, timeSeconds);
 
     /// <summary>Расстояние от точки до планеты в заданный момент времени.</summary>
     public double DistanceToBody(int bodyIndex, Vector3D position, double timeSeconds)
@@ -112,41 +151,107 @@ public sealed class StarSystemModel
     /// <summary>Скорость убегания на радиусе r: v_esc = √(2μ/r).</summary>
     public double EscapeSpeed(double radius) => Astro.EscapeSpeed(Mu, radius);
 
-    /// <summary>Радиус планеты по индексу, в условных единицах системы.</summary>
+    /// <summary>Радиус планеты по индексу, AU.</summary>
     public double BodyRadius(int bodyIndex) => Body(bodyIndex).Radius;
 
-    /// <summary>Радиус стыковки с планетой: поверхность планеты плюс зазор.</summary>
-    public double DockRadius(int bodyIndex) => Body(bodyIndex).Radius + SystemScale.DockingMargin;
+    /// <summary>Гравитационный параметр планеты μ_p, AU³/с².</summary>
+    public double BodyMu(int bodyIndex) => Body(bodyIndex).Mu;
 
-    /// <summary>Положение станции в заданный момент времени (обращается вокруг планеты-хозяина).</summary>
+    /// <summary>Масса планеты в массах Солнца.</summary>
+    public double BodyMassSolar(int bodyIndex) => Body(bodyIndex).MassSolar;
+
+    /// <summary>Плотность планеты, кг/м³ (по типу).</summary>
+    public double BodyDensityKgM3(int bodyIndex) => ScaleModelV2.PlanetDensityKgM3(Body(bodyIndex).Planet.Type);
+
+    /// <summary>Поверхностная гравитация планеты g = μ_p/R², AU/с².</summary>
+    public double BodySurfaceGravity(int bodyIndex)
+    {
+        double radius = BodyRadius(bodyIndex);
+        return BodyMu(bodyIndex) / (radius * radius);
+    }
+
+    /// <summary>Поверхностная гравитация планеты в земных g (g/g⊕).</summary>
+    public double BodySurfaceGravityG(int bodyIndex) => BodySurfaceGravity(bodyIndex) / ScaleModelV2.StandardGravity;
+
+    /// <summary>Скорость убегания с поверхности планеты √(2μ_p/R), AU/с.</summary>
+    public double BodyEscapeSpeed(int bodyIndex)
+    {
+        double radius = BodyRadius(bodyIndex);
+        return Math.Sqrt(2.0 * BodyMu(bodyIndex) / radius);
+    }
+
+    /// <summary>Радиус сферы Хилла планеты на её большой полуоси, AU.</summary>
+    public double HillRadius(int bodyIndex)
+    {
+        SystemBody body = Body(bodyIndex);
+        return ScaleModelV2.HillRadius(body.Orbit.SemiMajorAxis, body.Planet.Type, System.Star);
+    }
+
+    /// <summary>Контактный радиус твёрдой сферы планеты (R + HullClearance), AU.</summary>
+    public double ContactRadius(int bodyIndex) => Body(bodyIndex).Radius + ScaleModelV2.HullClearanceAu;
+
+    /// <summary>Радиус коридора посадки (40·R), AU: в нём DockCommand запускает снижение.</summary>
+    public double LandingApproachRadius(int bodyIndex) => ScaleModelV2.LandingApproachFactor * Body(bodyIndex).Radius;
+
+    /// <summary>Радиус стыковки с планетой: поверхность плюс клиренс корпуса (R + HullClearance), AU.</summary>
+    public double DockRadius(int bodyIndex) => ContactRadius(bodyIndex);
+
+    /// <summary>Радиус станции, AU (2 км).</summary>
+    public double StationRadius => ScaleModelV2.StationRadiusAu;
+
+    /// <summary>Положение станции в заданный момент времени (инерциальная система, AU).</summary>
     /// <param name="timeSeconds">Время, сек.</param>
     /// <returns>Позиция станции или <see cref="Vector3D.Zero"/>, если станции нет.</returns>
     public Vector3D StationPosition(double timeSeconds)
     {
-        if (Station is not { } station)
+        if (Station is not { } station || _stationOrbit is null)
         {
             return Vector3D.Zero;
         }
 
-        Vector3D host = BodyPosition(station.HostBodyIndex, timeSeconds);
-        double angle = station.OrbitPhase + (Math.Tau * timeSeconds / station.PeriodSeconds);
-        var offset = new Vector3D(Math.Cos(angle) * station.OrbitRadius, Math.Sin(angle) * station.OrbitRadius, 0.0);
-        return host + offset;
+        return BodyPosition(station.HostBodyIndex, timeSeconds)
+            + OrbitalMechanics.PositionAt(_stationOrbit, timeSeconds);
     }
 
-    /// <summary>Радиус стыковки со станцией: радиус станции плюс зазор.</summary>
-    public double StationDockRadius => SystemScale.StationRadius + SystemScale.StationDockMargin;
+    /// <summary>Скорость станции в заданный момент времени (инерциальная система, AU/с).</summary>
+    /// <param name="timeSeconds">Время, сек.</param>
+    /// <returns>Скорость станции или <see cref="Vector3D.Zero"/>, если станции нет.</returns>
+    public Vector3D StationVelocity(double timeSeconds)
+    {
+        if (Station is not { } station || _stationOrbit is null)
+        {
+            return Vector3D.Zero;
+        }
+
+        return BodyVelocity(station.HostBodyIndex, timeSeconds)
+            + OrbitalMechanics.VelocityAt(_stationOrbit, timeSeconds);
+    }
+
+    /// <summary>Радиус стыковки со станцией: радиус станции плюс зазор (2.25 км), AU.</summary>
+    public double StationDockRadius => ScaleModelV2.StationDockRadiusAu;
+
+    /// <summary>Радиус зоны guided capture станции (0.05 AU), AU.</summary>
+    public double StationCaptureRadius => ScaleModelV2.StationCaptureRadius;
 
     /// <summary>Расстояние от точки до станции в заданный момент времени.</summary>
     public double DistanceToStation(Vector3D position, double timeSeconds)
         => (StationPosition(timeSeconds) - position).Length;
 
     /// <summary>
-    /// Радиус локальной системы отсчёта планеты (SU) для <c>EliteAligned</c>:
-    /// <c>max(2.5 · R_орбиты_станции, 8 · R_планеты)</c>.
+    /// Радиус локальной системы отсчёта планеты (AU) для <c>EliteAligned</c>:
+    /// <c>max(2.5·a_станции, 8·R_планеты)</c> для планеты-хозяина станции, иначе <c>8·R_планеты</c>.
     /// </summary>
     /// <param name="bodyIndex">Индекс планеты.</param>
-    public double LocalFrameRadius(int bodyIndex) => SystemScale.LocalFrameRadius(Body(bodyIndex).Radius);
+    public double LocalFrameRadius(int bodyIndex)
+    {
+        double planetRadius = Body(bodyIndex).Radius;
+        if (Station is { } station && station.HostBodyIndex == bodyIndex)
+        {
+            return ScaleModelV2.LocalFrameRadius(planetRadius, station.OrbitRadius);
+        }
+
+        return ScaleModelV2.LocalFrameRadius(planetRadius, 0.0);
+    }
 
     /// <summary>
     /// Возвращает индекс ближайшей планеты, в локальную зону которой попадает точка, либо -1.
@@ -173,39 +278,86 @@ public sealed class StarSystemModel
     }
 
     /// <summary>
-    /// Рекомендуемый предел скорости вблизи тел системы (SU/с): звезда, планеты и станция.
-    /// Формула тормозного пути: <c>min(maxSpeed, √(v_min² + 2·a·max(0, clearance)))</c>,
-    /// где <c>v_min = ApproachMinSpeed</c>, <c>a = ApproachDecel</c>. При зазоре ≥ 16 SU
-    /// (для maxSpeed = 4 SU/с и a = 0.5) предел равен maxSpeed. Это игровой assist против
-    /// «проскакивания» цели на полной тяге; в чистом Newtonian он не применяется.
+    /// Рекомендуемый предел скорости вблизи тел системы (AU/с): звезда, планеты и станция.
+    /// Кривая торможения: <c>min(maxSpeed, √(v_floor² + 2·a·max(0, clearance)))</c>, где
+    /// <c>a = ApproachDecel = 0.0045 AU/с²</c>; <c>v_floor = SurfaceFloorFactor·R</c> для звезды и
+    /// планет (0.05·R, 1/с) и <c>StationDockSpeedAu</c> для станции. <c>clearance</c> — зазор от
+    /// поверхности тела. При зазоре ≥ v²/(2a) (0.04444 AU для maxSpeed = 0.02) предел равен maxSpeed.
+    /// Это assist против проскакивания цели; столкновения проверяются отдельно и всегда.
     /// </summary>
     /// <param name="position">Позиция корабля.</param>
     /// <param name="timeSeconds">Модельное время.</param>
     /// <param name="maxSpeed">Предел скорости в открытом космосе.</param>
     public double SpeedLimitAt(Vector3D position, double timeSeconds, double maxSpeed)
     {
-        double limit = ApproachLimit(position.Length - StarRadius, maxSpeed);
+        double limit = ApproachLimit(
+            position.Length - StarRadius,
+            ScaleModelV2.SurfaceFloorFactor * StarRadius,
+            maxSpeed);
 
         for (int i = 0; i < _bodies.Count; i++)
         {
             double clearance = DistanceToBody(i, position, timeSeconds) - _bodies[i].Radius;
-            limit = Math.Min(limit, ApproachLimit(clearance, maxSpeed));
+            limit = Math.Min(limit, ApproachLimit(
+                clearance,
+                ScaleModelV2.SurfaceFloorFactor * _bodies[i].Radius,
+                maxSpeed));
         }
 
         if (Station is not null)
         {
-            double clearance = DistanceToStation(position, timeSeconds) - SystemScale.StationRadius;
-            limit = Math.Min(limit, ApproachLimit(clearance, maxSpeed));
+            double clearance = DistanceToStation(position, timeSeconds) - ScaleModelV2.StationRadiusAu;
+            limit = Math.Min(limit, ApproachLimit(clearance, ScaleModelV2.StationDockSpeedAu, maxSpeed));
         }
 
         return Math.Min(limit, maxSpeed);
     }
 
-    private static double ApproachLimit(double clearance, double maxSpeed)
+    /// <summary>
+    /// Разрешённая скорость суперкруиза (AU/с) в точке: <c>min(V_sc_max, √(MaxSpeed² + 2·a_sc·max(0, c − c_norm)))</c>,
+    /// где c — минимальный зазор до поверхности любого тела, <c>c_norm = MaxSpeed²/(2·ApproachDecel) = 0.04444 AU</c>.
+    /// При c ≤ c_norm возвращает MaxSpeed (в этой зоне суперкруиз автоматически сбрасывается).
+    /// </summary>
+    /// <param name="position">Позиция корабля.</param>
+    /// <param name="timeSeconds">Модельное время.</param>
+    public double SupercruiseSpeedLimitAt(Vector3D position, double timeSeconds)
     {
-        double minSpeed = SystemScale.ApproachMinSpeed;
-        double square = (minSpeed * minSpeed)
-            + (2.0 * SystemScale.ApproachDecel * Math.Max(0.0, clearance));
+        double maxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
+        double cNorm = ScaleModelV2.BrakingEnvelopeFor(maxSpeed);
+        double normalLimit = SpeedLimitAt(position, timeSeconds, maxSpeed);
+        if (normalLimit < maxSpeed)
+        {
+            // Внутри тормозного конверта обычного полёта — суперкруиз не быстрее MaxSpeed.
+            return maxSpeed;
+        }
+
+        double minClearance = position.Length - StarRadius;
+        for (int i = 0; i < _bodies.Count; i++)
+        {
+            double clearance = DistanceToBody(i, position, timeSeconds) - _bodies[i].Radius;
+            if (clearance < minClearance)
+            {
+                minClearance = clearance;
+            }
+        }
+
+        if (Station is not null)
+        {
+            double clearance = DistanceToStation(position, timeSeconds) - ScaleModelV2.StationRadiusAu;
+            if (clearance < minClearance)
+            {
+                minClearance = clearance;
+            }
+        }
+
+        double excess = Math.Max(0.0, minClearance - cNorm);
+        double allowed = Math.Sqrt((maxSpeed * maxSpeed) + (2.0 * ScaleModelV2.SupercruiseAcceleration * excess));
+        return Math.Min(ScaleModelV2.SupercruiseMaxSpeed, allowed);
+    }
+
+    private static double ApproachLimit(double clearance, double floorSpeed, double maxSpeed)
+    {
+        double square = (floorSpeed * floorSpeed) + (2.0 * ScaleModelV2.ApproachDecel * Math.Max(0.0, clearance));
         return Math.Min(maxSpeed, Math.Sqrt(square));
     }
 

@@ -6,105 +6,15 @@ using Xunit;
 namespace DarkSpace.Tests.Unit;
 
 /// <summary>
-/// Тесты масштаба системы: пропорции размеров и расстояний должны быть «реалистичными» —
-/// звезда заметно крупнее планет, орбиты многократно превышают радиусы тел.
+/// Тесты масштаба системы V2: модель использует реалистичные AU-радиусы, μ из массы звезды,
+/// плотности/массы планет и кеплерову орбиту станции.
 /// </summary>
 public sealed class SystemScaleTests
 {
-    /// <summary>Компактные объекты, для которых «звезда крупнее планеты» не выполняется по физике.</summary>
     private static readonly SpectralClass[] CompactObjects = { SpectralClass.NeutronStar, SpectralClass.BlackHole };
 
     [Fact]
-    public void StarIsLargerThanEveryPlanet()
-    {
-        foreach (SpectralClass star in Enum.GetValues<SpectralClass>())
-        {
-            if (CompactObjects.Contains(star))
-            {
-                continue; // У нейтронной звезды радиус физически меньше газового гиганта.
-            }
-
-            double starRadius = SystemScale.StarRadius(star);
-            foreach (PlanetType type in Enum.GetValues<PlanetType>())
-            {
-                Assert.True(starRadius > SystemScale.PlanetRadius(type),
-                    $"Звезда ({star}, r={starRadius}) должна быть больше планеты ({type}).");
-            }
-        }
-    }
-
-    [Fact]
-    public void StarIsAtLeastTwiceLargestPlanet()
-    {
-        // Даже для самой маленькой «обычной» звезды и крупнейшей планеты — заметная разница.
-        double smallestStar = Enum.GetValues<SpectralClass>()
-            .Where(s => !CompactObjects.Contains(s))
-            .Min(SystemScale.StarRadius);
-        double largestPlanet = Enum.GetValues<PlanetType>().Max(SystemScale.PlanetRadius);
-        Assert.True(smallestStar >= largestPlanet * 2.0,
-            $"Соотношение звезда/планета слишком мало ({smallestStar} vs {largestPlanet}).");
-    }
-
-    [Fact]
-    public void InnerOrbit_MuchLargerThanStarRadius()
-    {
-        foreach (SpectralClass star in Enum.GetValues<SpectralClass>())
-        {
-            Assert.True(SystemScale.InnerOrbit > SystemScale.StarRadius(star) * 1.5,
-                $"Внутренняя орбита должна быть заметно дальше поверхности звезды ({star}).");
-        }
-    }
-
-    [Fact]
-    public void PlanetOrbits_GrowGeometrically()
-    {
-        for (int i = 1; i < 8; i++)
-        {
-            double prev = SystemScale.OrbitSemiMajorAxis(i - 1);
-            double current = SystemScale.OrbitSemiMajorAxis(i);
-            Assert.True(current > prev * 1.3, "Орбиты должны заметно расходиться (геометрический шаг).");
-        }
-    }
-
-    [Fact]
-    public void Orbit_IsManyPlanetRadii()
-    {
-        // Расстояние до планеты многократно превышает её радиус (как в реальной системе).
-        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(7, 0), 0);
-        var model = new StarSystemModel(system);
-
-        for (int i = 0; i < model.BodyCount; i++)
-        {
-            double orbitRadius = model.Body(i).Orbit.SemiMajorAxis;
-            Assert.True(orbitRadius > model.Body(i).Radius * 20.0,
-                $"Орбита планеты {i} ({orbitRadius:0}) должна быть много больше её радиуса ({model.Body(i).Radius:0}).");
-        }
-    }
-
-    [Fact]
-    public void Model_UsesScaleForStarAndPlanets()
-    {
-        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(9, 0), 0);
-        var model = new StarSystemModel(system);
-
-        Assert.Equal(SystemScale.StarRadius(system.Star), model.StarRadius);
-        Assert.Equal(SystemScale.GravitationalParameter(system.Star), model.Mu);
-        for (int i = 0; i < model.BodyCount; i++)
-        {
-            Assert.Equal(SystemScale.PlanetRadius(model.Body(i).Planet.Type), model.Body(i).Radius);
-        }
-    }
-
-    [Fact]
-    public void DockRadius_IsSurfacePlusMargin()
-    {
-        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(11, 0), 0);
-        var model = new StarSystemModel(system);
-        Assert.Equal(model.Body(0).Radius + SystemScale.DockingMargin, model.DockRadius(0));
-    }
-
-    [Fact]
-    public void RealisticProportions_VariantC_InvariantsHold()
+    public void StarIsLargerThanEveryPlanet_ExceptCompactObjects()
     {
         foreach (SpectralClass star in Enum.GetValues<SpectralClass>())
         {
@@ -113,42 +23,106 @@ public sealed class SystemScaleTests
                 continue;
             }
 
-            Assert.True(SystemScale.StarRadius(star) <= 0.015 * SystemScale.InnerOrbit,
-                $"Звезда {star} должна занимать не более 1.5% внутренней орбиты.");
-        }
-
-        foreach (PlanetType type in Enum.GetValues<PlanetType>())
-        {
-            Assert.True(SystemScale.PlanetRadius(type) <= 0.0015 * SystemScale.InnerOrbit,
-                $"Планета {type} должна занимать не более 0.15% внутренней орбиты.");
-            Assert.True(SystemScale.StationRadius < SystemScale.PlanetRadius(type),
-                "Станция должна быть меньше любой планеты.");
-        }
-
-        double largestPlanet = Enum.GetValues<PlanetType>().Max(SystemScale.PlanetRadius);
-        Assert.True(SystemScale.InnerOrbit >= 50.0 * largestPlanet);
-        Assert.True(SystemScale.OrbitSemiMajorAxis(11) * 1.08 < SystemScale.MaxOrbit);
-
-        for (int i = 1; i <= 11; i++)
-        {
-            Assert.True(SystemScale.OrbitSemiMajorAxis(i) > SystemScale.OrbitSemiMajorAxis(i - 1),
-                "Большие полуоси орбит должны строго возрастать без плато на MaxOrbit.");
+            double starRadius = ScaleModelV2.StarRadius(star);
+            foreach (PlanetType type in Enum.GetValues<PlanetType>())
+            {
+                Assert.True(starRadius > ScaleModelV2.PlanetRadiusAu(type),
+                    $"Звезда ({star}, r={starRadius}) должна быть больше планеты ({type}).");
+            }
         }
     }
 
     [Fact]
-    public void StationOrbitAndSpeed_FollowNewScale()
+    public void StarIsLargerThanLargestPlanet_ByRealisticRatio()
     {
-        Assert.Equal(0.068, SystemScale.StationOrbitRadius(0.012), precision: 12);
-        Assert.Equal(0.41, SystemScale.StationOrbitRadius(0.24), precision: 12);
+        // Красный карлик M (0.35 R☉ ≈ 243 500 км) больше Юпитера (71 492 км) в ~3.4 раза — как в реальности.
+        double smallestStar = Enum.GetValues<SpectralClass>()
+            .Where(s => !CompactObjects.Contains(s))
+            .Min(ScaleModelV2.StarRadius);
+        double largestPlanet = Enum.GetValues<PlanetType>().Max(ScaleModelV2.PlanetRadiusAu);
+        Assert.True(smallestStar >= largestPlanet * 3.0,
+            $"Соотношение звезда/планета слишком мало ({smallestStar} vs {largestPlanet}).");
+        V2TestKit.Close(3.405, smallestStar / largestPlanet, 0.01);
+    }
+
+    [Fact]
+    public void PlanetOrbits_AreManyPlanetRadii()
+    {
+        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(7, 0), 0);
+        var model = new StarSystemModel(system);
+
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            double orbitRadius = model.Body(i).Orbit.SemiMajorAxis;
+            Assert.True(orbitRadius > model.Body(i).Radius * 20.0,
+                $"Орбита планеты {i} ({orbitRadius:E3}) должна быть много больше её радиуса ({model.Body(i).Radius:E3}).");
+            Assert.True(orbitRadius >= ScaleModelV2.MinOrbitAu(system.Star) - 1e-9);
+            Assert.True(orbitRadius <= ScaleModelV2.MaxOrbit + 1e-9);
+        }
+    }
+
+    [Fact]
+    public void Model_UsesScaleModelV2ForStarPlanetsAndStation()
+    {
+        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(9, 0), 0);
+        var model = new StarSystemModel(system);
+
+        Assert.Equal(ScaleModelV2.StarRadius(system.Star), model.StarRadius);
+        Assert.Equal(ScaleModelV2.StarMu(system.Star), model.Mu);
+        Assert.Equal(ScaleModelV2.StarMassSolar(system.Star), model.StarMassSolar);
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            SystemBody body = model.Body(i);
+            Assert.Equal(ScaleModelV2.PlanetRadiusAu(body.Planet.Type), body.Radius);
+            Assert.Equal(ScaleModelV2.PlanetMu(body.Planet.Type), body.Mu);
+            Assert.Equal(ScaleModelV2.PlanetMassSolar(body.Planet.Type), body.MassSolar);
+            V2TestKit.Close(model.BodySurfaceGravityG(i), body.Planet.Gravity, 0.005,
+                "PlanetData.Gravity должен следовать из μ/R²");
+        }
+
+        if (model.Station is { } station)
+        {
+            V2TestKit.Close(station.HostMu, model.BodyMu(station.HostBodyIndex), 1e-18);
+            V2TestKit.Close(ScaleModelV2.StationRadiusAu, model.StationRadius, 1e-18);
+            V2TestKit.Close(ScaleModelV2.StationDockRadiusAu, model.StationDockRadius, 1e-18);
+        }
+    }
+
+    [Fact]
+    public void DockRadius_IsSurfacePlusHullClearance_AndApproachRadiusIs40R()
+    {
+        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(11, 0), 0);
+        var model = new StarSystemModel(system);
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            V2TestKit.Close(model.BodyRadius(i) + ScaleModelV2.HullClearanceAu, model.DockRadius(i), 1e-18);
+            V2TestKit.Close(model.BodyRadius(i) + ScaleModelV2.HullClearanceAu, model.ContactRadius(i), 1e-18);
+            V2TestKit.Close(40.0 * model.BodyRadius(i), model.LandingApproachRadius(i), 1e-18);
+        }
+    }
+
+    [Fact]
+    public void RealisticProportions_V2_InvariantsHold()
+    {
+        // G-звезда на 1 AU: угловой радиус 0.266° (диаметр 0.53°), Земля на 0.45–0.61 AU.
+        V2TestKit.Close(0.532906, 2.0 * Math.Atan(ScaleModelV2.StarRadius(SpectralClass.G) / 1.0) * 180.0 / Math.PI, 0.001);
+        foreach (SpectralClass star in Enum.GetValues<SpectralClass>())
+        {
+            double inner = ScaleModelV2.MinOrbitAu(star);
+            Assert.True(inner >= 10.0 * ScaleModelV2.StarRadius(star) - 1e-12);
+            Assert.True(inner >= 0.009);
+        }
 
         foreach (PlanetType type in Enum.GetValues<PlanetType>())
         {
-            double radius = SystemScale.PlanetRadius(type);
-            Assert.True(SystemScale.LocalFrameRadius(radius) > SystemScale.StationOrbitRadius(radius),
-                "Зона локального фрейма должна включать орбиту станции.");
+            Assert.True(ScaleModelV2.StationRadiusAu < ScaleModelV2.PlanetRadiusAu(type),
+                "Станция (2 км) должна быть меньше любой планеты.");
         }
+    }
 
+    [Fact]
+    public void StationOrbit_IsKeplerAroundHostPlanet()
+    {
         var system = new StarSystemData(
             0,
             0,
@@ -165,13 +139,58 @@ public sealed class SystemScaleTests
             777UL);
         var model = new StarSystemModel(system);
         Assert.NotNull(model.Station);
+        StationData station = model.Station!;
+        SystemBody host = model.Body(0);
 
-        double expectedOrbit = SystemScale.StationOrbitRadius(model.Body(0).Radius);
-        Assert.InRange(model.Station!.OrbitRadius, expectedOrbit - 1e-4, expectedOrbit + 1e-4);
-        double speed = Math.Tau * model.Station.OrbitRadius / model.Station.PeriodSeconds;
-        Assert.InRange(
-            speed,
-            SystemScale.StationOrbitSpeedMin - 1e-4,
-            SystemScale.StationOrbitSpeedMax + 1e-4);
+        double hill = model.HillRadius(0);
+        Assert.InRange(station.OrbitRadius, 1.25 * host.Radius - 1e-15, 0.5 * hill + 1e-15);
+        V2TestKit.Close(station.HostMu, host.Mu, 1e-18);
+
+        // T = 2π√(a³/μ_host) — не кинематическая скорость.
+        double expectedPeriod = 2.0 * Math.PI * Math.Sqrt(Math.Pow(station.OrbitRadius, 3) / host.Mu);
+        V2TestKit.Relative(expectedPeriod, station.PeriodSeconds, 1e-12);
+        // Для близких к звезде планет 0.5·R_Hill ограничивает орбиту станции, поэтому фактический
+        // период может быть меньше целевых 100–180 с (но всегда следует из T = 2π√(a³/μ_host)).
+        Assert.InRange(station.PeriodSeconds, 20.0, 185.0);
+
+        // Кеплеров период: T²/a³ = 4π²/μ_host.
+        double ratio = station.PeriodSeconds * station.PeriodSeconds / Math.Pow(station.OrbitRadius, 3);
+        V2TestKit.Relative(4.0 * Math.PI * Math.PI / host.Mu, ratio, 1e-12);
+
+        // Относительная скорость станции на орбите вокруг хозяина — круговая √(μ_host/a).
+        double expectedSpeed = Math.Sqrt(host.Mu / station.OrbitRadius);
+        Vector3D relativeStationVelocity = model.StationVelocity(0.0) - model.BodyVelocity(station.HostBodyIndex, 0.0);
+        V2TestKit.Relative(expectedSpeed, relativeStationVelocity.Length, 1e-3);
+        Assert.True(model.LocalFrameRadius(0) > station.OrbitRadius);
+        Assert.InRange(model.LocalFrameRadius(0), 2.5 * station.OrbitRadius - 1e-15, 2.5 * station.OrbitRadius + 1e-15);
+    }
+
+    [Fact]
+    public void StationlessSystem_HasNoStation_AndLocalFrameIsEightRadii()
+    {
+        StarSystemModel model = V2TestKit.Model(SpectralClass.G, 2, hasStation: false, seed: 555UL);
+        Assert.Null(model.Station);
+        Assert.False(model.HasStation);
+        Assert.Equal(Vector3D.Zero, model.StationPosition(0.0));
+        Assert.Equal(Vector3D.Zero, model.StationVelocity(0.0));
+        V2TestKit.Close(8.0 * model.BodyRadius(0), model.LocalFrameRadius(0), 1e-18);
+    }
+
+    [Fact]
+    public void Model_IsDeterministic()
+    {
+        StarSystemData system = StarSystemGenerator.GenerateSystem(GalaxyGenerator.GenerateGalaxy(9, 0), 0);
+        var first = new StarSystemModel(system);
+        var second = new StarSystemModel(system);
+        Assert.Equal(first.Mu, second.Mu);
+        Assert.Equal(first.StarRadius, second.StarRadius);
+        for (int i = 0; i < first.BodyCount; i++)
+        {
+            Assert.Equal(first.Body(i).Orbit, second.Body(i).Orbit);
+            Assert.Equal(first.Body(i).Radius, second.Body(i).Radius);
+            Assert.Equal(first.Body(i).Mu, second.Body(i).Mu);
+        }
+
+        Assert.Equal(first.Station, second.Station);
     }
 }

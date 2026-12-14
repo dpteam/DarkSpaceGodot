@@ -98,6 +98,44 @@ public readonly record struct Quaternion(double W, double X, double Y, double Z)
     }
 
     /// <summary>
+    /// Сферическая линейная интерполяция ориентаций по кратчайшей дуге.
+    /// </summary>
+    /// <param name="a">Начальная ориентация.</param>
+    /// <param name="b">Конечная ориентация.</param>
+    /// <param name="t">Доля [0, 1].</param>
+    public static Quaternion Slerp(Quaternion a, Quaternion b, double t)
+    {
+        Quaternion start = a.Normalized();
+        Quaternion end = b.Normalized();
+        double blend = Math.Clamp(t, 0.0, 1.0);
+        double dot = (start.W * end.W) + (start.X * end.X) + (start.Y * end.Y) + (start.Z * end.Z);
+        if (dot < 0.0)
+        {
+            end = new Quaternion(-end.W, -end.X, -end.Y, -end.Z);
+            dot = -dot;
+        }
+
+        if (dot > 0.999999)
+        {
+            return new Quaternion(
+                start.W + ((end.W - start.W) * blend),
+                start.X + ((end.X - start.X) * blend),
+                start.Y + ((end.Y - start.Y) * blend),
+                start.Z + ((end.Z - start.Z) * blend)).Normalized();
+        }
+
+        double theta = Math.Acos(Math.Clamp(dot, -1.0, 1.0));
+        double sinTheta = Math.Sin(theta);
+        double weightA = Math.Sin((1.0 - blend) * theta) / sinTheta;
+        double weightB = Math.Sin(blend * theta) / sinTheta;
+        return new Quaternion(
+            (start.W * weightA) + (end.W * weightB),
+            (start.X * weightA) + (end.X * weightB),
+            (start.Y * weightA) + (end.Y * weightB),
+            (start.Z * weightA) + (end.Z * weightB)).Normalized();
+    }
+
+    /// <summary>
     /// Интегрирует ориентацию по угловой скорости за шаг <paramref name="deltaSeconds"/>:
     /// q' = normalize(q + 0.5·(0, ω)⊗q·dt). Угловая скорость задана в мировых координатах.
     /// </summary>

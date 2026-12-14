@@ -1,14 +1,19 @@
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
 
-/// <summary>Тесты навигации по системе: наведение, гравитация звезды и стыковка.</summary>
+/// <summary>Тесты навигации по системе V2: наведение, гравитация звезды, посадка/взлёт.</summary>
 public sealed class NavigationDockingTests
 {
     private const double Dt = 1.0 / 30.0;
+
+    private static readonly ulong LandingWorldSeed = V2TestKit.FindWorldSeed(
+        type => type != PlanetType.GasGiant && type != PlanetType.Ice,
+        requireStation: true);
 
     [Fact]
     public void SetTarget_StoresValidIndex()
@@ -37,72 +42,125 @@ public sealed class NavigationDockingTests
         sim.Enqueue(new DockCommand(1, 0));
         sim.Advance(Dt);
         Assert.Equal(-1, sim.DockedBodyIndex);
+        Assert.Equal(LandingPhase.None, sim.LandingPhase);
     }
 
     [Fact]
     public void Dock_WhenFarFromTarget_DoesNothing()
     {
         var sim = new WorldSimulation(1234);
-        sim.Enqueue(new SetTargetCommand(1, 0, 2));
+        sim.Enqueue(new SetTargetCommand(1, 0, 0));
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new DockCommand(1, 1));
-        sim.Advance(Dt); // корабль в начале координат, планета далеко
+        sim.Advance(Dt);
         Assert.Equal(-1, sim.DockedBodyIndex);
+        Assert.Equal(LandingPhase.None, sim.LandingPhase);
     }
 
     [Fact]
-    public void Dock_WhenCloseToTarget_DocksAndZeroesVelocity()
+    public void Dock_InCorridor_StartsDescent_ThenLandsAndZeroesVelocity()
     {
-        var sim = new WorldSimulation(1234) { FlightMode = FlightMode.Newtonian };
-        ApproachBody(sim, 0);
-
+        var sim = new WorldSimulation(LandingWorldSeed);
+        (Vector3D start, Vector3D nose) = V2TestKit.PlanetNormalApproach(sim, 0, clearance: 10.0 * sim.SystemModel.BodyRadius(0));
+        V2TestKit.PlaceAt(sim, start, nose, speed: 0.0);
         sim.Enqueue(new SetTargetCommand(1, 1_000_000, 0));
         sim.Enqueue(new DockCommand(1, 1_000_001));
         sim.Advance(Dt);
 
-        Assert.Equal(0, sim.DockedBodyIndex);
-        Assert.Equal(0.0, sim.CaptureSnapshot().Velocity.Length, precision: 6);
+        Assert.Equal(LandingPhase.Descent, sim.LandingPhase);
+        Assert.Equal(-1, sim.DockedBodyIndex);
+        double fuelAfterStart = sim.Fuel;
+        V2TestKit.Close(50.0 - 1.5, fuelAfterStart, 1e-12);
+
+        // Оставшиеся 8 с снижения (всего 240 тиков по 1/30).
+        for (int i = 1; i < 240; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        SimulationSnapshot landed = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Landed, landed.Landing.Phase);
+        Assert.Equal(0, landed.DockedBodyIndex);
+        Assert.Equal(0, landed.Landing.BodyIndex);
+        Assert.Equal(0.0, landed.Velocity.Length, 9);
+        Assert.Equal(0.0, landed.Speed, 9);
+        Assert.Equal(0.0, landed.GForce.Length, 9);
+        Assert.Equal(fuelAfterStart, landed.Fuel, 12);
+
+        // Перелёт на 4 с вперёд: корабль следует за орбитой планеты.
+        for (int i = 0; i < 120; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        SimulationSnapshot later = sim.CaptureSnapshot();
+        Assert.Equal(0, later.DockedBodyIndex);
+        Assert.Equal(LandingPhase.Landed, later.Landing.Phase);
+        Assert.Equal(0.0, later.Speed, 9);
     }
 
     [Fact]
-    public void Thrust_WhileDocked_Undocks()
+    public void TakeOff_WhileLanded_ReturnsToNormalFlight()
     {
-        var sim = new WorldSimulation(1234) { FlightMode = FlightMode.Newtonian };
-        ApproachBody(sim, 0);
-
+        var sim = new WorldSimulation(LandingWorldSeed);
+        StarSystemModel model = sim.SystemModel;
+        (Vector3D start, Vector3D nose) = V2TestKit.PlanetNormalApproach(sim, 0, clearance: 10.0 * model.BodyRadius(0));
+        V2TestKit.PlaceAt(sim, start, nose, speed: 0.0);
         sim.Enqueue(new SetTargetCommand(1, 1_000_000, 0));
         sim.Enqueue(new DockCommand(1, 1_000_001));
-        sim.Advance(Dt);
-        Assert.Equal(0, sim.DockedBodyIndex);
+        for (int i = 0; i < 240; i++)
+        {
+            sim.Advance(Dt);
+        }
 
-        // Любая тяга должна снять со стыковки.
-        sim.Enqueue(new MoveCommand(1, 1_000_002, 1.0, 0.0, 0.0));
+        Assert.Equal(LandingPhase.Landed, sim.LandingPhase);
+        double fuelLanded = sim.Fuel;
+
+        sim.Enqueue(new TakeOffCommand(1, 1_000_002));
         sim.Advance(Dt);
+        Assert.Equal(LandingPhase.Takeoff, sim.LandingPhase);
         Assert.Equal(-1, sim.DockedBodyIndex);
+        V2TestKit.Close(fuelLanded - 2.5, sim.Fuel, 1e-12);
+
+        for (int i = 1; i < 120; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        SimulationSnapshot released = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.None, released.Landing.Phase);
+        Assert.Equal(-1, released.DockedBodyIndex);
+        Assert.Equal(0.0, released.Speed, 9);
+        V2TestKit.Relative(40.0 * model.BodyRadius(0),
+            model.DistanceToBody(0, released.Position, released.SimTime), 1e-6);
     }
 
     [Fact]
     public void Gravity_PullsShipTowardStar()
     {
-        var sim = new WorldSimulation(777) { FlightMode = FlightMode.Newtonian };
-
-        // Разгоняем корабль в сторону от звезды (радиально наружу = +Z в мире при единичной ориентации).
-        for (int i = 0; i < 120; i++)
+        var sim = new WorldSimulation(777) { FlightMode = FlightMode.Newtonian, ApproachAssistEnabled = false };
+        // Точка над плоскостью планет на 1.5 AU от звезды: планетная гравитация пренебрежима,
+        // звезда замедляет удаляющийся радиально корабль.
+        sim.InitializeShip(new Vector3D(0.0, 0.0, 1.5), Vector3D.Zero);
+        for (int i = 0; i < 120; i++) // 4 с тяги «вверх» (локальный Up = +Z = наружу)
         {
             sim.Enqueue(new MoveCommand(1, i, 0.0, 0.0, 1.0));
             sim.Advance(Dt);
         }
 
         double speedBefore = sim.CaptureSnapshot().Velocity.Length;
+        double radialBefore = sim.CaptureSnapshot().Position.Length;
 
-        // Отпускаем тягу — гравитация звезды должна замедлять удаляющийся корабль.
-        for (int i = 0; i < 120; i++)
+        for (int i = 0; i < 120; i++) // 4 с свободного полёта
         {
             sim.Enqueue(new MoveCommand(1, 1000 + i, 0.0, 0.0, 0.0));
             sim.Advance(Dt);
         }
 
-        double speedAfter = sim.CaptureSnapshot().Velocity.Length;
-        Assert.True(speedAfter < speedBefore, "Гравитация звезды должна замедлять удаляющийся корабль.");
+        SimulationSnapshot after = sim.CaptureSnapshot();
+        Assert.False(after.Destroyed);
+        Assert.True(after.Position.Length > radialBefore, "Корабль должен продолжать удаляться от звезды.");
+        Assert.True(after.Velocity.Length < speedBefore, "Гравитация звезды должна замедлять удаляющийся корабль.");
     }
 
     [Fact]
@@ -111,59 +169,10 @@ public sealed class NavigationDockingTests
         Assert.Equal(RunScript(), RunScript());
     }
 
-    /// <summary>
-    /// Контроллер сближения с движущейся планетой: feed-forward скорости тела, тормозная кривая
-    /// <c>v_сбл = min(Vmax, √(2·a·k·d))</c> и ограничение тяги располагаемым ускорением F/m.
-    /// Не жжёт полный газ на всей дистанции, поэтому 60-секундного бака хватает на перелёт.
-    /// </summary>
-    private static void ApproachBody(WorldSimulation sim, int bodyIndex)
-    {
-        const double MaxClosingSpeed = 4.0; // SU/с — крейсерская скорость сближения
-        const double BrakingReserve = 0.5; // доля располагаемого ускорения на торможение
-        const double VelocityGain = 1.0; // 1/с
-        ShipPhysicsProfile profile = ShipPhysicsProfile.Default;
-
-        long seq = 0;
-        for (int i = 0; i < 40000; i++)
-        {
-            SimulationSnapshot snap = sim.CaptureSnapshot();
-            Vector3D targetPos = sim.SystemModel.BodyPosition(bodyIndex, sim.SimTime);
-            Vector3D toTarget = targetPos - snap.Position;
-            double distance = toTarget.Length;
-
-            if (distance <= sim.SystemModel.DockRadius(bodyIndex) * 0.5)
-            {
-                break;
-            }
-
-            double maxAcceleration = profile.Acceleration(profile.Thrust, sim.Fuel);
-            if (maxAcceleration <= 0.0)
-            {
-                break;
-            }
-
-            // Feed-forward: скорость планеты (численно).
-            Vector3D prevPos = sim.SystemModel.BodyPosition(bodyIndex, sim.SimTime - Dt);
-            Vector3D bodyVelocity = (targetPos - prevPos) * (1.0 / Dt);
-
-            double brakingSpeed = Math.Sqrt(2.0 * maxAcceleration * BrakingReserve * distance);
-            double closingSpeed = Math.Min(MaxClosingSpeed, brakingSpeed);
-            Vector3D desiredVelocity = bodyVelocity + (toTarget.Normalized() * closingSpeed);
-            Vector3D accelCommand = (desiredVelocity - snap.Velocity) * VelocityGain;
-            Vector3D worldThrust = accelCommand.Length > maxAcceleration
-                ? accelCommand.Normalized()
-                : accelCommand * (1.0 / maxAcceleration);
-
-            // Тяга в локальной системе корабля — раскладываем мировой вектор по ориентации.
-            (double forward, double strafe, double lift) = ShipAxes.WorldToLocal(snap.Orientation, worldThrust);
-            sim.Enqueue(new MoveCommand(1, seq++, forward, strafe, lift));
-            sim.Advance(Dt);
-        }
-    }
-
     private static string RunScript()
     {
-        var sim = new WorldSimulation(0x4E4156UL);
+        var sim = new WorldSimulation(0x4E4156UL) { ApproachAssistEnabled = false };
+        sim.InitializeShip(WorldSimulation.ShipSpawn, Vector3D.Zero);
         sim.Enqueue(new SetTargetCommand(1, 0, 1));
         sim.Enqueue(new MoveCommand(1, 1, 0.3, 0.2, -0.1));
         for (int i = 0; i < 90; i++)
@@ -175,7 +184,7 @@ public sealed class NavigationDockingTests
         sim.Advance(Dt);
 
         SimulationSnapshot snap = sim.CaptureSnapshot();
-        return $"{snap.Tick}|{snap.SimTime:0.000}|{snap.Position.X:0.0000},{snap.Position.Y:0.0000},{snap.Position.Z:0.0000}|" +
-               $"{snap.Velocity.Length:0.0000}|{snap.TargetBodyIndex}|{snap.DockedBodyIndex}";
+        return $"{snap.Tick}|{snap.SimTime:0.000}|{snap.Position.X:0.000000000},{snap.Position.Y:0.000000000},{snap.Position.Z:0.000000000}|" +
+               $"{snap.Velocity.Length:0.000000000}|{snap.TargetBodyIndex}|{snap.DockedBodyIndex}|{snap.Landing.Phase}";
     }
 }

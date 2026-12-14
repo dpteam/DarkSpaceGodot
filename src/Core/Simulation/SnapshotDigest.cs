@@ -18,11 +18,17 @@ namespace DarkSpace.Core.Simulation;
 /// </remarks>
 public static class SnapshotDigest
 {
-    /// <summary>Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.</summary>
-    public const string FormatVersion = "darkspace-snapshot-v4";
+    /// <summary>
+    /// Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.
+    /// v5: реалистичный масштаб AU/κ-сжатие, поле <c>Landing</c> в снимке, 12 знаков после запятой
+    /// (1e-12 AU = 0.15 м; прежние 6 знаков = 150 км скрывали поверхность планеты и станцию 2 км).
+    /// </summary>
+    public const string FormatVersion = "darkspace-snapshot-v5";
 
-    /// <summary>Сколько знаков после запятой сохраняется у вещественных чисел снимка.</summary>
-    public const int DecimalPlaces = 6;
+    /// <summary>
+    /// Сколько знаков после запятой сохраняется у вещественных чисел снимка (12: квант 1e-12 AU ≈ 0.15 м).
+    /// </summary>
+    public const int DecimalPlaces = 12;
 
     /// <summary>Возвращает SHA-256 в hex нижнего регистра, независимо от культуры и порядка ключей словарей.</summary>
     /// <param name="snapshot">Снимок, не содержащий NaN/Infinity.</param>
