@@ -125,8 +125,8 @@ public partial class SystemFlightView : Node3D
         _mapOverlay.Visible = false;
         Input.MouseMode = Input.MouseModeEnum.Captured;
 
-        _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
-        AddChild(_warp);
+        // Постоянный autoload-оверлей перехода (переживает смену сцены под непрозрачным порталом).
+        _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
 
         StartLocalHost();
         BuildScene();
@@ -557,14 +557,20 @@ public partial class SystemFlightView : Node3D
 
         // Esc закрывает карту/рынок/терминал/путеводитель, если они открыты; иначе — выход в меню.
         bool modalOpen = _marketOpen || _computerOpen || _guideOpen || _mapOpen;
-        if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving)
+        if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving && !_warp.IsTransitioning)
         {
             _leaving = true;
             _help.Visible = false;
             _status.Visible = false;
             _targetInfo.Visible = false;
             Input.MouseMode = Input.MouseModeEnum.Visible;
-            _warp.Play(0.65f, () => GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn"));
+            // Замороженный кадр (3D + HUD) втягивается в портал, под непрозрачным порталом
+            // открывается меню, затем портал раскрывает уже кадр меню.
+            _warp.ChangeSceneAbsorb(
+                "res://src/UI/Menus/MainMenu.tscn",
+                WarpOverlay.DefaultAbsorb,
+                WarpOverlay.DefaultHold,
+                WarpOverlay.DefaultRelease);
             return;
         }
 

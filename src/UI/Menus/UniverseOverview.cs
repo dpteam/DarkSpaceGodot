@@ -26,6 +26,8 @@ namespace DarkSpace.UI.Menus;
 public partial class UniverseOverview : Control
 {
     private RichTextLabel _output = null!;
+    private WarpOverlay _warp = null!;
+    private bool _leaving;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -33,6 +35,7 @@ public partial class UniverseOverview : Control
         Log.AddSink(new GodotLogSink());
         GameContext.EnsureSaveDirectory();
 
+        _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
         _output = GetNode<RichTextLabel>("Output");
         _output.Clear();
 
@@ -56,7 +59,19 @@ public partial class UniverseOverview : Control
     }
 
     private void OnBackPressed()
-        => GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn");
+    {
+        if (_leaving || _warp.IsTransitioning)
+        {
+            return;
+        }
+
+        _leaving = true;
+        _warp.ChangeSceneAbsorb(
+            "res://src/UI/Menus/MainMenu.tscn",
+            WarpOverlay.DefaultAbsorb,
+            WarpOverlay.DefaultHold,
+            WarpOverlay.DefaultRelease);
+    }
 
     private async Task InitializeAsync()
     {

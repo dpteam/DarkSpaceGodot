@@ -69,8 +69,8 @@ public partial class MainMenu : Control
         _guidePanel.MouseFilter = MouseFilterEnum.Stop;
         AddChild(_guidePanel);
 
-        _warp = GD.Load<PackedScene>("res://src/UI/Overlays/WarpOverlay.tscn").Instantiate<WarpOverlay>();
-        AddChild(_warp);
+        // Постоянный autoload-оверлей перехода (переживает смену сцены под непрозрачным порталом).
+        _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
 
         WireButtons();
 
@@ -92,7 +92,13 @@ public partial class MainMenu : Control
         _continueButton.Pressed += OnContinue;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         GetNode<Button>("Layout/Menu/SettingsButton").Pressed += OnSettings;
-        GetNode<Button>("Layout/Menu/QuitButton").Pressed += () => GetTree().Quit();
+        GetNode<Button>("Layout/Menu/QuitButton").Pressed += () =>
+        {
+            if (!_warp.IsTransitioning)
+            {
+                GetTree().Quit();
+            }
+        };
 
         _settingsPanel.SpinToggled += on => _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
         _settingsPanel.StarsToggled += on => _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
@@ -101,6 +107,11 @@ public partial class MainMenu : Control
 
     private void OnSettings()
     {
+        if (_warp.IsTransitioning)
+        {
+            return;
+        }
+
         if (_settingsPanel.IsOpen)
         {
             _settingsPanel.Close();
@@ -114,6 +125,11 @@ public partial class MainMenu : Control
 
     private void OnGuide()
     {
+        if (_warp.IsTransitioning)
+        {
+            return;
+        }
+
         if (_guidePanel.IsOpen)
         {
             _guidePanel.Close();
@@ -131,7 +147,7 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_guidePanel.IsOpen)
+        if (!_guidePanel.IsOpen || _warp.IsTransitioning)
         {
             return;
         }
@@ -168,7 +184,7 @@ public partial class MainMenu : Control
 
     private void OnNewGame()
     {
-        if (_warp.IsPlaying || _guidePanel.IsOpen || _settingsPanel.IsOpen)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen)
         {
             return;
         }
@@ -180,33 +196,52 @@ public partial class MainMenu : Control
 
     private void ChangeSceneWithWarp(string scenePath)
     {
-        if (_warp.IsPlaying)
+        if (_warp.IsTransitioning)
         {
             return;
         }
 
-        _warp.Play(0.75f, () => GetTree().ChangeSceneToFile(scenePath));
+        // Кадр меню втягивается в портал, под непрозрачным порталом меняется сцена,
+        // затем портал раскрывает уже игровой экран.
+        _warp.ChangeSceneAbsorb(scenePath, WarpOverlay.DefaultAbsorb, WarpOverlay.DefaultHold, WarpOverlay.DefaultRelease);
     }
 
     private void OnContinue()
     {
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen)
+        {
+            return;
+        }
+
         _ = ContinueAsync();
     }
 
     private async Task ContinueAsync()
     {
+        // Сразу втягиваем меню в портал: загрузка идёт, пока портал держится непрозрачным.
+        _warp.BeginAbsorb(WarpOverlay.DefaultAbsorb);
+
         var session = GameContext.GetOrCreate();
         SaveLoadResult result = await session.SaveManager.LoadAsync();
 
         if (result.Status is SaveLoadStatus.Loaded or SaveLoadStatus.Recovered && result.Save is { } save)
         {
+            while (_warp.IsPlaying && !_warp.IsOpaque)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+
             GameContext.StartNew(save.World.WorldSeed);
             Log.Info("MainMenu", $"Продолжение игры. Игрок «{save.Metadata.PlayerName}».");
-            ChangeSceneWithWarp(GameScene);
+            if (!_warp.SwapSceneAndRelease(GameScene, WarpOverlay.DefaultRelease))
+            {
+                _warp.Release(WarpOverlay.DefaultRelease);
+            }
         }
         else
         {
             Log.Warning("MainMenu", $"Не удалось продолжить игру: {result.Status} / {result.Error}");
+            _warp.Release(0.2f);
         }
     }
 

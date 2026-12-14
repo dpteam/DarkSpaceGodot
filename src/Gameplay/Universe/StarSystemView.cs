@@ -5,6 +5,7 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -53,6 +54,8 @@ public partial class StarSystemView : Node3D
     private Label _title = null!;
     private MeshInstance3D _selectionRing = null!;
 
+    private WarpOverlay _warp = null!;
+    private bool _leaving;
     private StarSystemData _system = null!;
     private StarSystemModel _model = null!;
     private double _simTime;
@@ -79,6 +82,7 @@ public partial class StarSystemView : Node3D
         Log.AddSink(new GodotLogSink());
         GameContext.EnsureSaveDirectory();
 
+        _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
         _info = GetNode<RichTextLabel>("UI/Panel/Info");
         _help = GetNode<Label>("UI/Help");
         _timeLabel = GetNode<Label>("UI/Time");
@@ -341,7 +345,17 @@ public partial class StarSystemView : Node3D
         switch (keycode)
         {
             case Key.Escape:
-                GetTree().ChangeSceneToFile("res://src/UI/Menus/MainMenu.tscn");
+                if (_leaving || _warp.IsTransitioning)
+                {
+                    break;
+                }
+
+                _leaving = true;
+                _warp.ChangeSceneAbsorb(
+                    "res://src/UI/Menus/MainMenu.tscn",
+                    WarpOverlay.DefaultAbsorb,
+                    WarpOverlay.DefaultHold,
+                    WarpOverlay.DefaultRelease);
                 break;
             case Key.Bracketleft:
                 SelectRelative(-1);

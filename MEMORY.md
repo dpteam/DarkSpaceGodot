@@ -29,6 +29,22 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Переходы «втягивание кадра в портал» (WarpOverlay autoload) — 2026-12-14
+
+- `WarpOverlay` переведён на `assets/shaders/fractal_portal_transition.gdshader` и стал **autoload**
+  (`project.godot`: `WarpOverlay="*res://src/UI/Overlays/WarpOverlay.tscn"`, слой 90, `ProcessMode=Always`):
+  текущий кадр (3D + HUD или меню) затягивается воронкой в портал (`absorb 0→1`), на пике под
+  непрозрачным порталом меняется сцена, затем портал раскрывает новый кадр (`absorb 1→0`).
+  Захват — `hint_screen_texture` без `BackBufferCopy` (отчёт `docs/portal-transition-feasibility.md`,
+  шейдер — `docs/portal-transition-shader.md`).
+- API: `PlayAbsorb`, `ChangeSceneAbsorb`, `BeginAbsorb` + `SwapSceneAndRelease`/`Release`, `Play`
+  (совместимость), `IsTransitioning`/`IsOpaque`; на время перехода `ColorRect` перехватывает мышь,
+  сцены дополнительно проверяют `IsTransitioning`. `MainMenu` (New Game, Continue с поглощением до
+  `LoadAsync`), `SystemFlightView` (Esc), `UniverseOverview`, `StarSystemView` (Esc) переведены на
+  новый переход; старые per-scene инстансы `WarpOverlay` удалены.
+- Проверено: сборка 0/0, 500 unit + 13 integration, headless smoke; movie-кадры перехода
+  «меню → Новая игра» (меню → воронка → чистый портал → раскрытие игры с HUD), 0 ошибок шейдера/скриптов.
+
 #### Шейдеры атмосфер, сцен, боя, ровера, существа и портала (партия 2) — 2026-12-14
 
 - **Атмосфера и дни/ночи (порт референсов владельца, без текстур):** `atmosphere_daynight.gdshader`

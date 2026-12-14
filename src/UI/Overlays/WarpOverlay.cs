@@ -4,25 +4,27 @@ using Godot;
 namespace DarkSpace.UI.Overlays;
 
 /// <summary>
-/// Полноэкранный оверлей гиперпространственного перехода («варп»): процедурный
-/// фрактальный портал (туннель Менгера со светящимся орбом) на шейдере
-/// <c>assets/shaders/fractal_portal.gdshader</c> (референс владельца —
-/// <c>docs/ref-fractal-portal.glsl.txt</c>).
+/// Постоянный полноэкранный оверлей перехода («синий портал»): текущий кадр затягивается
+/// в процедурный фрактальный портал, на пике (портал полностью непрозрачен) можно незаметно
+/// сменить сцену, затем портал раскрывает уже новый кадр.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Слой <see cref="OverlayLayer"/> = 90 намеренно ниже <see cref="Ps1Overlay"/> (100):
-/// так туннель попадает под пикселизацию, квантование и дизеринг PS1-постобработки.
+/// Autoload (<c>project.godot</c> → <c>WarpOverlay</c>), живёт на <c>/root/WarpOverlay</c>
+/// и переживает <see cref="SceneTree.ChangeSceneToFile"/>. Слой <see cref="OverlayLayer"/> = 90
+/// намеренно ниже <see cref="Ps1Overlay"/> (100): так переход попадает под пикселизацию,
+/// квантование и дизеринг PS1-постобработки.
 /// </para>
 /// <para>
-/// Оверлей самодостаточен: сцена содержит только корневой <see cref="CanvasLayer"/> со скриптом,
-/// а <see cref="ColorRect"/> с материалом создаётся в <c>_Ready</c>. Поэтому он работает
-/// и как ребёнок сцены / autoload, и при ручном создании через <c>new WarpOverlay()</c>.
+/// Шейдер <c>assets/shaders/fractal_portal_transition.gdshader</c> читает кадр под оверлеем
+/// через <c>hint_screen_texture</c> (3D + HUD + меню на слоях ниже 90): <c>absorb = 0</c> —
+/// исходный кадр 1:1, <c>absorb = 1</c> — чистый портал, между — воронка втягивания.
+/// <c>intensity</c> на всём переходе равна 1, плавность задаёт <c>absorb</c>.
 /// </para>
 /// <para>
-/// Переход анимируется в <c>_Process</c>: <c>progress</c> растёт линейно 0..1, а <c>intensity</c>
-/// (альфа оверлея) плавно нарастает первые 25% времени, держится на 1 и плавно гаснет последние
-/// 25%. По завершении оверлей скрывается и один раз вызывает callback.
+/// Таймлайн: <see cref="PlayAbsorb"/> / <see cref="ChangeSceneAbsorb"/> (поглощение →
+/// пик/hold → раскрытие), а также раздельные <see cref="BeginAbsorb"/> + <see cref="Release"/>
+/// и <see cref="SwapSceneAndRelease"/> для асинхронной загрузки (Continue, внутренние загрузки).
 /// </para>
 /// </remarks>
 public partial class WarpOverlay : CanvasLayer
@@ -30,37 +32,65 @@ public partial class WarpOverlay : CanvasLayer
     /// <summary>Слой CanvasLayer оверлея; ниже <see cref="Ps1Overlay.OverlayLayer"/> (100).</summary>
     public const int OverlayLayer = 90;
 
-    /// <summary>Длительность перехода по умолчанию, секунды.</summary>
+    /// <summary>Длительность перехода по умолчанию (совместимость со старым <see cref="Play"/>), секунды.</summary>
     public const float DefaultDuration = 1.0f;
 
-    /// <summary>Минимально допустимая длительность перехода, секунды.</summary>
+    /// <summary>Длительность поглощения по умолчанию, секунды.</summary>
+    public const float DefaultAbsorb = 0.35f;
+
+    /// <summary>Удержание непрозрачного портала на пике по умолчанию, секунды.</summary>
+    public const float DefaultHold = 0.06f;
+
+    /// <summary>Длительность раскрытия нового кадра по умолчанию, секунды.</summary>
+    public const float DefaultRelease = 0.35f;
+
+    /// <summary>Минимально допустимая длительная фаза перехода, секунды.</summary>
     public const float MinDuration = 0.05f;
 
-    private const string ShaderPath = "res://assets/shaders/fractal_portal.gdshader";
-
-    // Доли таймлайна: 0..0.25 — плавное появление, 0.25..0.75 — удержание, 0.75..1 — затухание.
-    private const float FadeInEnd = 0.25f;
-    private const float FadeOutStart = 0.75f;
+    private const string ShaderPath = "res://assets/shaders/fractal_portal_transition.gdshader";
 
     // Стартовые значения uniform-ов (продублированы в шейдере, чтобы C# и GLSL не разъезжались).
     private const int PortalQuality = 2; // 20 / 32 / 44 / 50 шагов марша (quality 1..4)
     private const float InitialSpeed = 1.0f;
     private const float InitialExposure = 1.0f;
 
+    private enum TransitionPhase
+    {
+        Idle,
+        Absorbing,
+        Holding,
+        Releasing,
+    }
+
     private ColorRect? _rect;
     private ShaderMaterial? _material;
     private Viewport? _viewport;
 
-    private Action? _onComplete;
+    private TransitionPhase _phase = TransitionPhase.Idle;
     private float _elapsed;
-    private bool _playing;
+    private float _absorbDuration = DefaultAbsorb;
+    private float _holdDuration = DefaultHold;
+    private float _releaseDuration = DefaultRelease;
+    private bool _holdIndefinitely;
+    private float _currentAbsorb;
+    private float _releaseStartAbsorb = 1.0f;
+    private Action? _onPeak;
+    private Action? _onOpaque;
+    private Action? _onComplete;
+
     private Vector2 _lastResolution;
 
-    /// <summary>Длительность текущего (или последнего) перехода в секундах.</summary>
+    /// <summary>Длительность текущего (или последнего) полного перехода в секундах.</summary>
     public float Duration { get; private set; } = DefaultDuration;
 
-    /// <summary>Идёт ли переход прямо сейчас.</summary>
-    public bool IsPlaying => _playing;
+    /// <summary>Идёт ли переход (любая фаза) прямо сейчас.</summary>
+    public bool IsPlaying => _phase != TransitionPhase.Idle;
+
+    /// <summary>Синоним <see cref="IsPlaying"/> для сцен, блокирующих ввод на время перехода.</summary>
+    public bool IsTransitioning => _phase != TransitionPhase.Idle;
+
+    /// <summary>Портал сейчас полностью непрозрачен и удерживается (под ним можно менять сцену).</summary>
+    public bool IsOpaque => _phase == TransitionPhase.Holding && _currentAbsorb >= 0.999f;
 
     /// <inheritdoc />
     public override void _EnterTree()
@@ -81,7 +111,8 @@ public partial class WarpOverlay : CanvasLayer
     public override void _Ready()
     {
         Layer = OverlayLayer;
-        Visible = _playing;
+        ProcessMode = ProcessModeEnum.Always;
+        Visible = false;
 
         _material = new ShaderMaterial
         {
@@ -89,6 +120,7 @@ public partial class WarpOverlay : CanvasLayer
         };
         _material.SetShaderParameter("progress", 0.0f);
         _material.SetShaderParameter("intensity", 0.0f);
+        _material.SetShaderParameter("absorb", 0.0f);
         _material.SetShaderParameter("quality", PortalQuality);
         _material.SetShaderParameter("speed", InitialSpeed);
         _material.SetShaderParameter("exposure", InitialExposure);
@@ -109,12 +141,12 @@ public partial class WarpOverlay : CanvasLayer
         UpdateResolution();
 
         // Play() мог быть вызван до попадания в дерево — досоздаём кадр и включаем процесс.
-        if (_playing)
+        if (_phase != TransitionPhase.Idle)
         {
-            ApplyFrame(0.0f);
+            ApplyTransitionFrame();
         }
 
-        SetProcess(_playing);
+        SetProcess(_phase != TransitionPhase.Idle);
     }
 
     /// <inheritdoc />
@@ -136,48 +168,211 @@ public partial class WarpOverlay : CanvasLayer
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (!_playing)
+        if (_phase == TransitionPhase.Idle)
         {
             return;
         }
 
         _elapsed += (float)delta;
-        float timeline = _elapsed / Duration;
-        if (timeline >= 1.0f)
-        {
-            // Сначала сбрасываем состояние, потом зовём callback: он может сразу запустить новый Play().
-            Action? callback = _onComplete;
-            ResetPlayback();
-            callback?.Invoke();
-            return;
-        }
 
-        ApplyFrame(timeline);
+        switch (_phase)
+        {
+            case TransitionPhase.Absorbing:
+            {
+                float t = _absorbDuration > 0.0f ? _elapsed / _absorbDuration : 1.0f;
+                if (t >= 1.0f)
+                {
+                    _currentAbsorb = 1.0f;
+                    _phase = TransitionPhase.Holding;
+                    _elapsed = 0.0f;
+                    ApplyTransitionFrame();
+
+                    // Пик достигнут: вызываем onPeak/onOpaque один раз (даже при hold == 0).
+                    // Смена сцены здесь происходит, пока портал полностью непрозрачен.
+                    Action? peak = _onPeak;
+                    Action? opaque = _onOpaque;
+                    _onPeak = null;
+                    _onOpaque = null;
+                    peak?.Invoke();
+                    opaque?.Invoke();
+
+                    if (_phase == TransitionPhase.Holding && !_holdIndefinitely && _holdDuration <= 0.0f)
+                    {
+                        BeginReleasePhase();
+                    }
+
+                    return;
+                }
+
+                _currentAbsorb = Smooth01(t);
+                ApplyTransitionFrame();
+                return;
+            }
+
+            case TransitionPhase.Holding:
+            {
+                if (_holdIndefinitely)
+                {
+                    _currentAbsorb = 1.0f;
+                    ApplyTransitionFrame();
+                    return;
+                }
+
+                if (_elapsed >= _holdDuration)
+                {
+                    BeginReleasePhase();
+                }
+                else
+                {
+                    _currentAbsorb = 1.0f;
+                    ApplyTransitionFrame();
+                }
+
+                return;
+            }
+
+            case TransitionPhase.Releasing:
+            {
+                float t = _releaseDuration > 0.0f ? _elapsed / _releaseDuration : 1.0f;
+                if (t >= 1.0f)
+                {
+                    // Сначала сбрасываем состояние, потом зовём callback: он может сразу запустить новый переход.
+                    Action? callback = _onComplete;
+                    ResetPlayback();
+                    callback?.Invoke();
+                    return;
+                }
+
+                _currentAbsorb = _releaseStartAbsorb * (1.0f - Smooth01(t));
+                ApplyTransitionFrame();
+                return;
+            }
+        }
     }
 
     /// <summary>
-    /// Запускает переход-варп. Если переход уже шёл, он перезапускается с начала, а предыдущий
-    /// callback отменяется (не вызывается).
+    /// Запускает полный переход: поглощение текущего кадра порталом → удержание непрозрачного
+    /// портала (на пике вызывается <paramref name="onPeak"/>) → раскрытие нового кадра.
+    /// Если переход уже идёт, вызов игнорируется.
     /// </summary>
-    /// <param name="durationSeconds">
-    /// Длительность в секундах; нечисловые значения заменяются на <see cref="DefaultDuration"/>,
-    /// слишком малые поднимаются до <see cref="MinDuration"/>.
-    /// </param>
-    /// <param name="onComplete">Обратный вызов по завершении перехода; вызывается один раз.</param>
-    public void Play(float durationSeconds = DefaultDuration, Action? onComplete = null)
+    /// <param name="absorbSeconds">Длительность всасывания старого кадра.</param>
+    /// <param name="releaseSeconds">Длительность раскрытия нового кадра.</param>
+    /// <param name="holdSeconds">Удержание непрозрачного портала на пике (может быть 0).</param>
+    /// <param name="onPeak">Вызывается один раз при достижении пика (портал непрозрачен).</param>
+    /// <param name="onComplete">Вызывается один раз по завершении раскрытия.</param>
+    public void PlayAbsorb(
+        float absorbSeconds = DefaultAbsorb,
+        float releaseSeconds = DefaultRelease,
+        float holdSeconds = DefaultHold,
+        Action? onPeak = null,
+        Action? onComplete = null)
     {
-        Duration = float.IsFinite(durationSeconds) ? Mathf.Max(durationSeconds, MinDuration) : DefaultDuration;
-        _onComplete = onComplete;
-        _elapsed = 0.0f;
-        _playing = true;
-        Visible = true;
-
-        if (_material != null)
+        if (IsTransitioning)
         {
-            ApplyFrame(0.0f);
+            return;
         }
 
-        SetProcess(true);
+        _absorbDuration = SanitizeDuration(absorbSeconds);
+        _releaseDuration = SanitizeDuration(releaseSeconds);
+        _holdDuration = float.IsFinite(holdSeconds) ? Mathf.Max(holdSeconds, 0.0f) : DefaultHold;
+        _holdIndefinitely = false;
+        Duration = _absorbDuration + _holdDuration + _releaseDuration;
+
+        StartAbsorbPhase(onPeak, null, onComplete);
+    }
+
+    /// <summary>
+    /// Запускает только фазу поглощения и оставляет портал непрозрачным на удержании.
+    /// По достижении непрозрачности вызывается <paramref name="onOpaque"/>; затем нужно вызвать
+    /// <see cref="Release"/> или <see cref="SwapSceneAndRelease"/>.
+    /// </summary>
+    public void BeginAbsorb(float seconds = DefaultAbsorb, Action? onOpaque = null)
+    {
+        if (IsTransitioning)
+        {
+            return;
+        }
+
+        _absorbDuration = SanitizeDuration(seconds);
+        _releaseDuration = DefaultRelease;
+        _holdDuration = 0.0f;
+        _holdIndefinitely = true;
+        Duration = _absorbDuration;
+
+        StartAbsorbPhase(null, onOpaque, null);
+    }
+
+    /// <summary>
+    /// Смена сцены на пике портала: всасывает текущий кадр, под непрозрачным порталом меняет
+    /// сцену, затем раскрывает новый кадр. Если переход уже идёт, вызов игнорируется.
+    /// </summary>
+    public void ChangeSceneAbsorb(
+        string scenePath,
+        float absorbSeconds = DefaultAbsorb,
+        float holdSeconds = DefaultHold,
+        float releaseSeconds = DefaultRelease,
+        Action? onComplete = null)
+    {
+        if (IsTransitioning || string.IsNullOrEmpty(scenePath))
+        {
+            return;
+        }
+
+        PlayAbsorb(
+            absorbSeconds,
+            releaseSeconds,
+            holdSeconds,
+            onPeak: () => SwapScene(scenePath),
+            onComplete: onComplete);
+    }
+
+    /// <summary>
+    /// Меняет сцену, пока портал удерживается непрозрачным (<see cref="BeginAbsorb"/>), и сразу
+    /// запускает раскрытие нового кадра.
+    /// </summary>
+    /// <returns><c>true</c>, если сцена успешно поставлена в очередь на смену.</returns>
+    public bool SwapSceneAndRelease(string scenePath, float releaseSeconds = DefaultRelease, Action? onComplete = null)
+    {
+        if (_phase != TransitionPhase.Holding || string.IsNullOrEmpty(scenePath))
+        {
+            return false;
+        }
+
+        bool swapped = SwapScene(scenePath);
+        Release(releaseSeconds, onComplete);
+        return swapped;
+    }
+
+    /// <summary>
+    /// Запускает раскрытие (absorb 1→0) из текущего состояния: после <see cref="BeginAbsorb"/>
+    /// или для возврата в ту же сцену при ошибке загрузки.
+    /// </summary>
+    public void Release(float seconds = DefaultRelease, Action? onComplete = null)
+    {
+        if (_phase == TransitionPhase.Idle)
+        {
+            return;
+        }
+
+        _releaseDuration = SanitizeDuration(seconds);
+        _onComplete = onComplete;
+        _onPeak = null;
+        _onOpaque = null;
+        BeginReleasePhase();
+    }
+
+    /// <summary>
+    /// Совместимый вход: полный переход-портал длительностью <paramref name="durationSeconds"/>
+    /// (35% поглощение, 30% удержание, 35% раскрытие). <paramref name="onComplete"/> вызывается
+    /// по завершении; для смены сцены используйте <see cref="ChangeSceneAbsorb"/>.
+    /// </summary>
+    public void Play(float durationSeconds = DefaultDuration, Action? onComplete = null)
+    {
+        float total = float.IsFinite(durationSeconds)
+            ? Mathf.Max(durationSeconds, MinDuration * 3.0f)
+            : DefaultDuration;
+
+        PlayAbsorb(total * 0.35f, total * 0.35f, total * 0.30f, null, onComplete);
     }
 
     /// <summary>
@@ -188,20 +383,60 @@ public partial class WarpOverlay : CanvasLayer
         ResetPlayback();
     }
 
-    // Альфа оверлея: smoothstep-нарастание первые 25%, удержание, smoothstep-затухание последние 25%.
-    private static float ComputeEnvelope(float timeline)
+    private void StartAbsorbPhase(Action? onPeak, Action? onOpaque, Action? onComplete)
     {
-        if (timeline < FadeInEnd)
+        _phase = TransitionPhase.Absorbing;
+        _elapsed = 0.0f;
+        _currentAbsorb = 0.0f;
+        _releaseStartAbsorb = 1.0f;
+        _onPeak = onPeak;
+        _onOpaque = onOpaque;
+        _onComplete = onComplete;
+
+        Visible = true;
+        if (_rect != null)
         {
-            return Smooth01(timeline / FadeInEnd);
+            _rect.MouseFilter = Control.MouseFilterEnum.Stop;
         }
 
-        if (timeline > FadeOutStart)
+        ApplyTransitionFrame();
+        SetProcess(true);
+    }
+
+    private void BeginReleasePhase()
+    {
+        _phase = TransitionPhase.Releasing;
+        _elapsed = 0.0f;
+        _releaseStartAbsorb = _currentAbsorb;
+        _holdIndefinitely = false;
+        ApplyTransitionFrame();
+    }
+
+    private void ApplyTransitionFrame()
+    {
+        if (_material == null)
         {
-            return 1.0f - Smooth01((timeline - FadeOutStart) / (1.0f - FadeOutStart));
+            return;
         }
 
-        return 1.0f;
+        float progress;
+        if (_phase == TransitionPhase.Absorbing)
+        {
+            progress = 0.5f * _currentAbsorb;
+        }
+        else if (_phase == TransitionPhase.Releasing && _releaseStartAbsorb > 0.0f)
+        {
+            float reverse = 1.0f - (_currentAbsorb / _releaseStartAbsorb);
+            progress = 0.5f + 0.5f * Smooth01(reverse);
+        }
+        else
+        {
+            progress = 0.5f;
+        }
+
+        _material.SetShaderParameter("absorb", _currentAbsorb);
+        _material.SetShaderParameter("progress", progress);
+        _material.SetShaderParameter("intensity", 1.0f);
     }
 
     private static float Smooth01(float x)
@@ -210,28 +445,45 @@ public partial class WarpOverlay : CanvasLayer
         return x * x * (3.0f - (2.0f * x));
     }
 
-    private void ApplyFrame(float timeline)
+    private static float SanitizeDuration(float seconds)
     {
-        if (_material == null)
+        return float.IsFinite(seconds) ? Mathf.Max(seconds, MinDuration) : DefaultAbsorb;
+    }
+
+    private bool SwapScene(string scenePath)
+    {
+        Error error = GetTree().ChangeSceneToFile(scenePath);
+        if (error != Error.Ok)
         {
-            return;
+            GD.PushError($"WarpOverlay: не удалось сменить сцену на {scenePath}: {error}");
+            return false;
         }
 
-        _material.SetShaderParameter("progress", timeline);
-        _material.SetShaderParameter("intensity", ComputeEnvelope(timeline));
+        return true;
     }
 
     private void ResetPlayback()
     {
-        _playing = false;
-        _onComplete = null;
+        _phase = TransitionPhase.Idle;
         _elapsed = 0.0f;
+        _currentAbsorb = 0.0f;
+        _releaseStartAbsorb = 1.0f;
+        _holdIndefinitely = false;
+        _onPeak = null;
+        _onOpaque = null;
+        _onComplete = null;
         SetProcess(false);
 
         if (_material != null)
         {
+            _material.SetShaderParameter("absorb", 0.0f);
             _material.SetShaderParameter("progress", 0.0f);
             _material.SetShaderParameter("intensity", 0.0f);
+        }
+
+        if (_rect != null)
+        {
+            _rect.MouseFilter = Control.MouseFilterEnum.Ignore;
         }
 
         Visible = false;
