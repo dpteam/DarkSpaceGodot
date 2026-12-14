@@ -29,6 +29,20 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Шейдеры DEMOMEME: библиотека и постобработка — 2026-12-14
+
+- Добавлена общая библиотека `assets/shaders/lib/common.gdshaderinc` (адаптация `common.hlsl`
+  владельца проекта, разрешено): `ds_hash11/12/13/22/32/42`, `ds_noise1/01/3`, `ds_fbm2/3`,
+  `ds_rot/rot2`, `ds_pal`, `ds_aces/tonemap/tonemap_fast`, `ds_sstep`, `ds_pulse`.
+- `ps1_postprocess.gdshader`: добавлены слабые скан-линии по эффективным строкам
+  (`scanline_strength = 0.03`) и виньетка (`vignette_strength = 0.16`) по мотивам `post.hlsl`.
+  `Ps1Overlay` задаёт их явно.
+- Проверено: сборка 0/0, movie-capture меню без ошибок шейдеров.
+- Отобраны кандидаты из `\\DPT1\f$\DPT\DEMOMEME3` (свои шейдеры): `conduit.hlsl` (варп-туннель),
+  `polar.hlsl` (сияние), `sea.hlsl` (океан), `satellite.hlsl` (орбитальный вид), `land.hlsl`
+  (low-poly ландшафт), `relic.hlsl`, а также из `PROMPT.md`: чёрные дыры (29227–29403),
+  2D-червоточина (22771–22957), кольцевой газовый гигант (16191–17284), aurora (24909–25018).
+
 #### Улучшение главного меню — 2026-12-14
 
 - Рендер планеты (`planet_background.gdshader`, `ApplyPlanet`) **не тронут**.

@@ -67,6 +67,8 @@ public partial class Ps1Overlay : Node
         _material.SetShaderParameter("color_levels", 14.0f);
         _material.SetShaderParameter("dither_strength", 0.35f);
         _material.SetShaderParameter("enabled", true);
+        _material.SetShaderParameter("scanline_strength", 0.03f);
+        _material.SetShaderParameter("vignette_strength", 0.16f);
 
         _rect = new ColorRect
         {

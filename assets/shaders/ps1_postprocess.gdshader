@@ -23,6 +23,12 @@ uniform float dither_strength : hint_range(0.0, 1.0) = 0.35;
 // Отключение эффекта без пересоздания материала (для скриншотов и отладки).
 uniform bool enabled = true;
 
+// Слабые горизонтальные скан-линии (по эффективным строкам, как на 240p CRT).
+uniform float scanline_strength : hint_range(0.0, 0.2) = 0.03;
+
+// Виньетка по краям кадра (0 — выключена).
+uniform float vignette_strength : hint_range(0.0, 0.8) = 0.16;
+
 const float bayer[16] = float[16](
      0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
     12.0 / 16.0,  4.0 / 16.0, 14.0 / 16.0,  6.0 / 16.0,
@@ -46,6 +52,19 @@ void fragment() {
         float dither = threshold * (dither_strength / color_levels);
 
         col = floor((col + dither) * color_levels + 0.5) / color_levels;
+
+        // Скан-линии: чередуем яркость по «клеткам» (эффективным строкам),
+        // чтобы полосы не размазывались пикселизацией.
+        if (scanline_strength > 0.0) {
+            float line = 0.5 + (0.5 * sin(cell.y * 3.14159265));
+            col *= 1.0 - (scanline_strength * line);
+        }
+    }
+
+    if (vignette_strength > 0.0) {
+        vec2 v = SCREEN_UV - vec2(0.5);
+        float edge = clamp(dot(v, v) * 2.2, 0.0, 1.0);
+        col *= 1.0 - (vignette_strength * edge);
     }
 
     COLOR = vec4(clamp(col, 0.0, 1.0), 1.0);
