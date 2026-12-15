@@ -449,6 +449,9 @@ public partial class SystemFlightView : Node3D
         ulong worldSeed = GameContext.GetOrCreate().WorldSeed;
         _worldSeed = worldSeed;
         int? pendingOfferIndex = GameContext.ConsumePendingMissionOffer();
+        PreRunHubState hubState = GameContext.ConsumeHubStateForFlight();
+        bool hasHubState = hubState.Credits < WorldSimulation.StartingCredits - 1e-9
+            || hubState.Buffet.OrdersHere + hubState.Buffet.OrdersTakeaway > 0;
 
         _commandSequence = 0;
         _accumulator = 0.0;
@@ -491,8 +494,17 @@ public partial class SystemFlightView : Node3D
         // принимается AcceptMissionCommand на первом же тике.
         bool initialInConstructor = pendingOfferIndex.HasValue && systemIndex == 0;
         _server = initialInConstructor
-            ? new GameServer(worldSeed, runIndex: 0, initialMissionOfferIndex: pendingOfferIndex)
-            : new GameServer(worldSeed, runIndex: 0);
+            ? new GameServer(
+                worldSeed,
+                runIndex: 0,
+                initialMissionOfferIndex: pendingOfferIndex,
+                startingCredits: hasHubState ? hubState.Credits : null,
+                initialBuffet: hasHubState ? hubState.Buffet : null)
+            : new GameServer(
+                worldSeed,
+                runIndex: 0,
+                startingCredits: hasHubState ? hubState.Credits : null,
+                initialBuffet: hasHubState ? hubState.Buffet : null);
         if (!initialInConstructor)
         {
             _server.SetCurrentSystem(0, systemIndex);
@@ -1432,6 +1444,13 @@ public partial class SystemFlightView : Node3D
                 if (_dockedHubOpen)
                 {
                     SendCommand(new AbandonMissionCommand(1, _commandSequence++));
+                }
+            },
+            orderBar: request =>
+            {
+                if (_dockedHubOpen)
+                {
+                    SendCommand(new BarOrderCommand(1, _commandSequence++, request.ItemId, request.Takeaway));
                 }
             });
 
