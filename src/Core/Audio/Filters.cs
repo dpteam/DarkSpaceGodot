@@ -122,6 +122,65 @@ public struct OnePole
     }
 }
 
+/// <summary>
+/// Полосовой (peaking) биквад RBJ в double-состоянии (DF-II transposed): усиление/ослабление полосы.
+/// </summary>
+/// <remarks>
+/// Используется для pinna-гребней HRTF-спатиализатора и резонанса корпуса в акустической среде.
+/// Коэффициенты считаются заново в <see cref="SetPeaking"/>; экземпляр не потокобезопасен.
+/// </remarks>
+public struct PeakingBiquad
+{
+    private double _b0;
+    private double _b1;
+    private double _b2;
+    private double _a1;
+    private double _a2;
+    private double _z1;
+    private double _z2;
+
+    /// <summary>Настраивает полосовой фильтр с заданным центром, добротностью и усилением в dB.</summary>
+    /// <param name="sampleRate">Частота дискретизации, Гц.</param>
+    /// <param name="frequencyHz">Центральная частота, Гц (клампится в [20; 0.45·fs]).</param>
+    /// <param name="q">Добротность (клампится в [0.1; 20]).</param>
+    /// <param name="gainDb">Усиление в центре полосы, дБ (положительное — пик, отрицательное — гребень).</param>
+    public void SetPeaking(int sampleRate, float frequencyHz, float q, float gainDb)
+    {
+        double fs = sampleRate > 0 ? sampleRate : 44100.0;
+        double f0 = Math.Clamp(frequencyHz, 20.0, fs * 0.45);
+        double qSafe = Math.Clamp(q, 0.1, 20.0);
+        double a = Math.Pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * f0 / fs;
+        double cos = Math.Cos(w0);
+        double alpha = Math.Sin(w0) / (2.0 * qSafe);
+        double a0 = 1.0 + (alpha / a);
+        _b0 = (1.0 + (alpha * a)) / a0;
+        _b1 = (-2.0 * cos) / a0;
+        _b2 = (1.0 - (alpha * a)) / a0;
+        _a1 = (-2.0 * cos) / a0;
+        _a2 = (1.0 - (alpha / a)) / a0;
+        _z1 = 0.0;
+        _z2 = 0.0;
+    }
+
+    /// <summary>Сбрасывает состояние фильтра в ноль.</summary>
+    public void Reset()
+    {
+        _z1 = 0.0;
+        _z2 = 0.0;
+    }
+
+    /// <summary>Обрабатывает один сэмпл.</summary>
+    /// <param name="input">Входной сэмпл.</param>
+    public double Process(double input)
+    {
+        double output = (_b0 * input) + _z1;
+        _z1 = (_b1 * input) - (_a1 * output) + _z2;
+        _z2 = (_b2 * input) - (_a2 * output);
+        return output;
+    }
+}
+
 /// <summary>DC-блокер: однополюсный ФВЧ с частотой среза около 20 Гц.</summary>
 public struct DcBlocker
 {

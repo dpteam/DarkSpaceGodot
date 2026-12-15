@@ -2,7 +2,7 @@
 
 **Дата:** 2026-12-14
 **Статус:** design-only. Создан только этот файл; исходники, тесты, шейдеры, конфиги и существующие документы не менялись; `dotnet build/test` и Godot не запускались.
-**Роль документа:** движок, API, шины, производительность, autoload `AudioDirector`, верификация, поэтапный план. Рецепты синтеза и уровни — `docs/audio-soundscape.md`; привязка к игровым событиям — `docs/audio-integration.md` (параллельные документы).
+**Роль документа:** движок, API, шины, производительность, autoload `AudioDirector`, верификация, поэтапный план. Рецепты синтеза и уровни — `docs/audio-soundscape.md`; привязка к игровым событиям — `docs/audio-integration.md` (параллельные документы). Реализованные HRTF-спатиализация и физика вакуума/среды описаны в `docs/audio-hrtf.md` (`src/Core/Audio/HrtfSpatializer.cs`, `AcousticEnvironment.cs`).
 **Опора:** `AGENT.md` (запрет внешних ассетов и `System.Random`, MVC, запрет блокирующих вызовов), `project.godot`, `src/UI/Overlays/WarpOverlay.cs`, `src/UI/Overlays/Ps1Overlay.cs`, `src/UI/Menus/MainMenu.cs`, `src/UI/Menus/SettingsPanel.cs`, `src/Gameplay/Ship/SystemFlightView.cs`, `DarkSpace.csproj`, `tests/UnitTests/UnitTests.csproj`, `MEMORY.md`, `docs/gameplay-audit.md`, `docs/audio-soundscape.md`.
 **Проверка API:** имена и сигнатуры C# сверены по `GodotSharp.xml`/`GodotSharp.dll` из установленного `Godot_v4.7.2-stable_mono_win64` (Release, классы `Godot.*`, см. приложение А), поведение — по документации Godot 4.x (AudioStreamGenerator, AudioStreamWAV, ProjectSettings, Movie Maker). Версия документации на сайте — 4.8/stable; отличия 4.7.2, влияющие на план, отмечены.
 
