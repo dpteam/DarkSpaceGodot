@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
@@ -33,6 +35,12 @@ public partial class MainMenu : Control
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
+    private const float MenuAmbienceFadeInSeconds = 1.0f;
+    private const float MenuAmbienceFadeOutSeconds = 0.4f;
+    private const float RerollAmbienceFadeSeconds = 0.8f;
+    private const float QuitFadeSeconds = 0.15f;
+    private const float QuitDelaySeconds = 0.16f;
+    private const float AbortDeniedVolumeOffsetDb = -3f;
 
     private ColorRect _background = null!;
     private ShaderMaterial _material = null!;
@@ -42,7 +50,9 @@ public partial class MainMenu : Control
     private GuidePanel _guidePanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
+    private Button _settingsButton = null!;
     private StationIntroView? _intro;
+    private bool _quitting;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
     private ulong _backgroundSeed;
@@ -66,6 +76,10 @@ public partial class MainMenu : Control
         _title = GetNode<MenuTitle>("Layout/Title");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
+        _settingsButton = GetNode<Button>("Layout/Menu/SettingsButton");
+
+        SettingsStore.EnsureLoaded();
+        ApplyEarlySettings();
 
         _settingsPanel = GD.Load<PackedScene>(SettingsPanelScene).Instantiate<SettingsPanel>();
         AddChild(_settingsPanel);
@@ -91,23 +105,52 @@ public partial class MainMenu : Control
         GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
     }
 
+    /// <summary>
+    /// Применяет сохранённые настройки, влияющие на запуск: PS1-эффект, полноэкранный режим,
+    /// громкости/Mute (последние уже применены <c>AudioDirector</c>, повторный вызов безопасен).
+    /// </summary>
+    private void ApplyEarlySettings()
+    {
+        GameSettings settings = SettingsStore.Current;
+        Ps1Overlay? ps1 = GetNodeOrNull<Ps1Overlay>("/root/Ps1Overlay");
+        if (ps1 != null)
+        {
+            ps1.EffectEnabled = settings.Ps1Enabled;
+        }
+
+        if (settings.Fullscreen
+            && !string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+        {
+            DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+        }
+
+        AudioDirector.RefreshFromSettings();
+    }
+
     private void WireButtons()
     {
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
-        GetNode<Button>("Layout/Menu/SettingsButton").Pressed += OnSettings;
-        GetNode<Button>("Layout/Menu/QuitButton").Pressed += () =>
+        _settingsButton.Pressed += OnSettings;
+        GetNode<Button>("Layout/Menu/QuitButton").Pressed += OnQuitPressed;
+
+        foreach (Node child in GetNode("Layout/Menu").GetChildren())
         {
-            if (!_warp.IsTransitioning)
+            if (child is not PsxMenuButton button)
             {
-                GetTree().Quit();
+                continue;
             }
-        };
+
+            button.FocusEntered += () => AudioDirector.PlayUi(UiCue.Hover);
+            button.MouseEntered += () => AudioDirector.PlayUi(UiCue.Hover);
+            button.ButtonDown += () => AudioDirector.PlayUi(UiCue.Click);
+        }
 
         _settingsPanel.SpinToggled += on => _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
         _settingsPanel.StarsToggled += on => _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
-        _settingsPanel.RerollRequested += RefreshBackground;
+        _settingsPanel.RerollRequested += OnRerollRequested;
+        _settingsPanel.Closed += OnSettingsClosed;
     }
 
     private void OnSettings()
@@ -120,12 +163,21 @@ public partial class MainMenu : Control
         if (_settingsPanel.IsOpen)
         {
             _settingsPanel.Close();
+            AudioDirector.PlayUi(UiCue.PanelClose);
+            _settingsButton.CallDeferred(Control.MethodName.GrabFocus);
         }
         else
         {
             _guidePanel.Close();
             _settingsPanel.Open();
+            AudioDirector.PlayUi(UiCue.PanelOpen);
         }
+    }
+
+    private void OnSettingsClosed()
+    {
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _settingsButton.CallDeferred(Control.MethodName.GrabFocus);
     }
 
     private void OnGuide()
@@ -138,6 +190,7 @@ public partial class MainMenu : Control
         if (_guidePanel.IsOpen)
         {
             _guidePanel.Close();
+            AudioDirector.PlayUi(UiCue.PanelClose);
             return;
         }
 
@@ -147,6 +200,28 @@ public partial class MainMenu : Control
         }
 
         _guidePanel.Open();
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnRerollRequested()
+    {
+        AudioDirector.SetMenuAmbience(true, _backgroundSeed, RerollAmbienceFadeSeconds);
+        RefreshBackground();
+    }
+
+    private void OnQuitPressed()
+    {
+        if (_warp.IsTransitioning || _quitting)
+        {
+            return;
+        }
+
+        _quitting = true;
+        AudioDirector.PlayUi(UiCue.Back);
+        AudioDirector.StopAll(QuitFadeSeconds);
+        SettingsStore.SaveNowIfDirty();
+        SceneTreeTimer timer = GetTree().CreateTimer(QuitDelaySeconds);
+        timer.Timeout += () => GetTree().Quit();
     }
 
     /// <inheritdoc />
@@ -165,6 +240,7 @@ public partial class MainMenu : Control
             if (key.Keycode is Key.H or Key.F1 or Key.Escape)
             {
                 _guidePanel.Close();
+                AudioDirector.PlayUi(UiCue.PanelClose);
             }
             else
             {
@@ -197,6 +273,7 @@ public partial class MainMenu : Control
 
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         GameContext.StartNew(seed);
+        AudioDirector.PlayUi(UiCue.Confirm);
         (string stationName, PlanetType planetType) = ResolveIntroPlace(seed);
         StartIntro(seed, stationName, planetType);
     }
@@ -342,7 +419,9 @@ public partial class MainMenu : Control
         else
         {
             Log.Warning("MainMenu", $"Не удалось продолжить игру: {result.Status} / {result.Error}");
-            _warp.Release(0.2f);
+            // Абортивный release: без бум-стема портала, меню остаётся на месте.
+            _warp.Release(0.2f, aborted: true);
+            AudioDirector.PlayUi(UiCue.Denied, AbortDeniedVolumeOffsetDb);
         }
     }
 
@@ -370,9 +449,18 @@ public partial class MainMenu : Control
         PlanetData planet = PlanetGenerator.GeneratePlanet(system, planetIndex);
 
         ApplyPlanet(planet);
+        AudioDirector.SetMenuAmbience(true, planet.Seed, MenuAmbienceFadeInSeconds);
         _statusBar.SetText(
             $"Система «{system.Name}» · {planet.Name} · {planet.Type} · сигнал 0x{planet.Seed & 0xFFFFFF:X6}");
         Log.Info("MainMenu", $"Фон меню: {system.Name} / {planet.Name} ({planet.Type}).");
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        // Плееры живут в autoload'е AudioDirector, поэтому эмбиент меню нужно явно погасить при уходе сцены.
+        AudioDirector.SetMenuAmbience(false, 0UL, MenuAmbienceFadeOutSeconds);
+        SettingsStore.SaveNowIfDirty();
     }
 
     private void ApplyPlanet(PlanetData planet)

@@ -80,6 +80,21 @@ public partial class WarpOverlay : CanvasLayer
 
     private Vector2 _lastResolution;
 
+    /// <summary>Переход начался: поглощение стартует (параметры — absorb и release в секундах).</summary>
+    public event Action<float, float>? TransitionStarted;
+
+    /// <summary>Достигнут пик перехода (портал непрозрачен); эмитится до <c>onPeak</c>/<c>onOpaque</c>.</summary>
+    public event Action? PeakReached;
+
+    /// <summary>Началось раскрытие: параметры — длительность release и признак абортивного release (без бума).</summary>
+    public event Action<float, bool>? ReleaseStarted;
+
+    /// <summary>Раскрытие завершено и состояние сброшено; эмитится до <c>onComplete</c>.</summary>
+    public event Action? TransitionCompleted;
+
+    /// <summary>Переход прерван вызовом <see cref="Stop"/> (без завершения и без <c>onComplete</c>).</summary>
+    public event Action? TransitionStopped;
+
     /// <summary>Длительность текущего (или последнего) полного перехода в секундах.</summary>
     public float Duration { get; private set; } = DefaultDuration;
 
@@ -187,8 +202,9 @@ public partial class WarpOverlay : CanvasLayer
                     _elapsed = 0.0f;
                     ApplyTransitionFrame();
 
-                    // Пик достигнут: вызываем onPeak/onOpaque один раз (даже при hold == 0).
-                    // Смена сцены здесь происходит, пока портал полностью непрозрачен.
+                    // Пик достигнут: сначала уведомляем слушателей (звук), затем вызываем onPeak/onOpaque
+                    // один раз (даже при hold == 0). Смена сцены здесь происходит, пока портал непрозрачен.
+                    PeakReached?.Invoke();
                     Action? peak = _onPeak;
                     Action? opaque = _onOpaque;
                     _onPeak = null;
@@ -239,6 +255,7 @@ public partial class WarpOverlay : CanvasLayer
                     // Сначала сбрасываем состояние, потом зовём callback: он может сразу запустить новый переход.
                     Action? callback = _onComplete;
                     ResetPlayback();
+                    TransitionCompleted?.Invoke();
                     callback?.Invoke();
                     return;
                 }
@@ -347,7 +364,13 @@ public partial class WarpOverlay : CanvasLayer
     /// Запускает раскрытие (absorb 1→0) из текущего состояния: после <see cref="BeginAbsorb"/>
     /// или для возврата в ту же сцену при ошибке загрузки.
     /// </summary>
-    public void Release(float seconds = DefaultRelease, Action? onComplete = null)
+    /// <param name="seconds">Длительность раскрытия, секунды.</param>
+    /// <param name="onComplete">Callback по завершении раскрытия.</param>
+    /// <param name="aborted">
+    /// true — абортивный возврат (например, ошибка загрузки Continue): звук не играет бум-стем
+    /// портала и мягко гасит переход. Визуально поведение не меняется.
+    /// </param>
+    public void Release(float seconds = DefaultRelease, Action? onComplete = null, bool aborted = false)
     {
         if (_phase == TransitionPhase.Idle)
         {
@@ -358,7 +381,7 @@ public partial class WarpOverlay : CanvasLayer
         _onComplete = onComplete;
         _onPeak = null;
         _onOpaque = null;
-        BeginReleasePhase();
+        BeginReleasePhase(aborted);
     }
 
     /// <summary>
@@ -380,7 +403,13 @@ public partial class WarpOverlay : CanvasLayer
     /// </summary>
     public void Stop()
     {
+        if (_phase == TransitionPhase.Idle)
+        {
+            return;
+        }
+
         ResetPlayback();
+        TransitionStopped?.Invoke();
     }
 
     private void StartAbsorbPhase(Action? onPeak, Action? onOpaque, Action? onComplete)
@@ -401,14 +430,16 @@ public partial class WarpOverlay : CanvasLayer
 
         ApplyTransitionFrame();
         SetProcess(true);
+        TransitionStarted?.Invoke(_absorbDuration, _releaseDuration);
     }
 
-    private void BeginReleasePhase()
+    private void BeginReleasePhase(bool aborted = false)
     {
         _phase = TransitionPhase.Releasing;
         _elapsed = 0.0f;
         _releaseStartAbsorb = _currentAbsorb;
         _holdIndefinitely = false;
+        ReleaseStarted?.Invoke(_releaseDuration, aborted);
         ApplyTransitionFrame();
     }
 

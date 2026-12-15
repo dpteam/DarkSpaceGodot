@@ -23,7 +23,7 @@ layout_mode = 2
 mouse_filter = 2
 
 [node name="Frame" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(360, 250)
+custom_minimum_size = Vector2(600, 330)
 layout_mode = 2
 mouse_filter = 0
 
@@ -34,40 +34,232 @@ theme_override_constants/separation = 6
 [node name="Header" type="Label" parent="Center/Frame/Content"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.49, 0.99, 0, 1)
-theme_override_font_sizes/font_size = 16
+theme_override_font_sizes/font_size = 18
 text = "НАСТРОЙКИ"
 
-[node name="SpinToggle" type="CheckButton" parent="Center/Frame/Content"]
+[node name="Columns" type="HBoxContainer" parent="Center/Frame/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 18
+
+[node name="LeftColumn" type="VBoxContainer" parent="Center/Frame/Content/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="SoundHeader" type="Label" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+text = "ЗВУК"
+
+[node name="MasterRow" type="HBoxContainer" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="MasterLabel" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/MasterRow"]
+custom_minimum_size = Vector2(138, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Общая громкость"
+
+[node name="MasterSlider" type="HSlider" parent="Center/Frame/Content/Columns/LeftColumn/MasterRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 1.0
+value = 85.0
+
+[node name="MasterValue" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/MasterRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "85%"
+horizontal_alignment = 2
+
+[node name="MusicRow" type="HBoxContainer" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="MusicLabel" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/MusicRow"]
+custom_minimum_size = Vector2(138, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Музыка / меню"
+
+[node name="MusicSlider" type="HSlider" parent="Center/Frame/Content/Columns/LeftColumn/MusicRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 1.0
+value = 65.0
+
+[node name="MusicValue" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/MusicRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "65%"
+horizontal_alignment = 2
+
+[node name="AmbienceRow" type="HBoxContainer" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="AmbienceLabel" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/AmbienceRow"]
+custom_minimum_size = Vector2(138, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Эмбиент"
+
+[node name="AmbienceSlider" type="HSlider" parent="Center/Frame/Content/Columns/LeftColumn/AmbienceRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 1.0
+value = 70.0
+
+[node name="AmbienceValue" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/AmbienceRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "70%"
+horizontal_alignment = 2
+
+[node name="EffectsRow" type="HBoxContainer" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="EffectsLabel" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/EffectsRow"]
+custom_minimum_size = Vector2(138, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Эффекты"
+
+[node name="EffectsSlider" type="HSlider" parent="Center/Frame/Content/Columns/LeftColumn/EffectsRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 1.0
+value = 85.0
+
+[node name="EffectsValue" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/EffectsRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "85%"
+horizontal_alignment = 2
+
+[node name="UiRow" type="HBoxContainer" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="UiLabel" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/UiRow"]
+custom_minimum_size = Vector2(138, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Интерфейс"
+
+[node name="UiSlider" type="HSlider" parent="Center/Frame/Content/Columns/LeftColumn/UiRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 1.0
+value = 80.0
+
+[node name="UiValue" type="Label" parent="Center/Frame/Content/Columns/LeftColumn/UiRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "80%"
+horizontal_alignment = 2
+
+[node name="MuteToggle" type="CheckButton" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Без звука (Mute)"
+
+[node name="SpacePlasmaToggle" type="CheckButton" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+button_pressed = true
+text = "Космические плазменные волны"
+
+[node name="SoundHint" type="Label" parent="Center/Frame/Content/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
+theme_override_font_sizes/font_size = 10
+text = "←/→ — изменить значение · Enter — переключить"
+
+[node name="RightColumn" type="VBoxContainer" parent="Center/Frame/Content/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="InterfaceHeader" type="Label" parent="Center/Frame/Content/Columns/RightColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+text = "ИНТЕРФЕЙС И ВИД"
+
+[node name="SpinToggle" type="CheckButton" parent="Center/Frame/Content/Columns/RightColumn"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 button_pressed = true
 text = "Вращение планеты"
 
-[node name="StarsToggle" type="CheckButton" parent="Center/Frame/Content"]
+[node name="StarsToggle" type="CheckButton" parent="Center/Frame/Content/Columns/RightColumn"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 button_pressed = true
 text = "Звёзды"
 
-[node name="Ps1Toggle" type="CheckButton" parent="Center/Frame/Content"]
+[node name="Ps1Toggle" type="CheckButton" parent="Center/Frame/Content/Columns/RightColumn"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 button_pressed = true
 text = "PS1-эффект"
 
-[node name="FullscreenToggle" type="CheckButton" parent="Center/Frame/Content"]
+[node name="FullscreenToggle" type="CheckButton" parent="Center/Frame/Content/Columns/RightColumn"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "Полноэкранный режим"
 
-[node name="RerollButton" type="Button" parent="Center/Frame/Content"]
-custom_minimum_size = Vector2(0, 26)
+[node name="RerollButton" type="Button" parent="Center/Frame/Content/Columns/RightColumn"]
+custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "Другая планета"
 
-[node name="CloseButton" type="Button" parent="Center/Frame/Content"]
-custom_minimum_size = Vector2(0, 26)
+[node name="VideoHint" type="Label" parent="Center/Frame/Content/Columns/RightColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
+theme_override_font_sizes/font_size = 10
+text = "↑/↓ — выбор · Enter — переключить"
+
+[node name="Footer" type="HBoxContainer" parent="Center/Frame/Content"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="FooterHint" type="Label" parent="Center/Frame/Content/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
+theme_override_font_sizes/font_size = 10
+text = "Tab — между колонками · Esc — закрыть · изменения сохраняются автоматически"
+vertical_alignment = 1
+
+[node name="CloseButton" type="Button" parent="Center/Frame/Content/Footer"]
+custom_minimum_size = Vector2(120, 28)
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "Закрыть"
