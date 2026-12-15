@@ -34,6 +34,9 @@ public enum ALifeDomain : ulong
 
     /// <summary>Влияние сделок игрока.</summary>
     Trade = 10,
+
+    /// <summary>Жизнь станционного хаба Phase 1: настроение, табло, слухи, «Пока вас не было».</summary>
+    StationLife = 11,
 }
 
 /// <summary>

@@ -37,6 +37,7 @@ public partial class StationHubInfoOverlay : Control
     private string _status = string.Empty;
     private string _objective = string.Empty;
     private string _contract = string.Empty;
+    private string _livingLine = string.Empty;
     private Color _contractColor = RunUiFormat.Green;
 
     /// <inheritdoc />
@@ -99,6 +100,22 @@ public partial class StationHubInfoOverlay : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Задаёт строку «живой станции»: настроение/трафик и короткий слух рынка или новость табло.
+    /// </summary>
+    /// <param name="text">Готовый текст или пустая строка (строка скрывается).</param>
+    public void SetLivingStationLine(string? text)
+    {
+        string value = text ?? string.Empty;
+        if (string.Equals(value, _livingLine, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _livingLine = value;
+        QueueRedraw();
+    }
+
     /// <inheritdoc />
     public override void _Draw()
     {
@@ -128,7 +145,8 @@ public partial class StationHubInfoOverlay : Control
         string status = _status;
         string objective = _objective.Length > 0 ? "ЦЕЛЬ: " + _objective : string.Empty;
         string contract = _contract;
-        if (status.Length == 0 && objective.Length == 0 && contract.Length == 0)
+        string living = _livingLine;
+        if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0)
         {
             return;
         }
@@ -138,12 +156,16 @@ public partial class StationHubInfoOverlay : Control
         status = StationHubUiTheme.FitSingleLine(font, status, textLimit, StatusFont);
         objective = StationHubUiTheme.FitSingleLine(font, objective, textLimit, LineFont);
         contract = StationHubUiTheme.FitSingleLine(font, contract, textLimit, SmallFont);
+        living = StationHubUiTheme.FitSingleLine(font, living, textLimit, SmallFont);
         float contentWidth = 0.0f;
         contentWidth = Mathf.Max(contentWidth, Measure(font, status, StatusFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, objective, LineFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, contract, SmallFont));
+        contentWidth = Mathf.Max(contentWidth, Measure(font, living, SmallFont));
         float cardWidth = Mathf.Min(MaxCardWidth, contentWidth + (CardPadX * 2.0f));
-        float cardHeight = CardPadY * 2.0f + 13.0f + 14.0f + (contract.Length > 0 ? 12.0f : 0.0f);
+        float cardHeight = CardPadY * 2.0f + 13.0f + 14.0f
+            + (contract.Length > 0 ? 12.0f : 0.0f)
+            + (living.Length > 0 ? 12.0f : 0.0f);
         float cardX = RightEdge - cardWidth;
         var cardRect = new Rect2(cardX, CardTop, cardWidth, cardHeight);
         DrawRect(cardRect, RunUiFormat.HudBg);
@@ -166,6 +188,12 @@ public partial class StationHubInfoOverlay : Control
         {
             y += 12.0f;
             DrawStringRight(font, right, y, contract, SmallFont, _contractColor);
+        }
+
+        if (living.Length > 0)
+        {
+            y += 12.0f;
+            DrawStringRight(font, right, y, living, SmallFont, RunUiFormat.TextDim);
         }
     }
 

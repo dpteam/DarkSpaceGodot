@@ -345,6 +345,7 @@ public partial class StationHubView : Node3D
         _inputBlocked = false;
         ResetEmoteState();
         _startedOnce = true;
+        _livingStation = null;
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
