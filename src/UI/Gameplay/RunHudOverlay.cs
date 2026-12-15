@@ -421,14 +421,19 @@ public partial class RunHudOverlay : Control
         float h = surveyInProgress ? 74f : 62f;
         DrawPanel(new Rect2(x, y, w, h));
 
+        RareContractKind rareKind = RareContractWrappers.Classify(offer);
+        bool rare = rareKind != RareContractKind.None;
+        string trackerTitle = rare
+            ? $"{RareContractWrappers.ShortBadge} · {RareContractWrappers.DisplayName(rareKind)}"
+            : $"КОНТРАКТ · {RunUiFormat.TypeTitle(offer.Type)}";
         DrawString(
             font,
             new Vector2(x + 8f, y + 15f),
-            $"КОНТРАКТ · {RunUiFormat.TypeTitle(offer.Type)}",
+            RunUiFormat.FitSingleLine(font, trackerTitle, w - 96f, TrackerFont),
             HorizontalAlignment.Left,
             -1f,
             TrackerFont,
-            RunUiFormat.Green);
+            rare ? RunUiFormat.Yellow : RunUiFormat.Green);
         Color deadlineColor = QuickWinUi.DeadlineColor(deadlineRemaining);
         if (deadlineRemaining <= QuickWinUi.DeadlineUrgentSeconds)
         {

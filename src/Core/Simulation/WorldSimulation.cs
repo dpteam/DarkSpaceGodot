@@ -166,6 +166,11 @@ public sealed partial class WorldSimulation
     private bool _lowFuelWarned;
     private bool _fuelEmptyNotified;
 
+    // Разовые уведомления редких контрактов-обёрток (не входят в снимок, сбрасываются на контракт/смену).
+    private bool _rareFlightNoticed;
+    private bool _rareShakeNoticed;
+    private bool _rareHurryNoticed;
+
     private Vector3D _position = Vector3D.Zero;
     private Vector3D _velocity = Vector3D.Zero;
     private Quaternion _orientation = Quaternion.Identity;
@@ -2072,7 +2077,16 @@ public sealed partial class WorldSimulation
         _time10Warned = false;
         _lowFuelWarned = false;
         _fuelEmptyNotified = false;
+        ResetRareNoticeFlags();
         _bar.ResetRunCounters();
+    }
+
+    /// <summary>Сбрасывает разовые флаги уведомлений редких контрактов-обёрток.</summary>
+    private void ResetRareNoticeFlags()
+    {
+        _rareFlightNoticed = false;
+        _rareShakeNoticed = false;
+        _rareHurryNoticed = false;
     }
 
     /// <summary>Добавляет уведомление с монотонным Id и ограничивает длину ленты.</summary>
@@ -2127,6 +2141,7 @@ public sealed partial class WorldSimulation
         }
 
         _activeMission = null;
+        ResetRareNoticeFlags();
         _missionsFailed++;
         if (terminalStatus == MissionStatus.Expired)
         {
@@ -2183,6 +2198,7 @@ public sealed partial class WorldSimulation
         {
             case MissionType.Delivery:
                 MakeMissionReady("Груз доставлен. Вернитесь на станцию за расчётом: G — стыковка.");
+                AddRareLandedNotice(offer);
                 break;
 
             case MissionType.Survey:
@@ -2195,6 +2211,7 @@ public sealed partial class WorldSimulation
                     NoticeKind.Success,
                     "mission-ready",
                     "Данные сняты. Вернитесь на станцию за расчётом: G — стыковка.");
+                AddRareLandedNotice(offer);
                 break;
 
             case MissionType.Supply:
@@ -2212,6 +2229,7 @@ public sealed partial class WorldSimulation
 
                 RemoveTradeCargo(offer.CommodityId, offer.Quantity);
                 MakeMissionReady("Груз сдан. Вернитесь на станцию за расчётом: G — стыковка.");
+                AddRareLandedNotice(offer);
                 break;
         }
     }
@@ -2238,17 +2256,31 @@ public sealed partial class WorldSimulation
         }
 
         MissionOffer offer = mission.Offer;
+        RareContractKind rareKind = RareContractWrappers.Classify(offer);
+        double elapsed = Math.Max(0.0, SimTime - mission.AcceptedAtSimTime);
+        int adjustment = RareContractWrappers.CompletionAdjustment(
+            rareKind,
+            WorldSeed,
+            offer.OfferIndex,
+            elapsed,
+            offer.DeadlineSeconds);
+        int payout = Math.Max(0, offer.RewardCredits + adjustment);
         _activeMission = null;
-        Credits += offer.RewardCredits;
-        _earnedCredits += offer.RewardCredits;
-        _missionRewardCredits += offer.RewardCredits;
+        ResetRareNoticeFlags();
+        Credits += payout;
+        _earnedCredits += payout;
+        _missionRewardCredits += payout;
         _missionsCompleted++;
         ApplyReputation(offer.Faction, offer.RewardReputation);
         AddNotice(
             NoticeKind.Success,
             "mission-completed",
-            "Контракт выполнен: +" + InvariantText.Int(offer.RewardCredits) + " кр, репутация +"
+            "Контракт выполнен: +" + InvariantText.Int(payout) + " кр, репутация +"
             + InvariantText.Int(offer.RewardReputation) + ". Возвращайтесь на доску за новым заданием.");
+        if (rareKind != RareContractKind.None)
+        {
+            AddRareCompletedNotice(rareKind, adjustment);
+        }
 
         if (_earnedCredits >= RunQuotaCredits)
         {
@@ -2360,6 +2392,7 @@ public sealed partial class WorldSimulation
             && !DockedStation && DockedBodyIndex < 0)
         {
             _activeMission = accepted with { Status = MissionStatus.InTransit };
+            AddRareFlightNotice(accepted.Offer);
         }
 
         // Дедлайн контракта: строгое SimTime > DeadlineSimTime.
@@ -2373,6 +2406,13 @@ public sealed partial class WorldSimulation
                 + "». Заказчик уже написал жалобу. В трёх экземплярах. Репутация −"
                 + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
                 NoticeKind.Danger);
+        }
+
+        // Редкие контракты-обёртки: шутливые уведомления о тряске и спешке (разово за контракт).
+        if (_activeMission is { } rareActive
+            && rareActive.Status is MissionStatus.Accepted or MissionStatus.InTransit or MissionStatus.ReadyToReport)
+        {
+            UpdateRareMissionNotices(rareActive);
         }
 
         // Прогресс разведки: удержание в зоне сканирования (или посадка на цель обрабатывается OnLandedOnBody).
@@ -2506,6 +2546,7 @@ public sealed partial class WorldSimulation
             SimTime,
             SimTime + selected.DeadlineSeconds,
             0.0);
+        ResetRareNoticeFlags();
         TargetBodyIndex = selected.TargetBodyIndex;
         _offerCursor = selected.OfferIndex + 1;
         RegenerateOffers();
@@ -2515,6 +2556,172 @@ public sealed partial class WorldSimulation
         }
 
         AddNotice(NoticeKind.Success, "mission-accepted", MissionAcceptedText(selected));
+        AddRareAcceptedNotice(selected);
+    }
+
+    /// <summary>Добавляет шутливое уведомление редкой обёртки при принятии контракта.</summary>
+    private void AddRareAcceptedNotice(MissionOffer offer)
+    {
+        switch (RareContractWrappers.Classify(offer))
+        {
+            case RareContractKind.CursedToaster:
+                AddNotice(
+                    NoticeKind.Warning,
+                    "rare-toaster-accepted",
+                    "Тостер принят на борт. Он уже не одобряет этот курс и просит не кантовать. Управление он не трогает — пока.");
+                break;
+
+            case RareContractKind.SpecialCake:
+                AddNotice(
+                    NoticeKind.Info,
+                    "rare-cake-accepted",
+                    "Торт особой важности на борту. НЕ КАНТОВАТЬ, ЭТО ЮБИЛЕЙ. Срок сокращён, плавнее на манёврах.");
+                break;
+
+            case RareContractKind.CargoCompanion:
+                AddNotice(
+                    NoticeKind.Info,
+                    "rare-companion-accepted",
+                    "Товарищ по грузу на борту: «Плавнее, я же икона. И вообще, я тут не просто ящик».");
+                break;
+        }
+    }
+
+    /// <summary>Добавляет реплику редкой обёртки при выходе в рейс (один раз за контракт).</summary>
+    private void AddRareFlightNotice(MissionOffer offer)
+    {
+        if (_rareFlightNoticed)
+        {
+            return;
+        }
+
+        _rareFlightNoticed = true;
+        switch (RareContractWrappers.Classify(offer))
+        {
+            case RareContractKind.CursedToaster:
+                AddNotice(NoticeKind.Warning, "rare-toaster-flight", "ТОСТЕР НЕ ОДОБРЯЕТ ЭТОТ КУРС. Бортовой ПК с ним солидарен.");
+                break;
+
+            case RareContractKind.SpecialCake:
+                AddNotice(NoticeKind.Info, "rare-cake-flight", "Торт особой важности: крем держится, но манёвры лучше плавнее. Плавнее, торт!");
+                break;
+
+            case RareContractKind.CargoCompanion:
+                AddNotice(
+                    NoticeKind.Info,
+                    "rare-companion-flight",
+                    "Товарищ по грузу: «Ты летишь как Орден молится. Ещё один такой манёвр — и я подам в канцелярию».");
+                break;
+        }
+    }
+
+    /// <summary>Разовые уведомления торта о перегрузке и истекающем сроке.</summary>
+    private void UpdateRareMissionNotices(MissionState mission)
+    {
+        if (RareContractWrappers.Classify(mission.Offer) != RareContractKind.SpecialCake)
+        {
+            return;
+        }
+
+        if (!_rareShakeNoticed
+            && mission.Status is MissionStatus.Accepted or MissionStatus.InTransit
+            && GForceMagnitude >= RareContractWrappers.CakeShakeGForce)
+        {
+            _rareShakeNoticed = true;
+            AddNotice(
+                NoticeKind.Warning,
+                "rare-cake-shake",
+                "Торт особой важности: перегрузка! Крем поехал, надпись «С юбилеем» сползла. Плавнее, торт!");
+        }
+
+        double remaining = mission.DeadlineSimTime - SimTime;
+        if (!_rareHurryNoticed
+            && remaining > 0.0
+            && remaining <= mission.Offer.DeadlineSeconds * RareContractWrappers.CakeHurryThreshold)
+        {
+            _rareHurryNoticed = true;
+            AddNotice(
+                NoticeKind.Warning,
+                "rare-cake-hurry",
+                "Торт особой важности: срок на исходе, глазурь начинает подтаивать. Плавнее, торт!");
+        }
+    }
+
+    /// <summary>Реплика редкой обёртки при доставке груза на целевую планету.</summary>
+    private void AddRareLandedNotice(MissionOffer offer)
+    {
+        switch (RareContractWrappers.Classify(offer))
+        {
+            case RareContractKind.CursedToaster:
+                AddNotice(
+                    NoticeKind.Warning,
+                    "rare-toaster-landed",
+                    "Тостер прибыл. Он всё ещё не одобряет вашу посадку, но уже молчит.");
+                break;
+
+            case RareContractKind.SpecialCake:
+                AddNotice(
+                    NoticeKind.Info,
+                    "rare-cake-landed",
+                    "Торт особой важности на месте. Глазурь подаёт признаки жизни.");
+                break;
+
+            case RareContractKind.CargoCompanion:
+                AddNotice(
+                    NoticeKind.Info,
+                    "rare-companion-landed",
+                    "Товарищ по грузу высажен: «Сносно. Для не-Ордена».");
+                break;
+        }
+    }
+
+    /// <summary>Итоговое уведомление редкой обёртки с деталями бонуса или штрафа.</summary>
+    private void AddRareCompletedNotice(RareContractKind kind, int adjustment)
+    {
+        switch (kind)
+        {
+            case RareContractKind.CursedToaster:
+                AddNotice(
+                    adjustment >= 0 ? NoticeKind.Success : NoticeKind.Warning,
+                    "rare-toaster-completed",
+                    adjustment > 0
+                        ? "Тостер успокоен экзорцизмом: +" + InvariantText.Int(adjustment)
+                            + " кр к выплате. Рекомендуем не включать."
+                        : "Тостер всё-таки подгорел: −" + InvariantText.Int(-adjustment)
+                            + " кр из выплаты. Он предупреждал.");
+                break;
+
+            case RareContractKind.SpecialCake:
+                string text = adjustment switch
+                {
+                    RareContractWrappers.CakeFastBonusCredits =>
+                        "Торт особой важности доставлен целым: +" + InvariantText.Int(adjustment)
+                        + " кр за скорость. Юбилей спасён.",
+                    RareContractWrappers.CakeSteadyBonusCredits =>
+                        "Торт особой важности доставлен почти целым: +" + InvariantText.Int(adjustment)
+                        + " кр. Надпись «С юбилеем» слегка съехала.",
+                    -RareContractWrappers.CakeMeltedPenaltyCredits =>
+                        "Торт особой важности доставлен подтаявшим: −" + InvariantText.Int(-adjustment)
+                        + " кр. Это уже почти не торт.",
+                    _ => "Торт особой важности доставлен. Крем на месте, претензий нет.",
+                };
+                AddNotice(
+                    adjustment >= 0 ? NoticeKind.Success : NoticeKind.Warning,
+                    "rare-cake-completed",
+                    text);
+                break;
+
+            case RareContractKind.CargoCompanion:
+                AddNotice(
+                    adjustment >= 0 ? NoticeKind.Success : NoticeKind.Warning,
+                    "rare-companion-completed",
+                    adjustment > 0
+                        ? "Товарищ по грузу доставлен: «Неплохо, для не-Ордена». Чаевые +"
+                            + InvariantText.Int(adjustment) + " кр."
+                        : "Товарищ по грузу доставлен: «Ещё один такой манёвр — и я подам в канцелярию». Вычет −"
+                            + InvariantText.Int(-adjustment) + " кр.");
+                break;
+        }
     }
 
     private static string MissionAcceptedText(MissionOffer selected)
