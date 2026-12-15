@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
@@ -13,7 +15,9 @@ using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Landing;
+using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -74,6 +78,11 @@ public partial class SystemFlightView : Node3D
     // радиусом 2 км читалась целиком, а не упиралась в ближнюю плоскость.
     private const float DockCameraBackoffKm = 12.0f;
     private const float DockCameraBlendSeconds = 0.35f;
+    private const string HubScenePath = "res://src/Gameplay/Station/StationHubView.tscn";
+    private const double EngineBoostThreshold = 0.78;
+    // Крошечная тяга для снятия с дока в обходном пути приёма контракта (система станции != 0):
+    // ядро принимает AcceptMissionCommand только в доке, а док снимается любой ненулевой тягой вперёд.
+    private const double UndockKickThrust = 1.0e-5;
 
     private GameServer _server = null!;
     private GameClient _client = null!;
@@ -95,6 +104,18 @@ public partial class SystemFlightView : Node3D
     private RunHudOverlay _runHud = null!;
     private MissionPanel _missionPanel = null!;
     private RunSummaryPanel _summaryPanel = null!;
+    private FlightSystemsOverlay _systemsHud = null!;
+    private FlightWarpEffects _warpEffects = null!;
+    private CanvasLayer _hudLayer = null!;
+    private WorldEnvironment _flightEnvironment = null!;
+    private StationHubView? _dockedHub;
+    private StationHubController? _hubController;
+    private bool _dockedHubOpen;
+    private bool _hasInitialMission;
+    private ulong _worldSeed;
+    private int _systemIndex;
+    private AudioState _audioState = AudioState.None;
+    private long _lastAudioNoticeId;
     private WarpOverlay _warp = null!;
     private bool _leaving;
     private bool _marketOpen;
@@ -162,7 +183,7 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · X — суперкруиз · T — цель · F — посадка/взлёт · G — стыковка · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
+        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · T — цель · N — автонавигация · J — Каскадёр · X — суперкруиз · F — посадка/взлёт · G — стыковка · E — станция (в доке) · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
@@ -179,11 +200,13 @@ public partial class SystemFlightView : Node3D
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
 
-        if (_model.BodyCount > 0)
+        // Цель по умолчанию — тело 0, но контракт из хаба уже мог выставить свою цель с тика 0.
+        if (_model.BodyCount > 0 && !_hasInitialMission)
         {
             _client.Send(new SetTargetCommand(1, _commandSequence++, 0));
         }
 
+        UpdateFlightAudio(_currSnapshot ?? _client.Latest, 0.0);
         Log.Info("SystemFlightView", "Полёт (вид от первого лица) запущен.");
     }
 
@@ -196,30 +219,42 @@ public partial class SystemFlightView : Node3D
         // Сдвигаем штатные подписи ниже верхней строки смены (y 0..26), чтобы не пересекались с ней.
         _status.OffsetTop = 32f;
         _status.OffsetBottom = 100f;
+        _targetInfo.OffsetLeft = -420f;
         _targetInfo.OffsetTop = 32f;
         _targetInfo.OffsetBottom = 50f;
-        _help.OffsetTop = -136f;
+        _help.OffsetTop = -145f;
         _help.OffsetBottom = -104f;
+        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · T — цель · N — автонавигация · J — Каскадёр · X — суперкруиз · F — посадка/взлёт · G — стыковка · E — станция (в доке) · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
 
-        var hudLayer = GetNode<CanvasLayer>("Hud");
+        _hudLayer = GetNode<CanvasLayer>("Hud");
+
+        // Эффекты «Каскадёра» — первым ребёнком слоя HUD: поверх 3D, но под прицелом и панелями.
+        _warpEffects = new FlightWarpEffects { Name = "WarpEffects" };
+        _hudLayer.AddChild(_warpEffects);
+        _hudLayer.MoveChild(_warpEffects, 0);
+
+        _systemsHud = new FlightSystemsOverlay { Name = "SystemsHud" };
+        _systemsHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _hudLayer.AddChild(_systemsHud);
 
         _runHud = new RunHudOverlay { Name = "RunHud" };
         _runHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        hudLayer.AddChild(_runHud);
+        _hudLayer.AddChild(_runHud);
 
         _missionPanel = new MissionPanel { Name = "Mission", Visible = false };
         _missionPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        hudLayer.AddChild(_missionPanel);
+        _hudLayer.AddChild(_missionPanel);
 
         _summaryPanel = new RunSummaryPanel { Name = "Summary", Visible = false };
         _summaryPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        hudLayer.AddChild(_summaryPanel);
+        _hudLayer.AddChild(_summaryPanel);
     }
 
     private void StartLocalHost()
     {
         ulong worldSeed = GameContext.GetOrCreate().WorldSeed;
-        _server = new GameServer(worldSeed);
+        _worldSeed = worldSeed;
+        int? pendingOfferIndex = GameContext.ConsumePendingMissionOffer();
 
         _commandSequence = 0;
         _accumulator = 0.0;
@@ -232,11 +267,14 @@ public partial class SystemFlightView : Node3D
         _bandPlanet = -1;
         _dustBand = FlightRenderBand.Orbit;
         _flightInputSuppressed = false;
+        _hasInitialMission = false;
         _message = string.Empty;
         _messageTimer = 0.0;
         _hasLandingAltitudeSample = false;
         _verticalSpeedKmPerSec = 0.0;
         _dockCameraBlend = 0.0f;
+        _lastAudioNoticeId = 0;
+        _audioState = AudioState.None;
 
         // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
         GalaxyData galaxy = GameContext.GetOrCreate().GetGalaxy(0);
@@ -250,16 +288,52 @@ public partial class SystemFlightView : Node3D
             }
         }
 
-        // Сначала переключаем систему, затем подключаем клиента: стартовый снимок (тик 0) сразу
-        // относится к нужной системе и служит опорой интерполяции для первых же кадров.
-        _server.SetCurrentSystem(0, systemIndex);
+        _systemIndex = systemIndex;
         _model = StarSystemModel.Create(galaxy, systemIndex);
+
+        // Контракт из 3D-хаба: ядро принимает initialMissionOfferIndex только для доски системы 0
+        // (до звонка SetCurrentSystem). Если станция в системе 0 — контракт активен уже с тика 0;
+        // иначе (система 0 без станции) доска станции — это доска системы станции, и контракт
+        // принимается AcceptMissionCommand на первом же тике.
+        bool initialInConstructor = pendingOfferIndex.HasValue && systemIndex == 0;
+        _server = initialInConstructor
+            ? new GameServer(worldSeed, runIndex: 0, initialMissionOfferIndex: pendingOfferIndex)
+            : new GameServer(worldSeed, runIndex: 0);
+        if (!initialInConstructor)
+        {
+            _server.SetCurrentSystem(0, systemIndex);
+        }
 
         LoopbackTransport.CreatePair(out LoopbackTransport clientEnd, out LoopbackTransport serverEnd);
         _client = new GameClient(clientEnd);
         _server.AddConnection(1, serverEnd);
         _prevSnapshot = _client.Latest;
         _currSnapshot = _client.Latest;
+
+        if (initialInConstructor)
+        {
+            _hasInitialMission = _client.Latest?.Mission is not null || (_client.Latest?.TargetBodyIndex ?? -1) >= 0;
+            if (_client.Latest?.Mission is { } mission)
+            {
+                Log.Info(
+                    "SystemFlightView",
+                    $"Контракт из хаба активен с тика 0: «{mission.Offer.Title}» (OfferIndex {mission.Offer.OfferIndex}), цель {mission.Offer.TargetPlanetName}.");
+            }
+        }
+        else if (pendingOfferIndex is int offerIndex)
+        {
+            // Обход ограничения ядра (система станции != 0): AcceptMissionCommand принимается только
+            // в доке, а initialMissionOfferIndex конструктора действует лишь на доску системы 0.
+            // В одном тике: стыкуемся (спавн и так в зоне захвата станции), принимаем контракт и
+            // микро-тягой снимаемся с дока — корабль снова в обычном стартовом положении у станции.
+            _client.Send(new DockStationCommand(1, _commandSequence++));
+            _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
+            _client.Send(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
+            _hasInitialMission = true;
+            Log.Info(
+                "SystemFlightView",
+                $"Контракт из хаба передаётся в системе {systemIndex} (не 0) через DockStation + AcceptMission + снятие с дока (OfferIndex {offerIndex}).");
+        }
     }
 
     private void BuildScene()
@@ -299,7 +373,8 @@ public partial class SystemFlightView : Node3D
             AmbientLightEnergy = 0.45f,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,
         };
-        AddChild(new WorldEnvironment { Name = "Environment", Environment = environment });
+        _flightEnvironment = new WorldEnvironment { Name = "Environment", Environment = environment };
+        AddChild(_flightEnvironment);
 
         (Color starColor, float energy) = PlanetVisuals.Star(_model.System.Star);
 
@@ -674,6 +749,13 @@ public partial class SystemFlightView : Node3D
             _ignoreEscapeUntilRelease = false;
         }
 
+        // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
+        if (_dockedHubOpen)
+        {
+            ProcessDockedHub(delta);
+            return;
+        }
+
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
         SimulationSnapshot? latestDiscrete = _client.Latest ?? _currSnapshot;
         if (latestDiscrete is not null)
@@ -708,6 +790,11 @@ public partial class SystemFlightView : Node3D
         }
 
         HandleCommands();
+        if (_dockedHubOpen)
+        {
+            return;
+        }
+
         modalOpen = AnyModalOpen();
         bool inputBlocked = modalOpen || _summaryOpen;
 
@@ -806,6 +893,11 @@ public partial class SystemFlightView : Node3D
         _runHud.Present = present;
         _runHud.Model = _model;
         _runHud.HudVisible = !inputBlocked && !_leaving;
+        _systemsHud.Snapshot = currentSnapshot;
+        _systemsHud.Present = present;
+        _systemsHud.Model = _model;
+        _systemsHud.Visible = !inputBlocked && !_leaving;
+        _warpEffects.UpdateEffect(currentSnapshot, delta);
         _summaryPanel.Snapshot = currentSnapshot;
         _summaryPanel.Visible = _summaryOpen && !_leaving;
         _missionPanel.Snapshot = currentSnapshot;
@@ -816,10 +908,303 @@ public partial class SystemFlightView : Node3D
         UpdateSkyMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
         _landingOverlay.UpdateLanding(present, _model);
+        UpdateFlightAudio(currentSnapshot, delta);
     }
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска контрактов).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen;
+
+    // ------------------------------------------------------------------ Станция в доке (E) и звук полёта
+
+    /// <summary>
+    /// Кадр при открытом оверлее станции в доке: симуляция продолжает тикать (таймер смены и
+    /// орбиты идут), но полётные команды не отправляются; хаб и его панели обрабатывают ввод сами.
+    /// </summary>
+    private void ProcessDockedHub(double delta)
+    {
+        _accumulator += delta;
+        double maxBacklog = FixedDelta * MaxSimStepsPerFrame;
+        if (_accumulator > maxBacklog)
+        {
+            _accumulator = maxBacklog;
+        }
+
+        int steps = 0;
+        while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
+        {
+            _server.Step(FixedDelta);
+            _accumulator -= FixedDelta;
+            steps++;
+            CaptureLatestSnapshot();
+            if (_currSnapshot is { } tickSnapshot && tickSnapshot.Run.Status != RunStatus.Active)
+            {
+                break;
+            }
+        }
+
+        if (_accumulator >= FixedDelta)
+        {
+            _accumulator %= FixedDelta;
+        }
+
+        if (_currSnapshot is { } snapshot && snapshot.Run.Status != RunStatus.Active)
+        {
+            // Смена закончилась, пока игрок был на станции: закрываем хаб, сводка откроется на следующем кадре.
+            CloseDockedHub();
+            return;
+        }
+
+        _hubController?.Refresh();
+        if (_currSnapshot is { } current)
+        {
+            UpdateFlightAudio(current, delta);
+        }
+    }
+
+    /// <summary>
+    /// Открывает свободный 3D-хаб станции оверлеем поверх пристыкованного полёта (клавиша E):
+    /// прячет полётный HUD/3D, останавливает полётный ввод, поднимает хаб и UI-контроллер.
+    /// </summary>
+    private void OpenDockedHub(SimulationSnapshot latest)
+    {
+        if (_dockedHubOpen || _dockedHub != null || _leaving || !latest.DockedStation)
+        {
+            return;
+        }
+
+        string stationName = _model.Station?.Name ?? latest.StationName;
+        PlanetType planetType = PlanetType.Desert;
+        if (_model.Station is { } station && _model.BodyCount > 0)
+        {
+            int host = Math.Clamp(station.HostBodyIndex, 0, _model.BodyCount - 1);
+            planetType = _model.Body(host).Planet.Type;
+        }
+
+        _dockedHubOpen = true;
+        _flightInputSuppressed = false;
+        _hudLayer.Visible = false;
+        _warpEffects.Visible = false;
+        SetFlightWorldVisible(false);
+        if (_flightEnvironment != null && _flightEnvironment.GetParent() == this)
+        {
+            RemoveChild(_flightEnvironment);
+        }
+
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+
+        var scene = GD.Load<PackedScene>(HubScenePath);
+        _dockedHub = scene.Instantiate<StationHubView>();
+        _dockedHub.Name = "DockedStationHub";
+        _dockedHub.AutoStartOnReady = false;
+        AddChild(_dockedHub);
+        _dockedHub.Begin(
+            worldSeed: _worldSeed,
+            stationName: stationName,
+            planetType: planetType,
+            crewCount: 1,
+            onBoardShip: CloseDockedHub,
+            onCancel: CloseDockedHub);
+        _dockedHub.BoardingRequested += OnDockedBoardingRequested;
+
+        _hubController = new StationHubController(
+            this,
+            _dockedHub,
+            _worldSeed,
+            _dockedHub.StationName,
+            planetType,
+            _systemIndex,
+            latest.Run.RunIndex,
+            _model,
+            dockedMode: true,
+            dockedSnapshot: () => _currSnapshot,
+            acceptOffer: offer =>
+            {
+                if (_dockedHubOpen)
+                {
+                    _client.Send(new AcceptMissionCommand(1, _commandSequence++, offer.OfferIndex));
+                }
+            },
+            requestRefuel: () =>
+            {
+                if (_dockedHubOpen)
+                {
+                    _client.Send(new RefuelCommand(1, _commandSequence++));
+                }
+            });
+
+        UpdateFlightAudio(latest, 0.0);
+        Log.Info(
+            "SystemFlightView",
+            $"Открыт хаб станции «{_dockedHub.StationName}» в доке (система {_systemIndex}, смена {latest.Run.RunIndex + 1}).");
+    }
+
+    /// <summary>
+    /// В доке корабль уже пристыкован: при посадке в шлюзе пропускаем длинную сцену старта
+    /// и сразу возвращаемся в полёт без смены сцены и повторного запуска.
+    /// </summary>
+    private void OnDockedBoardingRequested()
+    {
+        if (_dockedHub != null && _dockedHub.IsPlaying)
+        {
+            _dockedHub.Skip();
+        }
+    }
+
+    /// <summary>
+    /// Закрывает оверлей станции в доке и возвращает полёт: HUD, 3D-сцена, камера, ввод и звук.
+    /// Вызывается из колбэков хаба (посадка/отмена) и при завершении смены.
+    /// </summary>
+    private void CloseDockedHub()
+    {
+        if (!_dockedHubOpen && _dockedHub is null)
+        {
+            return;
+        }
+
+        _dockedHubOpen = false;
+        StationHubView? hub = _dockedHub;
+        _dockedHub = null;
+        if (hub != null)
+        {
+            hub.BoardingRequested -= OnDockedBoardingRequested;
+            _hubController?.Dispose();
+            _hubController = null;
+            if (hub.GetParent() == this)
+            {
+                RemoveChild(hub);
+            }
+
+            hub.QueueFree();
+        }
+        else
+        {
+            _hubController?.Dispose();
+            _hubController = null;
+        }
+
+        _hudLayer.Visible = true;
+        _systemsHud.Visible = true;
+        _warpEffects.Visible = true;
+        if (_flightEnvironment != null && _flightEnvironment.GetParent() == null)
+        {
+            AddChild(_flightEnvironment);
+        }
+
+        SetFlightWorldVisible(true);
+        _camera.Current = true;
+        Input.MouseMode = Input.MouseModeEnum.Captured;
+        _ignoreEscapeUntilRelease = true;
+        _accumulator = 0.0;
+        _audioState = AudioState.None;
+        Log.Info("SystemFlightView", "Хаб станции закрыт: возврат в полёт.");
+    }
+
+    /// <summary>Показывает/скрывает 3D-объекты полёта на время оверлея станции.</summary>
+    private void SetFlightWorldVisible(bool visible)
+    {
+        _starNode.Visible = visible;
+        if (_starOrbitLight != null)
+        {
+            _starOrbitLight.Visible = visible;
+        }
+
+        _sunLight.Visible = visible;
+        for (int i = 0; i < _planetNodes.Count; i++)
+        {
+            _planetNodes[i].Visible = visible;
+        }
+
+        _stationNode.Visible = visible;
+        _dustNode.Visible = visible;
+        _camera.Current = visible;
+    }
+
+    /// <summary>
+    /// Аудиосопровождение полёта: состояние (Menu/Flight/Docked/Planet), тяга/скорость двигателя
+    /// и одноразовые UI/SFX-подсказки по новым уведомлениям ядра. Всё через null-safe фасад
+    /// <see cref="AudioDirector"/> (в headless — no-op).
+    /// </summary>
+    private void UpdateFlightAudio(SimulationSnapshot? snapshot, double delta)
+    {
+        if (snapshot is null || _leaving)
+        {
+            return;
+        }
+
+        AudioState desired = _dockedHubOpen
+            ? AudioState.Docked
+            : snapshot.DockedStation
+                ? AudioState.Docked
+                : snapshot.Landing.Phase != LandingPhase.None
+                    ? AudioState.Planet
+                    : AudioState.Flight;
+        if (desired != _audioState)
+        {
+            _audioState = desired;
+            AudioDirector.SetState(desired, _worldSeed);
+        }
+
+        float thrust01 = (float)Math.Clamp(Math.Abs(snapshot.Thrust.X), 0.0, 1.0);
+        double maxSpeed = snapshot.Supercruise && snapshot.SpeedMode != FlightSpeedMode.Cascade
+            ? WorldSimulation.SupercruiseMaxSpeed
+            : ShipPhysicsProfile.Default.MaxSpeed;
+        float speed01 = (float)Math.Clamp(snapshot.Speed / Math.Max(1e-9, maxSpeed), 0.0, 1.0);
+        bool boost = Math.Abs(snapshot.Thrust.X) > EngineBoostThreshold;
+        AudioDirector.SetEngineState(thrust01, speed01, snapshot.Supercruise, boost);
+        PlayNoticeAudioCues(snapshot.Notices);
+    }
+
+    private void PlayNoticeAudioCues(IReadOnlyList<SimulationNotice>? notices)
+    {
+        if (notices is null || notices.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < notices.Count; i++)
+        {
+            SimulationNotice notice = notices[i];
+            if (notice.Id <= _lastAudioNoticeId)
+            {
+                continue;
+            }
+
+            _lastAudioNoticeId = notice.Id;
+            switch (notice.Code)
+            {
+                case "autonav-denied":
+                case "autonav-aborted":
+                case "cascade-denied":
+                case "cascade-cancelled":
+                    AudioDirector.PlayUi(UiCue.Denied);
+                    break;
+
+                case "autonav-engaged":
+                case "mission-accepted":
+                case "refuel":
+                    AudioDirector.PlayUi(UiCue.Confirm);
+                    break;
+
+                case "autonav-arrived":
+                case "cascade-arrived":
+                    AudioDirector.PlayUi(UiCue.Confirm);
+                    AudioDirector.PlayUi(UiCue.MapPing, -4f);
+                    break;
+
+                case "cascade-charging":
+                    AudioDirector.PlayUi(UiCue.MapPing, -2f);
+                    break;
+
+                case "cascade-jump":
+                    AudioDirector.PlayUi(UiCue.TargetLock);
+                    AudioDirector.PlaySfx(SfxCue.PlasmaChorus, 0f, 0.9f);
+                    break;
+
+                default:
+                    break;
+            }
+        }
+    }
 
     /// <summary>Выход в главное меню через портал с заморозкой текущего кадра.</summary>
     private void LeaveToMenu()
@@ -834,6 +1219,11 @@ public partial class SystemFlightView : Node3D
         _summaryPanel.Visible = false;
         _marketPanel.Visible = false;
         _mapOverlay.Visible = false;
+        _systemsHud.Visible = false;
+        _warpEffects.Visible = false;
+        AudioDirector.SetEngineState(0f, 0f, false, false);
+        AudioDirector.SetState(AudioState.None, _worldSeed, 0.25f);
+        _audioState = AudioState.None;
         Input.MouseMode = Input.MouseModeEnum.Visible;
         // Замороженный кадр (3D + HUD) втягивается в портал, под непрозрачным порталом
         // открывается меню, затем портал раскрывает уже кадр меню.
@@ -850,6 +1240,11 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void EnterSummary(SimulationSnapshot snapshot)
     {
+        if (_dockedHubOpen)
+        {
+            CloseDockedHub();
+        }
+
         if (!_summaryOpen)
         {
             _summaryOpen = true;
@@ -949,7 +1344,7 @@ public partial class SystemFlightView : Node3D
     public override void _UnhandledInput(InputEvent @event)
     {
         if (_marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _summaryOpen
-            || Input.MouseMode != Input.MouseModeEnum.Captured)
+            || _dockedHubOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
         {
             return;
         }
@@ -1221,6 +1616,23 @@ public partial class SystemFlightView : Node3D
             HandleSupercruiseKey(latest);
         }
 
+        if (PressedOnce(Key.N))
+        {
+            HandleAutoNavigateKey(latest);
+        }
+
+        if (PressedOnce(Key.J))
+        {
+            HandleCascadeKey(latest);
+        }
+
+        if (PressedOnce(Key.E) && (latest?.DockedStation ?? false))
+        {
+            ReleaseFlightControls();
+            OpenDockedHub(latest!);
+            return;
+        }
+
         if (PressedOnce(Key.L))
         {
             if (latest?.DockedStation ?? false)
@@ -1400,12 +1812,61 @@ public partial class SystemFlightView : Node3D
         _client.Send(new DockStationCommand(1, _commandSequence++));
     }
 
+    /// <summary>
+    /// Клавиша N: включает/выключает детерминированную автонавигацию к выбранной цели.
+    /// Отказы и причины прерывания приходят уведомлениями ядра (<c>autonav-denied</c>/<c>autonav-aborted</c>).
+    /// </summary>
+    private void HandleAutoNavigateKey(SimulationSnapshot? latest)
+    {
+        if (latest is null || latest.Destroyed)
+        {
+            return;
+        }
+
+        bool engage = !latest.AutoNav.Active;
+        _client.Send(new SetAutoNavigateCommand(1, _commandSequence++, engage));
+    }
+
+    /// <summary>
+    /// Клавиша J: «Каскадёр». Во время зарядки отменяет её (<c>engage=false</c>), в транзите
+    /// ничего не шлёт (отмена невозможна), иначе запускает зарядку (<c>engage=true</c>).
+    /// </summary>
+    private void HandleCascadeKey(SimulationSnapshot? latest)
+    {
+        if (latest is null || latest.Destroyed)
+        {
+            return;
+        }
+
+        CascadeDrivePhase phase = latest.CascadeDrive.Phase;
+        if (phase == CascadeDrivePhase.Charging)
+        {
+            _client.Send(new SetCascadeDriveCommand(1, _commandSequence++, false));
+            return;
+        }
+
+        if (phase is CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3)
+        {
+            ShowMessage("ТРАНЗИТ «КАСКАДЁРА»: ОТМЕНА НЕВОЗМОЖНА");
+            return;
+        }
+
+        _client.Send(new SetCascadeDriveCommand(1, _commandSequence++, true));
+    }
+
     /// <summary>Клавиша X: включает/выключает суперкруиз с проверкой условий ядра (без спама команд).</summary>
     private void HandleSupercruiseKey(SimulationSnapshot? latest)
     {
         if (latest is null || latest.Destroyed || latest.DockedStation || latest.DockedBodyIndex >= 0
             || latest.Landing.Phase != LandingPhase.None)
         {
+            return;
+        }
+
+        if (latest.CascadeDrive.Phase is CascadeDrivePhase.Charging
+            or CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3)
+        {
+            ShowMessage("«КАСКАДЁР» ЗАНЯТ: X НЕДОСТУПЕН");
             return;
         }
 
@@ -1546,13 +2007,32 @@ public partial class SystemFlightView : Node3D
     private void CycleTarget()
     {
         int count = _model.BodyCount;
-        if (count == 0)
+        bool hasStation = _model.HasStation;
+        if (count == 0 && !hasStation)
         {
             return;
         }
 
         int current = _client.Latest?.TargetBodyIndex ?? -1;
-        int next = current < 0 ? 0 : (current + 1) % count;
+        int next;
+        if (current == WorldSimulation.StationTargetIndex)
+        {
+            // Станция — последнее звено цикла: после неё снова первая планета.
+            next = count > 0 ? 0 : WorldSimulation.StationTargetIndex;
+        }
+        else if (current < 0 || current >= count)
+        {
+            next = count > 0 ? 0 : WorldSimulation.StationTargetIndex;
+        }
+        else if (hasStation && current == count - 1)
+        {
+            next = WorldSimulation.StationTargetIndex;
+        }
+        else
+        {
+            next = (current + 1) % count;
+        }
+
         _client.Send(new SetTargetCommand(1, _commandSequence++, next));
     }
 
@@ -1756,8 +2236,8 @@ public partial class SystemFlightView : Node3D
             dockedView ? 1.0f : 0.0f,
             (float)(delta / DockCameraBlendSeconds));
 
-        // FOV-kick: на обычной скорости мир «расширяется»; в суперкруизе и посадке FOV фиксирован.
-        float speedFraction = s.Supercruise || landing
+        // FOV-kick: на обычной скорости мир «расширяется»; в суперкруизе, «Каскадёре» и посадке FOV фиксирован.
+        float speedFraction = s.Supercruise || s.SpeedMode == FlightSpeedMode.Cascade || landing
             ? 0.0f
             : (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
         float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
@@ -1858,8 +2338,9 @@ public partial class SystemFlightView : Node3D
 
     private void UpdateStardust(SimulationSnapshot s, double delta)
     {
-        // В суперкруизе и в посадке/взлёте пыль скрыта: мир там движется слишком крупными шагами.
-        if (_currentBand == FlightRenderBand.Landing || s.Landing.Phase != LandingPhase.None || s.Supercruise)
+        // В суперкруизе, «Каскадёре» и в посадке/взлёте пыль скрыта: мир там движется слишком крупными шагами.
+        if (_currentBand == FlightRenderBand.Landing || s.Landing.Phase != LandingPhase.None || s.Supercruise
+            || s.SpeedMode == FlightSpeedMode.Cascade)
         {
             _dustNode.Visible = false;
             return;
@@ -2046,18 +2527,29 @@ public partial class SystemFlightView : Node3D
 
     private string BuildFlightTargetText(SimulationSnapshot s)
     {
+        bool targetIsStation = s.TargetBodyIndex == WorldSimulation.StationTargetIndex && _model.HasStation;
+        string autoHint = s.AutoNav.Active ? "N: отмена автопилота" : "N — автонавигация";
+        string cascadeHint = s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "J: отмена зарядки" : "J — Каскадёр";
+
         // Подсказка о стыковке со станцией: зона guided capture 0.05 а.е.
         if (_model.HasStation)
         {
             double stationDistance = _model.DistanceToStation(s.Position, s.SimTime);
             if (stationDistance <= _model.StationCaptureRadius)
             {
-                return $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)}   → G: стыковка";
+                return targetIsStation
+                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → G: стыковка · {autoHint}"
+                    : $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → G: стыковка";
             }
 
-            if (stationDistance <= _model.StationCaptureRadius * 2.0)
+            if (stationDistance <= _model.StationCaptureRadius * 2.0 && !targetIsStation)
             {
-                return $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)}   → подойдите ближе (≤ 0.05 а.е.)";
+                return $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → подойдите ближе (≤ 0.05 а.е.)";
+            }
+
+            if (targetIsStation)
+            {
+                return $"Цель: станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} · {autoHint} · {cascadeHint}";
             }
         }
 
@@ -2069,18 +2561,18 @@ public partial class SystemFlightView : Node3D
             string prompt;
             if (body.Planet.Type == PlanetType.GasGiant)
             {
-                prompt = distance <= approachRadius ? "   ·   посадка невозможна" : string.Empty;
+                prompt = distance <= approachRadius ? " · посадка невозможна" : string.Empty;
             }
             else if (distance <= approachRadius)
             {
-                prompt = "   → F: заход на посадку";
+                prompt = " → F: посадка";
             }
             else
             {
                 prompt = string.Empty;
             }
 
-            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt}";
+            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt} · {autoHint} · {cascadeHint}";
         }
 
         return "Цель не выбрана (T)";
@@ -2110,7 +2602,8 @@ public partial class SystemFlightView : Node3D
         }
 
         _hud.MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
-        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned && !s.Supercruise && !inLanding
+        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned && !s.Supercruise
+            && s.SpeedMode == FlightSpeedMode.Impulse && !inLanding
             ? _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
             : double.PositiveInfinity;
         _hud.ScannerRange = (float)FlightScaleBands.ScannerRangeAu;
@@ -2170,9 +2663,31 @@ public partial class SystemFlightView : Node3D
         }
         else
         {
-            string speedLine = s.Supercruise
-                ? $"СУПЕРКРУИЗ {FlightScaleBands.FormatSpeedAu(s.Speed, true)}"
-                : $"Скорость {FlightScaleBands.FormatSpeedAu(s.Speed, false)}";
+            string speedLine;
+            if (s.SpeedMode == FlightSpeedMode.Cascade)
+            {
+                CascadeDriveSnapshot cascade = s.CascadeDrive;
+                speedLine = cascade.Phase switch
+                {
+                    CascadeDrivePhase.Charging => "«КАСКАДЁР» ЗАРЯД "
+                        + (cascade.ChargeProgress * 100.0).ToString("0", CultureInfo.InvariantCulture) + "%",
+                    CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => "«КАСКАДЁР» "
+                        + Math.Clamp(cascade.Stage, 1, WorldSimulation.CascadeStageCount).ToString(CultureInfo.InvariantCulture) + "/"
+                        + WorldSimulation.CascadeStageCount.ToString(CultureInfo.InvariantCulture),
+                    CascadeDrivePhase.Cooldown => "КУЛДАУН "
+                        + cascade.CooldownRemainingSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " с",
+                    _ => "«КАСКАДЁР» ГОТОВ",
+                };
+            }
+            else if (s.Supercruise)
+            {
+                speedLine = $"СУПЕРКРУИЗ {FlightScaleBands.FormatSpeedAu(s.Speed, true)}";
+            }
+            else
+            {
+                speedLine = $"Скорость {FlightScaleBands.FormatSpeedAu(s.Speed, false)}";
+            }
+
             _status.Text =
                 $"Тяга {s.Thrust.X * 100.0:0}%\n" +
                 speedLine + "\n" +
@@ -2237,7 +2752,7 @@ public partial class SystemFlightView : Node3D
         }
         else if (s.DockedStation)
         {
-            targetText = $"СТЫКОВКА: «{s.StationName}»   → M: рынок · L: доска · Shift — отход";
+            targetText = $"СТЫКОВКА: «{s.StationName}» → E: станция · M: рынок · L: доска · Shift — отход";
         }
         else
         {

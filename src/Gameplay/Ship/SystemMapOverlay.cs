@@ -816,6 +816,8 @@ public partial class SystemMapOverlay : Control
         var shipFields = new List<InfoField>();
         InfoField? dockedField = null;
         InfoField? supercruiseField = null;
+        InfoField? autoNavField = null;
+        InfoField? cascadeField = null;
         int dockedBody = snapshot.DockedBodyIndex;
         if (snapshot.DockedStation || (dockedBody >= 0 && dockedBody < model.BodyCount))
         {
@@ -852,12 +854,42 @@ public partial class SystemMapOverlay : Control
 
         string targetText = snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < model.BodyCount
             ? FormatInvariant($"{snapshot.TargetBodyIndex + 1}. {model.Body(snapshot.TargetBodyIndex).Planet.Name}")
-            : NoTargetText;
+            : snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex && model.HasStation
+                ? "станция «" + (string.IsNullOrWhiteSpace(snapshot.StationName) ? model.Station?.Name ?? "станция" : snapshot.StationName) + "»"
+                : NoTargetText;
         InfoField targetField = new("Цель: ", targetText, Accent, 2, truncatable: true);
         if (snapshot.Supercruise)
         {
             supercruiseField = new InfoField("Режим: ", "СУПЕРКРУИЗ", Accent, 1, droppable: true);
             shipFields.Add(supercruiseField);
+        }
+
+        if (snapshot.SpeedMode == FlightSpeedMode.Cascade)
+        {
+            CascadeDriveSnapshot cascade = snapshot.CascadeDrive;
+            string cascadeText = cascade.Phase switch
+            {
+                CascadeDrivePhase.Charging => FormatInvariant($"КАСКАДЁР: ЗАРЯД {cascade.ChargeProgress * 100.0:0}%"),
+                CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => FormatInvariant($"КАСКАДЁР {Math.Clamp(cascade.Stage, 1, WorldSimulation.CascadeStageCount)}/{WorldSimulation.CascadeStageCount}"),
+                CascadeDrivePhase.Cooldown => FormatInvariant($"КУЛДАУН {cascade.CooldownRemainingSeconds:0.0} с"),
+                _ => "КАСКАДЁР",
+            };
+            cascadeField = new InfoField("Режим: ", cascadeText, Accent, 1, droppable: true);
+            shipFields.Add(cascadeField);
+        }
+        else if (snapshot.AutoNav.Active)
+        {
+            string phaseText = snapshot.AutoNav.Phase switch
+            {
+                AutoNavPhase.Align => "разворот",
+                AutoNavPhase.Cruise => "суперкруиз",
+                AutoNavPhase.Approach => "заход",
+                AutoNavPhase.Brake => "торможение",
+                AutoNavPhase.Arrived => "прибытие",
+                _ => "активен",
+            };
+            autoNavField = new InfoField("Автопилот: ", "АКТИВЕН (" + phaseText + ")", Accent, 1, droppable: true);
+            shipFields.Add(autoNavField);
         }
 
         string speedText = FlightScaleBands.FormatSpeedAu(snapshot.Speed, snapshot.Supercruise);
@@ -880,6 +912,8 @@ public partial class SystemMapOverlay : Control
                 || TruncateField(targetField)
                 || TruncateField(selectedTitleField)
                 || DropField(supercruiseField)
+                || DropField(autoNavField)
+                || DropField(cascadeField)
                 || DropField(resourcesField)
                 || DropField(dockedField))
             {

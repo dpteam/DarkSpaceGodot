@@ -10,7 +10,8 @@ using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
-using DarkSpace.Gameplay.Intro;
+using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -31,7 +32,7 @@ public partial class MainMenu : Control
 {
     private const float SpinSpeed = 0.05f;
     private const string GameScene = "res://src/Gameplay/Ship/SystemFlightView.tscn";
-    private const string IntroScene = "res://src/Gameplay/Intro/StationIntroView.tscn";
+    private const string HubScene = "res://src/Gameplay/Station/StationHubView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
@@ -51,7 +52,9 @@ public partial class MainMenu : Control
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
     private Button _settingsButton = null!;
-    private StationIntroView? _intro;
+    private StationHubView? _hub;
+    private StationHubController? _hubController;
+    private ulong _hubSeed;
     private bool _quitting;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
@@ -155,7 +158,7 @@ public partial class MainMenu : Control
 
     private void OnSettings()
     {
-        if (_warp.IsTransitioning || _intro != null)
+        if (_warp.IsTransitioning || _hub != null)
         {
             return;
         }
@@ -182,7 +185,7 @@ public partial class MainMenu : Control
 
     private void OnGuide()
     {
-        if (_warp.IsTransitioning || _intro != null)
+        if (_warp.IsTransitioning || _hub != null)
         {
             return;
         }
@@ -227,8 +230,8 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        // Пока играет 3D-интро, весь ввод забирает StationIntroView; меню не вмешивается.
-        if (_intro != null || !_guidePanel.IsOpen || _warp.IsTransitioning)
+        // Пока идёт 3D-хаб станции, весь ввод забирают StationHubView и панели хаба; меню не вмешивается.
+        if (_hub != null || !_guidePanel.IsOpen || _warp.IsTransitioning)
         {
             return;
         }
@@ -266,7 +269,7 @@ public partial class MainMenu : Control
 
     private void OnNewGame()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _intro != null)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null)
         {
             return;
         }
@@ -274,15 +277,15 @@ public partial class MainMenu : Control
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         GameContext.StartNew(seed);
         AudioDirector.PlayUi(UiCue.Confirm);
-        (string stationName, PlanetType planetType) = ResolveIntroPlace(seed);
-        StartIntro(seed, stationName, planetType);
+        (string stationName, PlanetType planetType, int systemIndex) = ResolveHubPlace(seed);
+        StartHub(seed, stationName, planetType, systemIndex);
     }
 
     /// <summary>
-    /// Определяет станцию и планету для 3D-интро детерминированно из сида новой сессии:
+    /// Определяет станцию, планету и систему для 3D-хаба детерминированно из сида новой сессии:
     /// первая система галактики 0 со станцией (та же, с которой стартует <c>SystemFlightView</c>).
     /// </summary>
-    private static (string StationName, PlanetType PlanetType) ResolveIntroPlace(ulong worldSeed)
+    private static (string StationName, PlanetType PlanetType, int SystemIndex) ResolveHubPlace(ulong worldSeed)
     {
         try
         {
@@ -299,43 +302,80 @@ public partial class MainMenu : Control
                 if (model.Station is { } station && model.BodyCount > 0)
                 {
                     int host = Math.Clamp(station.HostBodyIndex, 0, model.BodyCount - 1);
-                    return (station.Name, model.Body(host).Planet.Type);
+                    return (station.Name, model.Body(host).Planet.Type, s);
                 }
             }
         }
         catch (Exception ex)
         {
-            Log.Warning("MainMenu", $"Не удалось подобрать место для интро: {ex.Message}");
+            Log.Warning("MainMenu", $"Не удалось подобрать место для хаба станции: {ex.Message}");
         }
 
-        return (StationIntroView.FallbackStationName, PlanetType.Desert);
+        return (StationHubView.FallbackStationName, PlanetType.Desert, 0);
     }
 
-    private void StartIntro(ulong seed, string stationName, PlanetType planetType)
+    private static StarSystemModel? TryCreateSystemModel(ulong worldSeed, int systemIndex)
     {
-        var scene = GD.Load<PackedScene>(IntroScene);
-        _intro = scene.Instantiate<StationIntroView>();
-        _intro.Name = "StationIntro";
-        _intro.AutoStartOnReady = false;
-        AddChild(_intro);
+        try
+        {
+            GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
+            if (systemIndex < 0 || systemIndex >= galaxy.StarCount)
+            {
+                return null;
+            }
 
-        // 3D-интро рисуется в корневой viewport под 2D-канвасом меню, поэтому прячем фон/меню/статус.
+            return StarSystemModel.Create(galaxy, systemIndex);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("MainMenu", $"Не удалось построить модель системы {systemIndex}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private void StartHub(ulong seed, string stationName, PlanetType planetType, int systemIndex)
+    {
+        var scene = GD.Load<PackedScene>(HubScene);
+        _hub = scene.Instantiate<StationHubView>();
+        _hub.Name = "StationHub";
+        _hub.AutoStartOnReady = false;
+        AddChild(_hub);
+
+        // 3D-хаб рисуется в корневом viewport под 2D-канвасом меню, поэтому прячем фон/меню/статус.
         SetMenuVisualsVisible(false);
-        _intro.Begin(
+        _hubSeed = seed;
+        _hub.Begin(
             worldSeed: seed,
             stationName: stationName,
             planetType: planetType,
-            onComplete: OnIntroComplete,
-            onCancel: OnIntroCancelled,
-            crewCount: 1);
-        Log.Info("MainMenu", $"Запуск 3D-интро: станция «{stationName}», планета {planetType}, сид 0x{seed:X16}.");
+            crewCount: 1,
+            onBoardShip: OnHubBoardShip,
+            onCancel: OnHubCancelled);
+
+        StarSystemModel? model = TryCreateSystemModel(seed, systemIndex);
+        _hubController = new StationHubController(
+            this,
+            _hub,
+            seed,
+            _hub.StationName,
+            planetType,
+            systemIndex,
+            runIndex: 0,
+            model: model,
+            dockedMode: false,
+            acceptOffer: offer => GameContext.SetPendingMissionOffer(offer.OfferIndex));
+
+        AudioDirector.SetState(AudioState.Menu, seed, MenuAmbienceFadeOutSeconds);
+        Log.Info(
+            "MainMenu",
+            $"Запуск 3D-хаба станции: «{_hub.StationName}», планета {planetType}, система {systemIndex}, сид 0x{seed:X16}.");
     }
 
-    private void OnIntroComplete()
+    private void OnHubBoardShip()
     {
-        // Интро закончилось чёрным кадром (или Skip): меню остаётся скрытым, кадр втягивается порталом,
-        // под непрозрачным порталом открывается полёт.
-        FreeIntro();
+        // Посадка завершена (сцена старта доиграла или Skip): кадр хаба остаётся тёмным,
+        // портал втягивает его, под непрозрачным порталом открывается полёт.
+        FreeHub();
         if (_warp.IsTransitioning)
         {
             SetMenuVisualsVisible(true);
@@ -345,24 +385,28 @@ public partial class MainMenu : Control
         ChangeSceneWithWarp(GameScene);
     }
 
-    private void OnIntroCancelled()
+    private void OnHubCancelled()
     {
-        // Esc в интро — отмена «Новой игры»: возвращаем меню без смены сцены.
-        FreeIntro();
+        // Esc в хабе без модальной панели — отмена «Новой игры»: возвращаем меню без смены сцены.
+        FreeHub();
+        GameContext.SetPendingMissionOffer(null);
         SetMenuVisualsVisible(true);
+        AudioDirector.SetState(AudioState.Menu, _hubSeed, MenuAmbienceFadeOutSeconds);
         GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
-        Log.Info("MainMenu", "3D-интро отменено игроком.");
+        Log.Info("MainMenu", "3D-хаб станции отменён игроком.");
     }
 
-    private void FreeIntro()
+    private void FreeHub()
     {
-        if (_intro is null)
+        if (_hub is null)
         {
             return;
         }
 
-        _intro.QueueFree();
-        _intro = null;
+        _hubController?.Dispose();
+        _hubController = null;
+        _hub.QueueFree();
+        _hub = null;
     }
 
     private void SetMenuVisualsVisible(bool visible)
@@ -386,7 +430,7 @@ public partial class MainMenu : Control
 
     private void OnContinue()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _intro != null)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null)
         {
             return;
         }

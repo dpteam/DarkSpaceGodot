@@ -196,9 +196,43 @@ public partial class ShipHud : Control
     {
         double speed = Snapshot?.Speed ?? 0.0;
         bool supercruise = Snapshot?.Supercruise ?? false;
-        double scaleMax = supercruise ? WorldSimulation.SupercruiseMaxSpeed : MaxSpeed;
-        float frac = (float)Mathf.Clamp(speed / scaleMax, 0.0, 1.0);
-        Color speedColor = supercruise ? Cyan : Green;
+        bool cascade = Snapshot?.SpeedMode == FlightSpeedMode.Cascade;
+        CascadeDriveSnapshot cascadeDrive = Snapshot?.CascadeDrive ?? CascadeDriveSnapshot.None;
+        double scaleMax = cascade ? 1.0 : supercruise ? WorldSimulation.SupercruiseMaxSpeed : MaxSpeed;
+        float frac;
+        string cascadeText = string.Empty;
+        if (cascade)
+        {
+            // В «Каскадёре» скорость в снимке — кинематическая скорость стадии (или ноль на зарядке):
+            // показываем статус привода вместо числа.
+            switch (cascadeDrive.Phase)
+            {
+                case CascadeDrivePhase.Charging:
+                    frac = (float)Mathf.Clamp(cascadeDrive.ChargeProgress, 0.0, 1.0);
+                    cascadeText = "ЗРД " + Mathf.RoundToInt(frac * 100f).ToString(CultureInfo.InvariantCulture) + "%";
+                    break;
+                case CascadeDrivePhase.Stage1:
+                case CascadeDrivePhase.Stage2:
+                case CascadeDrivePhase.Stage3:
+                    frac = (float)Mathf.Clamp(cascadeDrive.StageProgress, 0.0, 1.0);
+                    cascadeText = "КСК " + Math.Clamp(cascadeDrive.Stage, 1, WorldSimulation.CascadeStageCount).ToString(CultureInfo.InvariantCulture) + "/" + WorldSimulation.CascadeStageCount.ToString(CultureInfo.InvariantCulture);
+                    break;
+                case CascadeDrivePhase.Cooldown:
+                    frac = (float)(1.0 - Mathf.Clamp(cascadeDrive.CooldownRemainingSeconds / Math.Max(1e-6, cascadeDrive.CooldownSeconds), 0.0, 1.0));
+                    cascadeText = "КУЛД";
+                    break;
+                default:
+                    frac = 0f;
+                    cascadeText = "ГОТОВ";
+                    break;
+            }
+        }
+        else
+        {
+            frac = (float)Mathf.Clamp(speed / scaleMax, 0.0, 1.0);
+        }
+
+        Color speedColor = cascade ? new Color(0.78f, 0.55f, 1.0f) : supercruise ? Cyan : Green;
 
         // Левый блок: скорость, тяга, перегрузка. Ширина рассчитана на 640×480.
         float x = 18f;
@@ -210,14 +244,16 @@ public partial class ShipHud : Control
 
         float fill = barHeight * frac;
         DrawRect(new Rect2(x + 2f, barTop + (barHeight - fill) + 2f, 14f, Mathf.Max(0f, fill - 3f)), speedColor);
-        DrawTextSmall(new Vector2(x, top + 30f), supercruise ? "СВХ" : "СПД");
-        string speedText = supercruise
-            ? speed.ToString("0.00", CultureInfo.InvariantCulture)
-            : speed.ToString("0.0000", CultureInfo.InvariantCulture);
-        DrawTextSmall(new Vector2(x, top + 18f), speedText, supercruise ? Cyan : new Color(0.55f, 0.75f, 0.55f));
+        DrawTextSmall(new Vector2(x, top + 30f), cascade ? "КСК" : supercruise ? "СВХ" : "СПД");
+        string speedText = cascade
+            ? cascadeText
+            : supercruise
+                ? speed.ToString("0.00", CultureInfo.InvariantCulture)
+                : speed.ToString("0.0000", CultureInfo.InvariantCulture);
+        DrawTextSmall(new Vector2(x, top + 18f), speedText, cascade ? new Color(0.85f, 0.7f, 1.0f) : supercruise ? Cyan : new Color(0.55f, 0.75f, 0.55f));
 
-        // Отметка локального предела скорости (подлёт к станции/планете); в суперкруизе не нужна.
-        if (!supercruise && double.IsFinite(SpeedLimit) && SpeedLimit < MaxSpeed)
+        // Отметка локального предела скорости (подлёт к станции/планете); в суперкруизе/каскаде не нужна.
+        if (!cascade && !supercruise && double.IsFinite(SpeedLimit) && SpeedLimit < MaxSpeed)
         {
             float limitFrac = (float)Mathf.Clamp(SpeedLimit / MaxSpeed, 0.0, 1.0);
             float limitY = barTop + (barHeight * (1.0f - limitFrac));

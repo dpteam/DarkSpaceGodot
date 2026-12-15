@@ -26,6 +26,61 @@ public static class GameContext
     public static string SaveDirectory { get; set; } = string.Empty;
 
     /// <summary>
+    /// Абсолютный <c>OfferIndex</c> контракта, принятого в 3D-хабе станции до старта полётной сцены,
+    /// либо <see langword="null"/>, если контракт не выбран. Сбрасывается при <see cref="StartNew"/>,
+    /// <see cref="Reset"/> и при чтении через <see cref="ConsumePendingMissionOffer"/>.
+    /// </summary>
+    public static int? PendingMissionOfferIndex { get; private set; }
+
+    /// <summary>
+    /// Запоминает (или очищает) контракт, принятый в хабе станции перед стартом полёта.
+    /// </summary>
+    /// <param name="offerIndex">Абсолютный индекс предложения с доски системы станции или <see langword="null"/>.</param>
+    public static void SetPendingMissionOffer(int? offerIndex)
+    {
+        PendingMissionOfferIndex = offerIndex;
+    }
+
+    /// <summary>
+    /// Возвращает сохранённый индекс контракта из хаба и сразу очищает его, чтобы контракт
+    /// не перенёсся в следующую смену или в «Продолжить».
+    /// </summary>
+    /// <returns>Абсолютный <c>OfferIndex</c> или <see langword="null"/>.</returns>
+    public static int? ConsumePendingMissionOffer()
+    {
+        int? value = PendingMissionOfferIndex;
+        PendingMissionOfferIndex = null;
+        return value;
+    }
+
+    /// <summary>
+    /// Находит индекс первой системы галактики 0 со станцией — той же, с которой стартует
+    /// <c>SystemFlightView</c> и хаб «Новой игры». Детерминирован от мирового сида.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <returns>Индекс системы (0, если станций не найдено или произошла ошибка генерации).</returns>
+    public static int FindFirstStationSystemIndex(ulong worldSeed)
+    {
+        try
+        {
+            GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
+            for (int s = 0; s < galaxy.StarCount; s++)
+            {
+                if (StarSystemGenerator.GenerateSystem(galaxy, s).HasStation)
+                {
+                    return s;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("GameContext", $"Не удалось найти систему со станцией: {ex.Message}");
+        }
+
+        return 0;
+    }
+
+    /// <summary>
     /// Гарантирует, что каталог сохранений задан, даже если сцена запущена напрямую
     /// (без прохода через главное меню). Использует путь Godot <c>user://saves</c>.
     /// </summary>
@@ -45,6 +100,7 @@ public static class GameContext
     public static GameSession StartNew(ulong worldSeed)
     {
         EnsureSaveDirectory();
+        PendingMissionOfferIndex = null;
         Session = new GameSession(worldSeed, SaveDirectory);
         Log.Info("GameContext", $"Новая сессия. Мировой сид: 0x{worldSeed:X16}.");
         return Session;
@@ -60,5 +116,9 @@ public static class GameContext
         => GetOrCreate().GetGalaxy(galaxyIndex);
 
     /// <summary>Сбрасывает сессию (например, при выходе в главное меню с опцией «начать заново»).</summary>
-    public static void Reset() => Session = null;
+    public static void Reset()
+    {
+        Session = null;
+        PendingMissionOfferIndex = null;
+    }
 }

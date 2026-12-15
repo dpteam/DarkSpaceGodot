@@ -317,7 +317,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 30f),
-                "L — доска контрактов · M — рынок",
+                "E — станция · L — доска · M — рынок",
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerFont,
@@ -325,7 +325,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 45f),
-                $"R — заправить ({RefuelCostLabel(snapshot)})",
+                RunUiFormat.FitSingleLine(font, $"R — заправить ({RefuelCostLabel(snapshot)}) · Shift — отход", w - 16f, TrackerSmallFont),
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerSmallFont,
@@ -366,7 +366,7 @@ public partial class RunHudOverlay : Control
         double deadlineRemaining = Math.Max(0.0, mission.DeadlineSimTime - snapshot.SimTime);
         bool surveyInProgress = offer.Type == MissionType.Survey
             && mission.Status is MissionStatus.Accepted or MissionStatus.InTransit;
-        float h = surveyInProgress ? 76f : 64f;
+        float h = surveyInProgress ? 86f : 74f;
         DrawPanel(new Rect2(x, y, w, h));
 
         DrawString(
@@ -456,7 +456,57 @@ public partial class RunHudOverlay : Control
             TrackerSmallFont,
             RunUiFormat.TextDim);
 
+        // Контекстные подсказки систем V2: посадка/стыковка/автонавигация/«Каскадёр» по близости цели.
+        string hintLine = BuildContextHint(snapshot);
+        DrawString(
+            font,
+            new Vector2(x + 8f, footerBaseline + 11f),
+            RunUiFormat.FitSingleLine(font, hintLine, w - 16f, TrackerSmallFont),
+            HorizontalAlignment.Left,
+            -1f,
+            TrackerSmallFont,
+            RunUiFormat.Cyan);
+
         _feedTop = y + h + TrackerToFeedGap;
+    }
+
+    private string BuildContextHint(SimulationSnapshot snapshot)
+    {
+        if (snapshot.DockedStation)
+        {
+            return "E — сойти на станцию · Shift — отход";
+        }
+
+        var parts = new List<string>(3);
+        if (Model is not null)
+        {
+            if (snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < Model.BodyCount)
+            {
+                double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, snapshot.Position, snapshot.SimTime);
+                if (distance <= Model.LandingApproachRadius(snapshot.TargetBodyIndex))
+                {
+                    parts.Add(Model.Body(snapshot.TargetBodyIndex).Planet.Type == PlanetType.GasGiant ? "посадка невозможна" : "F — посадка");
+                }
+            }
+
+            if (Model.HasStation && Model.DistanceToStation(snapshot.Position, snapshot.SimTime) <= Model.StationCaptureRadius)
+            {
+                parts.Add("G — стыковка");
+            }
+        }
+
+        bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
+        if (hasTarget)
+        {
+            parts.Add(snapshot.AutoNav.Active ? "N — отмена автопилота" : "N — автонавигация");
+            parts.Add(snapshot.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "J — отмена зарядки" : "J — Каскадёр");
+        }
+        else
+        {
+            parts.Add("T — выбрать цель");
+        }
+
+        return string.Join(" · ", parts);
     }
 
     private static string BuildObjectiveLine(SimulationSnapshot snapshot, MissionState mission)
