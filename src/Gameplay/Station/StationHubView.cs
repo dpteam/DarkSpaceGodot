@@ -26,7 +26,7 @@ namespace DarkSpace.Gameplay.Station;
 /// (с окном на пристыкованный корабль), южный коридор из шлюза → кубрик экипажа с терминалом заправки.
 /// </para>
 /// <para>
-/// Интеграция: <see cref="Begin(ulong, string, PlanetType, int, Action, Action)"/> запускает прогулку; UI-агент подписывается на события
+/// Интеграция: <c>Begin</c> запускает прогулку; UI-агент подписывается на события
 /// <see cref="MissionTerminalActivated"/>, <see cref="RefuelKioskActivated"/>, <see cref="NpcInteracted"/>,
 /// <see cref="BoardingRequested"/>, <see cref="InteractableActivated"/> и вызывает <see cref="SetInputBlocked"/>,
 /// пока открыта модальная панель. Посадка на корабль запускает короткую сцену старта внутри хаба и затем
@@ -308,7 +308,7 @@ public partial class StationHubView : Node3D
     /// <param name="crewCount">Размер экипажа 1–4.</param>
     public void Begin(ulong worldSeed, string stationName, PlanetType planetType, int crewCount)
     {
-        Begin(worldSeed, stationName, planetType, crewCount, null, null);
+        Begin(worldSeed, stationName, planetType, crewCount, null, null, 0);
     }
 
     /// <summary>
@@ -320,13 +320,15 @@ public partial class StationHubView : Node3D
     /// <param name="crewCount">Размер экипажа 1–4: спутники с другими окрасами идут следом за игроком.</param>
     /// <param name="onBoardShip">Callback после завершения сцены старта корабля (переход в полёт); также поднимается <see cref="FinishedEventHandler"/>.</param>
     /// <param name="onCancel">Callback отмены (<see cref="Cancel"/> или Esc без модальной панели и без подписчика <see cref="PauseRequested"/>); также поднимается <see cref="CancelledEventHandler"/>.</param>
+    /// <param name="systemIndex">Индекс системы станции (для детерминированного спавна редкого фаната-компаньона и его тайника).</param>
     public void Begin(
         ulong worldSeed,
         string stationName,
         PlanetType planetType,
         int crewCount = 1,
         Action? onBoardShip = null,
-        Action? onCancel = null)
+        Action? onCancel = null,
+        int systemIndex = 0)
     {
         EnsureBuilt();
 
@@ -336,6 +338,7 @@ public partial class StationHubView : Node3D
         _crewCount = Mathf.Clamp(crewCount, 1, MaxCrewCount);
         _onBoardShip = onBoardShip;
         _onCancel = onCancel;
+        _fanSystemIndex = Mathf.Max(0, systemIndex);
         _elapsed = 0.0f;
         _launchTime = 0.0f;
         _phase = HubPhase.Roam;
@@ -351,6 +354,7 @@ public partial class StationHubView : Node3D
         BuildProceduralData();
         ApplyProceduralVisuals();
         ResetForSpawn("start");
+        SetupFanCompanion(worldSeed, _fanSystemIndex);
 
         SetStageVisible(hub: true, launch: false);
         _hudLayer.Visible = true;
@@ -446,6 +450,7 @@ public partial class StationHubView : Node3D
         _onCancel = null;
         _inputBlocked = false;
         ResetEmoteState();
+        TeardownFanCompanion();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _guideOpen = false;
@@ -480,6 +485,7 @@ public partial class StationHubView : Node3D
         _launchTime = 0.0f;
         _jumpQueued = false;
         ResetEmoteState();
+        SetFanOverlayActive(false);
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
@@ -829,6 +835,7 @@ public partial class StationHubView : Node3D
             }
 
             UpdateHubVisuals(dt);
+            UpdateFanCompanion(dt);
             UpdateInteraction(dt);
             HandleRoamActions(dt);
             UpdateHud(dt);
@@ -895,6 +902,18 @@ public partial class StationHubView : Node3D
             }
         }
 
+        // Редкий фанат: динамическая точка взаимодействия (в тайнике или рядом с завербованным).
+        if (TryGetFanInteractable(out HubInteractable? fanItem))
+        {
+            float fdx = fanItem.Position.X - playerPos.X;
+            float fdz = fanItem.Position.Z - playerPos.Z;
+            float fanDist = Mathf.Sqrt((fdx * fdx) + (fdz * fdz));
+            if (fanDist <= fanItem.Radius && fanDist < bestScore && playerPos.Y <= 1.4f && playerPos.Y >= -1.0f)
+            {
+                best = fanItem;
+            }
+        }
+
         _currentInteractable = best;
         _currentPrompt = best != null ? Controls.Prompt(InputAction.UiInteract) + " " + best.Label : string.Empty;
 
@@ -956,6 +975,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.Npc:
                 NpcInteracted?.Invoke(item.NpcId, item.DisplayName);
+                break;
+            case HubInteractableKind.FanCompanion:
+                InteractWithFan();
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();

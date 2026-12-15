@@ -472,6 +472,22 @@ public partial class StationHubView
 
         AddColliderBox(jukebox, "Collider", new Vector3(0.0f, 0.85f, 0.0f), new Vector3(1.0f, 1.7f, 0.58f));
 
+        // Аркадный автомат «Archi-16» рядом с музыкальным автоматом у восточной стены.
+        var arcade = new Node3D { Name = "Archi16Cabinet", Position = new Vector3(9.94f, 0.0f, 12.65f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
+        room.AddChild(arcade);
+        AddBox(arcade, "Body", new Vector3(0.0f, 0.86f, 0.0f), new Vector3(0.86f, 1.72f, 0.56f), Lit(new Color(0.12f, 0.10f, 0.20f)));
+        AddBox(arcade, "Screen", new Vector3(0.0f, 1.18f, 0.292f), new Vector3(0.64f, 0.46f, 0.02f), Unshaded(new Color(0.04f, 0.20f, 0.26f)));
+        AddBox(arcade, "ScreenGlow", new Vector3(0.0f, 1.18f, 0.305f), new Vector3(0.50f, 0.06f, 0.01f), Unshaded(new Color(0.25f, 0.95f, 0.72f)));
+        AddBox(arcade, "Marquee", new Vector3(0.0f, 1.58f, 0.292f), new Vector3(0.72f, 0.18f, 0.02f), Unshaded(new Color(1.0f, 0.36f, 0.72f)));
+        AddLabel(arcade, "MarqueeLabel", new Vector3(0.0f, 1.58f, 0.31f), "ARCHI-16", 30, 0.0032f, new Color(0.08f, 0.02f, 0.10f), HorizontalAlignment.Center, 0.0f);
+        AddBox(arcade, "ControlDeck", new Vector3(0.0f, 0.92f, 0.34f), new Vector3(0.78f, 0.10f, 0.22f), Lit(new Color(0.20f, 0.16f, 0.30f)));
+        AddCylinder(arcade, "Joystick", new Vector3(-0.20f, 1.02f, 0.36f), 0.035f, 0.045f, 0.14f, Lit(new Color(0.80f, 0.16f, 0.22f)), null, 8);
+        foreach (float dx in new[] { 0.04f, 0.14f, 0.24f })
+        {
+            AddCylinder(arcade, "Button", new Vector3(dx, 0.985f, 0.36f), 0.035f, 0.035f, 0.035f, Unshaded(new Color(1.0f, 0.78f, 0.22f)), null, 8);
+        }
+        AddColliderBox(arcade, "Collider", new Vector3(0.0f, 0.86f, 0.0f), new Vector3(0.90f, 1.72f, 0.62f));
+
         // Бочки у западной стены и скамья.
         foreach (var (bx, bz) in new[] { (2.92f, 13.25f), (3.02f, 12.55f) })
         {

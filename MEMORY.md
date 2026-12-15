@@ -67,7 +67,13 @@ changelog ниже сохраняются как история и не счит
   редкость 1/19 по `worldSeed+systemIndex`, 11 контекстов), `FanCompanionView`/`FanCompanionChat`/
   `FanCompanionEncounter` — готовы к интеграции в хаб/чат (ещё не подключены).
 - **Мини-игры (`src/Core/Minigames/**`, `src/UI/Gameplay/Minigames/**`):** «Змейка на Archi-16», дартс,
-  карточная игра 21 — отдельные модули (интеграция в хаб/чат позже).
+  карточная игра 21 — `ArcadePanel` (`docs/minigames-arcade.md`).
+- **Интеграция в хаб (`docs/hub-arcade-fan-integration.md`):** в буфете процедурный автомат
+  `Archi16Cabinet` + точка `arcade_terminal` (`HubInteractableKind.ArcadeTerminal`) → `StationHubController._arcade`
+  (`ArcadePanel`, `StationModal`), `Esc`-пауза/выход работают; `StationHubView.Begin(..., systemIndex)` +
+  `StationHubView.Fan.cs` + `GameContext.FanCompanion` — редкий фанат (1/19, тайники, `npc:fan`),
+  вербовка по `E`, следование 1.5 м, PS1-оверлей «Фанат» в `HubHudLayer` (y=344), состояние переживает
+  переход хаб→полёт→доковый хаб; проверено headless-стендом и кадрами (0 ошибок).
 
 #### Фикс сингл-старта со станции и паузы в хабе — 2026-12-16
 

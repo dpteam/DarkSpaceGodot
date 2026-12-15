@@ -1494,7 +1494,8 @@ public partial class SystemFlightView : Node3D
             planetType: planetType,
             crewCount: 1,
             onBoardShip: CloseDockedHub,
-            onCancel: CloseDockedHub);
+            onCancel: CloseDockedHub,
+            systemIndex: _systemIndex);
         _dockedHub.BoardingRequested += OnDockedBoardingRequested;
 
         _hubController = new StationHubController(

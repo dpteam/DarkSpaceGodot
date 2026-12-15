@@ -588,7 +588,8 @@ public partial class MainMenu : Control
             planetType: planetType,
             crewCount: 1,
             onBoardShip: OnHubBoardShip,
-            onCancel: OnHubCancelled);
+            onCancel: OnHubCancelled,
+            systemIndex: systemIndex);
 
         StarSystemModel? model = TryCreateSystemModel(seed, systemIndex);
         _hubController = new StationHubController(

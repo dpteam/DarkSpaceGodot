@@ -18,6 +18,12 @@ public enum HubInteractableKind
 
     /// <summary>Стойка шлюза «ШЛЮЗ 3»: посадка на корабль (событие <c>BoardingRequested</c>).</summary>
     BoardingGate,
+
+    /// <summary>Аркадный автомат «Archi-16» в буфете (событие <c>InteractableActivated</c> с id <c>arcade_terminal</c>).</summary>
+    ArcadeTerminal,
+
+    /// <summary>Редкий компаньон «Фанат Архитектора» (динамическая точка <c>npc:fan</c>).</summary>
+    FanCompanion,
 }
 
 /// <summary>

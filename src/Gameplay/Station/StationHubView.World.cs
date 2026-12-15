@@ -57,6 +57,7 @@ public partial class StationHubView
     private static readonly Vector3 KioskInteractPoint = new(15.3f, 0.0f, 9.85f);
     private static readonly Vector3 EngineerInteractPoint = new(13.5f, 0.0f, 9.55f);
     private static readonly Vector3 BoardingInteractPoint = new(14.0f, 0.0f, -0.5f);
+    private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
 
     private readonly record struct WallOpening(float Min, float Max, float Bottom, float Top)
     {
@@ -549,6 +550,7 @@ public partial class StationHubView
         _hud.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
         _hud.Position = Vector2.Zero;
         _hud.Size = new Vector2(640.0f, 480.0f);
+        BuildFanOverlay();
         BuildEmoteWheel();
     }
 
@@ -1615,6 +1617,14 @@ public partial class StationHubView
             NpcId = "engineer",
             DisplayName = "Инженер-снабженец",
             Position = EngineerInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "arcade_terminal",
+            Kind = HubInteractableKind.ArcadeTerminal,
+            Label = "Аркадный автомат «Archi-16»",
+            Position = ArcadeInteractPoint,
             Radius = DefaultInteractRange,
         });
         RegisterInteractable(new HubInteractable

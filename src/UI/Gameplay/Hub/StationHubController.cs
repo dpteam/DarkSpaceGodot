@@ -11,9 +11,11 @@ using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Gameplay.Minigames;
 using DarkSpace.UI.Input;
 using Godot;
 
@@ -64,6 +66,7 @@ public sealed class StationHubController
     private readonly StationDialoguePanel _dialogue;
     private readonly StationMissionBoardPanel _board;
     private readonly BuffetOrderPanel _buffetPanel;
+    private readonly ArcadePanel _arcade;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
 
@@ -158,10 +161,15 @@ public sealed class StationHubController
         _uiLayer.AddChild(_buffetPanel);
         _buffetPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _arcade = new ArcadePanel { Name = "HubArcade" };
+        _uiLayer.AddChild(_arcade);
+        _arcade.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
         _hub.BoardingRequested += OnBoardingRequested;
+        _hub.InteractableActivated += OnHubInteractableActivated;
 
         _dialogue.Closed += OnDialogueClosed;
         _dialogue.ChoiceSelected += OnDialogueChoiceSelected;
@@ -174,6 +182,8 @@ public sealed class StationHubController
 
         _buffetPanel.OrderRequested += OnBuffetOrderRequested;
         _buffetPanel.Closed += OnBuffetClosed;
+
+        _arcade.Closed += OnArcadeClosed;
 
         Refresh(force: true);
         Log.Info(
@@ -339,6 +349,7 @@ public sealed class StationHubController
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
         _hub.BoardingRequested -= OnBoardingRequested;
+        _hub.InteractableActivated -= OnHubInteractableActivated;
         _dialogue.Closed -= OnDialogueClosed;
         _dialogue.ChoiceSelected -= OnDialogueChoiceSelected;
         _dialogue.ChoiceActivated -= OnDialogueChoiceActivated;
@@ -348,6 +359,7 @@ public sealed class StationHubController
         _board.AbandonRequested -= OnBoardAbandonRequested;
         _buffetPanel.OrderRequested -= OnBuffetOrderRequested;
         _buffetPanel.Closed -= OnBuffetClosed;
+        _arcade.Closed -= OnArcadeClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -356,9 +368,55 @@ public sealed class StationHubController
 
     // ------------------------------------------------------------------ События хаба E1
 
+    private void OnHubInteractableActivated(HubInteractable item)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (string.Equals(item.Id, "arcade_terminal", StringComparison.Ordinal))
+        {
+            OpenArcade();
+        }
+    }
+
+    private void OpenArcade()
+    {
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _info.Visible = false;
+        ulong seed = SeedHelper.Combine(_worldSeed, "arcade", unchecked((ulong)(uint)_runIndex));
+        _arcade.Open(initialGame: 0, seed: seed);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnArcadeClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
     private void OnNpcInteracted(string npcId, string displayName)
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
         {
             return;
         }
@@ -462,7 +520,7 @@ public sealed class StationHubController
 
     private void OnMissionTerminal()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
         {
             return;
         }
@@ -472,7 +530,7 @@ public sealed class StationHubController
 
     private void OnRefuelKiosk()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
         {
             return;
         }

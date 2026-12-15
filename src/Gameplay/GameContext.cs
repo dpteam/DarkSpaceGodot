@@ -1,3 +1,4 @@
+using DarkSpace.Core.Companion;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
@@ -36,6 +37,13 @@ public static class GameContext
     public static string SaveDirectory { get; set; } = string.Empty;
 
     private static BarLedger _hubBar = new();
+
+    /// <summary>
+    /// Состояние редкого компаньона «Фанат Архитектора» в рамках текущей сессии:
+    /// переживает переход «хаб станции → полёт → доковый хаб», сбрасывается в
+    /// <see cref="StartNew"/> и <see cref="Reset"/>.
+    /// </summary>
+    public static FanCompanionState FanCompanion { get; private set; } = new();
 
     /// <summary>
     /// Предрейсовый кошелёк хаба станции: стартует с <see cref="WorldSimulation.StartingCredits"/> (1000)
@@ -169,6 +177,7 @@ public static class GameContext
         EnsureSaveDirectory();
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
+        FanCompanion = new FanCompanionState();
         Session = new GameSession(worldSeed, SaveDirectory);
         Log.Info("GameContext", $"Новая сессия. Мировой сид: 0x{worldSeed:X16}.");
         return Session;
@@ -189,5 +198,6 @@ public static class GameContext
         Session = null;
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
+        FanCompanion = new FanCompanionState();
     }
 }
