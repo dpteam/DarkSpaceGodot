@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Guide;
+using DarkSpace.Core.Input;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -279,6 +281,77 @@ public partial class GuidePanel : Control
 
         return _mode == GuideMode.Article ? HandleArticleKey(key) : HandleListKey(key);
     }
+
+    /// <summary>
+    /// Обрабатывает каноническое действие роутера (клавиатура и геймпад).
+    /// Возвращает <see langword="true"/>, если действие обработано панелью; <see langword="false"/>
+    /// для <see cref="InputAction.UiBack"/> в списке — тогда хост закрывает путеводитель.
+    /// </summary>
+    public bool HandleAction(InputAction action)
+    {
+        if (!Visible)
+        {
+            return false;
+        }
+
+        if (_mode == GuideMode.Article)
+        {
+            switch (action)
+            {
+                case InputAction.GuideBackToList:
+                case InputAction.UiBack:
+                    BackToList();
+                    return true;
+                case InputAction.UiUp:
+                    ScrollArticle(-1);
+                    return true;
+                case InputAction.UiDown:
+                case InputAction.UiRight:
+                    ScrollArticle(1);
+                    return true;
+                case InputAction.UiPageUp:
+                    ScrollArticle(-PageScrollLines);
+                    return true;
+                case InputAction.UiPageDown:
+                    ScrollArticle(PageScrollLines);
+                    return true;
+                case InputAction.UiConfirm:
+                    TryPreorder();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        switch (action)
+        {
+            case InputAction.UiUp:
+                return MoveListSelection(-1);
+            case InputAction.UiDown:
+                return MoveListSelection(1);
+            case InputAction.UiPageUp:
+                return MoveListSelection(-GetFocusedPageSize());
+            case InputAction.UiPageDown:
+                return MoveListSelection(GetFocusedPageSize());
+            case InputAction.UiLeft:
+                return SetFocus(false);
+            case InputAction.UiRight:
+                return SetFocus(true);
+            case InputAction.UiTabPrev:
+            case InputAction.UiTabNext:
+                return SetFocus(!_focusEntries);
+            case InputAction.UiConfirm:
+                return ActivateListSelection();
+            case InputAction.UiBack:
+            case InputAction.GuideBackToList:
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Режим статьи (true) или списка (false) — для контекстных подсказок хоста.</summary>
+    public bool IsArticleMode => _mode == GuideMode.Article;
 
     /// <inheritdoc />
     public override void _Draw()
@@ -747,10 +820,10 @@ public partial class GuidePanel : Control
     {
         if (_mode != GuideMode.Article || _currentEntry is null)
         {
-            return ListHintText;
+            return Controls.GuideListHint();
         }
 
-        return _currentEntry.Kind == GuideEntryKind.Teaser ? TeaserHintText : ArticleHintText;
+        return Controls.GuideArticleHint(_currentEntry.Kind == GuideEntryKind.Teaser);
     }
 
     // ---------------------------------------------------------------------

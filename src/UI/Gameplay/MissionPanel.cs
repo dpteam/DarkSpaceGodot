@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Ship;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -53,6 +55,9 @@ public partial class MissionPanel : Control
 
     /// <summary>Индекс выбранного слота на доске (0..2).</summary>
     public int Selected;
+
+    /// <summary>Прогресс удержания кнопки расторжения контракта 0..1 (0 — не показывать).</summary>
+    public float AbandonHoldProgress { get; set; }
 
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
@@ -152,7 +157,7 @@ public partial class MissionPanel : Control
             deadlineRemaining <= 30.0 ? RunUiFormat.Yellow : RunUiFormat.TextMain);
 
         string line2 = mission.Status == MissionStatus.ReadyToReport
-            ? "Статус: готово к сдаче — пристыкуйтесь к станции (G)"
+            ? Controls.Format("Статус: готово к сдаче — пристыкуйтесь к станции ({dock})")
             : $"Статус: {RunUiFormat.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}";
         DrawString(
             font,
@@ -163,14 +168,25 @@ public partial class MissionPanel : Control
             CardSmallFont,
             RunUiFormat.TextMain);
 
+        string abandonHint = Controls.Settings.HoldToConfirm
+            ? Controls.Format("Удерживайте {abandon} — расторгнуть контракт (репутация: штраф 3) · новые — после закрытия")
+            : "[X] — расторгнуть контракт (репутация: штраф 3) · новые — после закрытия";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 46f),
-            "X — расторгнуть контракт (репутация: штраф 3) · новые контракты — после закрытия",
+            RunUiFormat.FitSingleLine(font, abandonHint, box.Size.X - 20f, SmallFont),
             HorizontalAlignment.Left,
             -1f,
             SmallFont,
             RunUiFormat.Yellow);
+
+        if (AbandonHoldProgress > 0.001f)
+        {
+            float barW = box.Size.X - 20f;
+            var bar = new Rect2(box.Position.X + 10f, box.Position.Y + box.Size.Y - 5f, barW, 3f);
+            DrawRect(bar, RunUiFormat.DimBorder);
+            DrawRect(new Rect2(bar.Position, new Vector2(barW * Mathf.Clamp(AbandonHoldProgress, 0f, 1f), 3f)), RunUiFormat.Yellow);
+        }
     }
 
     private void DrawOffers(
@@ -368,9 +384,8 @@ public partial class MissionPanel : Control
 
     private void DrawFooter(Font font, float x, float y, float w, float panelH, bool hasActive)
     {
-        string hints = hasActive
-            ? "W/S или ↑/↓ — выбор · Enter — принять · X — расторгнуть · Esc/L — закрыть"
-            : "W/S или ↑/↓ — выбор · Enter — принять · Esc/L — закрыть";
+        bool hasOffers = Snapshot is { MissionOffers.Count: > 0 };
+        string hints = Controls.MissionBoardHint(hasActive, hasOffers);
         DrawString(
             font,
             new Vector2(x + 15f, y + panelH - 10f),

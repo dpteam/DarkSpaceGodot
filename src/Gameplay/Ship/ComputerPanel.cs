@@ -1,6 +1,7 @@
 using System.Globalization;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Simulation;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -26,6 +27,9 @@ public partial class ComputerPanel : Control
     /// Последний снимок симуляции; экран читает из него <see cref="SimulationSnapshot.Computer"/>.
     /// </summary>
     public SimulationSnapshot? Snapshot { get; set; }
+
+    /// <summary>Выбранный слот прошивки на геймпаде (0..3): LB/RB или D-pad ←/→, A — загрузить.</summary>
+    public int SelectedProgram { get; set; }
 
     private const float BackdropAlpha = 0.72f;
     private const float ScanlineAlpha = 0.08f;
@@ -234,7 +238,7 @@ public partial class ComputerPanel : Control
         DrawString(
             font,
             new Vector2(left, ControlsBaseline),
-            ControlsText,
+            Controls.ComputerHint(SelectedProgram),
             HorizontalAlignment.Left,
             BezelWidth,
             ControlsFontSize,

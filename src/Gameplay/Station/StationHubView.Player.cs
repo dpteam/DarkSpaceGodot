@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -27,6 +29,7 @@ public partial class StationHubView
     private const float MinCameraPitch = -0.22f;
     private const float MaxCameraPitch = 1.12f;
     private const float MouseSensitivity = 0.0024f;
+    private const float GamepadLookRate = 2.4f;
     private const float CompanionSnapDistance = 7.5f;
 
     private static readonly float[] CompanionPhaseOffset = { 0.0f, 1.7f, 3.1f, 4.6f };
@@ -73,8 +76,6 @@ public partial class StationHubView
     private float _coyoteTimer;
     private bool _jumpQueued;
     private bool _grounded = true;
-    private bool _mouseCaptured;
-    private readonly HashSet<Key> _keysDown = new();
 
     /// <summary>Позиция игрока в локальных координатах станции (пол, метры).</summary>
     public Vector3 PlayerPosition => _player != null ? _player.Position : Vector3.Zero;
@@ -199,7 +200,6 @@ public partial class StationHubView
         _coyoteTimer = 0.0f;
         _jumpQueued = false;
         _grounded = true;
-        _keysDown.Clear();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
@@ -231,36 +231,11 @@ public partial class StationHubView
         UpdateGateState(0.0f);
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Мышь
-    // ---------------------------------------------------------------------------------------------
-
-    private void CaptureMouse()
-    {
-        _mouseCaptured = true;
-        ApplyMouseMode(Input.MouseModeEnum.Captured);
-    }
-
-    private void ReleaseMouse()
-    {
-        _mouseCaptured = false;
-        ApplyMouseMode(Input.MouseModeEnum.Visible);
-    }
-
-    private static void ApplyMouseMode(Input.MouseModeEnum mode)
-    {
-        // В headless-режиме (CI/смоук) режим мыши не переключаем, чтобы не шуметь в логе.
-        if (DisplayServer.GetName() != "headless")
-        {
-            Input.MouseMode = mode;
-        }
-    }
+    // Режим мыши (Captured/Visible) полностью принадлежит autoload'у Controls (стек контекстов).
 
     // ---------------------------------------------------------------------------------------------
     // Физика игрока и камера
     // ---------------------------------------------------------------------------------------------
-
-    private bool IsDown(Key key) => _keysDown.Contains(key);
 
     /// <inheritdoc />
     public override void _PhysicsProcess(double delta)
@@ -276,15 +251,27 @@ public partial class StationHubView
             return;
         }
 
-        bool blocked = _inputBlocked;
+        bool blocked = _inputBlocked || !Controls.In(InputContext.StationRoam);
         float inputX = 0.0f;
         float inputZ = 0.0f;
         bool sprint = false;
         if (!blocked)
         {
-            inputX = (IsDown(Key.D) || IsDown(Key.Right) ? 1.0f : 0.0f) - (IsDown(Key.A) || IsDown(Key.Left) ? 1.0f : 0.0f);
-            inputZ = (IsDown(Key.W) || IsDown(Key.Up) ? 1.0f : 0.0f) - (IsDown(Key.S) || IsDown(Key.Down) ? 1.0f : 0.0f);
-            sprint = IsDown(Key.Shift);
+            // Цифровые клавиши (WASD/стрелки, физические коды) и левый стик — через действия Controls.
+            float rawX = Controls.Axis(InputAction.MoveLeft, InputAction.MoveRight);
+            float rawForward = Controls.Axis(InputAction.MoveBack, InputAction.MoveForward);
+            var controls = Controls.Settings;
+            StationMove move = FlightInputMath.StationMove(rawX, rawForward, controls);
+            inputX = (float)move.X;
+            inputZ = (float)move.Forward;
+            sprint = Controls.IsPressed(InputAction.Sprint);
+
+            // Обзор правым стиком (мышь обрабатывается событиями в _Input).
+            float lookX = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
+            float lookUp = Controls.Axis(InputAction.LookDown, InputAction.LookUp);
+            StationLook look = FlightInputMath.StationLook(lookX, lookUp, controls.LookSensitivity, controls.InvertLookY, GamepadLookRate);
+            _camYaw -= (float)(look.YawRate * dt);
+            _camPitch = Mathf.Clamp(_camPitch - (float)(look.PitchRate * dt), MinCameraPitch, MaxCameraPitch);
         }
 
         // Направление движения относительно камеры (горизонтальная плоскость).

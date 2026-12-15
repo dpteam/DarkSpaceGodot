@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DarkSpace.Core.Input;
 
 namespace DarkSpace.Core.Audio;
 
@@ -56,6 +57,9 @@ public sealed class GameSettings
     /// <summary>Включены ли редкие космические плазменные события (вистлер/хор/треск).</summary>
     public bool SpacePlasma { get; set; } = true;
 
+    /// <summary>Настройки управления (чувствительность, мёртвые зоны, подсказки, вибрация, удержание).</summary>
+    public ControlsSettings Controls { get; set; } = new();
+
     /// <summary>Возвращает копию настроек.</summary>
     public GameSettings Clone() => new()
     {
@@ -70,6 +74,7 @@ public sealed class GameSettings
         UiVolume = UiVolume,
         Muted = Muted,
         SpacePlasma = SpacePlasma,
+        Controls = Controls?.Clone() ?? new ControlsSettings(),
     };
 
     /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
@@ -80,6 +85,8 @@ public sealed class GameSettings
         AmbienceVolume = ClampVolume(AmbienceVolume, AudioMixMath.DefaultAmbienceVolume);
         EffectsVolume = ClampVolume(EffectsVolume, AudioMixMath.DefaultEffectsVolume);
         UiVolume = ClampVolume(UiVolume, AudioMixMath.DefaultUiVolume);
+        Controls ??= new ControlsSettings();
+        Controls.Normalize();
     }
 
     /// <summary>Громкость указанной группы (0..1).</summary>

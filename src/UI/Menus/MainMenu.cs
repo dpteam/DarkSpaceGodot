@@ -6,6 +6,7 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
@@ -13,6 +14,7 @@ using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -35,7 +37,12 @@ public partial class MainMenu : Control
     private const string HubScene = "res://src/Gameplay/Station/StationHubView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
-    private const string StatusHints = "↑↓ выбор · Enter подтвердить · H — путеводитель";
+    private static readonly InputAction[] GuideNavigateActions =
+    {
+        InputAction.UiLeft, InputAction.UiRight, InputAction.UiPageUp, InputAction.UiPageDown,
+        InputAction.UiTabPrev, InputAction.UiTabNext, InputAction.UiConfirm, InputAction.GuideBackToList,
+    };
+
     private const float MenuAmbienceFadeInSeconds = 1.0f;
     private const float MenuAmbienceFadeOutSeconds = 0.4f;
     private const float RerollAmbienceFadeSeconds = 0.8f;
@@ -56,6 +63,7 @@ public partial class MainMenu : Control
     private StationHubController? _hubController;
     private ulong _hubSeed;
     private bool _quitting;
+    private string _lastHints = string.Empty;
 
     /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
     private ulong _backgroundSeed;
@@ -96,7 +104,9 @@ public partial class MainMenu : Control
 
         WireButtons();
 
-        _statusBar.SetHints(StatusHints);
+        Controls.Reset(InputContext.Menu);
+        _lastHints = Controls.MainMenuHint();
+        _statusBar.SetHints(_lastHints);
         _statusBar.SetText(string.Empty, animate: false);
         UpdateContinueAvailability();
 
@@ -166,21 +176,44 @@ public partial class MainMenu : Control
         if (_settingsPanel.IsOpen)
         {
             _settingsPanel.Close();
+            PopMenuModal();
             AudioDirector.PlayUi(UiCue.PanelClose);
             _settingsButton.CallDeferred(Control.MethodName.GrabFocus);
         }
         else
         {
-            _guidePanel.Close();
+            if (_guidePanel.IsOpen)
+            {
+                _guidePanel.Close();
+                PopMenuModal();
+            }
+
             _settingsPanel.Open();
+            Controls.Push(InputContext.MenuModal);
             AudioDirector.PlayUi(UiCue.PanelOpen);
         }
     }
 
     private void OnSettingsClosed()
     {
+        PopMenuModal();
         AudioDirector.PlayUi(UiCue.PanelClose);
         _settingsButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
+    private static void PopMenuModal()
+    {
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+    }
+
+    private void CloseMenuGuide()
+    {
+        _guidePanel.Close();
+        PopMenuModal();
+        AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
     private void OnGuide()
@@ -192,17 +225,18 @@ public partial class MainMenu : Control
 
         if (_guidePanel.IsOpen)
         {
-            _guidePanel.Close();
-            AudioDirector.PlayUi(UiCue.PanelClose);
+            CloseMenuGuide();
             return;
         }
 
         if (_settingsPanel.IsOpen)
         {
             _settingsPanel.Close();
+            PopMenuModal();
         }
 
         _guidePanel.Open();
+        Controls.Push(InputContext.MenuModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
@@ -236,20 +270,10 @@ public partial class MainMenu : Control
             return;
         }
 
-        // Пока открыт путеводитель, клавиатура принадлежит ему: гасим ввод до GUI,
-        // чтобы Enter/Space не нажимали кнопки меню под панелью.
-        if (@event is InputEventKey key && key.Pressed && !key.Echo)
+        // Пока открыт путеводитель, ввод принадлежит ему: гасим события до GUI,
+        // чтобы Enter/Space/A не нажимали кнопки меню под панелью.
+        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion or InputEventMouseButton)
         {
-            if (key.Keycode is Key.H or Key.F1 or Key.Escape)
-            {
-                _guidePanel.Close();
-                AudioDirector.PlayUi(UiCue.PanelClose);
-            }
-            else
-            {
-                _guidePanel.HandleKey(key.Keycode);
-            }
-
             GetViewport().SetInputAsHandled();
         }
     }
@@ -264,6 +288,76 @@ public partial class MainMenu : Control
             _aspect = aspect;
             _material.SetShaderParameter("aspect", _aspect);
             _material.SetShaderParameter("planet_center", new Vector2(_aspect * 0.28f, 0.0f));
+        }
+
+        if (_hub == null && !_warp.IsTransitioning)
+        {
+            if (_guidePanel.IsOpen)
+            {
+                HandleMenuGuideActions();
+            }
+            else if (!_settingsPanel.IsOpen && Controls.PressedOnce(InputAction.GuideToggle))
+            {
+                OnGuide();
+            }
+        }
+
+        string hints = Controls.MainMenuHint();
+        if (!string.Equals(hints, _lastHints, StringComparison.Ordinal))
+        {
+            _lastHints = hints;
+            _statusBar.SetHints(_lastHints);
+        }
+    }
+
+    private void HandleMenuGuideActions()
+    {
+        bool keyboardBack = Controls.PressedOnce(InputAction.UiBack)
+            && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        bool closeByKey = Controls.PressedOnce(InputAction.GuideToggle)
+            || Controls.PressedOnce(InputAction.FlightGuide)
+            || keyboardBack;
+        if (closeByKey)
+        {
+            CloseMenuGuide();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            if (!_guidePanel.HandleAction(InputAction.UiBack))
+            {
+                CloseMenuGuide();
+            }
+
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseMenuGuide();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            _guidePanel.HandleAction(InputAction.UiDown);
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            _guidePanel.HandleAction(InputAction.UiUp);
+            return;
+        }
+
+        foreach (InputAction action in GuideNavigateActions)
+        {
+            if (Controls.PressedOnce(action))
+            {
+                _guidePanel.HandleAction(action);
+                return;
+            }
         }
     }
 
@@ -376,6 +470,7 @@ public partial class MainMenu : Control
         // Посадка завершена (сцена старта доиграла или Skip): кадр хаба остаётся тёмным,
         // портал втягивает его, под непрозрачным порталом открывается полёт.
         FreeHub();
+        Controls.Reset(InputContext.Menu);
         if (_warp.IsTransitioning)
         {
             SetMenuVisualsVisible(true);
@@ -390,6 +485,7 @@ public partial class MainMenu : Control
         // Esc в хабе без модальной панели — отмена «Новой игры»: возвращаем меню без смены сцены.
         FreeHub();
         GameContext.SetPendingMissionOffer(null);
+        Controls.Reset(InputContext.Menu);
         SetMenuVisualsVisible(true);
         AudioDirector.SetState(AudioState.Menu, _hubSeed, MenuAmbienceFadeOutSeconds);
         GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);

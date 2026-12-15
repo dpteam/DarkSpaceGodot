@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -186,7 +187,7 @@ public partial class MarketPanel : Control
         DrawString(
             font,
             new Vector2(x + 15f, y + PanelH - 10f),
-            "↑/↓ — выбор · B — купить 1 · N — продать 1 · M/Esc — выйти",
+            Controls.MarketHint(),
             HorizontalAlignment.Left,
             -1f,
             SmallFont,

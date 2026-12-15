@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Gameplay.Ship;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -317,7 +319,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 30f),
-                "E — станция · L — доска · M — рынок",
+                Controls.Format("{interact} — станция · {board} — доска · {market} — рынок"),
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerFont,
@@ -325,7 +327,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 45f),
-                RunUiFormat.FitSingleLine(font, $"R — заправить ({RefuelCostLabel(snapshot)}) · Shift — отход", w - 16f, TrackerSmallFont),
+                RunUiFormat.FitSingleLine(font, Controls.Format("{refuel} — заправить (" + RefuelCostLabel(snapshot) + ") · {thrust_forward} — отход"), w - 16f, TrackerSmallFont),
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerSmallFont,
@@ -336,7 +338,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 30f),
-                "Стыкуйтесь со станцией (G) → L — доска",
+                Controls.Format("Стыкуйтесь со станцией: {dock} → {board} — доска"),
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerSmallFont,
@@ -344,7 +346,7 @@ public partial class RunHudOverlay : Control
             DrawString(
                 font,
                 new Vector2(x + 8f, y + 44f),
-                "L — доска · R — заправка (на станции)",
+                Controls.Format("{board} — доска · {refuel} — заправка (на станции)"),
                 HorizontalAlignment.Left,
                 -1f,
                 TrackerSmallFont,
@@ -474,7 +476,7 @@ public partial class RunHudOverlay : Control
     {
         if (snapshot.DockedStation)
         {
-            return "E — сойти на станцию · Shift — отход";
+            return Controls.Format("{interact} — сойти на станцию · {thrust_forward} — отход");
         }
 
         var parts = new List<string>(3);
@@ -485,25 +487,27 @@ public partial class RunHudOverlay : Control
                 double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, snapshot.Position, snapshot.SimTime);
                 if (distance <= Model.LandingApproachRadius(snapshot.TargetBodyIndex))
                 {
-                    parts.Add(Model.Body(snapshot.TargetBodyIndex).Planet.Type == PlanetType.GasGiant ? "посадка невозможна" : "F — посадка");
+                    parts.Add(Model.Body(snapshot.TargetBodyIndex).Planet.Type == PlanetType.GasGiant
+                        ? "посадка невозможна"
+                        : Controls.Format("{land} — посадка"));
                 }
             }
 
             if (Model.HasStation && Model.DistanceToStation(snapshot.Position, snapshot.SimTime) <= Model.StationCaptureRadius)
             {
-                parts.Add("G — стыковка");
+                parts.Add(Controls.Format("{dock} — стыковка"));
             }
         }
 
         bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
         if (hasTarget)
         {
-            parts.Add(snapshot.AutoNav.Active ? "N — отмена автопилота" : "N — автонавигация");
-            parts.Add(snapshot.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "J — отмена зарядки" : "J — Каскадёр");
+            parts.Add(Controls.Format(snapshot.AutoNav.Active ? "{autonav} — отмена автопилота" : "{autonav} — автонавигация"));
+            parts.Add(Controls.Format(snapshot.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "{cascade} — отмена зарядки" : "{cascade} — Каскадёр"));
         }
         else
         {
-            parts.Add("T — выбрать цель");
+            parts.Add(Controls.Format("{target_next} — выбрать цель"));
         }
 
         return string.Join(" · ", parts);
@@ -514,13 +518,13 @@ public partial class RunHudOverlay : Control
         MissionOffer offer = mission.Offer;
         if (mission.Status == MissionStatus.ReadyToReport)
         {
-            return "Готово к сдаче — пристыкуйтесь к станции (G)";
+            return Controls.Format("Готово к сдаче — пристыкуйтесь к станции ({dock})");
         }
 
         switch (offer.Type)
         {
             case MissionType.Delivery:
-                return $"Доставить: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · F — посадка";
+                return Controls.Format($"Доставить: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · {{land}} — посадка");
 
             case MissionType.Survey:
                 string progress = RunUiFormat.Decimal1(mission.ProgressSeconds);
@@ -529,7 +533,7 @@ public partial class RunHudOverlay : Control
 
             case MissionType.Supply:
                 int have = snapshot.TradeCargo.GetValueOrDefault(offer.CommodityId);
-                return $"Купить «{RunUiFormat.CommodityName(offer.CommodityId)}» (M) · в трюме {have} / {offer.Quantity}";
+                return Controls.Format($"Купить «{RunUiFormat.CommodityName(offer.CommodityId)}» ({{market}}) · в трюме {have} / {offer.Quantity}");
 
             default:
                 return offer.Title;

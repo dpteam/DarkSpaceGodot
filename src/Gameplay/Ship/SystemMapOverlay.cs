@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -229,32 +231,71 @@ public partial class SystemMapOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
 
-    /// <summary>Сдвигает выбор по списку планет с закольцовыванием.</summary>
-    /// <param name="delta">Шаг выбора: +1 — следующая планета, -1 — предыдущая.</param>
-    public void SelectNext(int delta)
+    /// <summary>Сколько слотов выбора: тела системы + станция (если есть).</summary>
+    private int SelectableCount => Model is null ? 0 : Model.BodyCount + (Model.HasStation ? 1 : 0);
+
+    private int SelectedSlot()
     {
-        if (Model is null || Model.BodyCount == 0)
+        if (Model is null)
+        {
+            return -1;
+        }
+
+        if (SelectedBody == WorldSimulation.StationTargetIndex && Model.HasStation)
+        {
+            return Model.BodyCount;
+        }
+
+        return SelectedBody >= 0 && SelectedBody < Model.BodyCount ? SelectedBody : -1;
+    }
+
+    private void SetSlot(int slot)
+    {
+        if (Model is null)
         {
             SelectedBody = -1;
             return;
         }
 
-        int current = SelectedBody < 0 ? 0 : Math.Clamp(SelectedBody, 0, Model.BodyCount - 1);
-        SelectedBody = ((current + delta) % Model.BodyCount + Model.BodyCount) % Model.BodyCount;
+        SelectedBody = slot >= Model.BodyCount ? WorldSimulation.StationTargetIndex : slot;
     }
 
-    /// <summary>Гарантирует, что выбранное тело принадлежит текущей модели.</summary>
-    public void ClampSelection()
+    /// <summary>Сдвигает выбор по списку тел и станции (последний слот) с закольцовыванием.</summary>
+    /// <param name="delta">Шаг выбора: +1 — следующий слот, -1 — предыдущий.</param>
+    public void SelectNext(int delta)
     {
-        if (Model is null || Model.BodyCount == 0)
+        int count = SelectableCount;
+        if (Model is null || count == 0)
         {
             SelectedBody = -1;
+            return;
+        }
+
+        int current = SelectedSlot();
+        int slot = current < 0 ? 0 : current;
+        int next = ((slot + delta) % count + count) % count;
+        SetSlot(next);
+    }
+
+    /// <summary>Гарантирует, что выбранное тело/станция принадлежит текущей модели.</summary>
+    public void ClampSelection()
+    {
+        int count = SelectableCount;
+        if (Model is null || count == 0)
+        {
+            SelectedBody = -1;
+            return;
+        }
+
+        if (SelectedBody == WorldSimulation.StationTargetIndex && Model.HasStation)
+        {
             return;
         }
 
         if (SelectedBody < 0 || SelectedBody >= Model.BodyCount)
         {
             SelectedBody = 0;
+            return;
         }
     }
 
@@ -368,7 +409,7 @@ public partial class SystemMapOverlay : Control
 
         DrawStar(center, model.System.Star);
         DrawPlanets(model, planetPoints, targetIndex);
-        DrawStation(model, center, scale, time, iconBounds);
+        DrawStation(model, center, scale, time, iconBounds, targetIndex);
         DrawShip(snapshot, center, scale, iconBounds);
 
         (Rect2 selectedChip, string selectedText) = LayoutSelectedChip(font, model);
@@ -538,7 +579,7 @@ public partial class SystemMapOverlay : Control
         }
     }
 
-    private void DrawStation(StarSystemModel model, Vector2 center, float scale, double time, Rect2 iconBounds)
+    private void DrawStation(StarSystemModel model, Vector2 center, float scale, double time, Rect2 iconBounds, int targetIndex)
     {
         if (model.Station is null)
         {
@@ -549,6 +590,22 @@ public partial class SystemMapOverlay : Control
         Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
         DrawDiamond(point, StationOutlineRadius, MarkerOutline);
         DrawDiamond(point, StationCoreRadius, StationColor);
+        if (targetIndex == WorldSimulation.StationTargetIndex)
+        {
+            DrawArc(point, StationOutlineRadius + TargetRingOffset, 0f, Mathf.Tau, TargetRingSegments, Accent, TargetRingWidth);
+        }
+
+        if (SelectedBody == WorldSimulation.StationTargetIndex)
+        {
+            DrawArc(
+                point,
+                StationOutlineRadius + SelectedRingOffset,
+                0f,
+                Mathf.Tau,
+                SelectedRingSegments,
+                SelectionColor,
+                SelectedRingWidth);
+        }
     }
 
     private void DrawDiamond(Vector2 center, float radius, Color color)
@@ -595,9 +652,11 @@ public partial class SystemMapOverlay : Control
 
     private (Rect2 Rect, string Text) LayoutSelectedChip(Font font, StarSystemModel model)
     {
-        string text = SelectedBody >= 0 && SelectedBody < model.BodyCount
-            ? $"выбрано: {SelectedBody + 1}. {model.Body(SelectedBody).Planet.Name}"
-            : NoSelectionText;
+        string text = SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation
+            ? $"выбрано: станция «{model.Station?.Name ?? "станция"}»"
+            : SelectedBody >= 0 && SelectedBody < model.BodyCount
+                ? $"выбрано: {SelectedBody + 1}. {model.Body(SelectedBody).Planet.Name}"
+                : NoSelectionText;
         float maxTextWidth = MapSize - (2 * MapChipMargin) - (2 * ChipPaddingX);
         text = FitText(font, text, maxTextWidth, SelectedTagFontSize);
         int chipWidth = Mathf.CeilToInt(Measure(font, text, SelectedTagFontSize)) + (2 * ChipPaddingX);
@@ -774,7 +833,24 @@ public partial class SystemMapOverlay : Control
         var selectedFields = new List<InfoField>();
         InfoField? selectedTitleField = null;
         InfoField? resourcesField = null;
-        if (SelectedBody >= 0 && SelectedBody < model.BodyCount)
+        if (SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation && model.Station is { } selectedStation)
+        {
+            double stationDistance = model.DistanceToStation(snapshot.Position, snapshot.SimTime);
+            int hostIndex = Math.Clamp(selectedStation.HostBodyIndex, 0, Math.Max(0, model.BodyCount - 1));
+            string hostName = model.BodyCount > 0 ? model.Body(hostIndex).Planet.Name : "—";
+            selectedTitleField = new InfoField(
+                string.Empty,
+                FormatInvariant($"Станция «{selectedStation.Name}»"),
+                SelectionColor,
+                2,
+                truncatable: true);
+            selectedFields.Add(selectedTitleField);
+            selectedFields.Add(new InfoField("Тип: ", selectedStation.Type.ToString(), TextMain, 1));
+            selectedFields.Add(new InfoField("Хозяин: ", hostName, TextMain, 1));
+            selectedFields.Add(new InfoField("До корабля: ", FlightScaleBands.FormatDistanceAu(stationDistance), TextMain, 1));
+            selectedFields.Add(new InfoField("Стыковка: ", Controls.Format("цель доступна ({dock} / {autonav})"), Accent, 2, truncatable: true));
+        }
+        else if (SelectedBody >= 0 && SelectedBody < model.BodyCount)
         {
             SystemBody body = model.Body(SelectedBody);
             double distance = model.DistanceToBody(SelectedBody, snapshot.Position, snapshot.SimTime);
@@ -1056,7 +1132,7 @@ public partial class SystemMapOverlay : Control
             new Vector2(HeaderRight, FooterSeparatorY),
             FooterLine,
             1f);
-        string hint = FitText(font, FooterHintText, HeaderRight - HeaderLeft, FooterFontSize);
+        string hint = FitText(font, Controls.MapHint(), HeaderRight - HeaderLeft, FooterFontSize);
         DrawString(
             font,
             new Vector2(HeaderLeft, FooterBaseline),

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Input;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -312,9 +314,106 @@ public partial class StationDialoguePanel : Control
         }
     }
 
+    /// <summary>
+    /// Обрабатывает каноническое действие роутера (клавиатура и геймпад): навигация, подтверждение,
+    /// цифровой выбор и закрытие.
+    /// </summary>
+    public void HandleAction(InputAction action)
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        switch (action)
+        {
+            case InputAction.UiBack:
+            case InputAction.UiPause:
+                Close();
+                return;
+            case InputAction.UiUp:
+                SelectPrevious();
+                return;
+            case InputAction.UiDown:
+                SelectNext();
+                return;
+            case InputAction.UiConfirm:
+            case InputAction.UiInteract:
+                Advance();
+                return;
+            case InputAction.DialogueChoice1:
+                HandleChoiceIndex(0);
+                return;
+            case InputAction.DialogueChoice2:
+                HandleChoiceIndex(1);
+                return;
+            case InputAction.DialogueChoice3:
+                HandleChoiceIndex(2);
+                return;
+            case InputAction.DialogueChoice4:
+                HandleChoiceIndex(3);
+                return;
+        }
+    }
+
+    private void HandleActions()
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            Close();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            SelectNext();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            SelectPrevious();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
+        {
+            Advance();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.DialogueChoice1))
+        {
+            HandleChoiceIndex(0);
+        }
+        else if (Controls.PressedOnce(InputAction.DialogueChoice2))
+        {
+            HandleChoiceIndex(1);
+        }
+        else if (Controls.PressedOnce(InputAction.DialogueChoice3))
+        {
+            HandleChoiceIndex(2);
+        }
+        else if (Controls.PressedOnce(InputAction.DialogueChoice4))
+        {
+            HandleChoiceIndex(3);
+        }
+    }
+
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        HandleActions();
         if (!_isOpen || IsTextFullyRevealed)
         {
             return;
@@ -367,14 +466,11 @@ public partial class StationDialoguePanel : Control
             return;
         }
 
-        if (@event is InputEventKey { Pressed: true, Echo: false } keyEvent)
+        // Клавиатура и геймпад обрабатываются действиями роутера в _Process; здесь только гасим
+        // события, чтобы они не проваливались в сцену/нижние слои.
+        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion)
         {
-            Key key = ResolveKey(keyEvent);
-            if (key != Key.None)
-            {
-                HandleKey(key);
-                ConsumeInput();
-            }
+            ConsumeInput();
         }
     }
 
@@ -535,11 +631,12 @@ public partial class StationDialoguePanel : Control
                 textColor);
         }
 
-        // Нижняя подсказка по управлению.
+        // Нижняя подсказка по управлению (зависит от последнего устройства).
+        string footerHint = Controls.DialogueHint();
         DrawString(
             font,
             new Vector2(x + 14f, y + h - FooterBaselineInset),
-            StationHubUiTheme.FitSingleLine(font, FooterHints, w - 28f, FooterFontSize),
+            StationHubUiTheme.FitSingleLine(font, footerHint, w - 28f, FooterFontSize),
             HorizontalAlignment.Left,
             w - 28f,
             FooterFontSize,

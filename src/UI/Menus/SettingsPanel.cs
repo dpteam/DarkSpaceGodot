@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Input;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -9,49 +12,39 @@ using Godot;
 namespace DarkSpace.UI.Menus;
 
 /// <summary>
-/// Модальная панель настроек главного меню в две колонки (600×346 при базовых 640×480):
-/// слева «ЗВУК» (общая громкость, музыка/меню, эмбиент, эффекты, интерфейс, Mute,
-/// космические плазменные волны), справа «ИНТЕРФЕЙС И ВИД» (вращение планеты, звёзды,
-/// PS1-эффект, полноэкранный режим, «Другая планета»), снизу — подсказка и «Закрыть».
+/// Модальная панель настроек главного меню (616×444 при базовых 640×480) с вкладками
+/// «ЗВУК», «ВИД», «УПРАВЛЕНИЕ». Вкладки переключаются кликом, Tab/Shift+Tab или LB/RB;
+/// все изменения применяются сразу и сохраняются в <c>user://settings.json</c>.
 /// </summary>
-/// <remarks>
-/// <para>
-/// Все изменения применяются сразу (громкости — вживую через <see cref="AudioDirector"/>
-/// с тестовым блипом; переключатели — мгновенно) и сохраняются в <c>user://settings.json</c>
-/// через <see cref="SettingsStore"/> (дебаунс 0.35 с, при закрытии — немедленно).
-/// </para>
-/// <para>
-/// Навигация: мышь + клавиатура (↑/↓/Tab — фокус, ←/→ — значение ползунка, Enter/Space —
-/// переключатель, Esc — закрыть). При открытии фокус уходит на первый ползунок; при закрытии
-/// хост (<see cref="MainMenu"/>) возвращает фокус на кнопку «Настройки».
-/// </para>
-/// </remarks>
 public partial class SettingsPanel : PanelContainer
 {
     private const string Ps1OverlayPath = "/root/Ps1Overlay";
     private const string HeadlessDisplayName = "headless";
-    private const int PanelWidth = 600;
-    private const int PanelHeight = 330;
+    private const int PanelWidth = 616;
+    private const int PanelHeight = 444;
     private const int BorderWidth = 1;
     private const int SideMargin = 14;
     private const int VerticalMargin = 10;
     private const float SliderTestVolumeOffsetDb = -6f;
+    private const int TabCount = 3;
 
     private static readonly Color PanelBackground = new(0.03f, 0.05f, 0.08f, 0.94f);
     private static readonly Color PanelBorder = new(0.0f, 0.9f, 1.0f, 1.0f);
+    private static readonly Color TabActiveColor = new(0.49f, 0.99f, 0f);
+    private static readonly Color TabInactiveColor = new(0.55f, 0.66f, 0.78f);
+
+    private static readonly string[] TabTitles = { "ЗВУК", "ВИД", "УПРАВЛЕНИЕ" };
+    private static readonly string[] HintLayoutNames = { "Авто", "Клавиатура", "Xbox", "PlayStation" };
 
     /// <summary>Переключатель «Вращение планеты» изменён пользователем.</summary>
-    /// <param name="enabled">Новое состояние: true — планета вращается.</param>
     [Signal]
     public delegate void SpinToggledEventHandler(bool enabled);
 
     /// <summary>Переключатель «Звёзды» изменён пользователем.</summary>
-    /// <param name="enabled">Новое состояние: true — звёзды видны.</param>
     [Signal]
     public delegate void StarsToggledEventHandler(bool enabled);
 
     /// <summary>Переключатель «PS1-эффект» изменён пользователем.</summary>
-    /// <param name="enabled">Новое состояние PS1-постобработки.</param>
     [Signal]
     public delegate void Ps1ToggledEventHandler(bool enabled);
 
@@ -63,7 +56,14 @@ public partial class SettingsPanel : PanelContainer
     [Signal]
     public delegate void ClosedEventHandler();
 
+    private readonly record struct VolumeRow(AudioGroup Group, HSlider Slider, Label ValueLabel);
+
     private readonly List<VolumeRow> _volumeRows = new();
+    private readonly List<HSlider> _allSliders = new();
+    private readonly List<Control>[] _pageFocusables = { new(), new(), new() };
+    private readonly Button[] _tabButtons = new Button[TabCount];
+    private readonly Control[] _pages = new Control[TabCount];
+
     private PanelContainer _frame = null!;
     private HSlider _masterSlider = null!;
     private CheckButton _muteToggle = null!;
@@ -74,19 +74,37 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _fullscreenToggle = null!;
     private Button _rerollButton = null!;
     private Button _closeButton = null!;
+    private Label _footerHint = null!;
     private Ps1Overlay? _ps1Overlay;
     private bool _fullscreenAvailable;
     private bool _syncing;
-
     private bool _spinEnabled = true;
     private bool _starsEnabled = true;
+    private int _activeTab;
+    private string _lastFooterHint = string.Empty;
 
-    private readonly record struct VolumeRow(AudioGroup Group, HSlider Slider, Label ValueLabel);
+    // Вкладка «Управление»
+    private HSlider _hintLayoutSlider = null!;
+    private Label _hintLayoutValue = null!;
+    private HSlider _mouseSensSlider = null!;
+    private Label _mouseSensValue = null!;
+    private HSlider _stickSensSlider = null!;
+    private Label _stickSensValue = null!;
+    private HSlider _deadzoneSlider = null!;
+    private Label _deadzoneValue = null!;
+    private HSlider _stickExpSlider = null!;
+    private Label _stickExpValue = null!;
+    private HSlider _lookSensSlider = null!;
+    private Label _lookSensValue = null!;
+    private CheckButton _invertFlightToggle = null!;
+    private CheckButton _invertLookToggle = null!;
+    private CheckButton _vibrationToggle = null!;
+    private CheckButton _holdConfirmToggle = null!;
+    private CheckButton _holdExitToggle = null!;
+    private CheckButton _showHintsToggle = null!;
+    private Button _resetControlsButton = null!;
 
-    /// <summary>
-    /// Состояние переключателя «Вращение планеты». Установка значения не эмитит
-    /// <see cref="SpinToggledEventHandler"/>.
-    /// </summary>
+    /// <summary>Состояние переключателя «Вращение планеты» (без эмиссии сигнала).</summary>
     public bool SpinEnabled
     {
         get => _spinEnabled;
@@ -102,10 +120,7 @@ public partial class SettingsPanel : PanelContainer
         }
     }
 
-    /// <summary>
-    /// Состояние переключателя «Звёзды». Установка значения не эмитит
-    /// <see cref="StarsToggledEventHandler"/>.
-    /// </summary>
+    /// <summary>Состояние переключателя «Звёзды» (без эмиссии сигнала).</summary>
     public bool StarsEnabled
     {
         get => _starsEnabled;
@@ -124,150 +139,229 @@ public partial class SettingsPanel : PanelContainer
     /// <summary>Открыта ли панель настроек в данный момент.</summary>
     public bool IsOpen => Visible;
 
+    /// <summary>Индекс активной вкладки (0 — звук, 1 — вид, 2 — управление).</summary>
+    public int ActiveTab => _activeTab;
+
     /// <inheritdoc />
     public override void _Ready()
     {
-        // Корень — прозрачный модальный слой на весь экран; видимую рамку рисует Frame.
         AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
         MouseFilter = MouseFilterEnum.Stop;
 
-        const string root = "Center/Frame/Content";
+        const string content = "Center/Frame/Content";
+        const string pages = content + "/Pages";
         _frame = GetNode<PanelContainer>("Center/Frame");
-        _masterSlider = GetNode<HSlider>($"{root}/Columns/LeftColumn/MasterRow/MasterSlider");
-        _muteToggle = GetNode<CheckButton>($"{root}/Columns/LeftColumn/MuteToggle");
-        _spacePlasmaToggle = GetNode<CheckButton>($"{root}/Columns/LeftColumn/SpacePlasmaToggle");
-        _spinToggle = GetNode<CheckButton>($"{root}/Columns/RightColumn/SpinToggle");
-        _starsToggle = GetNode<CheckButton>($"{root}/Columns/RightColumn/StarsToggle");
-        _ps1Toggle = GetNode<CheckButton>($"{root}/Columns/RightColumn/Ps1Toggle");
-        _fullscreenToggle = GetNode<CheckButton>($"{root}/Columns/RightColumn/FullscreenToggle");
-        _rerollButton = GetNode<Button>($"{root}/Columns/RightColumn/RerollButton");
-        _closeButton = GetNode<Button>($"{root}/Footer/CloseButton");
+        _tabButtons[0] = GetNode<Button>($"{content}/Tabs/TabSound");
+        _tabButtons[1] = GetNode<Button>($"{content}/Tabs/TabVideo");
+        _tabButtons[2] = GetNode<Button>($"{content}/Tabs/TabControls");
+        _pages[0] = GetNode<Control>($"{pages}/SoundPage");
+        _pages[1] = GetNode<Control>($"{pages}/VideoPage");
+        _pages[2] = GetNode<Control>($"{pages}/ControlsPage");
 
-        _volumeRows.Add(new VolumeRow(
-            AudioGroup.Master,
-            _masterSlider,
-            GetNode<Label>($"{root}/Columns/LeftColumn/MasterRow/MasterValue")));
-        _volumeRows.Add(new VolumeRow(
-            AudioGroup.Music,
-            GetNode<HSlider>($"{root}/Columns/LeftColumn/MusicRow/MusicSlider"),
-            GetNode<Label>($"{root}/Columns/LeftColumn/MusicRow/MusicValue")));
-        _volumeRows.Add(new VolumeRow(
-            AudioGroup.Ambience,
-            GetNode<HSlider>($"{root}/Columns/LeftColumn/AmbienceRow/AmbienceSlider"),
-            GetNode<Label>($"{root}/Columns/LeftColumn/AmbienceRow/AmbienceValue")));
-        _volumeRows.Add(new VolumeRow(
-            AudioGroup.Effects,
-            GetNode<HSlider>($"{root}/Columns/LeftColumn/EffectsRow/EffectsSlider"),
-            GetNode<Label>($"{root}/Columns/LeftColumn/EffectsRow/EffectsValue")));
-        _volumeRows.Add(new VolumeRow(
-            AudioGroup.Ui,
-            GetNode<HSlider>($"{root}/Columns/LeftColumn/UiRow/UiSlider"),
-            GetNode<Label>($"{root}/Columns/LeftColumn/UiRow/UiValue")));
+        const string sound = pages + "/SoundPage";
+        _masterSlider = GetNode<HSlider>($"{sound}/MasterRow/MasterSlider");
+        _muteToggle = GetNode<CheckButton>($"{sound}/MuteToggle");
+        _spacePlasmaToggle = GetNode<CheckButton>($"{sound}/SpacePlasmaToggle");
+        const string video = pages + "/VideoPage";
+        _spinToggle = GetNode<CheckButton>($"{video}/SpinToggle");
+        _starsToggle = GetNode<CheckButton>($"{video}/StarsToggle");
+        _ps1Toggle = GetNode<CheckButton>($"{video}/Ps1Toggle");
+        _fullscreenToggle = GetNode<CheckButton>($"{video}/FullscreenToggle");
+        _rerollButton = GetNode<Button>($"{video}/RerollButton");
+        _closeButton = GetNode<Button>($"{content}/Footer/CloseButton");
+        _footerHint = GetNode<Label>($"{content}/Footer/FooterHint");
+
+        const string controls = pages + "/ControlsPage/ControlsLeft";
+        _hintLayoutSlider = GetNode<HSlider>($"{controls}/HintLayoutRow/HintLayoutSlider");
+        _hintLayoutValue = GetNode<Label>($"{controls}/HintLayoutRow/HintLayoutValue");
+        _mouseSensSlider = GetNode<HSlider>($"{controls}/MouseSensRow/MouseSensSlider");
+        _mouseSensValue = GetNode<Label>($"{controls}/MouseSensRow/MouseSensValue");
+        _stickSensSlider = GetNode<HSlider>($"{controls}/StickSensRow/StickSensSlider");
+        _stickSensValue = GetNode<Label>($"{controls}/StickSensRow/StickSensValue");
+        _deadzoneSlider = GetNode<HSlider>($"{controls}/DeadzoneRow/DeadzoneSlider");
+        _deadzoneValue = GetNode<Label>($"{controls}/DeadzoneRow/DeadzoneValue");
+        _stickExpSlider = GetNode<HSlider>($"{controls}/StickExpRow/StickExpSlider");
+        _stickExpValue = GetNode<Label>($"{controls}/StickExpRow/StickExpValue");
+        _lookSensSlider = GetNode<HSlider>($"{controls}/LookSensRow/LookSensSlider");
+        _lookSensValue = GetNode<Label>($"{controls}/LookSensRow/LookSensValue");
+        _invertFlightToggle = GetNode<CheckButton>($"{controls}/InvertFlightToggle");
+        _invertLookToggle = GetNode<CheckButton>($"{controls}/InvertLookToggle");
+        _vibrationToggle = GetNode<CheckButton>($"{controls}/VibrationToggle");
+        _holdConfirmToggle = GetNode<CheckButton>($"{controls}/HoldConfirmToggle");
+        _holdExitToggle = GetNode<CheckButton>($"{controls}/HoldExitToggle");
+        _showHintsToggle = GetNode<CheckButton>($"{controls}/ShowHintsToggle");
+        _resetControlsButton = GetNode<Button>($"{controls}/ResetControlsButton");
+
+        _volumeRows.Add(new VolumeRow(AudioGroup.Master, _masterSlider, GetNode<Label>($"{sound}/MasterRow/MasterValue")));
+        _volumeRows.Add(new VolumeRow(AudioGroup.Music, GetNode<HSlider>($"{sound}/MusicRow/MusicSlider"), GetNode<Label>($"{sound}/MusicRow/MusicValue")));
+        _volumeRows.Add(new VolumeRow(AudioGroup.Ambience, GetNode<HSlider>($"{sound}/AmbienceRow/AmbienceSlider"), GetNode<Label>($"{sound}/AmbienceRow/AmbienceValue")));
+        _volumeRows.Add(new VolumeRow(AudioGroup.Effects, GetNode<HSlider>($"{sound}/EffectsRow/EffectsSlider"), GetNode<Label>($"{sound}/EffectsRow/EffectsValue")));
+        _volumeRows.Add(new VolumeRow(AudioGroup.Ui, GetNode<HSlider>($"{sound}/UiRow/UiSlider"), GetNode<Label>($"{sound}/UiRow/UiValue")));
+
+        _allSliders.Clear();
+        foreach (VolumeRow row in _volumeRows)
+        {
+            _allSliders.Add(row.Slider);
+        }
+
+        _allSliders.Add(_hintLayoutSlider);
+        _allSliders.Add(_mouseSensSlider);
+        _allSliders.Add(_stickSensSlider);
+        _allSliders.Add(_deadzoneSlider);
+        _allSliders.Add(_stickExpSlider);
+        _allSliders.Add(_lookSensSlider);
 
         ApplyPanelStyle();
         WireButtons();
         SetupPs1Row();
         SetupFullscreenRow();
+        SetupPageFocusables();
         SetupFocusNavigation();
         SettingsStore.EnsureLoaded();
         SyncFromSettings();
+        SyncControlsFromSettings();
+        SwitchTab(0, focus: false);
     }
 
-    /// <summary>
-    /// Явная клавиатурная навигация внутри панели: вертикальные цепочки в колонках,
-    /// горизонтальные переходы между колонками, Tab/Shift+Tab по всем контролам и
-    /// блокировка «проваливания» фокуса на кнопки главного меню под панелью.
-    /// </summary>
-    private void SetupFocusNavigation()
+    private void SetupPageFocusables()
     {
-        var left = new List<Control>();
         foreach (VolumeRow row in _volumeRows)
         {
-            left.Add(row.Slider);
+            _pageFocusables[0].Add(row.Slider);
         }
 
-        left.Add(_muteToggle);
-        left.Add(_spacePlasmaToggle);
+        _pageFocusables[0].Add(_muteToggle);
+        _pageFocusables[0].Add(_spacePlasmaToggle);
 
-        var right = new List<Control>();
         if (_spinToggle.Visible)
         {
-            right.Add(_spinToggle);
+            _pageFocusables[1].Add(_spinToggle);
         }
 
         if (_starsToggle.Visible)
         {
-            right.Add(_starsToggle);
+            _pageFocusables[1].Add(_starsToggle);
         }
 
         if (_ps1Toggle.Visible)
         {
-            right.Add(_ps1Toggle);
+            _pageFocusables[1].Add(_ps1Toggle);
         }
 
         if (_fullscreenToggle.Visible)
         {
-            right.Add(_fullscreenToggle);
+            _pageFocusables[1].Add(_fullscreenToggle);
         }
 
-        right.Add(_rerollButton);
+        _pageFocusables[1].Add(_rerollButton);
 
-        var tabOrder = new List<Control>();
-        tabOrder.AddRange(left);
-        tabOrder.AddRange(right);
-        tabOrder.Add(_closeButton);
-
-        for (int i = 0; i < tabOrder.Count; i++)
-        {
-            Control control = tabOrder[i];
-            control.FocusNext = control.GetPathTo(tabOrder[(i + 1) % tabOrder.Count]);
-            control.FocusPrevious = control.GetPathTo(tabOrder[(i - 1 + tabOrder.Count) % tabOrder.Count]);
-        }
-
-        for (int i = 0; i < left.Count; i++)
-        {
-            Control control = left[i];
-            control.FocusNeighborTop = control.GetPathTo(left[(i - 1 + left.Count) % left.Count]);
-            control.FocusNeighborBottom = control.GetPathTo(left[(i + 1) % left.Count]);
-            Control target = right[Math.Min(i, right.Count - 1)];
-            control.FocusNeighborLeft = control.GetPathTo(target);
-            control.FocusNeighborRight = control.GetPathTo(target);
-        }
-
-        for (int i = 0; i < right.Count; i++)
-        {
-            Control control = right[i];
-            Control verticalTop = i == 0 ? _closeButton : right[i - 1];
-            Control verticalBottom = i == right.Count - 1 ? _closeButton : right[i + 1];
-            control.FocusNeighborTop = control.GetPathTo(verticalTop);
-            control.FocusNeighborBottom = control.GetPathTo(verticalBottom);
-            Control target = left[Math.Min(i, left.Count - 1)];
-            control.FocusNeighborLeft = control.GetPathTo(target);
-            control.FocusNeighborRight = control.GetPathTo(left[Math.Min(i + 1, left.Count - 1)]);
-        }
-
-        _closeButton.FocusNeighborTop = _closeButton.GetPathTo(right[right.Count - 1]);
-        _closeButton.FocusNeighborBottom = _closeButton.GetPathTo(left[0]);
-        _closeButton.FocusNeighborLeft = _closeButton.GetPathTo(left[left.Count - 1]);
-        _closeButton.FocusNeighborRight = _closeButton.GetPathTo(left[0]);
+        _pageFocusables[2].Add(_hintLayoutSlider);
+        _pageFocusables[2].Add(_mouseSensSlider);
+        _pageFocusables[2].Add(_stickSensSlider);
+        _pageFocusables[2].Add(_deadzoneSlider);
+        _pageFocusables[2].Add(_stickExpSlider);
+        _pageFocusables[2].Add(_lookSensSlider);
+        _pageFocusables[2].Add(_invertFlightToggle);
+        _pageFocusables[2].Add(_invertLookToggle);
+        _pageFocusables[2].Add(_vibrationToggle);
+        _pageFocusables[2].Add(_holdConfirmToggle);
+        _pageFocusables[2].Add(_holdExitToggle);
+        _pageFocusables[2].Add(_showHintsToggle);
+        _pageFocusables[2].Add(_resetControlsButton);
     }
 
     /// <summary>
-    /// Показывает панель, синхронизирует контролы с текущими настройками/источниками
-    /// (без эмиссии сигналов и без применения) и ставит фокус на первый ползунок.
-    /// Родитель должен добавить панель в дерево до вызова.
+    /// Явная навигация внутри активной вкладки: вертикальная цепочка контролов, «Закрыть» на
+    /// концах цепочки, стрелки влево/вправо не уводят фокус со слайдера/переключателя.
     /// </summary>
+    private void SetupFocusNavigation()
+    {
+        foreach (List<Control> list in _pageFocusables)
+        {
+            if (list.Count == 0)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                Control control = list[i];
+                Control up = i == 0 ? _closeButton : list[i - 1];
+                Control down = i == list.Count - 1 ? _closeButton : list[i + 1];
+                control.FocusNeighborTop = control.GetPathTo(up);
+                control.FocusNeighborBottom = control.GetPathTo(down);
+                control.FocusNeighborLeft = control.GetPathTo(control);
+                control.FocusNeighborRight = control.GetPathTo(control);
+                control.FocusNext = control.GetPathTo(down);
+                control.FocusPrevious = control.GetPathTo(up);
+            }
+        }
+
+        _closeButton.FocusNeighborLeft = _closeButton.GetPathTo(_closeButton);
+        _closeButton.FocusNeighborRight = _closeButton.GetPathTo(_closeButton);
+    }
+
+    private void UpdateCloseNeighbors()
+    {
+        List<Control> list = _pageFocusables[_activeTab];
+        if (list.Count == 0)
+        {
+            return;
+        }
+
+        _closeButton.FocusNeighborTop = _closeButton.GetPathTo(list[^1]);
+        _closeButton.FocusNeighborBottom = _closeButton.GetPathTo(list[0]);
+        _closeButton.FocusNext = _closeButton.GetPathTo(list[0]);
+        _closeButton.FocusPrevious = _closeButton.GetPathTo(list[^1]);
+    }
+
+    private void SwitchTab(int index, bool focus)
+    {
+        _activeTab = ((index % TabCount) + TabCount) % TabCount;
+        for (int i = 0; i < TabCount; i++)
+        {
+            _pages[i].Visible = i == _activeTab;
+            Button tab = _tabButtons[i];
+            bool active = i == _activeTab;
+            tab.Text = (active ? "▸ " : "  ") + TabTitles[i];
+            tab.AddThemeColorOverride("font_color", active ? TabActiveColor : TabInactiveColor);
+            tab.AddThemeColorOverride("font_hover_color", active ? TabActiveColor : Colors.White);
+            tab.AddThemeColorOverride("font_pressed_color", active ? TabActiveColor : Colors.White);
+        }
+
+        UpdateCloseNeighbors();
+        if (focus)
+        {
+            FocusFirstOnActiveTab();
+        }
+    }
+
+    private void FocusFirstOnActiveTab()
+    {
+        List<Control> list = _pageFocusables[_activeTab];
+        if (list.Count > 0)
+        {
+            list[0].CallDeferred(Control.MethodName.GrabFocus);
+        }
+    }
+
+    /// <summary>Открывает указанную вкладку (0 — звук, 1 — вид, 2 — управление).</summary>
+    public void SelectTab(int index)
+    {
+        SwitchTab(index, focus: Visible);
+    }
+
+    /// <summary>Показывает панель, синхронизирует контролы с настройками и ставит фокус на первую вкладку.</summary>
     public void Open()
     {
         SyncFromSettings();
+        SyncControlsFromSettings();
         Visible = true;
+        SwitchTab(0, focus: false);
         _masterSlider.CallDeferred(Control.MethodName.GrabFocus);
     }
 
-    /// <summary>
-    /// Скрывает панель без эмиссии <see cref="ClosedEventHandler"/> и немедленно сохраняет
-    /// несохранённые настройки.
-    /// </summary>
+    /// <summary>Скрывает панель без эмиссии <see cref="ClosedEventHandler"/> и сохраняет настройки.</summary>
     public void Close()
     {
         bool wasOpen = Visible;
@@ -278,6 +372,31 @@ public partial class SettingsPanel : PanelContainer
         }
 
         SettingsStore.SaveNowIfDirty();
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!Visible || _syncing)
+        {
+            return;
+        }
+
+        // Вкладки: Tab / Shift+Tab (и LB/RB на геймпаде). Shift+Tab матчит оба действия — сначала prev.
+        if (@event.IsActionPressed("ui_tab_prev"))
+        {
+            GetViewport().SetInputAsHandled();
+            SwitchTab(_activeTab - 1, focus: true);
+            AudioDirector.PlayUi(UiCue.Click, -4f);
+            return;
+        }
+
+        if (@event.IsActionPressed("ui_tab_next"))
+        {
+            GetViewport().SetInputAsHandled();
+            SwitchTab(_activeTab + 1, focus: true);
+            AudioDirector.PlayUi(UiCue.Click, -4f);
+        }
     }
 
     /// <inheritdoc />
@@ -292,6 +411,22 @@ public partial class SettingsPanel : PanelContainer
         Dismiss();
     }
 
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        string hint = Controls.SettingsFooterHint();
+        if (!string.Equals(hint, _lastFooterHint, StringComparison.Ordinal))
+        {
+            _lastFooterHint = hint;
+            _footerHint.Text = hint;
+        }
+    }
+
     private void ApplyPanelStyle()
     {
         ApplySliderStyle();
@@ -304,7 +439,6 @@ public partial class SettingsPanel : PanelContainer
             BorderWidthTop = BorderWidth,
             BorderWidthRight = BorderWidth,
             BorderWidthBottom = BorderWidth,
-            // Прямые углы и без скруглений — под пиксельную эстетику PS1.
             CornerRadiusTopLeft = 0,
             CornerRadiusTopRight = 0,
             CornerRadiusBottomLeft = 0,
@@ -316,10 +450,6 @@ public partial class SettingsPanel : PanelContainer
         });
     }
 
-    /// <summary>
-    /// PS1-стиль для ползунков: узкая прямоугольная дорожка с рамкой и прямоугольный бегунок,
-    /// чтобы панель не зависела от стандартной скруглённой темы Godot.
-    /// </summary>
     private void ApplySliderStyle()
     {
         StyleBoxFlat track = CreateFlat(new Color(0.08f, 0.11f, 0.16f, 1f), new Color(0.0f, 0.9f, 1.0f, 0.45f), 3);
@@ -329,9 +459,8 @@ public partial class SettingsPanel : PanelContainer
         StyleBoxFlat grabberHover = CreateFlat(Colors.White, PsxMenuTheme.Green, 4);
         var empty = new StyleBoxEmpty();
 
-        foreach (VolumeRow row in _volumeRows)
+        foreach (HSlider slider in _allSliders)
         {
-            HSlider slider = row.Slider;
             slider.AddThemeStyleboxOverride("slider", track);
             slider.AddThemeStyleboxOverride("grabber_area", fill);
             slider.AddThemeStyleboxOverride("grabber_area_highlight", fillHover);
@@ -366,10 +495,15 @@ public partial class SettingsPanel : PanelContainer
 
     private void WireButtons()
     {
+        for (int i = 0; i < TabCount; i++)
+        {
+            int captured = i;
+            _tabButtons[i].Pressed += () => OnTabPressed(captured);
+        }
+
         foreach (VolumeRow row in _volumeRows)
         {
             VolumeRow captured = row;
-            captured.Slider.CustomMinimumSize = new Vector2(110, 14);
             captured.Slider.ValueChanged += value => OnVolumeChanged(captured, (float)value);
             captured.Slider.DragEnded += changed =>
             {
@@ -388,6 +522,32 @@ public partial class SettingsPanel : PanelContainer
         _fullscreenToggle.Toggled += OnFullscreenToggled;
         _rerollButton.Pressed += OnRerollPressed;
         _closeButton.Pressed += OnClosePressed;
+
+        _hintLayoutSlider.ValueChanged += OnHintLayoutChanged;
+        _mouseSensSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.MouseSensitivity = v, (float)value / 100f, _mouseSensValue);
+        _stickSensSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.StickSensitivity = v, (float)value / 100f, _stickSensValue);
+        _deadzoneSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.StickDeadzone = v, (float)value / 100f, _deadzoneValue);
+        _stickExpSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.StickExponent = v, (float)value / 100f, _stickExpValue);
+        _lookSensSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.LookSensitivity = v, (float)value / 100f, _lookSensValue);
+
+        _invertFlightToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.InvertFlightY = v, pressed);
+        _invertLookToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.InvertLookY = v, pressed);
+        _vibrationToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.VibrationEnabled = v, pressed);
+        _holdConfirmToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.HoldToConfirm = v, pressed);
+        _holdExitToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.HoldToExitKeyboard = v, pressed);
+        _showHintsToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.ShowHints = v, pressed);
+        _resetControlsButton.Pressed += OnResetControlsPressed;
+    }
+
+    private void OnTabPressed(int index)
+    {
+        if (_activeTab == index)
+        {
+            return;
+        }
+
+        SwitchTab(index, focus: true);
+        AudioDirector.PlayUi(UiCue.Click, -4f);
     }
 
     private void SetupPs1Row()
@@ -447,6 +607,99 @@ public partial class SettingsPanel : PanelContainer
         }
     }
 
+    private void SyncControlsFromSettings()
+    {
+        SettingsStore.EnsureLoaded();
+        ControlsSettings controls = SettingsStore.Current.Controls;
+        _syncing = true;
+        try
+        {
+            _hintLayoutSlider.SetValueNoSignal(Math.Clamp((int)controls.HintLayout, 0, 3));
+            _hintLayoutValue.Text = HintLayoutNames[Math.Clamp((int)controls.HintLayout, 0, HintLayoutNames.Length - 1)];
+
+            _mouseSensSlider.SetValueNoSignal(Math.Round(Math.Clamp(controls.MouseSensitivity, ControlsSettings.MinSensitivity, ControlsSettings.MaxSensitivity) * 100f));
+            _mouseSensValue.Text = FormatFloat(controls.MouseSensitivity);
+
+            _stickSensSlider.SetValueNoSignal(Math.Round(Math.Clamp(controls.StickSensitivity, ControlsSettings.MinSensitivity, ControlsSettings.MaxSensitivity) * 100f));
+            _stickSensValue.Text = FormatFloat(controls.StickSensitivity);
+
+            _deadzoneSlider.SetValueNoSignal(Math.Round(Math.Clamp(controls.StickDeadzone, ControlsSettings.MinDeadzone, ControlsSettings.MaxDeadzone) * 100f));
+            _deadzoneValue.Text = FormatFloat(controls.StickDeadzone);
+
+            _stickExpSlider.SetValueNoSignal(Math.Round(Math.Clamp(controls.StickExponent, ControlsSettings.MinExponent, ControlsSettings.MaxExponent) * 100f));
+            _stickExpValue.Text = FormatFloat(controls.StickExponent);
+
+            _lookSensSlider.SetValueNoSignal(Math.Round(Math.Clamp(controls.LookSensitivity, ControlsSettings.MinSensitivity, ControlsSettings.MaxSensitivity) * 100f));
+            _lookSensValue.Text = FormatFloat(controls.LookSensitivity);
+
+            _invertFlightToggle.SetPressedNoSignal(controls.InvertFlightY);
+            _invertLookToggle.SetPressedNoSignal(controls.InvertLookY);
+            _vibrationToggle.SetPressedNoSignal(controls.VibrationEnabled);
+            _holdConfirmToggle.SetPressedNoSignal(controls.HoldToConfirm);
+            _holdExitToggle.SetPressedNoSignal(controls.HoldToExitKeyboard);
+            _showHintsToggle.SetPressedNoSignal(controls.ShowHints);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private static string FormatFloat(float value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private void OnHintLayoutChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        int index = Math.Clamp((int)Math.Round(value), 0, HintLayoutNames.Length - 1);
+        _hintLayoutValue.Text = HintLayoutNames[index];
+        SettingsStore.Current.Controls.HintLayout = (HintLayout)index;
+        Controls.NotifySettingsChanged();
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnControlFloatChanged(Action<ControlsSettings, float> setter, float value, Label valueLabel)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        setter(SettingsStore.Current.Controls, value);
+        SettingsStore.Current.Controls.Normalize();
+        valueLabel.Text = FormatFloat(value);
+        Controls.NotifySettingsChanged();
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnControlToggleChanged(Action<ControlsSettings, bool> setter, bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        setter(SettingsStore.Current.Controls, pressed);
+        Controls.NotifySettingsChanged();
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
+    private void OnResetControlsPressed()
+    {
+        AudioDirector.PlayUi(UiCue.Click);
+        SettingsStore.Current.Controls.ResetToDefaults();
+        SyncControlsFromSettings();
+        Controls.ReloadBindings();
+        SettingsStore.MarkDirty();
+        SettingsStore.SaveNowIfDirty();
+    }
+
     private void Dismiss()
     {
         Close();
@@ -463,7 +716,6 @@ public partial class SettingsPanel : PanelContainer
         float percent = Math.Clamp(value, 0f, 100f);
         row.ValueLabel.Text = $"{Mathf.RoundToInt(percent)}%";
         AudioDirector.SetBusGroupVolume(row.Group, percent / 100f, save: true);
-        // Живой блип при перетаскивании/стрелках: AudioDirector сам троттлит Slider (30 мс).
         AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
     }
 
@@ -476,7 +728,6 @@ public partial class SettingsPanel : PanelContainer
 
         if (pressed)
         {
-            // Сначала звук выключения, потом Mute — иначе клик уже не будет слышен.
             AudioDirector.PlayUi(UiCue.ToggleOff);
             AudioDirector.SetMuted(true, save: true);
         }
@@ -553,7 +804,6 @@ public partial class SettingsPanel : PanelContainer
 
         SettingsStore.Current.Fullscreen = pressed;
         SettingsStore.MarkDirty();
-        // Звук переключения играем до смены режима окна (она может перезапустить аудиоустройство).
         AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
         if (!_fullscreenAvailable)
         {

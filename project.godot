@@ -37,6 +37,7 @@ project/assembly_name="DarkSpace"
 Ps1Overlay="*res://src/UI/Overlays/Ps1Overlay.tscn"
 WarpOverlay="*res://src/UI/Overlays/WarpOverlay.tscn"
 AudioDirector="*res://src/Audio/AudioDirector.tscn"
+Controls="*res://src/UI/Input/Controls.tscn"
 
 [rendering]
 

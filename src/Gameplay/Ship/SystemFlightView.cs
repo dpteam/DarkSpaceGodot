@@ -4,6 +4,7 @@ using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
@@ -19,6 +20,7 @@ using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -106,6 +108,7 @@ public partial class SystemFlightView : Node3D
     private RunSummaryPanel _summaryPanel = null!;
     private FlightSystemsOverlay _systemsHud = null!;
     private FlightWarpEffects _warpEffects = null!;
+    private PalettePanel _palettePanel = null!;
     private CanvasLayer _hudLayer = null!;
     private WorldEnvironment _flightEnvironment = null!;
     private StationHubView? _dockedHub;
@@ -124,9 +127,9 @@ public partial class SystemFlightView : Node3D
     private bool _mapOpen;
     private bool _missionOpen;
     private bool _summaryOpen;
+    private bool _paletteOpen;
     private bool _nextRunRequested;
     private int _summaryRunIndex = -1;
-    private bool _ignoreEscapeUntilRelease;
     private bool _prevDockedStation;
     private Label _status = null!;
     private Label _targetInfo = null!;
@@ -162,11 +165,13 @@ public partial class SystemFlightView : Node3D
     private double _thrustLevel;
     private SimulationSnapshot? _prevSnapshot;
     private SimulationSnapshot? _currSnapshot;
-    private readonly HashSet<Key> _pressedLastFrame = new();
-    private static readonly Key[] GuideKeys =
+    private readonly HoldTracker _exitHold = new();
+    private readonly HoldTracker _abandonHold = new();
+    private string _lastHelpText = string.Empty;
+    private static readonly InputAction[] GuideActions =
     {
-        Key.Up, Key.Down, Key.Left, Key.Right, Key.W, Key.S,
-        Key.Enter, Key.Space, Key.Tab, Key.Backspace, Key.Pageup, Key.Pagedown,
+        InputAction.UiLeft, InputAction.UiRight, InputAction.UiPageUp, InputAction.UiPageDown,
+        InputAction.UiTabPrev, InputAction.UiTabNext, InputAction.UiConfirm, InputAction.GuideBackToList,
     };
 
     /// <inheritdoc />
@@ -183,15 +188,16 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · T — цель · N — автонавигация · J — Каскадёр · X — суперкруиз · F — посадка/взлёт · G — стыковка · E — станция (в доке) · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
+        _lastHelpText = Controls.FlightHelp();
+        _help.Text = _lastHelpText;
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
         _mapOverlay.Visible = false;
-        Input.MouseMode = Input.MouseModeEnum.Captured;
 
         // Постоянный autoload-оверлей перехода (переживает смену сцены под непрозрачным порталом).
         _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
+        Controls.Reset(InputContext.Flight);
         SetupM0Ui();
 
         StartLocalHost();
@@ -224,7 +230,8 @@ public partial class SystemFlightView : Node3D
         _targetInfo.OffsetBottom = 50f;
         _help.OffsetTop = -145f;
         _help.OffsetBottom = -104f;
-        _help.Text = "W/S A/D Q/E мышь — полёт · Shift/Ctrl — тяга · T — цель · N — автонавигация · J — Каскадёр · X — суперкруиз · F — посадка/взлёт · G — стыковка · E — станция (в доке) · M — рынок · L — доска · R — заправить · Tab — карта · C — ПК · H — путеводитель · Esc — меню";
+        _lastHelpText = Controls.FlightHelp();
+        _help.Text = _lastHelpText;
 
         _hudLayer = GetNode<CanvasLayer>("Hud");
 
@@ -248,6 +255,10 @@ public partial class SystemFlightView : Node3D
         _summaryPanel = new RunSummaryPanel { Name = "Summary", Visible = false };
         _summaryPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _hudLayer.AddChild(_summaryPanel);
+
+        _palettePanel = new PalettePanel { Name = "CommandPalette", Visible = false };
+        _hudLayer.AddChild(_palettePanel);
+        _palettePanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
     }
 
     private void StartLocalHost()
@@ -744,14 +755,10 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (!Input.IsKeyPressed(Key.Escape))
-        {
-            _ignoreEscapeUntilRelease = false;
-        }
-
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
         if (_dockedHubOpen)
         {
+            _exitHold.Reset();
             ProcessDockedHub(delta);
             return;
         }
@@ -770,13 +777,26 @@ public partial class SystemFlightView : Node3D
             }
         }
 
-        // Esc закрывает карту/рынок/терминал/путеводитель/доску, если они открыты; иначе — выход в меню.
-        // На «Полётном листе» Esc тоже ведёт в меню (через тот же портал).
-        bool modalOpen = AnyModalOpen();
-        if (Input.IsKeyPressed(Key.Escape) && !modalOpen && !_ignoreEscapeUntilRelease && !_leaving && !_warp.IsTransitioning)
+        // Выход в меню с корня полёта/«Полётного листа»: Esc на клавиатуре — сразу (легаси),
+        // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
+        // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands).
+        if (!_leaving && !_warp.IsTransitioning)
         {
-            LeaveToMenu();
-            return;
+            bool rootModalOpen = AnyModalOpen();
+            bool rootExitCandidate = _summaryOpen || (!rootModalOpen && Controls.In(InputContext.Flight));
+            if (rootExitCandidate)
+            {
+                if (UpdateExitHold(delta))
+                {
+                    LeaveToMenu();
+                    return;
+                }
+            }
+            else
+            {
+                _exitHold.Reset();
+                SetHoldVisuals(0f, string.Empty);
+            }
         }
 
         if (_leaving)
@@ -789,13 +809,13 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        HandleCommands();
+        HandleCommands(delta);
         if (_dockedHubOpen)
         {
             return;
         }
 
-        modalOpen = AnyModalOpen();
+        bool modalOpen = AnyModalOpen();
         bool inputBlocked = modalOpen || _summaryOpen;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
@@ -897,6 +917,13 @@ public partial class SystemFlightView : Node3D
         _systemsHud.Present = present;
         _systemsHud.Model = _model;
         _systemsHud.Visible = !inputBlocked && !_leaving;
+        string helpText = Controls.FlightHelp();
+        if (!string.Equals(helpText, _lastHelpText, StringComparison.Ordinal))
+        {
+            _lastHelpText = helpText;
+            _help.Text = helpText;
+        }
+
         _warpEffects.UpdateEffect(currentSnapshot, delta);
         _summaryPanel.Snapshot = currentSnapshot;
         _summaryPanel.Visible = _summaryOpen && !_leaving;
@@ -911,8 +938,50 @@ public partial class SystemFlightView : Node3D
         UpdateFlightAudio(currentSnapshot, delta);
     }
 
-    /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска контрактов).</summary>
-    private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen;
+    /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра).</summary>
+    private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen;
+
+    private bool UpdateExitHold(double delta)
+    {
+        bool exitPressed = Controls.IsPressed(InputAction.UiPause);
+        bool holdRequired = Controls.Settings.HoldToConfirm
+            && (Controls.LastDevice != InputDeviceKind.KeyboardMouse || Controls.Settings.HoldToExitKeyboard);
+        if (!holdRequired)
+        {
+            _exitHold.Reset();
+            SetHoldVisuals(0f, string.Empty);
+            return Controls.PressedOnce(InputAction.UiPause);
+        }
+
+        if (_exitHold.Advance(delta, exitPressed, InputTuning.HoldSeconds))
+        {
+            _exitHold.Reset();
+            SetHoldVisuals(0f, string.Empty);
+            Controls.Vibrate(0.3f, 0.2f, 0.1f);
+            return true;
+        }
+
+        SetHoldVisuals(
+            exitPressed ? (float)_exitHold.Progress01(InputTuning.HoldSeconds) : 0f,
+            exitPressed ? Controls.HoldExitLabel() : string.Empty);
+        return false;
+    }
+
+    private void SetHoldVisuals(float progress, string label)
+    {
+        if (_summaryOpen)
+        {
+            _summaryPanel.HoldProgress = progress;
+            _systemsHud.HoldProgress = 0f;
+            _systemsHud.HoldLabel = string.Empty;
+        }
+        else
+        {
+            _summaryPanel.HoldProgress = 0f;
+            _systemsHud.HoldProgress = progress;
+            _systemsHud.HoldLabel = label;
+        }
+    }
 
     // ------------------------------------------------------------------ Станция в доке (E) и звук полёта
 
@@ -984,13 +1053,13 @@ public partial class SystemFlightView : Node3D
         _flightInputSuppressed = false;
         _hudLayer.Visible = false;
         _warpEffects.Visible = false;
+        _exitHold.Reset();
+        SetHoldVisuals(0f, string.Empty);
         SetFlightWorldVisible(false);
         if (_flightEnvironment != null && _flightEnvironment.GetParent() == this)
         {
             RemoveChild(_flightEnvironment);
         }
-
-        Input.MouseMode = Input.MouseModeEnum.Visible;
 
         var scene = GD.Load<PackedScene>(HubScenePath);
         _dockedHub = scene.Instantiate<StationHubView>();
@@ -1029,6 +1098,13 @@ public partial class SystemFlightView : Node3D
                 if (_dockedHubOpen)
                 {
                     _client.Send(new RefuelCommand(1, _commandSequence++));
+                }
+            },
+            abandonMission: () =>
+            {
+                if (_dockedHubOpen)
+                {
+                    _client.Send(new AbandonMissionCommand(1, _commandSequence++));
                 }
             });
 
@@ -1092,8 +1168,9 @@ public partial class SystemFlightView : Node3D
 
         SetFlightWorldVisible(true);
         _camera.Current = true;
-        Input.MouseMode = Input.MouseModeEnum.Captured;
-        _ignoreEscapeUntilRelease = true;
+        Controls.Reset(InputContext.Flight);
+        _exitHold.Reset();
+        SetHoldVisuals(0f, string.Empty);
         _accumulator = 0.0;
         _audioState = AudioState.None;
         Log.Info("SystemFlightView", "Хаб станции закрыт: возврат в полёт.");
@@ -1224,7 +1301,8 @@ public partial class SystemFlightView : Node3D
         AudioDirector.SetEngineState(0f, 0f, false, false);
         AudioDirector.SetState(AudioState.None, _worldSeed, 0.25f);
         _audioState = AudioState.None;
-        Input.MouseMode = Input.MouseModeEnum.Visible;
+        Controls.Reset(InputContext.Menu);
+        Controls.StopVibration();
         // Замороженный кадр (3D + HUD) втягивается в портал, под непрозрачным порталом
         // открывается меню, затем портал раскрывает уже кадр меню.
         _warp.ChangeSceneAbsorb(
@@ -1266,7 +1344,12 @@ public partial class SystemFlightView : Node3D
 
             ReleaseFlightControls();
             _flightInputSuppressed = false;
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            _paletteOpen = false;
+            _palettePanel.Visible = false;
+            _abandonHold.Reset();
+            _missionPanel.AbandonHoldProgress = 0f;
+            _summaryPanel.HoldProgress = 0f;
+            Controls.Reset(InputContext.Summary);
         }
 
         _summaryPanel.Snapshot = snapshot;
@@ -1307,8 +1390,10 @@ public partial class SystemFlightView : Node3D
         _flightInputSuppressed = false;
         _mouseDelta = Vector2.Zero;
         _mouseRotation = Vector3D.Zero;
+        _summaryPanel.HoldProgress = 0f;
+        _exitHold.Reset();
         ReleaseFlightControls();
-        Input.MouseMode = Input.MouseModeEnum.Captured;
+        Controls.Reset(InputContext.Flight);
 
         // Свежий рейс начинается так же, как первый запуск: цель — тело 0 (станция у планеты-хозяина).
         if (_model.BodyCount > 0)
@@ -1343,8 +1428,8 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _summaryOpen
-            || _dockedHubOpen || Input.MouseMode != Input.MouseModeEnum.Captured)
+        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || Controls.Current != InputContext.Flight
+            || !Controls.AppFocused)
         {
             return;
         }
@@ -1357,12 +1442,11 @@ public partial class SystemFlightView : Node3D
         }
     }
 
-    private void HandleCommands()
+    private void HandleCommands(double delta)
     {
-        // «Полётный лист»: полётные клавиши игнорируются; Enter — «Ещё рейс», Esc (в _Process) — в меню.
         if (_summaryOpen)
         {
-            if (!_nextRunRequested && (PressedOnce(Key.Enter) || PressedOnce(Key.KpEnter)))
+            if (!_nextRunRequested && Controls.PressedOnce(InputAction.UiRetryNextRun))
             {
                 _nextRunRequested = true;
                 _client.Send(new NextRunCommand(1, _commandSequence++));
@@ -1371,170 +1455,39 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        // Доска контрактов станции: выбор предложения, принятие, расторжение активного контракта.
+        if (_paletteOpen)
+        {
+            HandlePaletteCommands();
+            return;
+        }
+
         if (_missionOpen)
         {
-            bool closeMissionByEsc = PressedOnce(Key.Escape);
-            if (PressedOnce(Key.L) || closeMissionByEsc)
-            {
-                _ignoreEscapeUntilRelease = closeMissionByEsc;
-                _missionOpen = false;
-                _missionPanel.Visible = false;
-                Input.MouseMode = Input.MouseModeEnum.Captured;
-            }
-            else if (PressedOnce(Key.Up) || PressedOnce(Key.W))
-            {
-                int count = _client.Latest?.MissionOffers.Count ?? 0;
-                _missionPanel.Selected = System.Math.Clamp(_missionPanel.Selected - 1, 0, System.Math.Max(0, count - 1));
-            }
-            else if (PressedOnce(Key.Down) || PressedOnce(Key.S))
-            {
-                int count = _client.Latest?.MissionOffers.Count ?? 0;
-                _missionPanel.Selected = System.Math.Clamp(_missionPanel.Selected + 1, 0, System.Math.Max(0, count - 1));
-            }
-            else if (PressedOnce(Key.Enter) || PressedOnce(Key.KpEnter) || PressedOnce(Key.Space))
-            {
-                SimulationSnapshot? board = _client.Latest;
-                if (board is not null
-                    && _missionPanel.Selected >= 0
-                    && _missionPanel.Selected < board.MissionOffers.Count)
-                {
-                    // В команду передаётся абсолютный OfferIndex с доски, а не индекс слота.
-                    int offerIndex = board.MissionOffers[_missionPanel.Selected].OfferIndex;
-                    _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
-                }
-            }
-            else if (PressedOnce(Key.X))
-            {
-                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
-            }
-
+            HandleMissionBoardCommands(delta);
             return;
         }
 
-        // Экран рынка: управление только выбором товара и торговлей.
         if (_marketOpen)
         {
-            bool closeMarketByEsc = PressedOnce(Key.Escape);
-            if (PressedOnce(Key.M) || closeMarketByEsc)
-            {
-                _ignoreEscapeUntilRelease = closeMarketByEsc;
-                _marketOpen = false;
-                Input.MouseMode = Input.MouseModeEnum.Captured;
-            }
-            else if (PressedOnce(Key.Up) || PressedOnce(Key.W))
-            {
-                _marketPanel.Selected = System.Math.Max(0, _marketPanel.Selected - 1);
-            }
-            else if (PressedOnce(Key.Down) || PressedOnce(Key.S))
-            {
-                int count = _client.Latest?.Market.Count ?? 0;
-                _marketPanel.Selected = System.Math.Min(count - 1, _marketPanel.Selected + 1);
-            }
-            else if (PressedOnce(Key.B))
-            {
-                _client.Send(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
-            }
-            else if (PressedOnce(Key.N))
-            {
-                _client.Send(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
-            }
-
+            HandleMarketCommands();
             return;
         }
 
-        // Живая карта системы: выбор тела и назначение цели без выхода из полёта.
         if (_mapOpen)
         {
-            bool closeMapByEsc = PressedOnce(Key.Escape);
-            if (PressedOnce(Key.Tab) || closeMapByEsc)
-            {
-                _ignoreEscapeUntilRelease = closeMapByEsc;
-                _mapOpen = false;
-                _mapOverlay.Visible = false;
-                Input.MouseMode = Input.MouseModeEnum.Captured;
-            }
-            else if (PressedOnce(Key.Up) || PressedOnce(Key.W) || PressedOnce(Key.Left))
-            {
-                _mapOverlay.SelectNext(-1);
-            }
-            else if (PressedOnce(Key.Down) || PressedOnce(Key.S) || PressedOnce(Key.Right))
-            {
-                _mapOverlay.SelectNext(1);
-            }
-            else if (PressedOnce(Key.Enter) || PressedOnce(Key.T) || PressedOnce(Key.Space))
-            {
-                if (_mapOverlay.SelectedBody >= 0)
-                {
-                    _client.Send(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
-                }
-            }
-
+            HandleMapCommands();
             return;
         }
 
-        // Экран путеводителя: навигация по разделам и статьям.
         if (_guideOpen)
         {
-            bool closeGuideByEsc = PressedOnce(Key.Escape);
-            if (PressedOnce(Key.H) || PressedOnce(Key.F1) || closeGuideByEsc)
-            {
-                _ignoreEscapeUntilRelease = closeGuideByEsc;
-                _guideOpen = false;
-                _guidePanel.Close();
-                Input.MouseMode = Input.MouseModeEnum.Captured;
-            }
-            else
-            {
-                foreach (Key key in GuideKeys)
-                {
-                    if (PressedOnce(key))
-                    {
-                        _guidePanel.HandleKey(key);
-                        break;
-                    }
-                }
-            }
-
+            HandleGuideCommands();
             return;
         }
 
-        // Экран бортового ПК «Архитектор-16»: выбор встроенной прошивки и управление ей.
         if (_computerOpen)
         {
-            bool closeComputerByEsc = PressedOnce(Key.Escape);
-            if (PressedOnce(Key.C) || closeComputerByEsc)
-            {
-                _ignoreEscapeUntilRelease = closeComputerByEsc;
-                _computerOpen = false;
-                _computerPanel.Visible = false;
-                Input.MouseMode = Input.MouseModeEnum.Captured;
-            }
-            else if (PressedOnce(Key.Key1))
-            {
-                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 0));
-            }
-            else if (PressedOnce(Key.Key2))
-            {
-                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 1));
-            }
-            else if (PressedOnce(Key.Key3))
-            {
-                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 2));
-            }
-            else if (PressedOnce(Key.Key4))
-            {
-                _client.Send(new ComputerLoadCommand(1, _commandSequence++, 3));
-            }
-            else if (PressedOnce(Key.R))
-            {
-                _client.Send(new ComputerRunCommand(1, _commandSequence++));
-            }
-            else if (PressedOnce(Key.S))
-            {
-                _client.Send(new ComputerStopCommand(1, _commandSequence++));
-            }
-
+            HandleComputerCommands();
             return;
         }
 
@@ -1543,45 +1496,37 @@ public partial class SystemFlightView : Node3D
         bool destroyed = latest?.Destroyed ?? false;
         bool landingActive = phase != LandingPhase.None;
 
-        if (PressedOnce(Key.C))
+        if (Controls.PressedOnce(InputAction.PaletteOpen))
         {
-            ReleaseFlightControls();
-            _computerOpen = true;
-            _computerPanel.Snapshot = latest;
-            _computerPanel.Visible = true;
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            OpenPalette();
             return;
         }
 
-        if (PressedOnce(Key.H) || PressedOnce(Key.F1))
+        if (Controls.PressedOnce(InputAction.FlightComputer))
         {
-            ReleaseFlightControls();
-            _guideOpen = true;
-            _guidePanel.Open();
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            OpenComputerPanel(latest);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.FlightGuide))
+        {
+            OpenGuidePanel();
             return;
         }
 
         if (destroyed)
         {
-            // Разрушенный корабль не управляется; доступны только Esc/C/H.
+            // Разрушенный корабль не управляется; доступны только Esc/C/H/палитра.
             return;
         }
 
-        if (!landingActive && PressedOnce(Key.Tab))
+        if (!landingActive && Controls.PressedOnce(InputAction.MapToggle))
         {
-            ReleaseFlightControls();
-            _mapOpen = true;
-            _mapOverlay.Snapshot = latest;
-            _mapOverlay.Model = _model;
-            _mapOverlay.SelectedBody = latest?.TargetBodyIndex ?? 0;
-            _mapOverlay.ClampSelection();
-            _mapOverlay.Visible = true;
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            OpenMapPanel(latest);
             return;
         }
 
-        if (PressedOnce(Key.F))
+        if (Controls.PressedOnce(InputAction.FlightLand))
         {
             HandleLandingKey(latest, phase);
         }
@@ -1590,60 +1535,61 @@ public partial class SystemFlightView : Node3D
         {
             // В посадке/взлёте/на поверхности T/G/X не меняют состояние; на поверхности
             // доступен рынок, только если корабль состыкован со станцией (обычно нет).
-            if (phase == LandingPhase.Landed && PressedOnce(Key.M) && (latest?.DockedStation ?? false))
+            if (phase == LandingPhase.Landed && Controls.PressedOnce(InputAction.FlightMarket) && (latest?.DockedStation ?? false))
             {
-                ReleaseFlightControls();
-                _marketOpen = true;
-                _marketPanel.Selected = 0;
-                Input.MouseMode = Input.MouseModeEnum.Visible;
+                OpenMarketPanel();
             }
 
             return;
         }
 
-        if (PressedOnce(Key.T))
+        if (Controls.PressedOnce(InputAction.FlightTargetNext))
         {
-            CycleTarget();
+            CycleTarget(1);
         }
 
-        if (PressedOnce(Key.G))
+        if (Controls.PressedOnce(InputAction.FlightTargetPrev))
+        {
+            CycleTarget(-1);
+        }
+
+        if (Controls.PressedOnce(InputAction.FlightDock))
         {
             HandleStationDockKey(latest);
         }
 
-        if (PressedOnce(Key.X))
+        if (Controls.PressedOnce(InputAction.FlightSupercruise))
         {
             HandleSupercruiseKey(latest);
         }
 
-        if (PressedOnce(Key.N))
+        if (Controls.PressedOnce(InputAction.FlightAutonav))
         {
             HandleAutoNavigateKey(latest);
         }
 
-        if (PressedOnce(Key.J))
+        if (Controls.PressedOnce(InputAction.FlightCascade))
         {
             HandleCascadeKey(latest);
         }
 
-        if (PressedOnce(Key.E) && (latest?.DockedStation ?? false))
+        if (Controls.PressedOnce(InputAction.FlightContext))
         {
-            ReleaseFlightControls();
+            HandleFlightContextKey(latest, phase);
+        }
+
+        if (Controls.PressedOnce(InputAction.UiInteract) && (latest?.DockedStation ?? false))
+        {
+            // Клавиатура E и геймпад A (контекст) на пристыкованной станции открывают хаб.
             OpenDockedHub(latest!);
             return;
         }
 
-        if (PressedOnce(Key.L))
+        if (Controls.PressedOnce(InputAction.FlightBoard))
         {
             if (latest?.DockedStation ?? false)
             {
-                ReleaseFlightControls();
-                _missionOpen = true;
-                _missionPanel.Selected = 0;
-                _missionPanel.Snapshot = latest;
-                _missionPanel.Model = _model;
-                _missionPanel.Visible = true;
-                Input.MouseMode = Input.MouseModeEnum.Visible;
+                OpenMissionPanel(latest);
                 return;
             }
 
@@ -1655,18 +1601,618 @@ public partial class SystemFlightView : Node3D
 
         // Заправка: команда уходит в ядро всегда, а ядро отвечает уведомлением (не на станции,
         // бак полон, не хватает кредитов) — молчаливых отказов нет.
-        if (PressedOnce(Key.R))
+        if (Controls.PressedOnce(InputAction.FlightRefuel))
         {
             _client.Send(new RefuelCommand(1, _commandSequence++));
         }
 
-        if (PressedOnce(Key.M) && (latest?.DockedStation ?? false))
+        if (Controls.PressedOnce(InputAction.FlightMarket) && (latest?.DockedStation ?? false))
         {
-            ReleaseFlightControls();
-            _marketOpen = true;
-            _marketPanel.Selected = 0;
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            OpenMarketPanel();
         }
+    }
+
+    private void OpenMissionPanel(SimulationSnapshot latest)
+    {
+        ReleaseFlightControls();
+        _missionOpen = true;
+        _missionPanel.Selected = 0;
+        _missionPanel.Snapshot = latest;
+        _missionPanel.Model = _model;
+        _missionPanel.AbandonHoldProgress = 0f;
+        _missionPanel.Visible = true;
+        _abandonHold.Reset();
+        Controls.Push(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void CloseMissionPanel()
+    {
+        if (!_missionOpen)
+        {
+            return;
+        }
+
+        _missionOpen = false;
+        _missionPanel.Visible = false;
+        _missionPanel.AbandonHoldProgress = 0f;
+        _abandonHold.Reset();
+        Controls.Pop(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandleMissionBoardCommands(double delta)
+    {
+        if (Controls.PressedOnce(InputAction.FlightBoard) || Controls.PressedOnce(InputAction.UiBack)
+            || Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseMissionPanel();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            int count = _client.Latest?.MissionOffers.Count ?? 0;
+            _missionPanel.Selected = Math.Clamp(_missionPanel.Selected - 1, 0, Math.Max(0, count - 1));
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            int count = _client.Latest?.MissionOffers.Count ?? 0;
+            _missionPanel.Selected = Math.Clamp(_missionPanel.Selected + 1, 0, Math.Max(0, count - 1));
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            SimulationSnapshot? board = _client.Latest;
+            if (board is not null
+                && _missionPanel.Selected >= 0
+                && _missionPanel.Selected < board.MissionOffers.Count)
+            {
+                // В команду передаётся абсолютный OfferIndex с доски, а не индекс слота.
+                int offerIndex = board.MissionOffers[_missionPanel.Selected].OfferIndex;
+                _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
+                AudioDirector.PlayUi(UiCue.Confirm);
+            }
+
+            return;
+        }
+
+        bool hasActive = _client.Latest?.Mission is not null;
+        bool abandonPressed = hasActive && Controls.IsPressed(InputAction.MissionAbandon);
+        if (Controls.Settings.HoldToConfirm)
+        {
+            if (_abandonHold.Advance(delta, abandonPressed, InputTuning.HoldSeconds))
+            {
+                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+                _abandonHold.Reset();
+                _missionPanel.AbandonHoldProgress = 0f;
+                Controls.Vibrate(0.4f, 0.3f, 0.15f);
+                AudioDirector.PlayUi(UiCue.Denied);
+            }
+            else
+            {
+                _missionPanel.AbandonHoldProgress = abandonPressed
+                    ? (float)_abandonHold.Progress01(InputTuning.HoldSeconds)
+                    : 0f;
+            }
+        }
+        else
+        {
+            _abandonHold.Reset();
+            _missionPanel.AbandonHoldProgress = 0f;
+            if (hasActive && Controls.PressedOnce(InputAction.MissionAbandon))
+            {
+                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+            }
+        }
+    }
+
+    private void OpenMarketPanel()
+    {
+        ReleaseFlightControls();
+        _marketOpen = true;
+        _marketPanel.Selected = 0;
+        _marketPanel.Visible = true;
+        Controls.Push(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void CloseMarketPanel()
+    {
+        if (!_marketOpen)
+        {
+            return;
+        }
+
+        _marketOpen = false;
+        _marketPanel.Selected = 0;
+        _marketPanel.Visible = false;
+        Controls.Pop(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandleMarketCommands()
+    {
+        if (Controls.PressedOnce(InputAction.FlightMarket) || Controls.PressedOnce(InputAction.UiBack)
+            || Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseMarketPanel();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            _marketPanel.Selected = Math.Max(0, _marketPanel.Selected - 1);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            int count = _client.Latest?.Market.Count ?? 0;
+            _marketPanel.Selected = Math.Min(count - 1, _marketPanel.Selected + 1);
+        }
+        else if (Controls.PressedOnce(InputAction.MarketBuy))
+        {
+            _client.Send(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+        }
+        else if (Controls.PressedOnce(InputAction.MarketSell))
+        {
+            _client.Send(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+        }
+    }
+
+    private void OpenMapPanel(SimulationSnapshot? latest)
+    {
+        ReleaseFlightControls();
+        _mapOpen = true;
+        _mapOverlay.Snapshot = latest;
+        _mapOverlay.Model = _model;
+        _mapOverlay.SelectedBody = latest?.TargetBodyIndex ?? 0;
+        _mapOverlay.ClampSelection();
+        _mapOverlay.Visible = true;
+        Controls.Push(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void CloseMapPanel()
+    {
+        if (!_mapOpen)
+        {
+            return;
+        }
+
+        _mapOpen = false;
+        _mapOverlay.Visible = false;
+        Controls.Pop(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandleMapCommands()
+    {
+        bool closeByToggle = Controls.PressedOnce(InputAction.MapToggle)
+            && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        if (closeByToggle || Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseMapPanel();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp) || Controls.RepeatPressed(InputAction.UiLeft))
+        {
+            _mapOverlay.SelectNext(-1);
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown) || Controls.RepeatPressed(InputAction.UiRight))
+        {
+            _mapOverlay.SelectNext(1);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget))
+        {
+            if (_mapOverlay.SelectedBody >= 0 || _mapOverlay.SelectedBody == WorldSimulation.StationTargetIndex)
+            {
+                _client.Send(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
+                AudioDirector.PlayUi(UiCue.Confirm);
+            }
+        }
+    }
+
+    private void OpenGuidePanel()
+    {
+        ReleaseFlightControls();
+        _guideOpen = true;
+        _guidePanel.Open();
+        Controls.Push(InputContext.GuideModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void CloseGuidePanel()
+    {
+        if (!_guideOpen)
+        {
+            return;
+        }
+
+        _guideOpen = false;
+        _guidePanel.Close();
+        Controls.Pop(InputContext.GuideModal);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandleGuideCommands()
+    {
+        bool keyboardBack = Controls.PressedOnce(InputAction.UiBack)
+            && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        bool closeByGuideKey = Controls.PressedOnce(InputAction.FlightGuide)
+            || Controls.PressedOnce(InputAction.PaletteOpen)
+            || (Controls.PressedOnce(InputAction.GuideToggle) && Controls.LastDevice != InputDeviceKind.KeyboardMouse)
+            || keyboardBack;
+        if (closeByGuideKey)
+        {
+            CloseGuidePanel();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            if (!_guidePanel.HandleAction(InputAction.UiBack))
+            {
+                CloseGuidePanel();
+            }
+
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseGuidePanel();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            _guidePanel.HandleAction(InputAction.UiDown);
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            _guidePanel.HandleAction(InputAction.UiUp);
+            return;
+        }
+
+        foreach (InputAction action in GuideActions)
+        {
+            if (Controls.PressedOnce(action))
+            {
+                _guidePanel.HandleAction(action);
+                return;
+            }
+        }
+    }
+
+    private void OpenComputerPanel(SimulationSnapshot? latest)
+    {
+        ReleaseFlightControls();
+        _computerOpen = true;
+        _computerPanel.SelectedProgram = 0;
+        _computerPanel.Snapshot = latest;
+        _computerPanel.Visible = true;
+        Controls.Push(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void CloseComputerPanel()
+    {
+        if (!_computerOpen)
+        {
+            return;
+        }
+
+        _computerOpen = false;
+        _computerPanel.Visible = false;
+        Controls.Pop(InputContext.FlightModal);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandleComputerCommands()
+    {
+        if (Controls.PressedOnce(InputAction.FlightComputer) || Controls.PressedOnce(InputAction.UiBack)
+            || Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseComputerPanel();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiLeft) || Controls.PressedOnce(InputAction.UiTabPrev))
+        {
+            _computerPanel.SelectedProgram = (_computerPanel.SelectedProgram + 3) % 4;
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiRight) || Controls.PressedOnce(InputAction.UiTabNext))
+        {
+            _computerPanel.SelectedProgram = (_computerPanel.SelectedProgram + 1) % 4;
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.ComputerLoad1))
+        {
+            LoadComputerProgram(0);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.ComputerLoad2))
+        {
+            LoadComputerProgram(1);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.ComputerLoad3))
+        {
+            LoadComputerProgram(2);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.ComputerLoad4))
+        {
+            LoadComputerProgram(3);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            LoadComputerProgram(_computerPanel.SelectedProgram);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.ComputerRun))
+        {
+            _client.Send(new ComputerRunCommand(1, _commandSequence++));
+        }
+        else if (Controls.PressedOnce(InputAction.ComputerStop))
+        {
+            _client.Send(new ComputerStopCommand(1, _commandSequence++));
+        }
+    }
+
+    private void LoadComputerProgram(int index)
+    {
+        _computerPanel.SelectedProgram = Math.Clamp(index, 0, 3);
+        _client.Send(new ComputerLoadCommand(1, _commandSequence++, _computerPanel.SelectedProgram));
+    }
+
+    private void OpenPalette()
+    {
+        SimulationSnapshot? latest = _client.Latest;
+        var state = new PaletteState(
+            DockedStation: latest?.DockedStation ?? false,
+            LandingPhase: latest?.Landing.Phase ?? LandingPhase.None,
+            Destroyed: latest?.Destroyed ?? false,
+            HasStation: _model.HasStation,
+            AutoNavActive: latest?.AutoNav.Active ?? false,
+            CascadePhase: latest?.CascadeDrive.Phase ?? CascadeDrivePhase.Idle,
+            HasTarget: latest is not null && (latest.TargetBodyIndex >= 0 || latest.TargetBodyIndex == WorldSimulation.StationTargetIndex));
+        ReleaseFlightControls();
+        _paletteOpen = true;
+        _palettePanel.Entries = PaletteModel.Build(state);
+        _palettePanel.Selected = 0;
+        _palettePanel.Visible = true;
+        Controls.Push(InputContext.Palette);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void ClosePalette()
+    {
+        if (!_paletteOpen)
+        {
+            return;
+        }
+
+        _paletteOpen = false;
+        _palettePanel.Visible = false;
+        Controls.Pop(InputContext.Palette);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void HandlePaletteCommands()
+    {
+        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
+        {
+            ClosePalette();
+            return;
+        }
+
+        int count = _palettePanel.Entries.Count;
+        if (count > 0)
+        {
+            if (Controls.RepeatPressed(InputAction.UiUp))
+            {
+                _palettePanel.Selected = (_palettePanel.Selected - 1 + count) % count;
+                return;
+            }
+
+            if (Controls.RepeatPressed(InputAction.UiDown))
+            {
+                _palettePanel.Selected = (_palettePanel.Selected + 1) % count;
+                return;
+            }
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            if (count == 0)
+            {
+                ClosePalette();
+                return;
+            }
+
+            PaletteEntry entry = _palettePanel.Entries[Math.Clamp(_palettePanel.Selected, 0, count - 1)];
+            if (!entry.Enabled)
+            {
+                AudioDirector.PlayUi(UiCue.Denied);
+                Controls.Vibrate(0.2f, 0.0f, 0.08f);
+                return;
+            }
+
+            ExecutePaletteCommand(entry.Command);
+        }
+    }
+
+    private void ExecutePaletteCommand(PaletteCommand command)
+    {
+        ClosePalette();
+        if (command == PaletteCommand.Close)
+        {
+            return;
+        }
+
+        SimulationSnapshot? latest = _client.Latest;
+        LandingPhase phase = latest?.Landing.Phase ?? LandingPhase.None;
+        bool landingActive = phase != LandingPhase.None;
+        switch (command)
+        {
+            case PaletteCommand.Market:
+                if (latest?.DockedStation ?? false)
+                {
+                    OpenMarketPanel();
+                }
+
+                break;
+
+            case PaletteCommand.Board:
+                if (latest is not null && latest.DockedStation)
+                {
+                    OpenMissionPanel(latest);
+                }
+
+                break;
+
+            case PaletteCommand.Refuel:
+                _client.Send(new RefuelCommand(1, _commandSequence++));
+                break;
+
+            case PaletteCommand.Computer:
+                OpenComputerPanel(latest);
+                break;
+
+            case PaletteCommand.Guide:
+                OpenGuidePanel();
+                break;
+
+            case PaletteCommand.Map:
+                if (!landingActive)
+                {
+                    OpenMapPanel(latest);
+                }
+
+                break;
+
+            case PaletteCommand.AutoNav:
+                HandleAutoNavigateKey(latest);
+                break;
+
+            case PaletteCommand.Cascade:
+                HandleCascadeKey(latest);
+                break;
+
+            case PaletteCommand.LandTakeoff:
+                HandleLandingKey(latest, phase);
+                break;
+
+            case PaletteCommand.Dock:
+                if (!landingActive)
+                {
+                    HandleStationDockKey(latest);
+                }
+
+                break;
+
+            case PaletteCommand.LeaveStation:
+                if (latest is not null && latest.DockedStation)
+                {
+                    OpenDockedHub(latest);
+                }
+
+                break;
+
+            case PaletteCommand.Close:
+            default:
+                break;
+        }
+    }
+
+    private void HandleFlightContextKey(SimulationSnapshot? latest, LandingPhase phase)
+    {
+        if (latest is null || latest.Destroyed)
+        {
+            return;
+        }
+
+        if (phase == LandingPhase.Landed)
+        {
+            HandleLandingKey(latest, phase);
+            return;
+        }
+
+        if (phase is LandingPhase.Descent or LandingPhase.Takeoff)
+        {
+            return;
+        }
+
+        if (HasLandingCandidate(latest))
+        {
+            HandleLandingKey(latest, phase);
+            return;
+        }
+
+        if (_model.HasStation && _model.DistanceToStation(latest.Position, latest.SimTime) <= _model.StationCaptureRadius)
+        {
+            HandleStationDockKey(latest);
+            return;
+        }
+
+        ShowMessage("НЕТ ЦЕЛИ В КОРИДОРЕ ПОСАДКИ · СТАНЦИЯ ВНЕ ЗОНЫ СТЫКОВКИ");
+        Controls.Vibrate(0.2f, 0.0f, 0.08f);
+    }
+
+    private bool HasLandingCandidate(SimulationSnapshot latest)
+    {
+        if (latest.DockedStation || latest.Supercruise)
+        {
+            return false;
+        }
+
+        if (latest.TargetBodyIndex >= 0 && latest.TargetBodyIndex < _model.BodyCount)
+        {
+            SystemBody targetBody = _model.Body(latest.TargetBodyIndex);
+            if (targetBody.Planet.Type != PlanetType.GasGiant)
+            {
+                double targetDistance = _model.DistanceToBody(latest.TargetBodyIndex, latest.Position, latest.SimTime);
+                if (targetDistance <= _model.LandingApproachRadius(latest.TargetBodyIndex))
+                {
+                    return true;
+                }
+            }
+        }
+
+        for (int i = 0; i < _model.BodyCount; i++)
+        {
+            if (_model.Body(i).Planet.Type == PlanetType.GasGiant)
+            {
+                continue;
+            }
+
+            if (_model.DistanceToBody(i, latest.Position, latest.SimTime) <= _model.LandingApproachRadius(i))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Показывает короткое сообщение в строке цели (отказ команды, подсказка).</summary>
@@ -1917,9 +2463,10 @@ public partial class SystemFlightView : Node3D
     {
         // Мышь работает как короткий импульс угловой скорости: после движения стик
         // возвращается в центр, поэтому корабль не «уезжает» сам по себе.
+        double mouseScale = MouseSensitivity * Controls.Settings.MouseSensitivity;
         _mouseRotation = new Vector3D(
-            Math.Clamp(_mouseRotation.X - (_mouseDelta.Y * MouseSensitivity), -1.0, 1.0),
-            Math.Clamp(_mouseRotation.Y + (_mouseDelta.X * MouseSensitivity), -1.0, 1.0),
+            Math.Clamp(_mouseRotation.X - (_mouseDelta.Y * mouseScale), -1.0, 1.0),
+            Math.Clamp(_mouseRotation.Y + (_mouseDelta.X * mouseScale), -1.0, 1.0),
             0.0);
         _mouseDelta = Vector2.Zero;
         _mouseRotation *= Math.Exp(-10.0 * tickSeconds);
@@ -1935,24 +2482,12 @@ public partial class SystemFlightView : Node3D
             _lastRotation = rotation;
         }
 
-        // Аналоговая тяга: Shift/Ctrl задают цель, а уровень тяги плавно к ней подходит.
-        // Резкий «вкл/выкл» на полной тяге — главная причина ощущения телепорта.
-        double target = 0.0;
-        if (Input.IsKeyPressed(Key.Shift) || Input.IsKeyPressed(Key.Space))
-        {
-            target += 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.Ctrl))
-        {
-            target -= 1.0;
-        }
-
-        _thrustLevel += (target - _thrustLevel) * (1.0 - Math.Exp(-ThrustResponse * tickSeconds));
-        if (Math.Abs(_thrustLevel) < 0.002)
-        {
-            _thrustLevel = 0.0;
-        }
+        // Аналоговая тяга: клавиши Shift/Space/Ctrl дают цель ±1 (как раньше), триггеры RT/LT — аналог;
+        // уровень тяги плавно к ней подходит.
+        double target = FlightInputMath.ThrustTargetAnalog(
+            Controls.Strength(InputAction.FlightThrustForward),
+            Controls.Strength(InputAction.FlightThrustBack));
+        _thrustLevel = FlightInputMath.SmoothThrust(_thrustLevel, target, ThrustResponse, tickSeconds);
 
         var thrust = new Vector3D(_thrustLevel, 0.0, 0.0);
         if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
@@ -1964,47 +2499,22 @@ public partial class SystemFlightView : Node3D
 
     private Vector3D ReadRotation()
     {
-        double pitch = 0.0;
-        double yaw = 0.0;
-        double roll = 0.0;
-
-        if (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up))
-        {
-            pitch += 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down))
-        {
-            pitch -= 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left))
-        {
-            roll -= 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right))
-        {
-            roll += 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.Q))
-        {
-            yaw -= 1.0;
-        }
-
-        if (Input.IsKeyPressed(Key.E))
-        {
-            yaw += 1.0;
-        }
-
-        return new Vector3D(
-            Math.Clamp(pitch + _mouseRotation.X, -1.0, 1.0),
-            Math.Clamp(yaw + _mouseRotation.Y, -1.0, 1.0),
-            Math.Clamp(roll, -1.0, 1.0));
+        // Действия InputMap смешивают клавиши/WASD (физические коды) и стики/бамперы геймпада:
+        // цифровые ±1 остаются ровно ±1, аналог проходит мёртвую зону/экспоненту из настроек.
+        double pitchUp = Controls.Axis(InputAction.FlightPitchDown, InputAction.FlightPitchUp);
+        double yawRight = Controls.Axis(InputAction.FlightYawLeft, InputAction.FlightYawRight);
+        double rollRight = Controls.Axis(InputAction.FlightRollLeft, InputAction.FlightRollRight);
+        FlightAxes axes = FlightInputMath.ComputeRotationFromAxes(
+            pitchUp,
+            yawRight,
+            rollRight,
+            _mouseRotation.X,
+            _mouseRotation.Y,
+            Controls.Settings);
+        return new Vector3D(axes.Pitch, axes.Yaw, axes.Roll);
     }
 
-    private void CycleTarget()
+    private void CycleTarget(int direction)
     {
         int count = _model.BodyCount;
         bool hasStation = _model.HasStation;
@@ -2013,45 +2523,34 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        int selectable = count + (hasStation ? 1 : 0);
         int current = _client.Latest?.TargetBodyIndex ?? -1;
         int next;
-        if (current == WorldSimulation.StationTargetIndex)
+        if (current == WorldSimulation.StationTargetIndex && hasStation)
         {
-            // Станция — последнее звено цикла: после неё снова первая планета.
-            next = count > 0 ? 0 : WorldSimulation.StationTargetIndex;
+            // Станция — последнее звено цикла: после неё снова первая планета (или наоборот).
+            int nextSlot = ((count + direction) % selectable + selectable) % selectable;
+            next = nextSlot >= count ? WorldSimulation.StationTargetIndex : nextSlot;
         }
         else if (current < 0 || current >= count)
         {
-            next = count > 0 ? 0 : WorldSimulation.StationTargetIndex;
-        }
-        else if (hasStation && current == count - 1)
-        {
-            next = WorldSimulation.StationTargetIndex;
+            if (direction > 0)
+            {
+                next = count > 0 ? 0 : WorldSimulation.StationTargetIndex;
+            }
+            else
+            {
+                next = hasStation ? WorldSimulation.StationTargetIndex : Math.Max(0, count - 1);
+            }
         }
         else
         {
-            next = (current + 1) % count;
+            int nextSlot = ((current + direction) % selectable + selectable) % selectable;
+            next = nextSlot >= count ? WorldSimulation.StationTargetIndex : nextSlot;
         }
 
         _client.Send(new SetTargetCommand(1, _commandSequence++, next));
-    }
-
-    private bool PressedOnce(Key key)
-    {
-        bool now = Input.IsKeyPressed(key);
-        bool was = _pressedLastFrame.Contains(key);
-        if (now && !was)
-        {
-            _pressedLastFrame.Add(key);
-            return true;
-        }
-
-        if (!now && was)
-        {
-            _pressedLastFrame.Remove(key);
-        }
-
-        return false;
+        AudioDirector.PlayUi(UiCue.Click, -6f);
     }
 
     /// <summary>
@@ -2528,8 +3027,9 @@ public partial class SystemFlightView : Node3D
     private string BuildFlightTargetText(SimulationSnapshot s)
     {
         bool targetIsStation = s.TargetBodyIndex == WorldSimulation.StationTargetIndex && _model.HasStation;
-        string autoHint = s.AutoNav.Active ? "N: отмена автопилота" : "N — автонавигация";
-        string cascadeHint = s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "J: отмена зарядки" : "J — Каскадёр";
+        string autoHint = Controls.Format(s.AutoNav.Active ? "{autonav}: отмена автопилота" : "{autonav} — автонавигация");
+        string cascadeHint = Controls.Format(s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "{cascade}: отмена зарядки" : "{cascade} — Каскадёр");
+        string dockHint = Controls.Format("{dock}: стыковка");
 
         // Подсказка о стыковке со станцией: зона guided capture 0.05 а.е.
         if (_model.HasStation)
@@ -2538,8 +3038,8 @@ public partial class SystemFlightView : Node3D
             if (stationDistance <= _model.StationCaptureRadius)
             {
                 return targetIsStation
-                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → G: стыковка · {autoHint}"
-                    : $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → G: стыковка";
+                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint} · {autoHint}"
+                    : $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}";
             }
 
             if (stationDistance <= _model.StationCaptureRadius * 2.0 && !targetIsStation)
@@ -2565,7 +3065,7 @@ public partial class SystemFlightView : Node3D
             }
             else if (distance <= approachRadius)
             {
-                prompt = " → F: посадка";
+                prompt = Controls.Format(" → {land}: посадка");
             }
             else
             {
@@ -2575,7 +3075,7 @@ public partial class SystemFlightView : Node3D
             return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt} · {autoHint} · {cascadeHint}";
         }
 
-        return "Цель не выбрана (T)";
+        return Controls.Format("Цель не выбрана ({target_next})");
     }
 
     private void UpdateHud(SimulationSnapshot s, SimulationSnapshot latest, double delta)
@@ -2717,7 +3217,7 @@ public partial class SystemFlightView : Node3D
         string targetText;
         if (s.Destroyed)
         {
-            targetText = "КОРАБЛЬ РАЗРУШЕН · Esc — меню";
+            targetText = Controls.Format("КОРАБЛЬ РАЗРУШЕН · {pause} — меню");
         }
         else if (landing.Phase == LandingPhase.Descent)
         {
@@ -2746,13 +3246,17 @@ public partial class SystemFlightView : Node3D
             string gravityG = landing.SurfaceGravityG.ToString("0.00", CultureInfo.InvariantCulture);
             string latitude = landing.SiteLatitudeDeg.ToString("0.0", CultureInfo.InvariantCulture);
             string longitude = landing.SiteLongitudeDeg.ToString("0.0", CultureInfo.InvariantCulture);
-            string hint = s.Fuel + 1e-9 < LandingProfile.TakeoffFuelCost ? "F — взлёт (мало топлива)" : "F — взлёт";
+            string hint = Controls.Format(s.Fuel + 1e-9 < LandingProfile.TakeoffFuelCost
+                ? "{land} — взлёт (мало топлива)"
+                : "{land} — взлёт");
             targetText =
                 $"ПОСАДКА: {name} · {latitude}° {longitude}° · g {gravityG} ({gravityMs2} м/с²) · {hint}";
         }
         else if (s.DockedStation)
         {
-            targetText = $"СТЫКОВКА: «{s.StationName}» → E: станция · M: рынок · L: доска · Shift — отход";
+            targetText = Controls.HintDevice == InputDeviceKind.KeyboardMouse
+                ? Controls.Format($"СТЫКОВКА: «{s.StationName}» → {{interact}}: станция · {{market}}: рынок · {{board}}: доска · {{thrust_forward}} — отход")
+                : Controls.Format($"СТЫКОВКА: «{s.StationName}» → {{interact}}: станция · {{palette}}: рынок/доска/ПК · {{thrust_forward}} — отход");
         }
         else
         {

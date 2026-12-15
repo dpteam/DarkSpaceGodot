@@ -55,8 +55,17 @@ public partial class HubHudOverlay : Control
     /// <summary>Текст контекстного промпта без клавиши (например, «Терминал контрактов»).</summary>
     public string PromptText { get; set; } = string.Empty;
 
+    /// <summary>Глиф клавиши промпта под текущее устройство («E», «A», «✕»).</summary>
+    public string PromptKey { get; set; } = "E";
+
     /// <summary>Прозрачность промпта 0..1.</summary>
     public float PromptAlpha { get; set; }
+
+    /// <summary>Прогресс удержания для выхода в меню 0..1 (0 — не показывать).</summary>
+    public float HoldProgress { get; set; }
+
+    /// <summary>Подпись удержания (например, «Удерживайте (Start) — выход в меню»).</summary>
+    public string HoldLabel { get; set; } = string.Empty;
 
     /// <summary>Фаза пульсации клавиши промпта (секунды) для лёгкого мерцания рамки.</summary>
     public float PulseTime { get; set; }
@@ -166,6 +175,28 @@ public partial class HubHudOverlay : Control
         {
             DrawTopHintBar(font, HintText, HintAlpha);
             DrawPrompt(font);
+            DrawHold(font);
+        }
+    }
+
+    private void DrawHold(Font font)
+    {
+        if (HoldProgress <= 0.001f)
+        {
+            return;
+        }
+
+        const float barW = 240.0f;
+        const float barH = 8.0f;
+        float x = Mathf.Round((640.0f - barW) * 0.5f);
+        float y = 364.0f;
+        float progress = Mathf.Clamp(HoldProgress, 0.0f, 1.0f);
+        DrawRect(new Rect2(x - 2.0f, y - 2.0f, barW + 4.0f, barH + 4.0f), new Color(0.012f, 0.02f, 0.045f, 0.86f));
+        DrawRect(new Rect2(x, y, barW, barH), new Color(0.10f, 0.14f, 0.22f, 1.0f));
+        DrawRect(new Rect2(x, y, barW * progress, barH), ColAmber);
+        if (!string.IsNullOrEmpty(HoldLabel))
+        {
+            DrawTextCentered(font, 320.0f, y - 6.0f, HoldLabel, 10, ColCyanBright, shadow: true);
         }
     }
 
@@ -193,7 +224,7 @@ public partial class HubHudOverlay : Control
             return;
         }
 
-        const string key = "E";
+        string key = string.IsNullOrEmpty(PromptKey) ? "E" : PromptKey;
         const int fontSize = 13;
         float labelWidth = font.GetStringSize(PromptText, HorizontalAlignment.Left, -1.0f, fontSize).X;
         float keyBox = 26.0f;
@@ -243,7 +274,7 @@ public partial class HubHudOverlay : Control
 
         if (font != null)
         {
-            DrawBottomHintBar(font, "[Enter / Esc] — пропустить", HintAlpha);
+            DrawBottomHintBar(font, HintText, HintAlpha);
         }
     }
 

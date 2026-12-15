@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.Gameplay.Intro;
@@ -1544,7 +1545,7 @@ public partial class StationIntroView
         _hud.Mode = IntroHudOverlay.HudMode.Hall;
         _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
         _hud.LocationAlpha = Clamp01((t - 0.22f) / 0.4f);
-        _hud.HintText = airlock ? "[Esc] — пропустить" : "[Enter / D / клик] — к шлюзу · [Esc] — пропустить";
+        _hud.HintText = Controls.IntroHint(airlock);
         _hud.HintAlpha = promptAlpha;
 
         if (fadeIn > 0.004f)
@@ -1702,7 +1703,7 @@ public partial class StationIntroView
         _hud.LaunchVisibleChars = visible;
         _hud.LaunchCaptionAlpha = capA;
         _hud.LaunchCursorVisible = Mathf.Sin(t * 24.0f) > 0.0f;
-        _hud.HintText = "[Enter / Esc] — пропустить";
+        _hud.HintText = Controls.StationLaunchHint();
         _hud.HintAlpha = Clamp01((t - 0.7f) / 0.3f);
 
         return 1.0f - Smooth01(Clamp01(t / 0.62f));

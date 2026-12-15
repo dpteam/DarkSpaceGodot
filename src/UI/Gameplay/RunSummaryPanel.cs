@@ -1,7 +1,9 @@
 using System;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -32,6 +34,9 @@ public partial class RunSummaryPanel : Control
 
     /// <summary>Последний дискретный снимок симуляции (источник итогов смены).</summary>
     public SimulationSnapshot? Snapshot { get; set; }
+
+    /// <summary>Прогресс удержания выхода в меню 0..1 (0 — не показывать).</summary>
+    public float HoldProgress { get; set; }
 
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
@@ -274,8 +279,8 @@ public partial class RunSummaryPanel : Control
         // Кнопки-подсказки внизу.
         float buttonY = y + h - 44f;
         const float buttonH = 28f;
-        const float enterW = 190f;
-        const float escW = 150f;
+        float enterW = Controls.HintDevice == InputDeviceKind.KeyboardMouse ? 190f : 170f;
+        float escW = Controls.HintDevice == InputDeviceKind.KeyboardMouse ? 150f : 230f;
         const float buttonGap = 14f;
         float buttonsLeft = x + ((w - (enterW + escW + buttonGap)) * 0.5f);
         var enterRect = new Rect2(buttonsLeft, buttonY, enterW, buttonH);
@@ -284,20 +289,26 @@ public partial class RunSummaryPanel : Control
         DrawRect(enterRect, RunUiFormat.Green, false, 1.5f);
         DrawRect(escRect, new Color(0.025f, 0.037f, 0.06f, 0.9f));
         DrawRect(escRect, RunUiFormat.Cyan, false, 1f);
+        if (HoldProgress > 0.001f)
+        {
+            float fillW = Mathf.Clamp(HoldProgress, 0f, 1f) * (escW - 4f);
+            DrawRect(new Rect2(escRect.Position.X + 2f, escRect.Position.Y + buttonH - 5f, fillW, 3f), RunUiFormat.Green);
+        }
+
         DrawString(
             font,
-            new Vector2(enterRect.Position.X, enterRect.Position.Y + 19f),
-            "Enter — Ещё рейс",
+            new Vector2(enterRect.Position.X + 6f, enterRect.Position.Y + 19f),
+            RunUiFormat.FitSingleLine(font, Controls.SummaryNextLabel(), enterW - 12f, ButtonFont),
             HorizontalAlignment.Center,
-            enterW,
+            enterW - 12f,
             ButtonFont,
             RunUiFormat.Green);
         DrawString(
             font,
-            new Vector2(escRect.Position.X, escRect.Position.Y + 19f),
-            "Esc — В меню",
+            new Vector2(escRect.Position.X + 6f, escRect.Position.Y + 19f),
+            RunUiFormat.FitSingleLine(font, Controls.SummaryExitLabel(), escW - 12f, ButtonFont),
             HorizontalAlignment.Center,
-            escW,
+            escW - 12f,
             ButtonFont,
             RunUiFormat.Cyan);
     }

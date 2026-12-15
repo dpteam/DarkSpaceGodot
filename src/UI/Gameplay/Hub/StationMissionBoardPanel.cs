@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -71,12 +73,23 @@ public partial class StationMissionBoardPanel : Control
     private string _notice = string.Empty;
     private bool _noticeWarning;
     private ulong _openedFrame;
+    private readonly HoldTracker _abandonHold = new();
+    private float _abandonProgress;
 
     /// <summary>Игрок принял выбранный контракт (аргумент — предложение с абсолютным <c>OfferIndex</c>).</summary>
     public event Action<MissionOffer>? OfferAccepted;
 
+    /// <summary>Игрок удержал кнопку расторжения активного контракта (хост шлёт <c>AbandonMissionCommand</c>).</summary>
+    public event Action? AbandonRequested;
+
     /// <summary>Доска закрыта (<c>Esc</c>/<c>L</c>, кликом-хостом или <see cref="Close"/>).</summary>
     public event Action? Closed;
+
+    /// <summary>Разрешено ли расторжение активного контракта (включает хост в доке при активном контракте).</summary>
+    public bool AbandonEnabled { get; set; }
+
+    /// <summary>Прогресс удержания расторжения 0..1 (для полоски).</summary>
+    public float AbandonHoldProgress => _abandonProgress;
 
     /// <summary>Открыта ли доска в данный момент.</summary>
     public bool IsOpen => _isOpen;
@@ -218,6 +231,9 @@ public partial class StationMissionBoardPanel : Control
         _notice = string.Empty;
         _noticeWarning = false;
         _selectedIndex = 0;
+        _abandonHold.Reset();
+        _abandonProgress = 0f;
+        AbandonEnabled = false;
         QueueRedraw();
         Closed?.Invoke();
     }
@@ -355,6 +371,116 @@ public partial class StationMissionBoardPanel : Control
         }
     }
 
+    /// <summary>Обрабатывает каноническое действие роутера (клавиатура и геймпад).</summary>
+    public void HandleAction(InputAction action)
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        switch (action)
+        {
+            case InputAction.UiBack:
+            case InputAction.UiPause:
+                Close();
+                return;
+            case InputAction.UiUp:
+                SelectPrevious();
+                return;
+            case InputAction.UiDown:
+                SelectNext();
+                return;
+            case InputAction.UiConfirm:
+            case InputAction.UiInteract:
+                Confirm();
+                return;
+            case InputAction.MissionAbandon:
+                if (CanAbandon())
+                {
+                    RequestAbandon();
+                }
+
+                return;
+        }
+    }
+
+    private bool CanAbandon() => _isOpen && AbandonEnabled && _activeMission is not null;
+
+    private void RequestAbandon()
+    {
+        _activeMission = null;
+        _pendingOffer = null;
+        AbandonEnabled = false;
+        _abandonHold.Reset();
+        _abandonProgress = 0f;
+        _notice = "Контракт расторгнут (репутация −3).";
+        _noticeWarning = true;
+        QueueRedraw();
+        AbandonRequested?.Invoke();
+    }
+
+    private void HandleActions(double delta)
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            Close();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            SelectNext();
+        }
+        else if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            SelectPrevious();
+        }
+        else if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
+        {
+            Confirm();
+        }
+
+        bool canAbandon = CanAbandon();
+        bool abandonPressed = canAbandon && Controls.IsPressed(InputAction.MissionAbandon);
+        if (Controls.Settings.HoldToConfirm)
+        {
+            if (_abandonHold.Advance(delta, abandonPressed, InputTuning.HoldSeconds))
+            {
+                RequestAbandon();
+                return;
+            }
+
+            _abandonProgress = (float)_abandonHold.Progress01(InputTuning.HoldSeconds);
+        }
+        else
+        {
+            _abandonHold.Reset();
+            _abandonProgress = 0f;
+            if (canAbandon && Controls.PressedOnce(InputAction.MissionAbandon))
+            {
+                RequestAbandon();
+                return;
+            }
+        }
+
+        if (_abandonProgress > 0f)
+        {
+            QueueRedraw();
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        HandleActions(delta);
+    }
+
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
@@ -390,14 +516,10 @@ public partial class StationMissionBoardPanel : Control
             return;
         }
 
-        if (@event is InputEventKey { Pressed: true, Echo: false } keyEvent)
+        // Клавиатура и геймпад обрабатываются действиями роутера в _Process.
+        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion)
         {
-            Key key = ResolveKey(keyEvent);
-            if (key != Key.None)
-            {
-                HandleKey(key);
-                ConsumeInput();
-            }
+            ConsumeInput();
         }
     }
 
@@ -534,7 +656,7 @@ public partial class StationMissionBoardPanel : Control
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 46f),
-            "Новые контракты — после закрытия текущего · Esc/L — закрыть",
+            Controls.Format("Новые контракты — после закрытия текущего · {back} — закрыть"),
             HorizontalAlignment.Left,
             -1f,
             SmallFont,
@@ -579,7 +701,7 @@ public partial class StationMissionBoardPanel : Control
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 46f),
-            "Контракт выбран. Закройте доску (Esc) и следуйте к кораблю.",
+            Controls.Format("Контракт выбран. Закройте доску ({back}) и следуйте к кораблю."),
             HorizontalAlignment.Left,
             -1f,
             SmallFont,
@@ -808,10 +930,7 @@ public partial class StationMissionBoardPanel : Control
 
     private void DrawFooter(Font font, float x, float y, float w, float panelH)
     {
-        string hints = VisibleOfferCount > 0
-            ? "W/S или ↑/↓ — выбор · Enter/Space — принять · Esc/L — закрыть"
-            : "Доска пуста · Esc/L — закрыть";
-
+        string hints = Controls.HubBoardHint(VisibleOfferCount > 0, CanAbandon());
         DrawString(
             font,
             new Vector2(x + 15f, y + panelH - 10f),
@@ -820,6 +939,16 @@ public partial class StationMissionBoardPanel : Control
             -1f,
             SmallFont,
             StationHubUiTheme.TextDim);
+
+        if (_abandonProgress > 0.001f)
+        {
+            float barX = x + 15f;
+            float barY = y + panelH - 19f;
+            float barW = w - 30f;
+            const float barH = 4f;
+            DrawRect(new Rect2(barX, barY, barW, barH), StationHubUiTheme.ChoiceBg);
+            DrawRect(new Rect2(barX, barY, barW * Mathf.Clamp(_abandonProgress, 0f, 1f), barH), StationHubUiTheme.Yellow);
+        }
     }
 
     private string PlanetPhraseFor(int bodyIndex)

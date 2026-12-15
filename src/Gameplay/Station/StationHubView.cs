@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.UI.Guide;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -131,6 +134,21 @@ public partial class StationHubView : Node3D
     private PlanetType _planetType = PlanetType.Desert;
     private int _crewCount = 1;
     private bool _inputBlocked;
+    private GuidePanel? _guidePanel;
+    private bool _guideOpen;
+    private readonly HoldTracker _exitHold = new();
+    private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
+    private static readonly InputAction[] GuideNavigateActions =
+    {
+        InputAction.UiLeft,
+        InputAction.UiRight,
+        InputAction.UiPageUp,
+        InputAction.UiPageDown,
+        InputAction.UiTabPrev,
+        InputAction.UiTabNext,
+        InputAction.UiConfirm,
+        InputAction.GuideBackToList,
+    };
 
     // Процедурные данные, детерминированно построенные из мирового сида.
     private PlanetLook _look;
@@ -221,6 +239,7 @@ public partial class StationHubView : Node3D
         ProcessMode = ProcessModeEnum.Always;
         SetProcessInput(true);
         EnsureBuilt();
+        EnsureGuidePanel();
 
         if (!_startedOnce)
         {
@@ -239,10 +258,28 @@ public partial class StationHubView : Node3D
     /// <inheritdoc />
     public override void _ExitTree()
     {
-        if (IsPlaying || _mouseCaptured)
+        // Режим мыши — зона ответственности autoload'а Controls (контекстный стек).
+    }
+
+    private void EnsureGuidePanel()
+    {
+        if (_guidePanel != null || _hudLayer == null)
         {
-            ReleaseMouse();
+            return;
         }
+
+        var scene = GD.Load<PackedScene>(GuidePanelScene);
+        if (scene is null)
+        {
+            return;
+        }
+
+        _guidePanel = scene.Instantiate<GuidePanel>();
+        _guidePanel.Name = "HubGuide";
+        _guidePanel.Visible = false;
+        _guidePanel.MouseFilter = Control.MouseFilterEnum.Stop;
+        _hudLayer.AddChild(_guidePanel);
+        _guidePanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
     }
 
     private void StartStandaloneIfIdle()
@@ -311,10 +348,12 @@ public partial class StationHubView : Node3D
         _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
-        _hud.HintText = ControlsHint;
+        _hud.HintText = Controls.StationHint();
         _hud.HintAlpha = 1.0f;
         _hud.PromptText = string.Empty;
         _hud.PromptAlpha = 0.0f;
+        _hud.HoldProgress = 0f;
+        _hud.HoldLabel = string.Empty;
         _hud.OverlayColor = new Color(0.012f, 0.016f, 0.035f);
         _hud.OverlayAlpha = 1.0f;
 
@@ -322,7 +361,10 @@ public partial class StationHubView : Node3D
         SetProcess(true);
         SetPhysicsProcess(true);
         SetProcessInput(true);
-        CaptureMouse();
+        _exitHold.Reset();
+        _guideOpen = false;
+        _guidePanel?.Close();
+        Controls.Reset(InputContext.StationRoam);
         UpdateHud(0.0f);
         Log.Info("StationHub", $"Хаб станции запущен: «{_stationName}», планета {_planetType}, экипаж {_crewCount}, сид 0x{_worldSeed:X16}.");
     }
@@ -341,26 +383,20 @@ public partial class StationHubView : Node3D
         }
 
         _inputBlocked = blocked;
-        _keysDown.Clear();
         _jumpQueued = false;
+        _exitHold.Reset();
         if (_phase != HubPhase.Roam)
         {
             return;
         }
 
-        if (blocked)
+        if (blocked && _player != null)
         {
-            ReleaseMouse();
-            if (_player != null)
-            {
-                Vector3 v = _player.Velocity;
-                _player.Velocity = new Vector3(0.0f, v.Y, 0.0f);
-            }
+            Vector3 v = _player.Velocity;
+            _player.Velocity = new Vector3(0.0f, v.Y, 0.0f);
         }
-        else
-        {
-            CaptureMouse();
-        }
+
+        // Режим мыши (Visible/Captured) выводится из стека контекстов Controls (StationRoam/StationModal).
     }
 
     /// <summary>Немедленно завершает прогулку и посадку: поднимает <see cref="FinishedEventHandler"/> и вызывает <c>onBoardShip</c>.</summary>
@@ -394,12 +430,18 @@ public partial class StationHubView : Node3D
         _onBoardShip = null;
         _onCancel = null;
         _inputBlocked = false;
-        _keysDown.Clear();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
+        _guideOpen = false;
+        _guidePanel?.Close();
+        _exitHold.Reset();
         HideAllStage();
         Visible = false;
-        ReleaseMouse();
+        if (Controls.In(InputContext.StationRoam) || Controls.In(InputContext.StationModal) || Controls.In(InputContext.StationLaunch))
+        {
+            Controls.Reset(InputContext.Menu);
+        }
+
         SetProcess(false);
         SetPhysicsProcess(false);
 
@@ -420,17 +462,17 @@ public partial class StationHubView : Node3D
 
         _phase = HubPhase.Launch;
         _launchTime = 0.0f;
-        _keysDown.Clear();
         _jumpQueued = false;
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
+        _exitHold.Reset();
         if (_player != null)
         {
             _player.Velocity = Vector3.Zero;
         }
 
-        ReleaseMouse();
+        Controls.Reset(InputContext.StationLaunch);
         SetStageVisible(hub: false, launch: true);
         _launchCamera.Current = true;
         PrepareLaunchStage();
@@ -441,7 +483,7 @@ public partial class StationHubView : Node3D
         _hud.LaunchLine2 = "СМЕНА НАЧАЛАСЬ · ДА ХРАНИТ ВАС АРХИТЕКТОР";
         _hud.LaunchVisibleChars = 0;
         _hud.LaunchCaptionAlpha = 0.0f;
-        _hud.HintText = "[Enter / Esc] — пропустить";
+        _hud.HintText = Controls.StationLaunchHint();
         _hud.HintAlpha = 0.0f;
         _hud.OverlayColor = new Color(0.90f, 0.98f, 1.0f);
         _hud.OverlayAlpha = 1.0f;
@@ -501,115 +543,212 @@ public partial class StationHubView : Node3D
 
         if (_phase == HubPhase.Launch)
         {
-            HandleLaunchInput(@event);
-            return;
-        }
-
-        if (_phase != HubPhase.Roam || _inputBlocked)
-        {
-            return;
-        }
-
-        if (@event is InputEventKey key)
-        {
-            HandleKeyEvent(key);
-        }
-        else if (@event is InputEventMouseMotion motion)
-        {
-            if (_mouseCaptured)
-            {
-                _camYaw -= motion.Relative.X * MouseSensitivity;
-                _camPitch = Mathf.Clamp(_camPitch + (motion.Relative.Y * MouseSensitivity), MinCameraPitch, MaxCameraPitch);
-                GetViewport()?.SetInputAsHandled();
-            }
-        }
-        else if (@event is InputEventMouseButton button && button.Pressed && button.ButtonIndex == MouseButton.Left)
-        {
-            if (!_mouseCaptured)
-            {
-                CaptureMouse();
-                GetViewport()?.SetInputAsHandled();
-            }
-        }
-    }
-
-    private void HandleLaunchInput(InputEvent @event)
-    {
-        if (@event is InputEventKey key && key.Pressed && !key.Echo)
-        {
-            if (key.Keycode is Key.Escape or Key.Enter or Key.KpEnter or Key.Space)
+            // Клавиши/геймпад сцены старта обрабатываются действиями в _Process; клик ЛКМ — здесь.
+            if (@event is InputEventMouseButton button && button.Pressed && button.ButtonIndex == MouseButton.Left)
             {
                 Skip();
+                GetViewport()?.SetInputAsHandled();
             }
 
-            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (_phase != HubPhase.Roam || _inputBlocked || _guideOpen)
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            if (Controls.In(InputContext.StationRoam) && Controls.AppFocused)
+            {
+                var lookSettings = Controls.Settings;
+                float sensitivity = MouseSensitivity * lookSettings.LookSensitivity;
+                _camYaw -= motion.Relative.X * sensitivity;
+                float pitchDelta = motion.Relative.Y * sensitivity * (lookSettings.InvertLookY ? -1f : 1f);
+                _camPitch = Mathf.Clamp(_camPitch + pitchDelta, MinCameraPitch, MaxCameraPitch);
+                GetViewport()?.SetInputAsHandled();
+            }
         }
         else if (@event is InputEventMouseButton button && button.Pressed && button.ButtonIndex == MouseButton.Left)
         {
-            Skip();
-            GetViewport()?.SetInputAsHandled();
+            // Возврат захвата мыши после alt-tab выполняет Controls; здесь гасим клик, чтобы он не ушёл в мир.
+            if (Controls.In(InputContext.StationRoam))
+            {
+                Controls.ApplyPointerMode(force: true);
+                GetViewport()?.SetInputAsHandled();
+            }
         }
     }
 
-    private void HandleKeyEvent(InputEventKey key)
+    private void HandleLaunchActions()
     {
-        Key primary = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
-        if (key.Pressed)
+        if (!Controls.In(InputContext.StationLaunch))
         {
-            if (key.Keycode != Key.None)
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiBack)
+            || Controls.PressedOnce(InputAction.UiInteract) || Controls.PressedOnce(InputAction.Jump))
+        {
+            Skip();
+        }
+    }
+
+    private void HandleGuideActions()
+    {
+        if (!_guideOpen || _guidePanel is null)
+        {
+            return;
+        }
+
+        bool keyboardBack = Controls.PressedOnce(InputAction.UiBack) && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.FlightGuide)
+            || Controls.PressedOnce(InputAction.PaletteOpen) || keyboardBack)
+        {
+            CloseHubGuide();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            if (!_guidePanel.HandleAction(InputAction.UiBack))
             {
-                _keysDown.Add(key.Keycode);
+                CloseHubGuide();
             }
 
-            if (key.PhysicalKeycode != Key.None)
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            _guidePanel.HandleAction(InputAction.UiDown);
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            _guidePanel.HandleAction(InputAction.UiUp);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.GuideBackToList))
+        {
+            _guidePanel.HandleAction(InputAction.GuideBackToList);
+            return;
+        }
+
+        foreach (InputAction action in GuideNavigateActions)
+        {
+            if (action is InputAction.UiUp or InputAction.UiDown)
             {
-                _keysDown.Add(key.PhysicalKeycode);
+                continue;
             }
 
-            if (!key.Echo)
+            if (Controls.PressedOnce(action))
             {
-                switch (primary)
-                {
-                    case Key.Escape:
-                        GetViewport()?.SetInputAsHandled();
-                        if (_onCancel != null)
-                        {
-                            Cancel();
-                        }
-                        else
-                        {
-                            Skip();
-                        }
+                _guidePanel.HandleAction(action);
+                return;
+            }
+        }
+    }
 
-                        return;
+    private void OpenHubGuide()
+    {
+        EnsureGuidePanel();
+        if (_guideOpen || _guidePanel is null)
+        {
+            return;
+        }
 
-                    case Key.E:
-                    case Key.Enter:
-                    case Key.KpEnter:
-                        GetViewport()?.SetInputAsHandled();
-                        TryInteract();
-                        return;
+        _guideOpen = true;
+        _guidePanel.Open();
+        Controls.Push(InputContext.GuideModal);
+        Controls.Vibrate(0.15f, 0.1f, 0.08f);
+    }
 
-                    case Key.Space:
-                        _jumpQueued = true;
-                        GetViewport()?.SetInputAsHandled();
-                        return;
-                }
+    private void CloseHubGuide()
+    {
+        if (!_guideOpen)
+        {
+            return;
+        }
+
+        _guideOpen = false;
+        _guidePanel?.Close();
+        Controls.Pop(InputContext.GuideModal);
+    }
+
+    private void HandleRoamActions(double dt)
+    {
+        if (_inputBlocked || _guideOpen || !Controls.In(InputContext.StationRoam))
+        {
+            _exitHold.Reset();
+            _hud.HoldProgress = 0f;
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiInteract))
+        {
+            if (_currentInteractable != null)
+            {
+                TryInteract();
+            }
+            else if (Controls.LastDevice != InputDeviceKind.KeyboardMouse)
+            {
+                // На геймпаде A вне зоны взаимодействия = прыжок.
+                _jumpQueued = true;
+            }
+        }
+
+        if (Controls.PressedOnce(InputAction.Jump))
+        {
+            _jumpQueued = true;
+        }
+
+        if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.PaletteOpen))
+        {
+            OpenHubGuide();
+            return;
+        }
+
+        bool exitPressed = Controls.IsPressed(InputAction.UiPause);
+        bool holdRequired = Controls.Settings.HoldToConfirm
+            && (Controls.LastDevice != InputDeviceKind.KeyboardMouse || Controls.Settings.HoldToExitKeyboard);
+        if (!holdRequired)
+        {
+            _exitHold.Reset();
+            _hud.HoldProgress = 0f;
+            _hud.HoldLabel = string.Empty;
+            if (Controls.PressedOnce(InputAction.UiPause))
+            {
+                TriggerHubExit();
             }
 
-            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (_exitHold.Advance(dt, exitPressed, InputTuning.HoldSeconds))
+        {
+            TriggerHubExit();
+            return;
+        }
+
+        _hud.HoldProgress = exitPressed ? (float)_exitHold.Progress01(InputTuning.HoldSeconds) : 0f;
+        _hud.HoldLabel = exitPressed ? Controls.HoldExitLabel() : string.Empty;
+    }
+
+    private void TriggerHubExit()
+    {
+        _exitHold.Reset();
+        _hud.HoldProgress = 0f;
+        if (_onCancel != null)
+        {
+            Cancel();
         }
         else
         {
-            if (key.Keycode != Key.None)
-            {
-                _keysDown.Remove(key.Keycode);
-            }
-
-            if (key.PhysicalKeycode != Key.None)
-            {
-                _keysDown.Remove(key.PhysicalKeycode);
-            }
+            Skip();
         }
     }
 
@@ -637,14 +776,21 @@ public partial class StationHubView : Node3D
 
         if (_phase == HubPhase.Launch)
         {
+            HandleLaunchActions();
             UpdateLaunchCutscene(dt);
             return;
         }
 
         if (_phase == HubPhase.Roam)
         {
+            if (_guideOpen)
+            {
+                HandleGuideActions();
+            }
+
             UpdateHubVisuals(dt);
             UpdateInteraction(dt);
+            HandleRoamActions(dt);
             UpdateHud(dt);
         }
     }
@@ -667,12 +813,13 @@ public partial class StationHubView : Node3D
         _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
-        _hud.HintText = ControlsHint;
+        _hud.HintText = Controls.StationHint();
         _hud.HintAlpha = _inputBlocked ? 0.0f : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
 
         bool showPrompt = !_inputBlocked && _currentInteractable != null;
         _promptBlend = Mathf.MoveToward(_promptBlend, showPrompt ? 1.0f : 0.0f, dt * 9.0f);
         _hud.PromptText = _currentInteractable?.Label ?? string.Empty;
+        _hud.PromptKey = Controls.Glyph(InputAction.UiInteract);
         _hud.PromptAlpha = _promptBlend;
         _hud.PulseTime = _elapsed;
         _hud.QueueRedraw();
@@ -709,7 +856,7 @@ public partial class StationHubView : Node3D
         }
 
         _currentInteractable = best;
-        _currentPrompt = best != null ? best.Prompt : string.Empty;
+        _currentPrompt = best != null ? Controls.Prompt(InputAction.UiInteract) + " " + best.Label : string.Empty;
 
         // Зона/комната для HUD и события смены комнаты.
         string zoneId = string.Empty;
@@ -801,8 +948,8 @@ public partial class StationHubView : Node3D
         _elapsed = 0.0f;
         _startedOnce = false;
         _inputBlocked = false;
-        _keysDown.Clear();
         _jumpQueued = false;
+        _exitHold.Reset();
         // Завершение: 3D-сцена скрыта, но HUD остаётся с непрозрачным тёмным кадром (как в интро),
         // пока интегратор не сменит сцену по колбэку onBoardShip.
         SetStageVisible(hub: false, launch: false);
@@ -819,7 +966,6 @@ public partial class StationHubView : Node3D
             _hud.QueueRedraw();
         }
 
-        ReleaseMouse();
         SetProcess(false);
         SetPhysicsProcess(false);
 

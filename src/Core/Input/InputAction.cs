@@ -1,0 +1,177 @@
+using System;
+
+namespace DarkSpace.Core.Input;
+
+/// <summary>
+/// Канонические действия управления Dark Space. Имена действий в Godot InputMap совпадают
+/// с <see cref="InputActionNames.ToActionName(InputAction)"/> (snake_case).
+/// </summary>
+public enum InputAction
+{
+    // Интерфейс и общие
+    UiUp,
+    UiDown,
+    UiLeft,
+    UiRight,
+    UiPageUp,
+    UiPageDown,
+    UiTabPrev,
+    UiTabNext,
+    UiConfirm,
+    UiBack,
+    UiPause,
+    UiInteract,
+    UiRetryNextRun,
+    UiRecaptureMouse,
+    PaletteOpen,
+    GuideToggle,
+
+    // Полёт
+    FlightPitchUp,
+    FlightPitchDown,
+    FlightYawLeft,
+    FlightYawRight,
+    FlightRollLeft,
+    FlightRollRight,
+    FlightThrustForward,
+    FlightThrustBack,
+    FlightBoost,
+    FlightSupercruise,
+    FlightCascade,
+    FlightAutonav,
+    FlightTargetNext,
+    FlightTargetPrev,
+    FlightLand,
+    FlightDock,
+    FlightContext,
+    MapToggle,
+    FlightMarket,
+    FlightBoard,
+    FlightRefuel,
+    FlightComputer,
+    FlightGuide,
+
+    // Станция (прогулка)
+    MoveForward,
+    MoveBack,
+    MoveLeft,
+    MoveRight,
+    Jump,
+    Sprint,
+    LookLeft,
+    LookRight,
+    LookUp,
+    LookDown,
+
+    // Панели (семантические)
+    MissionAbandon,
+    MarketBuy,
+    MarketSell,
+    DialogueChoice1,
+    DialogueChoice2,
+    DialogueChoice3,
+    DialogueChoice4,
+    ComputerLoad1,
+    ComputerLoad2,
+    ComputerLoad3,
+    ComputerLoad4,
+    ComputerRun,
+    ComputerStop,
+    GuideBackToList,
+    MapSetTarget,
+}
+
+/// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
+public static class InputActionNames
+{
+    /// <summary>Возвращает snake_case-имя действия для Godot InputMap.</summary>
+    public static string ToActionName(this InputAction action) => action switch
+    {
+        InputAction.UiUp => "ui_up",
+        InputAction.UiDown => "ui_down",
+        InputAction.UiLeft => "ui_left",
+        InputAction.UiRight => "ui_right",
+        InputAction.UiPageUp => "ui_page_up",
+        InputAction.UiPageDown => "ui_page_down",
+        InputAction.UiTabPrev => "ui_tab_prev",
+        InputAction.UiTabNext => "ui_tab_next",
+        InputAction.UiConfirm => "ui_confirm",
+        InputAction.UiBack => "ui_back",
+        InputAction.UiPause => "ui_pause",
+        InputAction.UiInteract => "ui_interact",
+        InputAction.UiRetryNextRun => "ui_retry_next_run",
+        InputAction.UiRecaptureMouse => "ui_recapture_mouse",
+        InputAction.PaletteOpen => "palette_open",
+        InputAction.GuideToggle => "guide_toggle",
+        InputAction.FlightPitchUp => "flight_pitch_up",
+        InputAction.FlightPitchDown => "flight_pitch_down",
+        InputAction.FlightYawLeft => "flight_yaw_left",
+        InputAction.FlightYawRight => "flight_yaw_right",
+        InputAction.FlightRollLeft => "flight_roll_left",
+        InputAction.FlightRollRight => "flight_roll_right",
+        InputAction.FlightThrustForward => "flight_thrust_forward",
+        InputAction.FlightThrustBack => "flight_thrust_back",
+        InputAction.FlightBoost => "flight_boost",
+        InputAction.FlightSupercruise => "flight_supercruise",
+        InputAction.FlightCascade => "flight_cascade",
+        InputAction.FlightAutonav => "flight_autonav",
+        InputAction.FlightTargetNext => "flight_target_next",
+        InputAction.FlightTargetPrev => "flight_target_prev",
+        InputAction.FlightLand => "flight_land",
+        InputAction.FlightDock => "flight_dock",
+        InputAction.FlightContext => "flight_context",
+        InputAction.MapToggle => "map_toggle",
+        InputAction.FlightMarket => "flight_market",
+        InputAction.FlightBoard => "flight_board",
+        InputAction.FlightRefuel => "flight_refuel",
+        InputAction.FlightComputer => "flight_computer",
+        InputAction.FlightGuide => "flight_guide",
+        InputAction.MoveForward => "move_forward",
+        InputAction.MoveBack => "move_back",
+        InputAction.MoveLeft => "move_left",
+        InputAction.MoveRight => "move_right",
+        InputAction.Jump => "jump",
+        InputAction.Sprint => "sprint",
+        InputAction.LookLeft => "look_left",
+        InputAction.LookRight => "look_right",
+        InputAction.LookUp => "look_up",
+        InputAction.LookDown => "look_down",
+        InputAction.MissionAbandon => "mission_abandon",
+        InputAction.MarketBuy => "market_buy",
+        InputAction.MarketSell => "market_sell",
+        InputAction.DialogueChoice1 => "dialogue_choice_1",
+        InputAction.DialogueChoice2 => "dialogue_choice_2",
+        InputAction.DialogueChoice3 => "dialogue_choice_3",
+        InputAction.DialogueChoice4 => "dialogue_choice_4",
+        InputAction.ComputerLoad1 => "computer_load_1",
+        InputAction.ComputerLoad2 => "computer_load_2",
+        InputAction.ComputerLoad3 => "computer_load_3",
+        InputAction.ComputerLoad4 => "computer_load_4",
+        InputAction.ComputerRun => "computer_run",
+        InputAction.ComputerStop => "computer_stop",
+        InputAction.GuideBackToList => "guide_back_to_list",
+        InputAction.MapSetTarget => "map_set_target",
+        _ => action.ToString().ToLowerInvariant(),
+    };
+
+    /// <summary>Пытается разобрать snake_case-имя действия.</summary>
+    public static bool TryParseActionName(string? name, out InputAction action)
+    {
+        action = default;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        foreach (InputAction candidate in Enum.GetValues<InputAction>())
+        {
+            if (string.Equals(candidate.ToActionName(), name, StringComparison.OrdinalIgnoreCase))
+            {
+                action = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

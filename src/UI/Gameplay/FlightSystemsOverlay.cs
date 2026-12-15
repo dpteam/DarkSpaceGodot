@@ -1,10 +1,12 @@
 using System;
 using System.Globalization;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Gameplay.Ship;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -42,6 +44,12 @@ public partial class FlightSystemsOverlay : Control
 
     /// <summary>Последний дискретный снимок симуляции (состояние систем).</summary>
     public SimulationSnapshot? Snapshot { get; set; }
+
+    /// <summary>Прогресс удержания выхода в меню 0..1 (0 — не показывать).</summary>
+    public float HoldProgress { get; set; }
+
+    /// <summary>Подпись удержания выхода в меню.</summary>
+    public string HoldLabel { get; set; } = string.Empty;
 
     /// <summary>Интерполированный снимок (используется для согласованности с остальным HUD).</summary>
     public SimulationSnapshot? Present { get; set; }
@@ -111,6 +119,36 @@ public partial class FlightSystemsOverlay : Control
         y = DrawCascade(font, snapshot, y);
         y += PanelGap;
         DrawContextHints(font, snapshot, y);
+        DrawHold(font);
+    }
+
+    private void DrawHold(Font font)
+    {
+        if (HoldProgress <= 0.001f)
+        {
+            return;
+        }
+
+        const float barX = 190.0f;
+        const float barY = 392.0f;
+        const float barW = 260.0f;
+        const float barH = 6.0f;
+        float progress = Mathf.Clamp(HoldProgress, 0.0f, 1.0f);
+        if (!string.IsNullOrEmpty(HoldLabel) && font is not null)
+        {
+            DrawString(
+                font,
+                new Vector2(barX, barY - 5.0f),
+                RunUiFormat.FitSingleLine(font, HoldLabel, barW, LineFont),
+                HorizontalAlignment.Center,
+                barW,
+                LineFont,
+                RunUiFormat.Cyan);
+        }
+
+        DrawRect(new Rect2(barX - 2.0f, barY - 2.0f, barW + 4.0f, barH + 4.0f), new Color(0.012f, 0.02f, 0.045f, 0.86f));
+        DrawRect(new Rect2(barX, barY, barW, barH), new Color(0.10f, 0.14f, 0.22f, 1.0f));
+        DrawRect(new Rect2(barX, barY, barW * progress, barH), RunUiFormat.Yellow);
     }
 
     private float DrawSpeedMode(Font font, SimulationSnapshot snapshot, float y)
@@ -150,7 +188,7 @@ public partial class FlightSystemsOverlay : Control
         const float height = 68.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         Color titleColor = auto.Phase == AutoNavPhase.Arrived ? RunUiFormat.Green : RunUiFormat.Cyan;
-        string rightHint = auto.Active ? "N — отмена" : "N — снова";
+        string rightHint = Controls.Format(auto.Active ? "{autonav} — отмена" : "{autonav} — снова");
         float hintWidth = font.GetStringSize(rightHint, HorizontalAlignment.Left, -1.0f, SmallFont).X;
         string title = "АВТОНАВИГАЦИЯ · " + AutoNavPhaseTitle(auto.Phase);
         DrawString(
@@ -232,7 +270,7 @@ public partial class FlightSystemsOverlay : Control
             TitleFont,
             RunUiFormat.Green);
         bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
-        string hint = hasTarget ? "J — прыжок" : "J — нужна цель (T)";
+        string hint = hasTarget ? Controls.Format("{cascade} — прыжок") : Controls.Format("{cascade} — нужна цель ({target_next})");
         DrawStringRight(font, PanelX + PanelWidth - PadX, y + 16.0f, hint, SmallFont, RunUiFormat.Cyan);
         return y + height;
     }
@@ -251,7 +289,7 @@ public partial class FlightSystemsOverlay : Control
             -1.0f,
             TitleFont,
             RunUiFormat.Yellow);
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 15.0f, "J — отмена", SmallFont, RunUiFormat.Yellow);
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 15.0f, Controls.Format("{cascade} — отмена"), SmallFont, RunUiFormat.Yellow);
         DrawBar(new Rect2(PanelX + PadX, y + 21.0f, PanelWidth - (PadX * 2.0f), 8.0f), (float)progress, RunUiFormat.Yellow);
         string line = "Цена " + cascade.FuelCost.ToString("0.00", CultureInfo.InvariantCulture)
             + " топл. · " + TargetName(cascade.TargetKind, cascade.TargetBodyIndex, snapshot);
@@ -363,14 +401,14 @@ public partial class FlightSystemsOverlay : Control
         if (snapshot.Landing.Phase == LandingPhase.Landed)
         {
             first = snapshot.Fuel + 1e-9 < LandingProfile.LandingFuelCost + LandingProfile.TakeoffFuelCost
-                ? "F — взлёт (мало топлива)"
-                : "F — взлёт";
+                ? Controls.Format("{land} — взлёт (мало топлива)")
+                : Controls.Format("{land} — взлёт");
             return;
         }
 
         if (snapshot.DockedStation)
         {
-            first = "E — сойти на станцию · Shift — отход";
+            first = Controls.Format("{interact} — сойти на станцию · {thrust_forward} — отход");
             return;
         }
 
@@ -383,7 +421,7 @@ public partial class FlightSystemsOverlay : Control
             double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, snapshot.Position, snapshot.SimTime);
             if (distance <= Model.LandingApproachRadius(snapshot.TargetBodyIndex))
             {
-                proximity.Add(body.Planet.Type == PlanetType.GasGiant ? "посадка невозможна (газ. гигант)" : "F — посадка");
+                proximity.Add(body.Planet.Type == PlanetType.GasGiant ? "посадка невозможна (газ. гигант)" : Controls.Format("{land} — посадка"));
             }
         }
 
@@ -392,13 +430,13 @@ public partial class FlightSystemsOverlay : Control
             double stationDistance = Model.DistanceToStation(snapshot.Position, snapshot.SimTime);
             if (stationDistance <= Model.StationCaptureRadius)
             {
-                proximity.Add("G — стыковка");
+                proximity.Add(Controls.Format("{dock} — стыковка"));
             }
         }
 
         first = proximity.Count > 0
             ? string.Join(" · ", proximity)
-            : targetSelected ? "T — сменить цель" : "T — выбрать цель";
+            : Controls.Format(targetSelected ? "{target_next} — сменить цель" : "{target_next} — выбрать цель");
 
         if (!targetSelected)
         {
@@ -406,13 +444,13 @@ public partial class FlightSystemsOverlay : Control
         }
 
         AutoNavSnapshot auto = snapshot.AutoNav;
-        string autoHint = auto.Active ? "N — отмена автопилота" : "N — автонавигация";
+        string autoHint = Controls.Format(auto.Active ? "{autonav} — отмена автопилота" : "{autonav} — автонавигация");
         CascadeDriveSnapshot cascade = snapshot.CascadeDrive;
         string cascadeHint = cascade.Phase switch
         {
-            CascadeDrivePhase.Charging => "J — отмена зарядки",
-            CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => "J — идёт транзит",
-            _ => "J — Каскадёр",
+            CascadeDrivePhase.Charging => Controls.Format("{cascade} — отмена зарядки"),
+            CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => Controls.Format("{cascade} — идёт транзит"),
+            _ => Controls.Format("{cascade} — Каскадёр"),
         };
         second = autoHint + " · " + cascadeHint;
     }

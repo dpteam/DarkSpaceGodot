@@ -4,6 +4,7 @@ using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
@@ -11,6 +12,7 @@ using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -53,6 +55,7 @@ public sealed class StationHubController
     private readonly Func<SimulationSnapshot?>? _dockedSnapshot;
     private readonly Action<MissionOffer>? _acceptOffer;
     private readonly Action? _requestRefuel;
+    private readonly Action? _abandonMission;
     private readonly CanvasLayer _uiLayer;
     private readonly StationHubInfoOverlay _info;
     private readonly StationDialoguePanel _dialogue;
@@ -82,6 +85,7 @@ public sealed class StationHubController
     /// <param name="dockedSnapshot">Поставщик актуального снимка полёта (только для <paramref name="dockedMode"/>).</param>
     /// <param name="acceptOffer">Колбэк принятия контракта с доски (при абсолютном <see cref="MissionOffer.OfferIndex"/>).</param>
     /// <param name="requestRefuel">Колбэк подтверждения заправки из диалога терминала (только в доке).</param>
+    /// <param name="abandonMission">Колбэк расторжения активного контракта с доски (только в доке; удержание).</param>
     public StationHubController(
         Node host,
         StationHubView hub,
@@ -94,7 +98,8 @@ public sealed class StationHubController
         bool dockedMode,
         Func<SimulationSnapshot?>? dockedSnapshot = null,
         Action<MissionOffer>? acceptOffer = null,
-        Action? requestRefuel = null)
+        Action? requestRefuel = null,
+        Action? abandonMission = null)
     {
         _hub = hub;
         _worldSeed = worldSeed;
@@ -107,6 +112,7 @@ public sealed class StationHubController
         _dockedSnapshot = dockedSnapshot;
         _acceptOffer = acceptOffer;
         _requestRefuel = requestRefuel;
+        _abandonMission = abandonMission;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
 
@@ -136,6 +142,7 @@ public sealed class StationHubController
 
         _board.Closed += OnBoardClosed;
         _board.OfferAccepted += OnOfferAccepted;
+        _board.AbandonRequested += OnBoardAbandonRequested;
 
         Refresh(force: true);
         Log.Info(
@@ -214,12 +221,12 @@ public sealed class StationHubController
             if (snapshot.Mission is { } mission)
             {
                 return "Контракт активен: " + RunUiFormat.TypeTitle(mission.Offer.Type)
-                    + ". Закройте доску (Esc) и летите к цели";
+                    + Controls.Format(". Закройте доску ({back}) и летите к цели");
             }
 
             if (_pendingOffer is not null)
             {
-                return "Контракт выбран — закройте доску (Esc) и займите штурвал";
+                return Controls.Format("Контракт выбран — закройте доску ({back}) и займите штурвал");
             }
 
             return "Терминал контрактов или NPC · шлюз «ШЛЮЗ 3» — вернуться на корабль";
@@ -253,6 +260,7 @@ public sealed class StationHubController
         _dialogue.ChoiceActivated -= OnDialogueChoiceActivated;
         _board.Closed -= OnBoardClosed;
         _board.OfferAccepted -= OnOfferAccepted;
+        _board.AbandonRequested -= OnBoardAbandonRequested;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -277,6 +285,7 @@ public sealed class StationHubController
         }
 
         _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
         _info.Visible = false;
         _dialogue.StatusLine = _statusLine;
         _dialogue.Open(npc);
@@ -325,6 +334,7 @@ public sealed class StationHubController
         SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
         StationNpc npc = BuildRefuelTerminal(snapshot);
         _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
         _info.Visible = false;
         _dialogue.StatusLine = _statusLine;
         _dialogue.Open(npc);
@@ -488,6 +498,7 @@ public sealed class StationHubController
             return;
         }
 
+        Controls.Pop(InputContext.StationModal);
         if (_hub.IsPlaying)
         {
             _hub.SetInputBlocked(false);
@@ -508,6 +519,7 @@ public sealed class StationHubController
         }
 
         _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
         _info.Visible = false;
 
         SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
@@ -547,6 +559,7 @@ public sealed class StationHubController
             tradeCargo = null;
         }
 
+        _board.AbandonEnabled = _dockedMode && activeMission is not null && _abandonMission is not null;
         _board.Open(
             offers,
             activeMission: activeMission,
@@ -594,6 +607,7 @@ public sealed class StationHubController
             return;
         }
 
+        Controls.Pop(InputContext.StationModal);
         if (_hub.IsPlaying)
         {
             _hub.SetInputBlocked(false);
@@ -602,6 +616,18 @@ public sealed class StationHubController
         _info.Visible = true;
         Refresh(force: true);
         AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void OnBoardAbandonRequested()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _abandonMission?.Invoke();
+        AudioDirector.PlayUi(UiCue.Denied, -3f);
+        Refresh(force: true);
     }
 
     private void OnOfferAccepted(MissionOffer offer)
@@ -614,7 +640,7 @@ public sealed class StationHubController
         _pendingOffer = offer;
         _acceptOffer?.Invoke(offer);
         Refresh(force: true);
-        _board.SetNotice("Контракт выбран. Закройте доску (Esc) и следуйте к кораблю.", false);
+        _board.SetNotice(Controls.Format("Контракт выбран. Закройте доску ({back}) и следуйте к кораблю."), false);
         AudioDirector.PlayUi(UiCue.Confirm);
     }
 }

@@ -72,9 +72,14 @@ public sealed class GuideCatalogTests
             {
                 Assert.InRange(section.Entries.Length, 2, 3);
             }
-            else if (section.Id is "flight-and-run" or "physics" or "dlc-and-future")
+            else if (section.Id == "flight-and-run")
             {
-                // Практические разделы и раздел планов крупнее лорных: до 10 статей.
+                // Практический раздел «Смена и полёт»: 11 статей (включая «Управление и геймпад»).
+                Assert.InRange(section.Entries.Length, 5, 11);
+            }
+            else if (section.Id is "physics" or "dlc-and-future")
+            {
+                // Раздел планов и законов крупнее лорных: до 10 статей.
                 Assert.InRange(section.Entries.Length, 5, 10);
             }
             else
@@ -337,7 +342,11 @@ public sealed class GuideCatalogTests
     [InlineData("колобками")]
     [InlineData("256 галактик")]
     [InlineData("QQ23")]
-    [InlineData("2 кр./ед.")]
+    [InlineData("3 кр./ед.")]
+    [InlineData("0.75")]
+    [InlineData("1.25")]
+    [InlineData("геймпад")]
+    [InlineData("удержанием 0.6 с")]
     [InlineData("20-30 минут")]
     [InlineData("Орден Хранителей")]
     [InlineData("Синдикат Пустоты")]

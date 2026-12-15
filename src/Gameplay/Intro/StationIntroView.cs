@@ -1,7 +1,9 @@
 using System;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -247,9 +249,10 @@ public partial class StationIntroView : Node3D
         _hud.Mode = IntroHudOverlay.HudMode.Hall;
         _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
         _hud.LocationAlpha = 0.0f;
-        _hud.HintText = "[Enter / D / клик] — к шлюзу · [Esc] — пропустить";
+        _hud.HintText = Controls.IntroHint(false);
         _hud.HintAlpha = 0.0f;
         _hud.LaunchCaptionAlpha = 0.0f;
+        Controls.Reset(InputContext.Intro);
         UpdateStage(0.0f);
         Log.Info("StationIntro", $"Интро запущено: станция «{_stationName}», планета {_planetType}, экипаж {_crewCount}.");
     }
@@ -285,6 +288,11 @@ public partial class StationIntroView : Node3D
         _elapsed = 0.0f;
         _startedOnce = false;
         Visible = false;
+        if (Controls.In(InputContext.Intro))
+        {
+            Controls.Reset(InputContext.Menu);
+        }
+
         SetProcess(false);
         HideAllStageNodes();
 
@@ -305,30 +313,34 @@ public partial class StationIntroView : Node3D
         }
 
         // Пока идёт интро, весь пользовательский ввод принадлежит ему: клики и клавиши не должны
-        // проваливаться в кнопки/сцену под оверлеем.
+        // проваливаться в кнопки/сцену под оверлеем. Клавиатура/геймпад обрабатываются действиями в _Process.
         if (@event is InputEventKey or InputEventMouseButton or InputEventMouseMotion or InputEventJoypadButton or InputEventJoypadMotion)
         {
             GetViewport()?.SetInputAsHandled();
         }
 
-        if (@event is InputEventKey key && key.Pressed && !key.Echo)
-        {
-            HandleKey(key.Keycode);
-        }
-        else if (@event is InputEventMouseButton mouse && mouse.Pressed && mouse.ButtonIndex == MouseButton.Left)
+        if (@event is InputEventMouseButton mouse && mouse.Pressed && mouse.ButtonIndex == MouseButton.Left)
         {
             HandleAdvanceInput();
         }
-        else if (@event is InputEventJoypadButton pad && pad.Pressed)
+    }
+
+    private void HandleIntroActions()
+    {
+        if (!Controls.In(InputContext.Intro))
         {
-            if (pad.ButtonIndex == JoyButton.B)
-            {
-                HandleSkipInput();
-            }
-            else if (pad.ButtonIndex is JoyButton.A or JoyButton.Start)
-            {
-                HandleAdvanceInput();
-            }
+            return;
+        }
+
+        // B/Esc — пропуск/отмена (легаси семантика); A/Enter/Space/Start/D/→/клик — вперёд/пропуск.
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            HandleSkipInput();
+        }
+        else if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiRight)
+            || Controls.PressedOnce(InputAction.UiPause))
+        {
+            HandleAdvanceInput();
         }
     }
 
@@ -339,6 +351,8 @@ public partial class StationIntroView : Node3D
         {
             return;
         }
+
+        HandleIntroActions();
 
         // Ограничиваем шаг: после подвисания или возврата из паузы сцены не перепрыгивают.
         float dt = Mathf.Clamp((float)delta, 0.0f, MaxFrameDelta);
