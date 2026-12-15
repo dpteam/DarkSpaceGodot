@@ -144,9 +144,11 @@ public partial class ShipHud : Control
 
             if (marker.IsTarget && marker.Label.Length > 0 && font is not null)
             {
+                // Подпись цели не залезает на нижнюю подсказку (Hud/Help) и приборную панель.
+                float labelBottom = Size.Y - DashboardHeight - 46f;
                 Vector2 textPos = new(
                     Mathf.Clamp(p.X - 24f, 6f, Mathf.Max(6f, Size.X - 150f)),
-                    Mathf.Clamp(p.Y + 20f, 20f, Size.Y - DashboardHeight - 8f));
+                    Mathf.Clamp(p.Y + 20f, 20f, Mathf.Max(20f, labelBottom)));
                 DrawTextSmall(textPos + new Vector2(1f, 1f), marker.Label, new Color(0f, 0f, 0f, 0.85f));
                 DrawTextSmall(textPos, marker.Label, color);
             }
@@ -399,7 +401,7 @@ public partial class ShipHud : Control
         float width = 116f;
         float x = size.X - width - 14f;
         string fuelText =
-            $"ТОПЛИВО {fuel.ToString("0.0", CultureInfo.InvariantCulture)} / {maxFuel.ToString("0.0", CultureInfo.InvariantCulture)}";
+            $"БАК {fuel.ToString("0.0", CultureInfo.InvariantCulture)}/{maxFuel.ToString("0.0", CultureInfo.InvariantCulture)}";
         DrawTextSmall(new Vector2(x, top + 14f), fuelText, fuelColor);
         DrawBar(new Vector2(x, top + 20f), width, 6f, (float)fuelFrac, fuelColor);
 

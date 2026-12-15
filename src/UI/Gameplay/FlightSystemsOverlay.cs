@@ -131,14 +131,13 @@ public partial class FlightSystemsOverlay : Control
         y = DrawCascade(font, snapshot, y);
         y += PanelGap;
 
+        // Контекстные подсказки (F/G/N/J) больше не дублируются здесь: они уже в строке цели
+        // и в короткой подсказке Hud/Help. Панель заканчивается после статуса «Каскадёра»,
+        // оставляя экран 640×480 свободным; остаётся только предупреждение об автосбросе.
         string autoDropWarning = ComputeAutoDropWarning(snapshot);
         if (autoDropWarning.Length > 0)
         {
             DrawAutoDropWarning(font, autoDropWarning, y);
-        }
-        else
-        {
-            DrawContextHints(font, snapshot, y);
         }
 
         DrawHold(font);
@@ -510,33 +509,6 @@ public partial class FlightSystemsOverlay : Control
         return y + height;
     }
 
-    private void DrawContextHints(Font font, SimulationSnapshot snapshot, float y)
-    {
-        const float height = 30.0f;
-        DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
-        BuildContextHintLines(snapshot, out string first, out string second);
-        float maxWidth = PanelWidth - (PadX * 2.0f);
-        DrawString(
-            font,
-            new Vector2(PanelX + PadX, y + 12.0f),
-            RunUiFormat.FitSingleLine(font, first, maxWidth, LineFont),
-            HorizontalAlignment.Left,
-            -1.0f,
-            LineFont,
-            RunUiFormat.Cyan);
-        if (second.Length > 0)
-        {
-            DrawString(
-                font,
-                new Vector2(PanelX + PadX, y + 25.0f),
-                RunUiFormat.FitSingleLine(font, second, maxWidth, LineFont),
-                HorizontalAlignment.Left,
-                -1.0f,
-                LineFont,
-                RunUiFormat.Cyan);
-        }
-    }
-
     /// <summary>
     /// Предупреждение об автосбросе суперкруиза у тела/станции: прогноз по текущей позиции и
     /// скорости до 4 секунд вперёд (тот же порог <c>SpeedLimitAt &lt; MaxSpeed</c>, что и в ядре).
@@ -662,72 +634,6 @@ public partial class FlightSystemsOverlay : Control
         }
 
         return false;
-    }
-
-    private void BuildContextHintLines(SimulationSnapshot snapshot, out string first, out string second)
-    {
-        second = string.Empty;
-        if (snapshot.Landing.Phase == LandingPhase.Descent || snapshot.Landing.Phase == LandingPhase.Takeoff)
-        {
-            first = "Идёт посадка/взлёт — управление заблокировано";
-            return;
-        }
-
-        if (snapshot.Landing.Phase == LandingPhase.Landed)
-        {
-            first = snapshot.Fuel + 1e-9 < LandingProfile.LandingFuelCost + LandingProfile.TakeoffFuelCost
-                ? Controls.Format("{land} — взлёт (мало топлива)")
-                : Controls.Format("{land} — взлёт");
-            return;
-        }
-
-        if (snapshot.DockedStation)
-        {
-            first = Controls.Format("{interact} — сойти на станцию · {thrust_forward} — отход");
-            return;
-        }
-
-        var proximity = new System.Collections.Generic.List<string>(2);
-        bool targetSelected = snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex
-            || (snapshot.TargetBodyIndex >= 0 && Model is not null && snapshot.TargetBodyIndex < Model.BodyCount);
-        if (Model is not null && snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < Model.BodyCount)
-        {
-            SystemBody body = Model.Body(snapshot.TargetBodyIndex);
-            double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, snapshot.Position, snapshot.SimTime);
-            if (distance <= Model.LandingApproachRadius(snapshot.TargetBodyIndex))
-            {
-                proximity.Add(body.Planet.Type == PlanetType.GasGiant ? "посадка невозможна (газ. гигант)" : Controls.Format("{land} — посадка"));
-            }
-        }
-
-        if (Model is not null && Model.HasStation)
-        {
-            double stationDistance = Model.DistanceToStation(snapshot.Position, snapshot.SimTime);
-            if (stationDistance <= Model.StationCaptureRadius)
-            {
-                proximity.Add(Controls.Format("{dock} — стыковка"));
-            }
-        }
-
-        first = proximity.Count > 0
-            ? string.Join(" · ", proximity)
-            : Controls.Format(targetSelected ? "{target_next} — сменить цель" : "{target_next} — выбрать цель");
-
-        if (!targetSelected)
-        {
-            return;
-        }
-
-        AutoNavSnapshot auto = snapshot.AutoNav;
-        string autoHint = Controls.Format(auto.Active ? "{autonav} — отмена автопилота" : "{autonav} — автонавигация");
-        CascadeDriveSnapshot cascade = snapshot.CascadeDrive;
-        string cascadeHint = cascade.Phase switch
-        {
-            CascadeDrivePhase.Charging => Controls.Format("{cascade} — отмена зарядки"),
-            CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => Controls.Format("{cascade} — идёт транзит"),
-            _ => Controls.Format("{cascade} — Каскадёр"),
-        };
-        second = autoHint + " · " + cascadeHint;
     }
 
     private string TargetName(NavigationTargetKind kind, int bodyIndex, SimulationSnapshot snapshot)

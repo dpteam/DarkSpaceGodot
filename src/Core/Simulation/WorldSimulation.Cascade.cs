@@ -450,7 +450,9 @@ public sealed partial class WorldSimulation
                 }
                 else
                 {
-                    CompleteCascadeJump(t1);
+                    // Прибытие фиксируем на конец тика (Advance затем увеличит SimTime на deltaSeconds),
+                    // чтобы точка оболочки совпадала с положением движущейся цели в снимке.
+                    CompleteCascadeJump(SimTime + deltaSeconds);
                     return;
                 }
             }
@@ -465,14 +467,33 @@ public sealed partial class WorldSimulation
                 completionTime,
                 out Vector3D targetPosition,
                 out _,
-                out double standoff,
-                out int frameBody))
+                out _,
+                out _))
         {
             ResetCascadeDrive("target-invalid");
             return;
         }
 
-        Vector3D shellPosition = targetPosition + (_cascadeShellDirection * _cascadeShellStandoff);
+        // Пересчитываем оболочку прибытия по фактическому положению движущейся цели на момент
+        // завершения прыжка: направление и точка стоянки не должны быть устаревшими (особенно
+        // для станции на орбите вокруг планеты-хозяина).
+        if (!TryPlanCascadeArrival(
+                _cascadeTargetKind,
+                _cascadeTargetBodyIndex,
+                completionTime,
+                out Vector3D shellPosition,
+                out Vector3D shellDirection,
+                out double standoff,
+                out int frameBody))
+        {
+            ResetCascadeDrive("no-safe-shell");
+            return;
+        }
+
+        _cascadeArrivalPosition = shellPosition;
+        _cascadeShellDirection = shellDirection;
+        _cascadeShellStandoff = standoff;
+        _cascadeArrivalFrameBody = frameBody;
         if (frameBody >= 0 && frameBody < SystemModel.BodyCount)
         {
             _frameBodyIndex = frameBody;

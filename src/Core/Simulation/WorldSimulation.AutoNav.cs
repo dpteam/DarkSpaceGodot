@@ -166,6 +166,28 @@ public sealed partial class WorldSimulation
         return false;
     }
 
+    /// <summary>Скорость фрейма прибытия в инерциальной системе (AU/с); для планеты — скорость планеты.</summary>
+    private double AutoNavArrivalFrameSpeed(int arrivalFrameBody)
+        => arrivalFrameBody >= 0 && arrivalFrameBody < SystemModel.BodyCount
+            ? SystemModel.BodyVelocity(arrivalFrameBody, SimTime).Length
+            : 0.0;
+
+    /// <summary>
+    /// Скорость цели относительно фрейма прибытия (AU/с): планета в собственном фрейме неподвижна,
+    /// станция движется по орбите вокруг планеты-хозяина.
+    /// </summary>
+    private double AutoNavTargetFrameSpeed(NavigationTargetKind kind, Vector3D targetVelocity, int arrivalFrameBody)
+    {
+        if (kind != NavigationTargetKind.Station
+            || arrivalFrameBody < 0
+            || arrivalFrameBody >= SystemModel.BodyCount)
+        {
+            return 0.0;
+        }
+
+        return (targetVelocity - SystemModel.BodyVelocity(arrivalFrameBody, SimTime)).Length;
+    }
+
     private string NavigationTargetName(NavigationTargetKind kind, int bodyIndex)
     {
         if (kind == NavigationTargetKind.Body && bodyIndex >= 0 && bodyIndex < SystemModel.BodyCount)
@@ -232,30 +254,34 @@ public sealed partial class WorldSimulation
 
         NavigationTargetKind firstKind = kind;
         int firstBody = kind == NavigationTargetKind.Body ? TargetBodyIndex : -1;
-        if (!TryResolveNavigationTarget(kind, firstBody, SimTime, out _, out _, out _, out _))
+        if (!TryResolveNavigationTarget(
+                kind,
+                firstBody,
+                SimTime,
+                out Vector3D targetPos,
+                out Vector3D targetVel,
+                out double standoff,
+                out int arrivalFrameBody))
         {
             DenyAutoNav("no-target", "цель недоступна");
             return;
         }
 
-        Vector3D targetPos = kind == NavigationTargetKind.Station
-            ? SystemModel.StationPosition(SimTime)
-            : SystemModel.BodyPosition(TargetBodyIndex, SimTime);
-        Vector3D targetVel = kind == NavigationTargetKind.Station
-            ? SystemModel.StationVelocity(SimTime)
-            : SystemModel.BodyVelocity(TargetBodyIndex, SimTime);
-        double standoff = kind == NavigationTargetKind.Station
-            ? AutoNavStationStandoff(SystemModel)
-            : AutoNavPlanetStandoff(SystemModel, TargetBodyIndex);
         double distance = (targetPos - _position).Length;
-        double targetWorldSpeed = targetVel.Length;
-        if (targetWorldSpeed > _profile.MaxSpeed * 0.95)
+        // Проверяем не мировую скорость цели (у планеты на тесной орбите она может быть
+        // больше импульсного предела, хотя корабль летит внутри её локального фрейма, где
+        // скорость относительная), а скорости, которые реально должен выдержать корабль:
+        // скорость фрейма прибытия и относительную скорость станции в этом фрейме.
+        double frameSpeed = AutoNavArrivalFrameSpeed(arrivalFrameBody);
+        double targetRelSpeed = AutoNavTargetFrameSpeed(kind, targetVel, arrivalFrameBody);
+        if (Math.Max(frameSpeed, targetRelSpeed) > _profile.MaxSpeed * 0.95)
         {
             DenyAutoNav("target-too-fast", "цель движется быстрее импульсного предела корабля");
             return;
         }
 
-        double required = EstimateAutoNavFuel(distance, standoff, targetWorldSpeed, kind, firstBody, useSupercruise: NeedsSupercruise(distance, standoff, kind, firstBody));
+        double estimateTargetSpeed = frameSpeed + targetRelSpeed;
+        double required = EstimateAutoNavFuel(distance, standoff, estimateTargetSpeed, kind, firstBody, useSupercruise: NeedsSupercruise(distance, standoff, kind, firstBody));
         if (Fuel + 1.0e-9 < required + AutoNavFuelReserve)
         {
             _autoNavTargetKind = firstKind;
@@ -900,7 +926,7 @@ public sealed partial class WorldSimulation
                 out Vector3D targetPos,
                 out Vector3D targetVel,
                 out double standoff,
-                out _))
+                out int arrivalFrameBody))
         {
             AbortAutoNav("target-invalid", NoticeKind.Warning, addNotice: true);
             return;
@@ -920,10 +946,12 @@ public sealed partial class WorldSimulation
         _autoNavProgress = Math.Clamp(1.0 - Math.Max(0.0, distance - standoff) / span, 0.0, 1.0);
         _autoNavEta = EstimateAutoNavEta(distance, standoff);
         bool useSupercruise = NeedsSupercruise(distance, standoff, _autoNavTargetKind, _autoNavTargetBodyIndex);
+        double estimateTargetSpeed = AutoNavArrivalFrameSpeed(arrivalFrameBody)
+            + AutoNavTargetFrameSpeed(_autoNavTargetKind, targetVel, arrivalFrameBody);
         _autoNavFuelRequired = EstimateAutoNavFuel(
             distance,
             standoff,
-            targetVel.Length,
+            estimateTargetSpeed,
             _autoNavTargetKind,
             _autoNavTargetBodyIndex,
             useSupercruise);

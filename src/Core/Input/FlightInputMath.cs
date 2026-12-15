@@ -1,4 +1,5 @@
 using System;
+using DarkSpace.Core.Data;
 using DarkSpace.Core.Systems.Control;
 
 namespace DarkSpace.Core.Input;
@@ -126,6 +127,25 @@ public static class FlightInputMath
         }
 
         return ClampAxis(next);
+    }
+
+    /// <summary>
+    /// Вектор ретро-торможения в локальных осях корабля (forward, strafe, lift): направлен против
+    /// вектора скорости и ограничен силой 0..1. В Frontier6DOF Ctrl с этим вектором гасит дрейф
+    /// по всем осям, не меняя инерции свободного полёта.
+    /// </summary>
+    /// <param name="localVelocity">Скорость корабля в локальных осях (forward, strafe, lift).</param>
+    /// <param name="strength">Сила торможения 0..1 (доля тяги).</param>
+    public static Vector3D RetroBrake(Vector3D localVelocity, double strength)
+    {
+        double amount = double.IsFinite(strength) ? Math.Clamp(strength, 0.0, 1.0) : 0.0;
+        double speed = localVelocity.Length;
+        if (amount <= 0.0 || !double.IsFinite(speed) || speed <= 1.0e-12)
+        {
+            return Vector3D.Zero;
+        }
+
+        return localVelocity * (-amount / speed);
     }
 
     /// <summary>Смешивает цифровые кнопки и стик. Настройки стика не ослабляют клавиши или бамперы.</summary>

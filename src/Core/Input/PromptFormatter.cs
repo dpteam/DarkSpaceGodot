@@ -388,6 +388,32 @@ public static class PromptFormatter
             asciiOnly);
     }
 
+    /// <summary>
+    /// Короткая контекстная подсказка полёта для HUD (1–2 строки): только главные органы
+    /// управления и ключ путеводителя, где лежит полный список клавиш. В Frontier6DOF
+    /// обязательно упоминает смещение (боковую/вертикальную тягу).
+    /// </summary>
+    public static string FlightHelpCompact(InputDeviceKind device, bool asciiOnly = false, FlightMode mode = FlightMode.EliteAligned)
+    {
+        if (mode == FlightMode.Newtonian)
+        {
+            return Format(IsGamepad(device)
+                ? "{pitch_up} штурвал · {roll_left}/{roll_right} крен · {strafe_right} смещение\n"
+                    + "{thrust_forward}/{thrust_back} тяга/тормоз · {target_next} цель · {land}/{dock} · {guide} все клавиши"
+                : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · [←↑↓→] смещение · {thrust_forward}/{thrust_back} тяга/тормоз\n"
+                    + "{target_next} цель · {land}/{dock} · {guide} все клавиши",
+                device, asciiOnly);
+        }
+
+        return Format(IsGamepad(device)
+            ? "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
+                + "{target_next} цель · {autonav} авто · {land}/{dock} · {guide} все клавиши"
+            : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
+                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {guide} все клавиши",
+            device,
+            asciiOnly);
+    }
+
     /// <summary>Короткая строка помощи полёта (если showHints выключен — пусто).</summary>
     public static string FlightHintShort(InputDeviceKind device, bool asciiOnly = false)
     {

@@ -613,6 +613,10 @@ public partial class Controls : Node
     public static string FlightHelp() => HintOrEmpty(PromptFormatter.FlightHelp(
         HintDevice, Ascii, Instance?._flightMode ?? FlightMode.EliteAligned));
 
+    /// <summary>Короткая контекстная подсказка полёта для HUD (полный список — в путеводителе).</summary>
+    public static string FlightHelpCompact() => HintOrEmpty(PromptFormatter.FlightHelpCompact(
+        HintDevice, Ascii, Instance?._flightMode ?? FlightMode.EliteAligned));
+
     /// <summary>Короткая подсказка полёта.</summary>
     public static string FlightHintShort() => HintOrEmpty(PromptFormatter.FlightHintShort(HintDevice, Ascii));
 
