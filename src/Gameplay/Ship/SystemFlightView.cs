@@ -575,8 +575,9 @@ public partial class SystemFlightView : Node3D
         DismissPingWheel();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
-        // Пауза уступает модальному окну потери связи: иначе её пункты остались бы кликабельными.
+        // Пауза/фоторежим уступают модальному окну потери связи: иначе их пункты остались бы кликабельными.
         ClosePauseMenu(playSound: false);
+        ClosePhotoMode(playSound: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -668,6 +669,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.ResumeRequested += () => ClosePauseMenu();
         _pauseMenu.LeaveRequested += OnPauseLeaveRequested;
         _pauseMenu.FinishRunRequested += OnPauseFinishRunRequested;
+        SetupPhotoModeUi();
     }
 
     private void StartLocalHost()
@@ -1199,6 +1201,25 @@ public partial class SystemFlightView : Node3D
         UpdateEmoteWheel(delta);
         UpdatePingWheel(delta);
 
+        // Фоторежим (F9): вход с корня полёта; в одиночной игре мир замирает, в сети идёт дальше.
+        if (!_photoOpen && !_leaving && !_warp.IsTransitioning && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
+            && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
+            && Controls.AppFocused && Controls.Current == InputContext.Flight
+            && Controls.PressedOnce(InputAction.PhotoMode))
+        {
+            OpenPhotoMode();
+        }
+
+        if (_photoOpen)
+        {
+            UpdatePhotoMode(delta);
+            if (_netMode == NetSessionMode.Off)
+            {
+                // Одиночная игра: кадр мира заморожен (как пауза), но фото-камера/панель живут.
+                return;
+            }
+        }
+
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
         SimulationSnapshot? latestDiscrete = LatestSnapshot ?? _currSnapshot;
         if (_pauseOpen && latestDiscrete is { } pausedState && pausedState.Run.Status != RunStatus.Active)
@@ -1233,7 +1254,7 @@ public partial class SystemFlightView : Node3D
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
         // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
         // а на корне полёта открывают паузу (выход — только из её пунктов с подтверждением).
-        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen)
+        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen && !_photoOpen)
         {
             bool rootModalOpen = AnyModalOpen();
             if (_summaryOpen)
@@ -1271,7 +1292,7 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!_pauseOpen && !WheelOpen && WheelGuardTimer <= 0f)
+        if (!_pauseOpen && !_photoOpen && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
         }
@@ -1282,7 +1303,7 @@ public partial class SystemFlightView : Node3D
         }
 
         bool modalOpen = AnyModalOpen();
-        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f;
+        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -1300,7 +1321,7 @@ public partial class SystemFlightView : Node3D
         int steps = 0;
         while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            if (!inputBlocked && !_netDisconnected && !_pauseOpen)
+            if (!inputBlocked && !_netDisconnected && !_pauseOpen && !_photoOpen)
             {
                 SimulationSnapshot? latest = LatestSnapshot;
                 bool flightBlocked = latest is not null
@@ -1368,7 +1389,7 @@ public partial class SystemFlightView : Node3D
         }
 
         modalOpen = AnyModalOpen();
-        inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f;
+        inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen;
 
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
@@ -1402,6 +1423,7 @@ public partial class SystemFlightView : Node3D
 
         SimulationSnapshot present = FlightPresentationInterpolator.Interpolate(previousSnapshot, currentSnapshot, alpha);
         present = SmoothDockTeleport(present, delta);
+        _lastPresentSnapshot = present;
         UpdateRoleControlHint();
 
         // ПК и M0-панели — дискретное состояние без интерполяции; мир, камера, пыль и HUD — от present.
@@ -1980,6 +2002,7 @@ public partial class SystemFlightView : Node3D
     {
         _leaving = true;
         _pauseOpen = false;
+        ClosePhotoMode(playSound: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -2037,7 +2060,7 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void OpenPauseMenu()
     {
-        if (_pauseOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen || AnyModalOpen())
+        if (_pauseOpen || _photoOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen || AnyModalOpen())
         {
             return;
         }
@@ -2154,6 +2177,7 @@ public partial class SystemFlightView : Node3D
         _quitting = true;
         _leaving = true;
         _pauseOpen = false;
+        ClosePhotoMode(playSound: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -2218,6 +2242,7 @@ public partial class SystemFlightView : Node3D
     {
         DismissEmoteWheel();
         DismissPingWheel();
+        ClosePhotoMode(playSound: false);
         if (_pauseOpen)
         {
             // Смена закрылась под паузой (возможно в сети): сводка важнее, пауза уступает.
@@ -2341,7 +2366,7 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen
+        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen || _photoOpen
             || Controls.Current != InputContext.Flight || !Controls.AppFocused)
         {
             return;
@@ -3786,14 +3811,20 @@ public partial class SystemFlightView : Node3D
             forward = SlerpDirection(shipForward, stationDirection, blend);
         }
 
+        UpdateCameraClipping(s);
+
+        // Фоторежим: своя камера (свободный обзор из кабины или внешняя орбита вокруг корабля).
+        if (TryApplyPhotoCamera(s, shipForward, up, forward))
+        {
+            return;
+        }
+
         // FOV-kick: на обычной скорости мир «расширяется»; в суперкруизе, «Каскадёре» и посадке FOV фиксирован.
         float speedFraction = s.Supercruise || s.SpeedMode == FlightSpeedMode.Cascade || landing
             ? 0.0f
             : (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
         float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
         _camera.Fov = Mathf.Lerp(_camera.Fov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
-
-        UpdateCameraClipping(s);
 
         // Камера в носу корабля (корабль в начале координат), смотрит вперёд — вид от первого лица.
         // Смещение глаза — в единицах полосы (O: 0, P: 0.02 км); никакого трансляционного jitter.

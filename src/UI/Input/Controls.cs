@@ -33,6 +33,7 @@ public partial class Controls : Node
         InputAction.PaletteOpen,
         InputAction.MissionAbandon,
         InputAction.UiRetryNextRun,
+        InputAction.PhotoMode,
     };
 
     private static readonly InputAction[] RepeatableActions =
@@ -619,6 +620,9 @@ public partial class Controls : Node
 
     /// <summary>Короткая подсказка полёта.</summary>
     public static string FlightHintShort() => HintOrEmpty(PromptFormatter.FlightHintShort(HintDevice, Ascii));
+
+    /// <summary>Подсказка фоторежима полёта (обзор, зум, фильтр, скриншот).</summary>
+    public static string PhotoModeHint() => PromptFormatter.PhotoModeHint(HintDevice, Ascii);
 
     /// <summary>Подсказка станции.</summary>
     public static string StationHint() => HintOrEmpty(PromptFormatter.StationHint(HintDevice, Ascii));

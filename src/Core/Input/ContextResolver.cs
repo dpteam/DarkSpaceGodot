@@ -123,7 +123,7 @@ public sealed class ContextResolver
                 return IsFlightAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
-                        or InputAction.FlightPing;
+                        or InputAction.FlightPing or InputAction.PhotoMode;
 
             case InputContext.FlightLanding:
                 return action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
@@ -155,6 +155,12 @@ public sealed class ContextResolver
         {
             return action is InputAction.UiUp or InputAction.UiDown or InputAction.UiLeft or InputAction.UiRight
                 or InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause or InputAction.PaletteOpen;
+        }
+
+        if (context == InputContext.PhotoMode)
+        {
+            return action is InputAction.PhotoMode or InputAction.UiPause or InputAction.UiBack
+                or InputAction.UiConfirm;
         }
 
         return IsUiNavigation(action) || action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause
