@@ -2,6 +2,7 @@ using System;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -222,10 +223,14 @@ public partial class MenuCosmosView : Control
         _built = true;
 
         // Внутренний 3D-мир сцены меню: тот же рендер, что в игре, но изолирован от полёта.
+        // На слабых ARM-консолях рендерим cosmos в 320×240 (в 4 раза меньше пикселей) и растягиваем
+        // nearest-фильтром — в духе PS1 и приемлемый FPS на Mali-G31.
+        int renderWidth = PlatformProfile.LowSpec ? 320 : RenderWidth;
+        int renderHeight = PlatformProfile.LowSpec ? 240 : RenderHeight;
         _viewport = new SubViewport
         {
             Name = "CosmosViewport",
-            Size = new Vector2I(RenderWidth, RenderHeight),
+            Size = new Vector2I(renderWidth, renderHeight),
             OwnWorld3D = true,
             TransparentBg = false,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
@@ -374,7 +379,7 @@ public partial class MenuCosmosView : Control
             Vector3.Zero,
             1.0f,
             SunDirection,
-            new PlanetViewOptions(Quality: 1, SpinRadiansPerSecond: PlanetSpinSpeed));
+            new PlanetViewOptions(Quality: PlatformProfile.LowSpec ? 0 : 1, SpinRadiansPerSecond: PlanetSpinSpeed));
         if (_hero is not null)
         {
             // Тот же оттенок света звезды, что в полёте (для unshaded-шейдеров планет).
@@ -437,6 +442,7 @@ public partial class MenuCosmosView : Control
             Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
         };
         skyMaterial.SetShaderParameter("seed", (float)(system.Seed % 100000UL));
+        skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
         _skyStarDensity = SkyStarDensity;
         _skyStarBrightness = SkyStarBrightness;
 

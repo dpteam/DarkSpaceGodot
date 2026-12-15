@@ -39,6 +39,29 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Переход проекта на Godot 4.7.1 + порт Anbernic H700 (muOS/PortMaster) — 2026-12-16
+
+- **Версия движка:** `DarkSpace.csproj` → `Godot.NET.Sdk/4.7.1`, CI/Release workflow → `4.7.1`; локально
+  установлен `E:\_DPT_Projects_E\__Tools\Godot_v4.7.1-stable_mono_win64` (4.7.1.stable.mono.official.a13da4feb).
+  Проверено: сборка 0/0, 1122 unit + 22 integration, headless smoke (MainMenu/Hub/Flight), Movie Maker
+  кадр меню на 4.7.1 — работает. Решение: если порт на H700 (4.7.1) идёт хорошо — остаёмся на 4.7.1.
+- **Устройство владельца (`192.168.1.221`, SSH `root/root`):** muOS 2606.0 ANDROMEDA, `rg35xx-h`
+  (Anbernic H700, 4×Cortex-A53, 1 ГБ RAM, Mali-G31, 640×480), карта `/mnt/mmc` (`/roms` → `/mnt/mmc/ports`,
+  ROMs/Ports → `/mnt/mmc/ROMS/Ports`). В PortMaster стоят libs `godot_4.7.1.mono.squashfs` (бинарь
+  `godot471.mono.aarch64`), `dotnet-8.0.12.squashfs`, `weston_pkg_0.2.squashfs`.
+- **Запуск mono-игры:** Godot 4.7.1 mono ищет .NET-сборки в `data_DarkSpace_linuxbsd_<arch>/` рядом с
+  бинарём (или в pck `res://.godot/mono/publish/<arch>`); self-contained publish (`dotnet publish -c Release
+  -r linux-arm64 --self-contained true`) с `libhostfxr.so/libcoreclr.so/libhostfxr.so` и `DOTNET_ROOT`
+  работает. Headless на устройстве запустился (меню загрузилось, Controls увидел геймпад, 0 ошибок).
+- **Weston/Crusty:** запуск через `/tmp/weston/westonwrap.sh headless noop kiosk crusty_x11egl <godot>
+  --resolution 640x480 -f --rendering-driver opengl3_es --audio-driver ALSA --main-pack game.pck`;
+  OpenGL ES 3.2 Mali-G31 определяется; на 4.7.1 в главном меню всего 3–4 FPS (фронтенд muOS при этом
+  ест CPU; надо оптимизировать шейдеры/меню или остановить muxfrontend). Нашёл, что `westonwrap`
+  оставляет `wp_weston`/`seatd`/Xwayland и `double free` бывает при «грязном» `/tmp/weston_runtime`.
+- ВАЖНО: при тесте нельзя `pkill -STOP -f muxfrontend` (убивает SSH-сессию) — останавливать процесс по PID
+  `muxlaunch` (например `kill -STOP <pid>`), затем `kill -CONT <pid>`, иначе передний план muOS замирает.
+  Временные файлы `zz_*` и `/mnt/mmc/ports/zz_dstest`, `/tmp/g471` убрать (проверить при следующем заходе).
+
 #### Колесо эмоций (V) + быстрые победы/кооп-активности/A-Life/Holiday Phase 0 — 2026-12-16
 
 - **Колесо эмоций (`docs/emote-wheel.md`):** `InputAction.EmoteWheel` (`KeyId.V` добавлен в конец enum

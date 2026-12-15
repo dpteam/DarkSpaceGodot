@@ -1722,7 +1722,7 @@ public partial class StationHubView
             new PlanetViewOptions(
                 Atmosphere: true,
                 RingSystem: ringSystem,
-                Quality: 1,
+                Quality: PlatformProfile.LowSpec ? 0 : 1,
                 RadialSegments: 96,
                 LatitudeRings: 48,
                 SpinRadiansPerSecond: 0.035f));

@@ -12,7 +12,7 @@
   <a href="https://github.com/dpteam/DarkSpaceGodot/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dpteam/DarkSpaceGodot/release.yml?branch=main&amp;label=Release%20Build&amp;logo=github" alt="Release Build"></a>
   <a href="https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly"><img src="https://img.shields.io/badge/nightly-DarkSpace--windows--x64-2ea44f?logo=windows&amp;logoColor=white" alt="Nightly build"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
-  <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.2%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.2 .NET"></a>
+  <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
   <a href="tests"><img src="https://img.shields.io/badge/tests-829%20unit%20%2B%2022%20integration-brightgreen" alt="829 unit + 22 integration tests"></a>
 </p>
@@ -41,7 +41,7 @@
   <img src="icon.svg" alt="Иконка Dark Space" width="84" height="84">
 </p>
 
-**Dark Space** — процедурно генерируемый космический симулятор / RPG / выживание на **Godot 4.7.2 (.NET)** и **C# 12 / .NET 8**. Мир строится из сидов, а не из заранее нарисованных ассетов: 256 галактик, звёздные системы, планеты, расы, города, корабли и вещества рождаются детерминированно, а любой полёт воспроизводится тик в тик.
+**Dark Space** — процедурно генерируемый космический симулятор / RPG / выживание на **Godot 4.7.1 (.NET)** и **C# 12 / .NET 8**. Мир строится из сидов, а не из заранее нарисованных ассетов: 256 галактик, звёздные системы, планеты, расы, города, корабли и вещества рождаются детерминированно, а любой полёт воспроизводится тик в тик.
 
 Ты — пилот без имени и прошлого. Авария выжгла память, спасательная капсула выбросила тебя в неизученный сектор, а единственная зацепка — обрывок сигнала с координатами **Артефакта**. Где-то далеко гремит **Тёмный Разрыв**, бывшие торговцы переквалифицировались в контрабандистов, а **Вселенское Православие** считает грехи в бухгалтерии и ждёт, когда **Великий Архитектор** вернётся из бессрочного отпуска.
 
@@ -54,7 +54,7 @@
 | Параметр | Значение |
 |---|---|
 | **Жанр** | космический симулятор / RPG / выживание |
-| **Движок и язык** | Godot 4.7.2 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
+| **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
 | **Проверки** | 829 unit + 22 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v7` в CI |
@@ -222,7 +222,7 @@
 
 ### Требования
 
-- **Godot 4.7.2 stable .NET / Mono** — обязательно `.NET`-сборка, обычная не подойдёт.
+- **Godot 4.7.1 stable .NET / Mono** — обязательно `.NET`-сборка, обычная не подойдёт (на 4.7.1 же работает порт для Anbernic H700 / PortMaster).
 - **.NET 8 SDK** — для сборки C#-проекта и тестов. Более новый SDK (например, .NET 9) тоже соберёт `net8.0` при наличии рантайма или roll-forward.
 - ОС: Windows / Linux / macOS (разработка ведётся на Windows).
 

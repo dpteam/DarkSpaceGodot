@@ -633,6 +633,7 @@ public partial class SystemFlightView : Node3D
         };
         float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
         skyMaterial.SetShaderParameter("seed", skySeed);
+        skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
 
         var sky = new Sky
         {
@@ -815,6 +816,7 @@ public partial class SystemFlightView : Node3D
 
             case PlanetType.Oceanic:
                 material.SetShaderParameter("speed", 1.0f);
+                material.SetShaderParameter("quality", PlatformProfile.LowSpec ? 0 : 2);
                 material.SetShaderParameter("ocean_deep", palette.Deep);
                 material.SetShaderParameter("ocean_shallow", palette.Deep.Lerp(palette.Atmosphere, 0.45f));
                 material.SetShaderParameter("land_low", palette.Land);

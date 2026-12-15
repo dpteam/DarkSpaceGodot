@@ -29,7 +29,7 @@ public partial class LandingOverlay : CanvasLayer
     /// <summary>Слой CanvasLayer: выше 3D, ниже HUD (1), Warp (90) и PS1.</summary>
     public const int OverlayCanvasLayer = 0;
 
-    private const int ShaderQuality = 1;
+    private static int ShaderQuality => PlatformProfile.LowSpec ? 0 : 1;
     private const float TerrainSpeed = 0.35f;
     private const float DescentSpeed = 0.35f;
     private const float HeatTintAlpha = 0.22f;

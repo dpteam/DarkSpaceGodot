@@ -20,6 +20,8 @@ uniform float nebula_scale : hint_range(0.25, 4.0) = 1.0;
 uniform float nebula_dust_strength : hint_range(0.0, 1.0) = 0.62;
 uniform float nebula_warmth : hint_range(0.0, 1.0) = 0.55;
 uniform float nebula_knots : hint_range(0.0, 1.0) = 0.65;
+// Щадящий режим для слабых GPU (Anbernic H700 / Mali-G31): 2 октавы вместо 5/4 в облаках и детали.
+uniform float low_spec : hint_range(0.0, 1.0) = 0.0;
 
 const vec3 HII_AMBER = vec3(0.82, 0.44, 0.17);
 const vec3 HII_CORE = vec3(0.95, 0.52, 0.38);
@@ -117,12 +119,13 @@ void sky()
     // векторный варп (3 × fbm2), q — варпнутый домен для fbm5/fbm4.
     // ------------------------------------------------------------------
     float scale = max(nebula_scale, 0.05);
+    bool low = low_spec > 0.5;
     vec3 p = dir * (2.10 * scale) + seed_off;
     vec3 wp = p * 0.58 + seed_off2 * 0.13;
     vec3 w = vec3(
-        fbm2(wp + vec3(0.0, 7.3, 2.1)),
-        fbm2(wp + vec3(5.2, 1.4, 8.6)),
-        fbm2(wp + vec3(9.1, 4.8, 3.3))
+        low ? value_noise(wp + vec3(0.0, 7.3, 2.1)) : fbm2(wp + vec3(0.0, 7.3, 2.1)),
+        low ? value_noise(wp + vec3(5.2, 1.4, 8.6)) : fbm2(wp + vec3(5.2, 1.4, 8.6)),
+        low ? value_noise(wp + vec3(9.1, 4.8, 3.3)) : fbm2(wp + vec3(9.1, 4.8, 3.3))
     );
     vec3 q = p + (w - 0.5) * 1.85;
 
@@ -130,8 +133,8 @@ void sky()
     float region_base = value_noise(p * 0.47 + seed_off2);
     float region = smoothstep(0.36, 0.68, region_base);
 
-    float cloud = fbm5(q);
-    float detail = fbm4(q * 2.65 + seed_off2);
+    float cloud = low ? (value_noise(q) * 0.62 + (value_noise(q * 2.07 + vec3(7.9, 12.4, 3.6)) * 0.38)) : fbm5(q);
+    float detail = low ? value_noise(q * 2.65 + seed_off2) : fbm4(q * 2.65 + seed_off2);
 
     // Форма облаков: fbm5 + мелкая «кочанная» детализация рваных краёв.
     float shape = cloud + (detail - 0.5) * 0.42;

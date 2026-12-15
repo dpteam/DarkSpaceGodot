@@ -50,7 +50,7 @@ public partial class WarpOverlay : CanvasLayer
     private const string ShaderPath = "res://assets/shaders/fractal_portal_transition.gdshader";
 
     // Стартовые значения uniform-ов (продублированы в шейдере, чтобы C# и GLSL не разъезжались).
-    private const int PortalQuality = 2; // 20 / 32 / 44 / 50 шагов марша (quality 1..4)
+    private static int PortalQuality => DarkSpace.Gameplay.PlatformProfile.LowSpec ? 1 : 2; // 20 / 32 / 44 / 50 шагов марша (quality 1..4)
     private const float InitialSpeed = 1.0f;
     private const float InitialExposure = 1.0f;
 
