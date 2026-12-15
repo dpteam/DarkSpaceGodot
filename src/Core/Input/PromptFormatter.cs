@@ -324,19 +324,29 @@ public static class PromptFormatter
         return Format("{pad_v} выбор · {confirm} — выбрать · {guide} — путеводитель", device, asciiOnly);
     }
 
-    /// <summary>Длинная строка помощи полёта (под HUD).</summary>
+    /// <summary>Длинная строка помощи полёта (под HUD): 2–3 короткие строки вместо одной простыни.</summary>
+    /// <remarks>
+    /// На 640×480 одна длинная строка нечитаема: мелкий текст тонет в звёздной пыли. Поэтому
+    /// помощь разбита на три смысловые строки (полёт/оружие навигации · цель и посадка · экраны),
+    /// а полный список клавиш живёт в путеводителе. Все ключевые глаголы остаются на месте,
+    /// включая «Esc/Start — пауза».
+    /// </remarks>
     public static string FlightHelp(InputDeviceKind device, bool asciiOnly = false)
     {
         if (!IsGamepad(device))
         {
             return Format(
-                "{pitch_up}/{pitch_down} {roll_left}/{roll_right} {yaw_left}/{yaw_right} мышь — полёт · {thrust_forward}/{thrust_back} тяга · {supercruise} суперкруиз · {cascade} Каскадёр · {autonav} авто · {target_next} цель · {land}/{dock} посадка · {palette} команды · {map} карта · {pause} меню",
+                "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
+                + "{target_next} цель · {land}/{dock} посадка · {interact} станция · {map} карта · {computer} ПК · {pause} пауза\n"
+                + "{autonav} авто · {board} доска · {market} рынок · {refuel} заправка · {chat} чат · {guide} гид",
                 device,
                 asciiOnly);
         }
 
         return Format(
-            "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} суперкруиз · {cascade} Каскадёр · {context} посадка/стыковка · {map} карта · {palette} команды · {pause} меню",
+            "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
+            + "{target_next} цель · {land} посадка · {interact} станция · {map} карта · {computer} ПК · {pause} пауза\n"
+            + "{autonav} авто · {palette} доска/рынок/заправка/ПК/гид · {chat} чат",
             device,
             asciiOnly);
     }
@@ -570,6 +580,7 @@ public static class PromptFormatter
             ["board"] = InputAction.FlightBoard,
             ["refuel"] = InputAction.FlightRefuel,
             ["computer"] = InputAction.FlightComputer,
+            ["chat"] = InputAction.FlightChat,
             ["move_forward"] = InputAction.MoveForward,
             ["move_back"] = InputAction.MoveBack,
             ["move_left"] = InputAction.MoveLeft,

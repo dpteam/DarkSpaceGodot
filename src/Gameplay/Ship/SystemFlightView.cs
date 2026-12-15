@@ -22,6 +22,7 @@ using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -45,7 +46,7 @@ namespace DarkSpace.Gameplay.Ship;
 /// </para>
 /// <para>
 /// Управление (как в Elite): W/S — тангаж, A/D — крен, Q/E — рыскание, Shift — разгон, Ctrl — торможение,
-/// T — цель, F — стыковка, Esc — меню.
+/// T — цель, F — стыковка, Esc — пауза (выход в меню — только из паузы с подтверждением).
 /// </para>
 /// </remarks>
 public partial class SystemFlightView : Node3D
@@ -84,6 +85,9 @@ public partial class SystemFlightView : Node3D
     private const float DockCameraBlendSeconds = 0.35f;
     private const string HubScenePath = "res://src/Gameplay/Station/StationHubView.tscn";
     private const double EngineBoostThreshold = 0.78;
+    // Выход из игры из паузы: короткий фейд аудио и задержка перед Quit (как в главном меню).
+    private const float QuitFadeSeconds = 0.15f;
+    private const double QuitDelaySeconds = 0.16;
     // Крошечная тяга для снятия с дока в обходном пути приёма контракта (система станции != 0):
     // ядро принимает AcceptMissionCommand только в доке, а док снимается любой ненулевой тягой вперёд.
     private const double UndockKickThrust = 1.0e-5;
@@ -121,6 +125,7 @@ public partial class SystemFlightView : Node3D
     private FlightSystemsOverlay _systemsHud = null!;
     private FlightWarpEffects _warpEffects = null!;
     private PalettePanel _palettePanel = null!;
+    private PauseMenuPanel _pauseMenu = null!;
     private CanvasLayer _hudLayer = null!;
     private WorldEnvironment _flightEnvironment = null!;
     private StationHubView? _dockedHub;
@@ -140,6 +145,8 @@ public partial class SystemFlightView : Node3D
     private bool _missionOpen;
     private bool _summaryOpen;
     private bool _paletteOpen;
+    private bool _pauseOpen;
+    private bool _quitting;
     private bool _nextRunRequested;
     private int _summaryRunIndex = -1;
     private bool _prevDockedStation;
@@ -353,6 +360,8 @@ public partial class SystemFlightView : Node3D
         _netDisconnected = true;
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
+        // Пауза уступает модальному окну потери связи: иначе её пункты остались бы кликабельными.
+        ClosePauseMenu(playSound: false);
         _crewOverlay?.ShowDisconnected(message);
         Log.Warning("SystemFlightView", $"Сетевая сессия прервана: {message}");
     }
@@ -374,13 +383,28 @@ public partial class SystemFlightView : Node3D
     private void SetupM0Ui()
     {
         // Сдвигаем штатные подписи ниже верхней строки смены (y 0..26), чтобы не пересекались с ней.
-        _status.OffsetTop = 32f;
-        _status.OffsetBottom = 100f;
-        _targetInfo.OffsetLeft = -420f;
-        _targetInfo.OffsetTop = 32f;
-        _targetInfo.OffsetBottom = 50f;
-        _help.OffsetTop = -145f;
-        _help.OffsetBottom = -104f;
+        // Читаемость на 640×480: чуть крупнее шрифт, ярче цвет и тёмная обводка — HUD не тонет
+        // в звёздной пыли. Подробные клавиши уезжают в три короткие строки внизу, а полный
+        // список — в путеводитель (H).
+        _status.OffsetTop = 28f;
+        _status.OffsetBottom = 104f;
+        _status.AddThemeFontSizeOverride("font_size", 12);
+        _status.AddThemeColorOverride("font_color", new Color(0.58f, 1.0f, 0.30f));
+        _status.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
+        _status.AddThemeConstantOverride("outline_size", 2);
+        _targetInfo.OffsetLeft = -436f;
+        _targetInfo.OffsetTop = 30f;
+        _targetInfo.OffsetBottom = 54f;
+        _targetInfo.AddThemeFontSizeOverride("font_size", 12);
+        _targetInfo.AddThemeColorOverride("font_color", new Color(0.96f, 0.98f, 1f));
+        _targetInfo.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
+        _targetInfo.AddThemeConstantOverride("outline_size", 2);
+        _help.OffsetTop = -150f;
+        _help.OffsetBottom = -102f;
+        _help.AddThemeFontSizeOverride("font_size", 11);
+        _help.AddThemeColorOverride("font_color", new Color(0.84f, 0.90f, 0.97f));
+        _help.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.95f));
+        _help.AddThemeConstantOverride("outline_size", 2);
         _lastHelpText = Controls.FlightHelp();
         _help.Text = _lastHelpText;
 
@@ -410,6 +434,13 @@ public partial class SystemFlightView : Node3D
         _palettePanel = new PalettePanel { Name = "CommandPalette", Visible = false };
         _hudLayer.AddChild(_palettePanel);
         _palettePanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        // Пауза — верхний слой HUD: при открытии переставляется последней, чтобы быть выше экипажа/чата.
+        _pauseMenu = new PauseMenuPanel { Name = "PauseMenu", Visible = false };
+        _hudLayer.AddChild(_pauseMenu);
+        _pauseMenu.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _pauseMenu.ResumeRequested += () => ClosePauseMenu();
+        _pauseMenu.LeaveRequested += OnPauseLeaveRequested;
     }
 
     private void StartLocalHost()
@@ -502,21 +533,14 @@ public partial class SystemFlightView : Node3D
     {
         // Процедурное небо: звёзды и галактическая полоса считаются из сида мира,
         // поэтому фон детерминирован и не требует текстур/скайбоксов.
-        // У холодных красных карликов (M) небо заменяется полярным сиянием.
-        bool auroraSky = _model.System.Star == SpectralClass.M;
+        // В вакууме полярного сияния не бывает: полёт всегда использует space_sky (aurora_sky
+        // остаётся для атмосферных сцен/меню), иначе у M-карликов в космосе висели «шторы».
         var skyMaterial = new ShaderMaterial
         {
-            Shader = GD.Load<Shader>(auroraSky
-                ? "res://assets/shaders/aurora_sky.gdshader"
-                : "res://assets/shaders/space_sky.gdshader"),
+            Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
         };
         float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
         skyMaterial.SetShaderParameter("seed", skySeed);
-        if (auroraSky)
-        {
-            skyMaterial.SetShaderParameter("intensity", 1.0f);
-            skyMaterial.SetShaderParameter("speed", 1.0f);
-        }
 
         var sky = new Sky
         {
@@ -918,6 +942,13 @@ public partial class SystemFlightView : Node3D
 
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
         SimulationSnapshot? latestDiscrete = LatestSnapshot ?? _currSnapshot;
+        if (_pauseOpen && latestDiscrete is { } pausedState && pausedState.Run.Status != RunStatus.Active)
+        {
+            // Смена закрылась, пока открыта пауза (в сети симуляция продолжается): пауза уступает
+            // «Полётному листу», иначе сводка оказалась бы под затемнением и без ввода.
+            ClosePauseMenu(playSound: false);
+        }
+
         if (latestDiscrete is not null)
         {
             if (latestDiscrete.Run.Status != RunStatus.Active)
@@ -930,18 +961,37 @@ public partial class SystemFlightView : Node3D
             }
         }
 
-        // Выход в меню с корня полёта/«Полётного листа»: Esc на клавиатуре — сразу (легаси),
+        // Одиночная игра: пауза замораживает мир — пропускаем симуляцию, интерполяцию, эффекты и HUD.
+        // Кадр остаётся на экране (панель рисует затемнение поверх), а свою клавиатуру/мышь/пад
+        // панель обрабатывает сама в собственном _Process. В сети симуляция обязана продолжаться
+        // (иначе у клиентов встанет мир), поэтому ниже идём обычным путём без полётного ввода.
+        if (_pauseOpen && _netMode == NetSessionMode.Off)
+        {
+            return;
+        }
+
+        // Выход в главное меню с корня полёта/«Полётного листа»: Esc на клавиатуре — сразу (легаси),
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
-        // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands).
-        if (!_leaving && !_warp.IsTransitioning)
+        // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
+        // а на корне полёта открывают паузу (выход — только из её пунктов с подтверждением).
+        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen)
         {
             bool rootModalOpen = AnyModalOpen();
-            bool rootExitCandidate = _summaryOpen || (!rootModalOpen && Controls.In(InputContext.Flight));
-            if (rootExitCandidate)
+            if (_summaryOpen)
             {
                 if (UpdateExitHold(delta))
                 {
                     LeaveToMenu();
+                    return;
+                }
+            }
+            else if (!rootModalOpen && Controls.In(InputContext.Flight))
+            {
+                _exitHold.Reset();
+                SetHoldVisuals(0f, string.Empty);
+                if (Controls.PressedOnce(InputAction.UiPause))
+                {
+                    OpenPauseMenu();
                     return;
                 }
             }
@@ -962,7 +1012,11 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        HandleCommands(delta);
+        if (!_pauseOpen)
+        {
+            HandleCommands(delta);
+        }
+
         if (_dockedHubOpen)
         {
             return;
@@ -987,7 +1041,7 @@ public partial class SystemFlightView : Node3D
         int steps = 0;
         while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            if (!inputBlocked && !_netDisconnected)
+            if (!inputBlocked && !_netDisconnected && !_pauseOpen)
             {
                 SimulationSnapshot? latest = LatestSnapshot;
                 bool flightBlocked = latest is not null
@@ -1559,6 +1613,12 @@ public partial class SystemFlightView : Node3D
     private void LeaveToMenu()
     {
         _leaving = true;
+        _pauseOpen = false;
+        if (_pauseMenu is not null)
+        {
+            _pauseMenu.Close();
+            _pauseMenu.Visible = false;
+        }
         if (_netMode != NetSessionMode.Off)
         {
             // Хост закрывает комнату (host_closed клиентам, DELETE на мастере), клиент выходит из relay/direct.
@@ -1597,11 +1657,161 @@ public partial class SystemFlightView : Node3D
     }
 
     /// <summary>
+    /// Открывает паузу с корня полёта (Esc/B/Start): отпускает управление, показывает PS1-панель
+    /// и поднимает <see cref="InputContext.Pause"/> (мышь видна, полётные действия заблокированы).
+    /// В одиночной игре мир замирает в <see cref="_Process"/>; в сети симуляция продолжается.
+    /// </summary>
+    private void OpenPauseMenu()
+    {
+        if (_pauseOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen || AnyModalOpen())
+        {
+            return;
+        }
+
+        _pauseOpen = true;
+        _flightInputSuppressed = false;
+        ReleaseFlightControls();
+        _exitHold.Reset();
+        SetHoldVisuals(0f, string.Empty);
+        _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo());
+        // Пауза должна быть выше строки экипажа/чата CrewOverlay, добавленного позже остальных.
+        _hudLayer.MoveChild(_pauseMenu, _hudLayer.GetChildCount() - 1);
+        Controls.Push(InputContext.Pause);
+        Log.Info("SystemFlightView", $"Пауза открыта (режим сети: {_netMode}).");
+    }
+
+    /// <summary>
+    /// Закрывает паузу и возвращает полёт: снимает контекст (мышь снова захвачена), в одиночной
+    /// игре сбрасывает аккумулятор, чтобы после паузы не было догоняющего рывка симуляции.
+    /// </summary>
+    /// <param name="playSound">Проигрывать ли звук закрытия панели (false — при уступке модалке).</param>
+    private void ClosePauseMenu(bool playSound = true)
+    {
+        if (!_pauseOpen)
+        {
+            return;
+        }
+
+        _pauseOpen = false;
+        _pauseMenu.Close(playSound);
+        if (Controls.In(InputContext.Pause))
+        {
+            // Смена контекста взводит release-гейт: зажатый Esc не переоткроет паузу в том же кадре.
+            Controls.Pop(InputContext.Pause);
+        }
+
+        if (_netMode == NetSessionMode.Off)
+        {
+            _accumulator = 0.0;
+        }
+
+        _flightInputSuppressed = false;
+        _mouseDelta = Vector2.Zero;
+        _mouseRotation = Vector3D.Zero;
+        if (!playSound)
+        {
+            Log.Info("SystemFlightView", "Пауза закрыта (модальное событие).");
+            return;
+        }
+
+        Log.Info("SystemFlightView", "Пауза закрыта: возврат в полёт.");
+    }
+
+    /// <summary>
+    /// Реакция на подтверждённый пункт выхода из паузы: все варианты, кроме выхода из игры,
+    /// идут общим путём <see cref="LeaveToMenu"/> (там же корректная сетевая очистка роли).
+    /// </summary>
+    private void OnPauseLeaveRequested(PauseLeaveKind kind)
+    {
+        if (_leaving)
+        {
+            return;
+        }
+
+        if (kind == PauseLeaveKind.Quit)
+        {
+            RequestQuit();
+            return;
+        }
+
+        ClosePauseMenu();
+        LeaveToMenu();
+    }
+
+    /// <summary>
+    /// Завершает игру: в сети сначала корректно закрывает комнату/клиента, затем сохраняет настройки
+    /// и выходит через короткий таймер (тот же приём, что в главном меню).
+    /// </summary>
+    private void RequestQuit()
+    {
+        if (_quitting || _leaving)
+        {
+            return;
+        }
+
+        _quitting = true;
+        _leaving = true;
+        _pauseOpen = false;
+        _pauseMenu.Close();
+        if (_netMode != NetSessionMode.Off)
+        {
+            _crewOverlay?.CloseChat();
+            if (_netSession is not null)
+            {
+                _netSession.SnapshotReceived -= OnNetSnapshot;
+                _netSession.Disconnected -= OnNetDisconnected;
+                _netSession.Leave();
+            }
+        }
+
+        AudioDirector.PlayUi(UiCue.Back);
+        AudioDirector.StopAll(QuitFadeSeconds);
+        Controls.Reset(InputContext.Menu);
+        SettingsStore.SaveNowIfDirty();
+        Log.Info("SystemFlightView", "Выход из игры из паузы.");
+        SceneTreeTimer timer = GetTree().CreateTimer(QuitDelaySeconds);
+        timer.Timeout += () => GetTree().Quit();
+    }
+
+    /// <summary>Режим панели паузы по текущей сетевой роли.</summary>
+    private PauseMenuMode PauseMenuModeForNet => _netMode switch
+    {
+        NetSessionMode.HostingRelay or NetSessionMode.HostingDirect => PauseMenuMode.Host,
+        NetSessionMode.Client => PauseMenuMode.Client,
+        _ => PauseMenuMode.Single,
+    };
+
+    /// <summary>Строка сессии для шапки паузы: комната и пинг (в одиночной игре — пусто).</summary>
+    private string PauseSessionInfo()
+    {
+        if (_netMode == NetSessionMode.Off || _netSession is null)
+        {
+            return string.Empty;
+        }
+
+        int players = _netSession.Lobby?.Players.Count ?? 0;
+        string code = _netSession.RoomCode;
+        string room = code.Length > 0 ? $"КОМНАТА {code}" : "ПРЯМОЕ ПОДКЛЮЧЕНИЕ";
+        return _netMode switch
+        {
+            NetSessionMode.HostingRelay => players > 0 ? $"ХОСТ · {room} · ИГРОКОВ {players}" : $"ХОСТ · {room}",
+            NetSessionMode.HostingDirect => players > 0 ? $"ХОСТ · ПРЯМОЕ ПОДКЛЮЧЕНИЕ · ИГРОКОВ {players}" : "ХОСТ · ПРЯМОЕ ПОДКЛЮЧЕНИЕ",
+            _ => $"КЛИЕНТ · {room} · ПИНГ {_netSession.PingMs} мс",
+        };
+    }
+
+    /// <summary>
     /// Показывает «Полётный лист», когда смена закрыта: закрывает панели, отпускает управление
     /// и делает курсор видимым. Повторные вызовы лишь обновляют снимок сводки.
     /// </summary>
     private void EnterSummary(SimulationSnapshot snapshot)
     {
+        if (_pauseOpen)
+        {
+            // Смена закрылась под паузой (возможно в сети): сводка важнее, пауза уступает.
+            ClosePauseMenu(playSound: false);
+        }
+
         if (_dockedHubOpen)
         {
             CloseDockedHub();
@@ -1718,8 +1928,8 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || Controls.Current != InputContext.Flight
-            || !Controls.AppFocused)
+        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen
+            || Controls.Current != InputContext.Flight || !Controls.AppFocused)
         {
             return;
         }
@@ -3529,7 +3739,7 @@ public partial class SystemFlightView : Node3D
         string targetText;
         if (s.Destroyed)
         {
-            targetText = Controls.Format("КОРАБЛЬ РАЗРУШЕН · {pause} — меню");
+            targetText = Controls.Format("КОРАБЛЬ РАЗРУШЕН · {pause} — пауза");
         }
         else if (landing.Phase == LandingPhase.Descent)
         {
@@ -3566,9 +3776,9 @@ public partial class SystemFlightView : Node3D
         }
         else if (s.DockedStation)
         {
-            targetText = Controls.HintDevice == InputDeviceKind.KeyboardMouse
-                ? Controls.Format($"СТЫКОВКА: «{s.StationName}» → {{interact}}: станция · {{market}}: рынок · {{board}}: доска · {{thrust_forward}} — отход")
-                : Controls.Format($"СТЫКОВКА: «{s.StationName}» → {{interact}}: станция · {{palette}}: рынок/доска/ПК · {{thrust_forward}} — отход");
+            // Рынок/доска уже дублируются трекером контракта справа — в строке цели оставляем
+            // только главный глагол, чтобы 12-px строка не растягивалась на весь экран.
+            targetText = Controls.Format($"СТЫКОВКА: «{s.StationName}» · {{interact}} — станция · {{thrust_forward}} — отход");
         }
         else
         {

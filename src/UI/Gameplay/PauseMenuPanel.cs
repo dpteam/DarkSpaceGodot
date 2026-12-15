@@ -1,0 +1,918 @@
+using System;
+using System.Collections.Generic;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
+using DarkSpace.Core.Input;
+using DarkSpace.UI.Guide;
+using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
+using DarkSpace.UI.Widgets;
+using Godot;
+
+namespace DarkSpace.UI.Gameplay;
+
+/// <summary>В каком сетевом режиме открыта пауза (влияет на тексты и пункт выхода).</summary>
+public enum PauseMenuMode
+{
+    /// <summary>Одиночная игра: симуляция замирает, выход теряет смену.</summary>
+    Single,
+
+    /// <summary>Хост сетевой комнаты: симуляция продолжается, выход закрывает комнату.</summary>
+    Host,
+
+    /// <summary>Клиент комнаты: симуляция продолжается на хосте, выход — покинуть комнату.</summary>
+    Client,
+}
+
+/// <summary>Что именно подтвердил игрок в паузе (реакцию выполняет вид полёта).</summary>
+public enum PauseLeaveKind
+{
+    /// <summary>Одиночная игра: выйти в главное меню (смена теряется).</summary>
+    ToMenu,
+
+    /// <summary>Хост: закрыть комнату для всех и выйти в главное меню.</summary>
+    CloseRoom,
+
+    /// <summary>Клиент: покинуть комнату и выйти в главное меню.</summary>
+    LeaveRoom,
+
+    /// <summary>Закрыть игру (в сети — с корректным закрытием комнаты).</summary>
+    Quit,
+}
+
+/// <summary>
+/// PS1-пауза поверх полёта (640×480): затемнённый кадр мира, заголовок «ПАУЗА»/«ПАУЗА · СЕТЬ»,
+/// пункты «Продолжить», «Настройки», «Путеводитель», выход в меню/комнату и выход из игры.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Панель рисуется процедурно в <see cref="_Draw"/> через <see cref="ThemeDB"/> и палитру
+/// <see cref="RunUiFormat"/>; внешних ассетов нет. Ввод опрашивается через
+/// <see cref="Controls"/>: Esc/B/Start — продолжить (или отмена подтверждения), W/S/↑/↓/D-pad —
+/// выбор, Enter/Space/A — активировать. Мышь видна и работает наведением/кликом.
+/// </para>
+/// <para>
+/// «Опасные» пункты (выход в меню, закрытие/покидание комнаты, выход из игры) сначала переходят
+/// в подсостояние подтверждения: Enter/A — да, Esc/B — нет. Сама панель мир не меняет: она лишь
+/// поднимает события <see cref="ResumeRequested"/> и <see cref="LeaveRequested"/>, а решение о
+/// заморозке симуляции, портале и сетевой очистке принимает <c>SystemFlightView</c>.
+/// </para>
+/// <para>
+/// «Настройки» и «Путеводитель» открываются дочерними оверлеями из меню: панель сама поднимает
+/// контексты <see cref="InputContext.MenuModal"/> / <see cref="InputContext.GuideModal"/> и снимает
+/// их при закрытии, поэтому полётный ввод остаётся заблокированным и в подпанелях.
+/// </para>
+/// </remarks>
+public partial class PauseMenuPanel : Control
+{
+    private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
+    private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
+
+    private const float PanelWidth = 376f;
+    private const float PanelHeight = 372f;
+    private const float PanelMarginOuter = 3f;
+    private const float PanelInnerBorderInset = 6f;
+    private const float TitleBaselineOffset = 34f;
+    private const float SubtitleBaselineOffset = 55f;
+    private const float SessionBaselineOffset = 71f;
+    private const float HeaderLineOffset = 82f;
+    private const float ItemsTopOffset = 94f;
+    private const float ItemHeight = 34f;
+    private const float ItemGap = 5f;
+    private const float ItemInsetX = 20f;
+    private const float ItemLabelInsetX = 24f;
+    private const float ItemBaselineOffset = 22f;
+    private const float DescriptionBaselineOffset = 300f;
+    private const float FooterLineFromBottom = 36f;
+    private const float FooterBaselineFromBottom = 16f;
+
+    private const float ConfirmBoxTopOffset = 94f;
+    private const float ConfirmBoxHeight = 190f;
+    private const float ConfirmTitleBaselineOffset = 26f;
+    private const float ConfirmLineBaselineOffset = 54f;
+    private const float ConfirmLineStep = 17f;
+    private const float ConfirmButtonWidth = 152f;
+    private const float ConfirmButtonHeight = 26f;
+    private const float ConfirmButtonGap = 16f;
+    private const float ConfirmButtonBottomInset = 14f;
+
+    private const int TitleFontSize = 20;
+    private const int SubtitleFontSize = 10;
+    private const int SessionFontSize = 9;
+    private const int ItemFontSize = 12;
+    private const int DescriptionFontSize = 9;
+    private const int FooterFontSize = 9;
+    private const int ConfirmTitleFontSize = 13;
+    private const int ConfirmLineFontSize = 10;
+    private const int ConfirmButtonFontSize = 10;
+
+    private static readonly Color ItemBg = new(0.02f, 0.03f, 0.05f, 0.88f);
+    private static readonly Color PanelBg = new(0.012f, 0.017f, 0.032f, 0.97f);
+    private static readonly Color Backdrop = new(0.0f, 0.0f, 0.0f, 0.64f);
+
+    private static readonly InputAction[] GuideNavigateActions =
+    {
+        InputAction.UiLeft, InputAction.UiRight, InputAction.UiPageUp, InputAction.UiPageDown,
+        InputAction.UiTabPrev, InputAction.UiTabNext, InputAction.UiConfirm, InputAction.GuideBackToList,
+    };
+
+    private enum PauseItem
+    {
+        Continue,
+        Settings,
+        Guide,
+        Leave,
+        Quit,
+    }
+
+    private readonly List<PauseItem> _items = new();
+    private PauseMenuMode _mode = PauseMenuMode.Single;
+    private string _sessionInfo = string.Empty;
+    private int _selected;
+    private bool _confirming;
+    private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
+    private SettingsPanel? _settings;
+    private GuidePanel? _guide;
+
+    /// <summary>Панель сейчас на экране.</summary>
+    public bool IsOpen => Visible;
+
+    /// <summary>Открыт вложенный оверлей («Настройки» или «Путеводитель»).</summary>
+    public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false);
+
+    /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
+    public event Action? ResumeRequested;
+
+    /// <summary>Игрок подтвердил выход из паузы (после подсостояния подтверждения).</summary>
+    public event Action<PauseLeaveKind>? LeaveRequested;
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        FocusMode = FocusModeEnum.None;
+        Theme = PsxMenuTheme.Create();
+        Visible = false;
+        SetProcess(true);
+    }
+
+    /// <summary>
+    /// Показывает панель в нужном сетевом режиме. <paramref name="sessionInfo"/> — короткая строка
+    /// о сессии (комната/пинг); в одиночной игре передаётся пустая строка.
+    /// </summary>
+    /// <param name="mode">Режим (одиночный/хост/клиент) — влияет на тексты и пункт выхода.</param>
+    /// <param name="sessionInfo">Строка сессии для шапки панели (может быть пустой).</param>
+    public void Open(PauseMenuMode mode, string sessionInfo)
+    {
+        _mode = mode;
+        _sessionInfo = sessionInfo ?? string.Empty;
+        BuildItems();
+        _selected = 0;
+        _confirming = false;
+        Visible = true;
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+        QueueRedraw();
+    }
+
+    /// <summary>Скрывает панель и закрывает вложенные оверлеи, снимая их контексты ввода.</summary>
+    /// <param name="playSound">Проигрывать ли звук закрытия панели.</param>
+    public void Close(bool playSound = true)
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        CloseSubpanels();
+        _confirming = false;
+        Visible = false;
+        if (playSound)
+        {
+            AudioDirector.PlayUi(UiCue.PanelClose);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        // Настройки и путеводитель — модальные дочерние оверлеи: их ввод обрабатывают они сами.
+        if (_settings is { IsOpen: true })
+        {
+            QueueRedraw();
+            return;
+        }
+
+        if (_guide is { IsOpen: true })
+        {
+            HandleGuideKeys();
+            QueueRedraw();
+            return;
+        }
+
+        if (_confirming)
+        {
+            if (Controls.PressedOnce(InputAction.UiPause) || Controls.PressedOnce(InputAction.UiBack))
+            {
+                _confirming = false;
+                AudioDirector.PlayUi(UiCue.Back);
+                QueueRedraw();
+                return;
+            }
+
+            if (Controls.PressedOnce(InputAction.UiConfirm))
+            {
+                PauseLeaveKind kind = _confirmKind;
+                _confirming = false;
+                AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
+                LeaveRequested?.Invoke(kind);
+                return;
+            }
+
+            QueueRedraw();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiPause) || Controls.PressedOnce(InputAction.UiBack))
+        {
+            ResumeRequested?.Invoke();
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            MoveSelection(-1);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            MoveSelection(1);
+        }
+        else if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            ActivateSelected();
+            return;
+        }
+
+        QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (!Visible || SubpanelOpen)
+        {
+            return;
+        }
+
+        switch (@event)
+        {
+            case InputEventMouseMotion motion:
+            {
+                // Смена режима мыши на Visible у верхней границы кадра присылает нулевое движение
+                // с текущей позицией курсора: не перехватываем ею выбор, пока игрок реально не двинет мышью.
+                if (_confirming || motion.Relative.LengthSquared() < 0.01f)
+                {
+                    return;
+                }
+
+                int hovered = HitTestItem(motion.Position);
+                if (hovered >= 0 && hovered != _selected)
+                {
+                    _selected = hovered;
+                    AudioDirector.PlayUi(UiCue.Hover, -6f);
+                    QueueRedraw();
+                }
+
+                break;
+            }
+
+            case InputEventMouseButton mouseButton:
+            {
+                if (!mouseButton.Pressed || mouseButton.ButtonIndex != MouseButton.Left)
+                {
+                    return;
+                }
+
+                AcceptEvent();
+                if (_confirming)
+                {
+                    if (GetConfirmRect(true).HasPoint(mouseButton.Position))
+                    {
+                        PauseLeaveKind kind = _confirmKind;
+                        _confirming = false;
+                        AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
+                        LeaveRequested?.Invoke(kind);
+                    }
+                    else if (GetConfirmRect(false).HasPoint(mouseButton.Position))
+                    {
+                        _confirming = false;
+                        AudioDirector.PlayUi(UiCue.Back);
+                        QueueRedraw();
+                    }
+
+                    return;
+                }
+
+                int index = HitTestItem(mouseButton.Position);
+                if (index >= 0)
+                {
+                    _selected = index;
+                    ActivateSelected();
+                }
+
+                break;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Draw()
+    {
+        Font font = ThemeDB.FallbackFont;
+        if (font is null)
+        {
+            return;
+        }
+
+        Vector2 size = Size;
+        if (size.X < 1f || size.Y < 1f)
+        {
+            size = new Vector2(640f, 480f);
+        }
+
+        DrawRect(new Rect2(Vector2.Zero, size), Backdrop);
+
+        Rect2 panel = GetPanelRect(size);
+        float x = panel.Position.X;
+        float y = panel.Position.Y;
+        float w = panel.Size.X;
+        float h = panel.Size.Y;
+
+        DrawRect(panel, PanelBg);
+        DrawRect(panel, RunUiFormat.Green, false, 2f);
+        DrawRect(
+            new Rect2(panel.Position + new Vector2(PanelMarginOuter, PanelMarginOuter),
+                panel.Size - new Vector2(PanelMarginOuter * 2f, PanelMarginOuter * 2f)),
+            RunUiFormat.WithAlpha(RunUiFormat.Cyan, 0.55f),
+            false,
+            1f);
+        DrawRect(
+            new Rect2(panel.Position + new Vector2(PanelInnerBorderInset, PanelInnerBorderInset),
+                panel.Size - new Vector2(PanelInnerBorderInset * 2f, PanelInnerBorderInset * 2f)),
+            RunUiFormat.DimBorder,
+            false,
+            1f);
+
+        DrawString(
+            font,
+            new Vector2(x + ItemInsetX, y + TitleBaselineOffset),
+            _mode == PauseMenuMode.Single ? "ПАУЗА" : "ПАУЗА · СЕТЬ",
+            HorizontalAlignment.Left,
+            -1f,
+            TitleFontSize,
+            RunUiFormat.Green);
+
+        string subtitle = _mode == PauseMenuMode.Single
+            ? "СИМУЛЯЦИЯ НА ПАУЗЕ · СМЕНА ОСТАНОВЛЕНА"
+            : "СИМУЛЯЦИЯ ПРОДОЛЖАЕТСЯ — ВЫ В СЕТЕВОЙ ИГРЕ";
+        DrawString(
+            font,
+            new Vector2(x + ItemInsetX, y + SubtitleBaselineOffset),
+            RunUiFormat.FitSingleLine(font, subtitle, w - ItemInsetX * 2f, SubtitleFontSize),
+            HorizontalAlignment.Left,
+            -1f,
+            SubtitleFontSize,
+            _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.Yellow);
+
+        if (_sessionInfo.Length > 0)
+        {
+            DrawString(
+                font,
+                new Vector2(x + ItemInsetX, y + SessionBaselineOffset),
+                RunUiFormat.FitSingleLine(font, _sessionInfo, w - ItemInsetX * 2f, SessionFontSize),
+                HorizontalAlignment.Left,
+                -1f,
+                SessionFontSize,
+                RunUiFormat.TextDim);
+        }
+
+        DrawLine(
+            new Vector2(x + 12f, y + HeaderLineOffset),
+            new Vector2(x + w - 12f, y + HeaderLineOffset),
+            RunUiFormat.DimBorder,
+            1f);
+
+        if (_confirming)
+        {
+            DrawConfirmation(font, panel);
+        }
+        else
+        {
+            DrawItems(font, panel);
+        }
+
+        DrawLine(
+            new Vector2(x + 12f, y + h - FooterLineFromBottom),
+            new Vector2(x + w - 12f, y + h - FooterLineFromBottom),
+            RunUiFormat.DimBorder,
+            1f);
+        DrawString(
+            font,
+            new Vector2(x + 12f, y + h - FooterBaselineFromBottom),
+            RunUiFormat.FitSingleLine(font, FooterHint(), w - 24f, FooterFontSize),
+            HorizontalAlignment.Center,
+            w - 24f,
+            FooterFontSize,
+            RunUiFormat.TextDim);
+    }
+
+    private static bool KeyboardHints => Controls.HintDevice == InputDeviceKind.KeyboardMouse;
+
+    private string FooterHint()
+    {
+        if (_confirming)
+        {
+            return KeyboardHints
+                ? "Enter — подтвердить · Esc — отмена"
+                : "A — подтвердить · B — отмена";
+        }
+
+        return KeyboardHints
+            ? "W/S или ↑/↓ — выбор · Enter — выбрать · Esc — продолжить"
+            : "D-pad — выбор · A — выбрать · B — продолжить";
+    }
+
+    private static Rect2 GetPanelRect(Vector2 size) => new(
+        (size.X - PanelWidth) * 0.5f,
+        (size.Y - PanelHeight) * 0.5f,
+        PanelWidth,
+        PanelHeight);
+
+    private Rect2 GetItemRect(int index)
+    {
+        Vector2 size = Size;
+        if (size.X < 1f || size.Y < 1f)
+        {
+            size = new Vector2(640f, 480f);
+        }
+
+        Rect2 panel = GetPanelRect(size);
+        float top = panel.Position.Y + ItemsTopOffset + (index * (ItemHeight + ItemGap));
+        return new Rect2(panel.Position.X + ItemInsetX, top, panel.Size.X - (ItemInsetX * 2f), ItemHeight);
+    }
+
+    private Rect2 GetConfirmRect(bool yes)
+    {
+        Vector2 size = Size;
+        if (size.X < 1f || size.Y < 1f)
+        {
+            size = new Vector2(640f, 480f);
+        }
+
+        Rect2 panel = GetPanelRect(size);
+        float boxTop = panel.Position.Y + ConfirmBoxTopOffset;
+        float totalWidth = (ConfirmButtonWidth * 2f) + ConfirmButtonGap;
+        float left = panel.Position.X + ((panel.Size.X - totalWidth) * 0.5f);
+        float buttonY = boxTop + ConfirmBoxHeight - ConfirmButtonHeight - ConfirmButtonBottomInset;
+        return new Rect2(yes ? left : left + ConfirmButtonWidth + ConfirmButtonGap, buttonY, ConfirmButtonWidth, ConfirmButtonHeight);
+    }
+
+    private int HitTestItem(Vector2 position)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (GetItemRect(i).HasPoint(position))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void MoveSelection(int delta)
+    {
+        if (_items.Count == 0)
+        {
+            return;
+        }
+
+        int count = _items.Count;
+        int next = ((_selected + delta) % count + count) % count;
+        if (next == _selected)
+        {
+            return;
+        }
+
+        _selected = next;
+        AudioDirector.PlayUi(UiCue.Hover);
+    }
+
+    private void ActivateSelected()
+    {
+        if (_selected < 0 || _selected >= _items.Count)
+        {
+            return;
+        }
+
+        switch (_items[_selected])
+        {
+            case PauseItem.Continue:
+                AudioDirector.PlayUi(UiCue.Confirm);
+                ResumeRequested?.Invoke();
+                break;
+
+            case PauseItem.Settings:
+                OpenSettings();
+                break;
+
+            case PauseItem.Guide:
+                OpenGuide();
+                break;
+
+            case PauseItem.Leave:
+                _confirming = true;
+                _confirmKind = PendingLeaveKind;
+                AudioDirector.PlayUi(UiCue.Click);
+                break;
+
+            case PauseItem.Quit:
+                _confirming = true;
+                _confirmKind = PauseLeaveKind.Quit;
+                AudioDirector.PlayUi(UiCue.Click);
+                break;
+        }
+
+        QueueRedraw();
+    }
+
+    private PauseLeaveKind PendingLeaveKind => _mode switch
+    {
+        PauseMenuMode.Host => PauseLeaveKind.CloseRoom,
+        PauseMenuMode.Client => PauseLeaveKind.LeaveRoom,
+        _ => PauseLeaveKind.ToMenu,
+    };
+
+    private void BuildItems()
+    {
+        _items.Clear();
+        _items.Add(PauseItem.Continue);
+        _items.Add(PauseItem.Settings);
+        _items.Add(PauseItem.Guide);
+        _items.Add(PauseItem.Leave);
+        _items.Add(PauseItem.Quit);
+    }
+
+    private string ItemLabel(PauseItem item) => item switch
+    {
+        PauseItem.Continue => "Продолжить",
+        PauseItem.Settings => "Настройки",
+        PauseItem.Guide => "Путеводитель",
+        PauseItem.Leave => _mode switch
+        {
+            PauseMenuMode.Host => "Закрыть комнату и выйти в меню",
+            PauseMenuMode.Client => "Покинуть комнату",
+            _ => "В меню (смена будет потеряна)",
+        },
+        PauseItem.Quit => "Выход из игры",
+        _ => string.Empty,
+    };
+
+    private string ItemDescription(PauseItem item) => item switch
+    {
+        PauseItem.Continue => "Вернуться в полёт — мышь снова захвачена.",
+        PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
+        PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
+        PauseItem.Leave => _mode switch
+        {
+            PauseMenuMode.Host => "Комната закроется для всех. Потребуется подтверждение.",
+            PauseMenuMode.Client => "Выход из комнаты в главное меню.",
+            _ => "Смена будет потеряна. Потребуется подтверждение.",
+        },
+        PauseItem.Quit => _mode == PauseMenuMode.Host
+            ? "Комната закроется для всех, игра завершится."
+            : "Закрыть игру. Прогресс текущей смены не сохраняется.",
+        _ => string.Empty,
+    };
+
+    private Color ItemColor(PauseItem item, bool selected)
+    {
+        if (selected)
+        {
+            return RunUiFormat.Green;
+        }
+
+        return item switch
+        {
+            PauseItem.Leave => RunUiFormat.Yellow,
+            PauseItem.Quit => RunUiFormat.TextDim,
+            _ => RunUiFormat.TextMain,
+        };
+    }
+
+    private void DrawItems(Font font, Rect2 panel)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            Rect2 rect = GetItemRect(i);
+            bool selected = i == _selected;
+            DrawRect(rect, selected ? RunUiFormat.Highlight : ItemBg);
+            DrawRect(rect, selected ? RunUiFormat.Green : RunUiFormat.DimBorder, false, selected ? 1.5f : 1f);
+            if (selected)
+            {
+                DrawRect(
+                    new Rect2(rect.Position.X + 2f, rect.Position.Y + 2f, 3f, rect.Size.Y - 4f),
+                    RunUiFormat.Green);
+            }
+
+            DrawString(
+                font,
+                new Vector2(rect.Position.X + 10f, rect.Position.Y + ItemBaselineOffset),
+                selected ? "▸" : " ",
+                HorizontalAlignment.Left,
+                -1f,
+                ItemFontSize,
+                RunUiFormat.Green);
+            DrawString(
+                font,
+                new Vector2(rect.Position.X + ItemLabelInsetX, rect.Position.Y + ItemBaselineOffset),
+                RunUiFormat.FitSingleLine(font, ItemLabel(_items[i]), rect.Size.X - ItemLabelInsetX - 10f, ItemFontSize),
+                HorizontalAlignment.Left,
+                -1f,
+                ItemFontSize,
+                ItemColor(_items[i], selected));
+        }
+
+        if (_selected >= 0 && _selected < _items.Count)
+        {
+            DrawString(
+                font,
+                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaselineOffset),
+                RunUiFormat.FitSingleLine(
+                    font,
+                    ItemDescription(_items[_selected]),
+                    panel.Size.X - (ItemInsetX * 2f),
+                    DescriptionFontSize),
+                HorizontalAlignment.Left,
+                -1f,
+                DescriptionFontSize,
+                RunUiFormat.Cyan);
+        }
+    }
+
+    private void DrawConfirmation(Font font, Rect2 panel)
+    {
+        (string title, string line1, string line2) = ConfirmationText();
+        var box = new Rect2(
+            panel.Position.X + ItemInsetX,
+            panel.Position.Y + ConfirmBoxTopOffset,
+            panel.Size.X - (ItemInsetX * 2f),
+            ConfirmBoxHeight);
+        DrawRect(box, ItemBg);
+        DrawRect(box, RunUiFormat.Yellow, false, 2f);
+        DrawRect(
+            new Rect2(box.Position + new Vector2(3f, 3f), box.Size - new Vector2(6f, 6f)),
+            RunUiFormat.DimBorder,
+            false,
+            1f);
+
+        DrawString(
+            font,
+            new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmTitleBaselineOffset),
+            RunUiFormat.FitSingleLine(font, title, box.Size.X - 20f, ConfirmTitleFontSize),
+            HorizontalAlignment.Center,
+            box.Size.X - 20f,
+            ConfirmTitleFontSize,
+            RunUiFormat.Yellow);
+
+        DrawString(
+            font,
+            new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset),
+            RunUiFormat.FitSingleLine(font, line1, box.Size.X - 20f, ConfirmLineFontSize),
+            HorizontalAlignment.Center,
+            box.Size.X - 20f,
+            ConfirmLineFontSize,
+            RunUiFormat.TextMain);
+        DrawString(
+            font,
+            new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset + ConfirmLineStep),
+            RunUiFormat.FitSingleLine(font, line2, box.Size.X - 20f, ConfirmLineFontSize),
+            HorizontalAlignment.Center,
+            box.Size.X - 20f,
+            ConfirmLineFontSize,
+            RunUiFormat.TextMain);
+
+        DrawString(
+            font,
+            new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset + (ConfirmLineStep * 2f)),
+            _mode == PauseMenuMode.Single
+                ? "Это действие нельзя отменить."
+                : "Остальные игроки получат уведомление.",
+            HorizontalAlignment.Center,
+            box.Size.X - 20f,
+            DescriptionFontSize,
+            RunUiFormat.TextDim);
+
+        Rect2 yes = GetConfirmRect(true);
+        Rect2 no = GetConfirmRect(false);
+        DrawRect(yes, RunUiFormat.Highlight);
+        DrawRect(yes, RunUiFormat.Green, false, 1.5f);
+        DrawRect(no, ItemBg);
+        DrawRect(no, RunUiFormat.Cyan, false, 1f);
+        DrawString(
+            font,
+            new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),
+            "Enter — да",
+            HorizontalAlignment.Center,
+            yes.Size.X - 8f,
+            ConfirmButtonFontSize,
+            RunUiFormat.Green);
+        DrawString(
+            font,
+            new Vector2(no.Position.X + 4f, no.Position.Y + 18f),
+            "Esc — нет",
+            HorizontalAlignment.Center,
+            no.Size.X - 8f,
+            ConfirmButtonFontSize,
+            RunUiFormat.Cyan);
+
+        DrawString(
+            font,
+            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaselineOffset),
+            RunUiFormat.FitSingleLine(font, ItemDescription(LeaveItemForConfirm()), panel.Size.X - (ItemInsetX * 2f), DescriptionFontSize),
+            HorizontalAlignment.Left,
+            -1f,
+            DescriptionFontSize,
+            RunUiFormat.TextDim);
+    }
+
+    private PauseItem LeaveItemForConfirm() => _confirmKind == PauseLeaveKind.Quit ? PauseItem.Quit : PauseItem.Leave;
+
+    private (string Title, string Line1, string Line2) ConfirmationText() => _confirmKind switch
+    {
+        PauseLeaveKind.ToMenu => (
+            "ВЫЙТИ В МЕНЮ?",
+            "Прогресс смены не сохраняется.",
+            "Корабль и контракты будут потеряны."),
+        PauseLeaveKind.CloseRoom => (
+            "ЗАКРЫТЬ КОМНАТУ?",
+            "Комната закроется для всех игроков.",
+            "Клиенты вернутся в главное меню."),
+        PauseLeaveKind.LeaveRoom => (
+            "ПОКИНУТЬ КОМНАТУ?",
+            "Вы вернётесь в главное меню.",
+            "Корабль останется без пилота."),
+        _ => (
+            "ВЫЙТИ ИЗ ИГРЫ?",
+            _mode == PauseMenuMode.Host ? "Комната закроется для всех." : "Настройки будут сохранены.",
+            "Прогресс смены не сохраняется."),
+    };
+
+    private void OpenSettings()
+    {
+        EnsureSettings();
+        if (_settings is null)
+        {
+            return;
+        }
+
+        _settings.Open();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    private void EnsureSettings()
+    {
+        if (_settings is not null)
+        {
+            return;
+        }
+
+        var scene = GD.Load<PackedScene>(SettingsPanelScene);
+        _settings = scene.Instantiate<SettingsPanel>();
+        _settings.Name = "PauseSettings";
+        AddChild(_settings);
+        _settings.Closed += OnSettingsClosed;
+    }
+
+    private void OnSettingsClosed()
+    {
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        QueueRedraw();
+    }
+
+    private void OpenGuide()
+    {
+        EnsureGuide();
+        if (_guide is null)
+        {
+            return;
+        }
+
+        _guide.Open();
+        Controls.Push(InputContext.GuideModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void EnsureGuide()
+    {
+        if (_guide is not null)
+        {
+            return;
+        }
+
+        var scene = GD.Load<PackedScene>(GuidePanelScene);
+        _guide = scene.Instantiate<GuidePanel>();
+        _guide.Name = "PauseGuide";
+        AddChild(_guide);
+    }
+
+    private void HandleGuideKeys()
+    {
+        if (_guide is null)
+        {
+            return;
+        }
+
+        bool keyboardBack = Controls.PressedOnce(InputAction.UiBack)
+            && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        bool closeByKey = Controls.PressedOnce(InputAction.UiPause)
+            || Controls.PressedOnce(InputAction.FlightGuide)
+            || Controls.PressedOnce(InputAction.GuideToggle)
+            || keyboardBack;
+        if (closeByKey)
+        {
+            CloseGuide();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            if (!_guide.HandleAction(InputAction.UiBack))
+            {
+                CloseGuide();
+            }
+
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            _guide.HandleAction(InputAction.UiDown);
+            return;
+        }
+
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            _guide.HandleAction(InputAction.UiUp);
+            return;
+        }
+
+        foreach (InputAction action in GuideNavigateActions)
+        {
+            if (Controls.PressedOnce(action))
+            {
+                _guide.HandleAction(action);
+                return;
+            }
+        }
+    }
+
+    private void CloseGuide()
+    {
+        _guide?.Close();
+        if (Controls.In(InputContext.GuideModal))
+        {
+            Controls.Pop(InputContext.GuideModal);
+        }
+
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        QueueRedraw();
+    }
+
+    private void CloseSubpanels()
+    {
+        if (_settings is { IsOpen: true })
+        {
+            _settings.Close();
+            if (Controls.In(InputContext.MenuModal))
+            {
+                Controls.Pop(InputContext.MenuModal);
+            }
+        }
+
+        if (_guide is { IsOpen: true })
+        {
+            CloseGuide();
+        }
+    }
+}

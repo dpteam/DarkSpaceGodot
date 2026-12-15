@@ -18,6 +18,7 @@ public enum InputContext
     GuideModal,
     Palette,
     Summary,
+    Pause,
 }
 
 /// <summary>Устройство для подсказок/глифов.</summary>
@@ -59,7 +60,8 @@ public static class InputContextRules
     public static bool IsModal(this InputContext context) => context switch
     {
         InputContext.MenuModal or InputContext.StationModal or InputContext.FlightModal
-            or InputContext.GuideModal or InputContext.Palette or InputContext.Summary => true,
+            or InputContext.GuideModal or InputContext.Palette or InputContext.Summary
+            or InputContext.Pause => true,
         _ => false,
     };
 
@@ -82,6 +84,7 @@ public static class InputContextRules
         InputContext.GuideModal or InputContext.StationModal or InputContext.FlightModal => 6,
         InputContext.Palette => 7,
         InputContext.Summary => 8,
+        InputContext.Pause => 9,
         InputContext.MenuModal => 6,
         _ => 0,
     };

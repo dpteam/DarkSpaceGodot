@@ -74,8 +74,8 @@ public sealed class GuideCatalogTests
             }
             else if (section.Id == "flight-and-run")
             {
-                // Практический раздел «Смена и полёт»: 11 статей (включая «Управление и геймпад»).
-                Assert.InRange(section.Entries.Length, 5, 11);
+                // Практический раздел «Смена и полёт»: 12 статей (с «Управление и геймпад» и паузой).
+                Assert.InRange(section.Entries.Length, 5, 12);
             }
             else if (section.Id is "physics" or "dlc-and-future")
             {
