@@ -229,7 +229,7 @@ public partial class MultiplayerMenuPanel : Control
         _backButton.Pressed += Close;
         root.AddChild(_backButton);
 
-        var hint = MultiplayerUi.Label("Esc — назад · Enter — нажать кнопку · поля имени/мастера сохраняются автоматически", 9, PsxMenuTheme.TextDim);
+        var hint = MultiplayerUi.Label("Esc — назад · Enter — нажать · в лобби C/кнопка копирует код и приглашение", 9, PsxMenuTheme.TextDim);
         root.AddChild(hint);
 
         _browser = new RoomBrowserPanel { Name = "RoomBrowser" };

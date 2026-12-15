@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -26,6 +28,7 @@ namespace DarkSpace.UI.Multiplayer;
 public partial class MultiplayerLobbyPanel : Control
 {
     private const float RefreshIntervalSeconds = 0.25f;
+    private const float CopyFeedbackSeconds = 5.0f;
 
     private readonly Dictionary<int, Label> _pingLabels = new();
     private readonly List<Button> _roleButtons = new();
@@ -34,6 +37,10 @@ public partial class MultiplayerLobbyPanel : Control
     private Label _inviteLabel = null!;
     private Label _infoLabel = null!;
     private Label _modeLabel = null!;
+    private Label _readySummaryLabel = null!;
+    private Label _copyFeedbackLabel = null!;
+    private Button _copyButton = null!;
+    private float _copyFeedbackTimer;
     private Label _statusLabel = null!;
     private Label _errorLabel = null!;
     private VBoxContainer _playersBox = null!;
@@ -91,6 +98,8 @@ public partial class MultiplayerLobbyPanel : Control
         _errorLabel.Text = string.Empty;
         _selectedPlayerId = -1;
         _rowSignature = string.Empty;
+        _copyFeedbackTimer = 0f;
+        _copyFeedbackLabel.Text = string.Empty;
         Visible = true;
         _startButton.Disabled = false;
         _readyButton.Disabled = false;
@@ -120,6 +129,15 @@ public partial class MultiplayerLobbyPanel : Control
         {
             _refreshTimer = 0f;
             UpdatePings();
+        }
+
+        if (_copyFeedbackTimer > 0f)
+        {
+            _copyFeedbackTimer = Math.Max(0f, _copyFeedbackTimer - (float)delta);
+            if (_copyFeedbackTimer <= 0f && _copyFeedbackLabel is not null)
+            {
+                _copyFeedbackLabel.Text = string.Empty;
+            }
         }
     }
 
@@ -171,6 +189,13 @@ public partial class MultiplayerLobbyPanel : Control
                     break;
             }
         }
+
+        if (@event is InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.C } && !_leaving
+            && (session.Lobby is null || !session.Lobby.IsPlaying))
+        {
+            CopyInvite();
+            GetViewport().SetInputAsHandled();
+        }
     }
 
     private void BuildUi()
@@ -197,8 +222,11 @@ public partial class MultiplayerLobbyPanel : Control
 
         HBoxContainer header = MultiplayerUi.Row(10);
         header.AddChild(MultiplayerUi.Label("ЛОББИ", 16, PsxMenuTheme.Green));
+        _readySummaryLabel = MultiplayerUi.Label(string.Empty, 11, MultiplayerUi.WarningColor);
+        _readySummaryLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _readySummaryLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        header.AddChild(_readySummaryLabel);
         _modeLabel = MultiplayerUi.Label(string.Empty, 10, PsxMenuTheme.TextDim);
-        _modeLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _modeLabel.HorizontalAlignment = HorizontalAlignment.Right;
         header.AddChild(_modeLabel);
         root.AddChild(header);
@@ -213,6 +241,19 @@ public partial class MultiplayerLobbyPanel : Control
         _inviteLabel.VerticalAlignment = VerticalAlignment.Center;
         codeRow.AddChild(_inviteLabel);
         root.AddChild(codeRow);
+
+        HBoxContainer copyRow = MultiplayerUi.Row(8);
+        _copyButton = MultiplayerUi.Button("Скопировать код и приглашение (C)", 24, 11);
+        _copyButton.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        _copyButton.CustomMinimumSize = new Vector2(292, 24);
+        _copyButton.Pressed += CopyInvite;
+        copyRow.AddChild(_copyButton);
+        _copyFeedbackLabel = MultiplayerUi.Label(string.Empty, 11, PsxMenuTheme.Green);
+        _copyFeedbackLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _copyFeedbackLabel.VerticalAlignment = VerticalAlignment.Center;
+        _copyFeedbackLabel.ClipText = true;
+        copyRow.AddChild(_copyFeedbackLabel);
+        root.AddChild(copyRow);
 
         _infoLabel = MultiplayerUi.Label(string.Empty, 10, PsxMenuTheme.TextDim, 28);
         _infoLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -244,7 +285,7 @@ public partial class MultiplayerLobbyPanel : Control
         _startButton = MultiplayerUi.Button("Начать игру", 30, 14, primary: true);
         _startButton.Pressed += OnStartPressed;
         hostRow.AddChild(_startButton);
-        hostRow.AddChild(MultiplayerUi.Label("W/S — слот · Q/E или кнопка роли — сменить роль", 9, PsxMenuTheme.TextDim));
+        hostRow.AddChild(MultiplayerUi.Label("W/S — слот · Q/E — роль · C — копировать приглашение", 9, PsxMenuTheme.TextDim));
         _hostBox.AddChild(hostRow);
 
         _clientBox = new VBoxContainer { Visible = false };
@@ -354,40 +395,60 @@ public partial class MultiplayerLobbyPanel : Control
         _leaving = false;
         _modeLabel.Text = MultiplayerText.ModeLabel(session.Mode);
 
-        if (session.IsClient)
-        {
-            _codeLabel.Text = session.RoomCode.Length > 0 ? session.RoomCode : "LAN";
-            if (session.RoomCode.Length > 0)
-            {
-                _inviteLabel.Text = "Сообщите код друзьям";
-            }
-            else
-            {
-                _inviteLabel.Text = "Прямое подключение";
-            }
-        }
-        else
-        {
-            _codeLabel.Text = session.Mode == NetSessionMode.HostingRelay ? session.RoomCode : "LAN / IP";
-            _inviteLabel.Text = session.Mode == NetSessionMode.HostingRelay
-                ? "Сообщите код друзьям"
-                : "Друзья вводят ваш IP и порт 27502";
-        }
+        _codeLabel.Text = session.IsClient
+            ? (session.RoomCode.Length > 0 ? session.RoomCode : "LAN")
+            : session.Mode == NetSessionMode.HostingRelay ? session.RoomCode : "LAN / IP";
 
-        if (session.Mode == NetSessionMode.HostingRelay || (session.IsClient && session.RoomCode.Length > 0))
+        bool relayRoom = session.Mode == NetSessionMode.HostingRelay || (session.IsClient && session.RoomCode.Length > 0);
+        if (relayRoom)
         {
-            _infoLabel.Text = $"Мастер: {session.MasterUrl} · Relay: {session.RelayHost}:{session.RelayPort} · "
-                + $"Сид 0x{session.WorldSeed:X16} · Слоты: хост + до 3 друзей";
+            _infoLabel.Text = $"Приглашение: код {session.RoomCode} · мастер {session.MasterUrl} · relay {session.RelayHost}:{session.RelayPort} · "
+                + $"Сид 0x{session.WorldSeed:X16} · слоты: хост + до 3 друзей";
         }
         else if (host)
         {
-            _infoLabel.Text = $"Прямой хост: порт {NetDefaults.DirectPort} (TCP) · Сид 0x{session.WorldSeed:X16} · "
-                + "друзья подключаются: «Прямой IP:порт» → ваш IP:27502";
+            _infoLabel.Text = $"Приглашение (LAN/IP): порт {NetDefaults.DirectPort} (TCP) · Сид 0x{session.WorldSeed:X16} · "
+                + $"друзья вводят «Прямой IP:порт» → ваш IP:{NetDefaults.DirectPort}";
         }
         else
         {
-            _infoLabel.Text = $"Прямое подключение · Хост: {session.Client?.HostName ?? "?"} · Сид 0x{session.WorldSeed:X16}";
+            _infoLabel.Text = $"Прямое подключение · Хост: {session.Client?.HostName ?? "?"} · порт {NetDefaults.DirectPort} · Сид 0x{session.WorldSeed:X16}";
         }
+
+        if (_copyButton is not null)
+        {
+            _copyButton.Text = relayRoom
+                ? "Скопировать код и приглашение (C)"
+                : "Скопировать приглашение (C)";
+        }
+
+        _inviteLabel.Text = session.IsClient
+            ? (session.RoomCode.Length > 0 ? "Сообщите код друзьям" : "Прямое подключение")
+            : session.Mode == NetSessionMode.HostingRelay
+                ? "Сообщите код друзьям"
+                : $"Друзья вводят ваш IP и порт {NetDefaults.DirectPort}";
+
+        int readyCount = 0;
+        int totalPlayers = lobby?.Players.Count ?? 0;
+        if (lobby is not null)
+        {
+            foreach (LobbyPlayerDto player in lobby.Players)
+            {
+                if (player.IsHost || player.Ready)
+                {
+                    readyCount++;
+                }
+            }
+        }
+
+        _readySummaryLabel.Text = lobby is null
+            ? "ГОТОВЫ: —"
+            : $"ГОТОВЫ: {readyCount.ToString(CultureInfo.InvariantCulture)}/{totalPlayers.ToString(CultureInfo.InvariantCulture)}";
+        _readySummaryLabel.AddThemeColorOverride(
+            "font_color",
+            lobby is not null && totalPlayers > 0 && readyCount >= totalPlayers
+                ? PsxMenuTheme.Green
+                : MultiplayerUi.WarningColor);
 
         _hostBox.Visible = host && session.IsActive;
         _clientBox.Visible = session.IsClient;
@@ -475,8 +536,85 @@ public partial class MultiplayerLobbyPanel : Control
 
         for (int i = count; i < maxPlayers; i++)
         {
-            _playersBox.AddChild(MultiplayerUi.Label($"  #{i}  свободный слот — ждём игрока…", 11, PsxMenuTheme.TextDisabled, 24));
+            HBoxContainer emptyRow = MultiplayerUi.Row(6);
+            emptyRow.CustomMinimumSize = new Vector2(0, 24);
+            emptyRow.AddChild(MultiplayerUi.Label("  ", 12, PsxMenuTheme.TextDim));
+            emptyRow.AddChild(MultiplayerUi.Label("#" + i.ToString(CultureInfo.InvariantCulture), 12, PsxMenuTheme.TextDim));
+            emptyRow.AddChild(MultiplayerUi.Label("●", 14, MultiplayerText.PlayerColor(i + 1)));
+            emptyRow.AddChild(MultiplayerUi.Label("свободный слот — ждём игрока…", 11, PsxMenuTheme.TextDisabled));
+            _playersBox.AddChild(emptyRow);
         }
+    }
+
+    /// <summary>Собирает текст приглашения (код комнаты, мастер/relay или LAN-порт) для буфера обмена.</summary>
+    private static string BuildInviteText(NetSession session)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Dark Space — сетевая игра");
+        bool relayRoom = session.Mode == NetSessionMode.HostingRelay
+            || (session.IsClient && session.RoomCode.Length > 0);
+        if (relayRoom)
+        {
+            string code = session.RoomCode;
+            text.AppendLine("Код комнаты: " + code);
+            text.AppendLine("Мастер: " + session.MasterUrl);
+            text.AppendLine("Relay: " + session.RelayHost + ":" + session.RelayPort.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("Вход: главное меню → «Сетевая игра» → введите код " + code + " → «Присоединиться по коду».");
+            if (session.IsClient && session.Client?.HostName is { Length: > 0 } hostName)
+            {
+                text.AppendLine("Хост: " + hostName);
+            }
+        }
+        else
+        {
+            text.AppendLine("Прямое подключение (LAN/IP): порт " + NetDefaults.DirectPort.ToString(CultureInfo.InvariantCulture) + " (TCP)");
+            text.AppendLine("Вход: «Сетевая игра» → «Прямой IP:порт» → <IP хоста>:" + NetDefaults.DirectPort.ToString(CultureInfo.InvariantCulture));
+            if (session.IsClient && session.Client?.HostName is { Length: > 0 } hostName)
+            {
+                text.AppendLine("Хост: " + hostName);
+            }
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    /// <summary>Копирует код/приглашение в буфер обмена и показывает подтверждение «Код скопирован: …».</summary>
+    private void CopyInvite()
+    {
+        NetSession? session = NetSession.Instance;
+        if (session is null || !session.IsActive || _leaving)
+        {
+            return;
+        }
+
+        string invite = BuildInviteText(session);
+        bool copied;
+        try
+        {
+            DisplayServer.ClipboardSet(invite);
+            copied = true;
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+
+        string code = session.RoomCode;
+        if (copied)
+        {
+            _copyFeedbackLabel.Text = code.Length > 0
+                ? $"Код скопирован: {code} (с приглашением)"
+                : $"Приглашение скопировано (порт {NetDefaults.DirectPort})";
+            _copyFeedbackLabel.AddThemeColorOverride("font_color", PsxMenuTheme.Green);
+            AudioDirector.PlayUi(UiCue.Confirm);
+        }
+        else
+        {
+            _copyFeedbackLabel.Text = "Буфер обмена недоступен — перепишите код вручную";
+            _copyFeedbackLabel.AddThemeColorOverride("font_color", MultiplayerUi.ErrorColor);
+        }
+
+        _copyFeedbackTimer = CopyFeedbackSeconds;
     }
 
     private Control BuildPlayerRow(NetSession session, LobbyPlayerDto player, bool host)

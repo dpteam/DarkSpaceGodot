@@ -3,6 +3,7 @@ using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.UI.Gameplay;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -393,7 +394,7 @@ public partial class ShipHud : Control
         double maxFuel = ShipPhysicsProfile.Default.FuelMass;
         double fuel = s?.Fuel ?? 0.0;
         double fuelFrac = Mathf.Clamp(fuel / maxFuel, 0.0, 1.0);
-        Color fuelColor = fuelFrac <= WorldSimulation.LowFuelWarningFraction ? new Color(1f, 0.4f, 0.3f) : Green;
+        Color fuelColor = QuickWinUi.FuelColor(fuel);
 
         float width = 116f;
         float x = size.X - width - 14f;

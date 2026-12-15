@@ -5,6 +5,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Systems.Economy;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Ship;
 using DarkSpace.UI.Input;
@@ -58,6 +59,30 @@ public partial class MissionPanel : Control
 
     /// <summary>Прогресс удержания кнопки расторжения контракта 0..1 (0 — не показывать).</summary>
     public float AbandonHoldProgress { get; set; }
+
+    /// <summary>
+    /// Товар «Снабжения» для быстрого перехода на рынок: выбранное предложение-«Снабжение»,
+    /// иначе активный контракт-«Снабжение»; -1, если такого нет.
+    /// </summary>
+    /// <param name="snapshot">Текущий снимок доски/контракта.</param>
+    public int MarketShortcutCommodityId(SimulationSnapshot snapshot)
+    {
+        if (snapshot.MissionOffers.Count > 0 && Selected >= 0 && Selected < snapshot.MissionOffers.Count)
+        {
+            MissionOffer chosen = snapshot.MissionOffers[Selected];
+            if (chosen.Type == MissionType.Supply)
+            {
+                return chosen.CommodityId;
+            }
+        }
+
+        if (snapshot.Mission is { Offer.Type: MissionType.Supply } active)
+        {
+            return active.Offer.CommodityId;
+        }
+
+        return -1;
+    }
 
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
@@ -147,18 +172,41 @@ public partial class MissionPanel : Control
             -1f,
             CardTitleFont,
             RunUiFormat.Green);
+        bool urgent = deadlineRemaining <= QuickWinUi.DeadlineUrgentSeconds;
+        string deadlineText = (urgent ? "! " : "Срок ") + RunUiFormat.Time(deadlineRemaining);
         DrawString(
             font,
             new Vector2(box.Position.X + box.Size.X - 78f, box.Position.Y + 16f),
-            $"Срок {RunUiFormat.Time(deadlineRemaining)}",
+            deadlineText,
             HorizontalAlignment.Right,
             70f,
             SmallFont,
-            deadlineRemaining <= 30.0 ? RunUiFormat.Yellow : RunUiFormat.TextMain);
+            QuickWinUi.DeadlineColor(deadlineRemaining));
 
-        string line2 = mission.Status == MissionStatus.ReadyToReport
-            ? Controls.Format("Статус: готово к сдаче — пристыкуйтесь к станции ({dock})")
-            : $"Статус: {RunUiFormat.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}";
+        string line2;
+        if (mission.Status == MissionStatus.ReadyToReport)
+        {
+            line2 = Controls.Format("Статус: готово к сдаче — пристыкуйтесь к станции ({dock})");
+        }
+        else if (offer.Type == MissionType.Supply)
+        {
+            int have = snapshot.TradeCargo.GetValueOrDefault(offer.CommodityId);
+            string commodity = RunUiFormat.CommodityName(offer.CommodityId);
+            line2 = $"Снабжение: «{commodity}» {have}/{offer.Quantity} · {Controls.Format("{market}")} — рынок (докупить {Math.Max(0, offer.Quantity - have)} ед.)";
+            if (urgent)
+            {
+                line2 = "СРОЧНО! " + line2;
+            }
+        }
+        else
+        {
+            line2 = $"Статус: {RunUiFormat.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}";
+            if (urgent)
+            {
+                line2 = "СРОЧНО! " + line2;
+            }
+        }
+
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 31f),
@@ -166,11 +214,13 @@ public partial class MissionPanel : Control
             HorizontalAlignment.Left,
             -1f,
             CardSmallFont,
-            RunUiFormat.TextMain);
+            urgent ? RunUiFormat.Red : RunUiFormat.TextMain);
 
+        string abandonPenalty = QuickWinUi.Int(WorldSimulation.MissionAbandonedReputationPenalty);
+        string expiredPenalty = QuickWinUi.Int(WorldSimulation.MissionExpiredReputationPenalty);
         string abandonHint = Controls.Settings.HoldToConfirm
-            ? Controls.Format("Удерживайте {abandon} — расторгнуть контракт (репутация: штраф 3) · новые — после закрытия")
-            : "[X] — расторгнуть контракт (репутация: штраф 3) · новые — после закрытия";
+            ? Controls.Format($"Удерживайте {{abandon}} — расторгнуть (реп. −{abandonPenalty}) · просрочка: реп. −{expiredPenalty} · {{market}}/{{board}} — рынок/доска")
+            : Controls.Format($"{{abandon}} — расторгнуть (реп. −{abandonPenalty}) · просрочка: реп. −{expiredPenalty} · {{market}} — рынок");
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 46f),
@@ -278,7 +328,7 @@ public partial class MissionPanel : Control
             DrawString(
                 font,
                 new Vector2(rect.Position.X + 9f, baseline3),
-                RunUiFormat.FitSingleLine(font, BuildOfferObligation(offer), cardWidth - 20f, CardSmallFont),
+                RunUiFormat.FitSingleLine(font, BuildOfferObligation(snapshot, offer), cardWidth - 20f, CardSmallFont),
                 HorizontalAlignment.Left,
                 -1f,
                 CardSmallFont,
@@ -286,16 +336,38 @@ public partial class MissionPanel : Control
         }
     }
 
-    private static string BuildOfferObligation(MissionOffer offer) => offer.Type switch
+    private string BuildOfferObligation(SimulationSnapshot snapshot, MissionOffer offer) => offer.Type switch
     {
         MissionType.Delivery =>
             $"Доставить: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · срок {RunUiFormat.Time(offer.DeadlineSeconds)}",
         MissionType.Survey =>
             $"Сканирование: удержание {RunUiFormat.Decimal1(offer.HoldSeconds)} с у планеты · срок {RunUiFormat.Time(offer.DeadlineSeconds)}",
-        MissionType.Supply =>
-            $"Купить на рынке: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · срок {RunUiFormat.Time(offer.DeadlineSeconds)}",
+        MissionType.Supply => BuildSupplyObligation(snapshot, offer),
         _ => offer.Title,
     };
+
+    private static string BuildSupplyObligation(SimulationSnapshot snapshot, MissionOffer offer)
+    {
+        int have = snapshot.TradeCargo.GetValueOrDefault(offer.CommodityId);
+        string name = RunUiFormat.CommodityName(offer.CommodityId);
+        int price = PriceFor(snapshot, offer.CommodityId);
+        int missing = Math.Max(0, offer.Quantity - have);
+        return $"Купить: {offer.Quantity} ед. «{name}» · в трюме {have}/{offer.Quantity} · докупить {missing} ≈ {QuickWinUi.Int((long)missing * price)} кр · срок {RunUiFormat.Time(offer.DeadlineSeconds)}";
+    }
+
+    private static int PriceFor(SimulationSnapshot snapshot, int commodityId)
+    {
+        IReadOnlyList<CommodityQuote> market = snapshot.Market;
+        for (int i = 0; i < market.Count; i++)
+        {
+            if (market[i].CommodityId == commodityId)
+            {
+                return market[i].BuyPrice;
+            }
+        }
+
+        return commodityId >= 0 && commodityId < market.Count ? market[commodityId].BuyPrice : 0;
+    }
 
     private void DrawBrief(
         Font font,
@@ -334,9 +406,10 @@ public partial class MissionPanel : Control
             CardSmallFont,
             RunUiFormat.Cyan);
 
-        float summaryTop = box.Position.Y + 21f;
-        float detailReserve = 24f;
-        float available = box.Size.Y - 21f - detailReserve;
+        bool supplyOffer = offer.Type == MissionType.Supply;
+        float summaryTop = box.Position.Y + 26f;
+        float detailReserve = supplyOffer ? 38f : 26f;
+        float available = box.Size.Y - 26f - detailReserve;
         float lineHeight = Math.Max(1f, font.GetHeight(BriefFont));
         int maxLines = Math.Max(1, (int)Math.Floor(available / lineHeight));
         string summary = RunUiFormat.FitMultiline(font, offer.Summary, box.Size.X - 24f, BriefFont, maxLines, out _);
@@ -351,16 +424,62 @@ public partial class MissionPanel : Control
             RunUiFormat.TextMain);
 
         string faction = snapshot.Run.FactionName;
+        string abandonPenalty = QuickWinUi.Int(WorldSimulation.MissionAbandonedReputationPenalty);
+        string expiredPenalty = QuickWinUi.Int(WorldSimulation.MissionExpiredReputationPenalty);
+        float detailsBaseline = box.Position.Y + box.Size.Y - (supplyOffer ? 29f : 15f);
         string details =
-            $"Награда: {offer.RewardCredits} кр · Репутация: +{offer.RewardReputation} ({faction}) · Срок: {RunUiFormat.Time(offer.DeadlineSeconds)}";
+            $"Награда: {offer.RewardCredits} кр · Реп.: +{offer.RewardReputation} ({faction}) · Срок: {RunUiFormat.Time(offer.DeadlineSeconds)}"
+            + $" · Просрочка: реп. −{expiredPenalty} · Расторжение: реп. −{abandonPenalty}";
         DrawString(
             font,
-            new Vector2(box.Position.X + 10f, box.Position.Y + box.Size.Y - 7f),
+            new Vector2(box.Position.X + 10f, detailsBaseline),
             RunUiFormat.FitSingleLine(font, details, box.Size.X - 20f, SmallFont),
             HorizontalAlignment.Left,
             -1f,
             SmallFont,
             RunUiFormat.Cyan);
+
+        // C9: прогноз квоты и репутации при сдаче контракта.
+        double earnedAfter = snapshot.Run.EarnedCredits + offer.RewardCredits;
+        double remainingAfter = Math.Max(0.0, snapshot.Run.QuotaCredits - earnedAfter);
+        int repNow = snapshot.Reputation.TryGetValue(offer.Faction, out int currentRep) ? currentRep : 0;
+        bool closesQuota = snapshot.Run.EarnedCredits < snapshot.Run.QuotaCredits && earnedAfter >= snapshot.Run.QuotaCredits;
+        string forecast =
+            $"Сдача: +{offer.RewardCredits} кр → {QuickWinUi.Int(earnedAfter)} / {QuickWinUi.Int(snapshot.Run.QuotaCredits)} кр"
+            + $" (осталось {QuickWinUi.Int(remainingAfter)}) · Реп. +{offer.RewardReputation} → {repNow + offer.RewardReputation}";
+        if (closesQuota)
+        {
+            forecast += " · закроет квоту!";
+        }
+
+        DrawString(
+            font,
+            new Vector2(box.Position.X + 10f, detailsBaseline + 12f),
+            RunUiFormat.FitSingleLine(font, forecast, box.Size.X - 20f, SmallFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SmallFont,
+            closesQuota ? RunUiFormat.Green : RunUiFormat.TextMain);
+
+        if (supplyOffer)
+        {
+            int have = snapshot.TradeCargo.GetValueOrDefault(offer.CommodityId);
+            int missing = Math.Max(0, offer.Quantity - have);
+            int price = PriceFor(snapshot, offer.CommodityId);
+            string commodity = RunUiFormat.CommodityName(offer.CommodityId);
+            string marketHint = Controls.Format("{market}/{buy}");
+            string supplyLine =
+                $"★ Снабжение: в трюме {have}/{offer.Quantity} · докупить {missing} ед. ≈ {QuickWinUi.Int((long)missing * price)} кр"
+                + $" · {marketHint} — рынок: «{commodity}»";
+            DrawString(
+                font,
+                new Vector2(box.Position.X + 10f, detailsBaseline + 24f),
+                RunUiFormat.FitSingleLine(font, supplyLine, box.Size.X - 20f, SmallFont),
+                HorizontalAlignment.Left,
+                -1f,
+                SmallFont,
+                have >= offer.Quantity ? RunUiFormat.Green : RunUiFormat.Yellow);
+        }
     }
 
     private void DrawLatestNotice(Font font, SimulationSnapshot snapshot, float x, float y, float w, float panelH)
@@ -384,8 +503,19 @@ public partial class MissionPanel : Control
 
     private void DrawFooter(Font font, float x, float y, float w, float panelH, bool hasActive)
     {
-        bool hasOffers = Snapshot is { MissionOffers.Count: > 0 };
-        string hints = Controls.MissionBoardHint(hasActive, hasOffers);
+        SimulationSnapshot? snapshot = Snapshot;
+        bool hasOffers = snapshot is { MissionOffers.Count: > 0 };
+        string? supplyName = null;
+        if (snapshot is not null)
+        {
+            int commodityId = MarketShortcutCommodityId(snapshot);
+            if (commodityId >= 0)
+            {
+                supplyName = RunUiFormat.CommodityName(commodityId);
+            }
+        }
+
+        string hints = QuickWinUi.MissionBoardHint(hasActive, hasOffers, supplyName);
         DrawString(
             font,
             new Vector2(x + 15f, y + panelH - 10f),

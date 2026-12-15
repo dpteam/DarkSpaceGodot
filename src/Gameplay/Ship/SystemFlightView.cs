@@ -441,6 +441,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _pauseMenu.ResumeRequested += () => ClosePauseMenu();
         _pauseMenu.LeaveRequested += OnPauseLeaveRequested;
+        _pauseMenu.FinishRunRequested += OnPauseFinishRunRequested;
     }
 
     private void StartLocalHost()
@@ -1673,7 +1674,8 @@ public partial class SystemFlightView : Node3D
         ReleaseFlightControls();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
-        _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo());
+        bool runActive = LatestSnapshot?.Run.Status == RunStatus.Active;
+        _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo(), runActive);
         // Пауза должна быть выше строки экипажа/чата CrewOverlay, добавленного позже остальных.
         _hudLayer.MoveChild(_pauseMenu, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.Pause);
@@ -1715,6 +1717,30 @@ public partial class SystemFlightView : Node3D
         }
 
         Log.Info("SystemFlightView", "Пауза закрыта: возврат в полёт.");
+    }
+
+    /// <summary>
+    /// Реакция на «Завершить смену сейчас» из паузы: только одиночная игра/хост. Закрывает паузу
+    /// и отправляет существующую <see cref="AbandonRunCommand"/>; ядро закрывает смену статусом
+    /// <c>Abandoned</c>, после чего <see cref="EnterSummary"/> открывает «Полётный лист».
+    /// </summary>
+    private void OnPauseFinishRunRequested()
+    {
+        if (_leaving || _netMode == NetSessionMode.Client)
+        {
+            return;
+        }
+
+        SimulationSnapshot? latest = LatestSnapshot;
+        if (latest is null || latest.Run.Status != RunStatus.Active)
+        {
+            ClosePauseMenu();
+            return;
+        }
+
+        ClosePauseMenu();
+        SendCommand(new AbandonRunCommand(1, _commandSequence++));
+        Log.Info("SystemFlightView", "Смена завершается досрочно из паузы (AbandonRunCommand).");
     }
 
     /// <summary>
@@ -2148,7 +2174,7 @@ public partial class SystemFlightView : Node3D
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
-    private void CloseMissionPanel()
+    private void CloseMissionPanel(bool playSound = true)
     {
         if (!_missionOpen)
         {
@@ -2160,7 +2186,10 @@ public partial class SystemFlightView : Node3D
         _missionPanel.AbandonHoldProgress = 0f;
         _abandonHold.Reset();
         Controls.Pop(InputContext.FlightModal);
-        AudioDirector.PlayUi(UiCue.PanelClose);
+        if (playSound)
+        {
+            AudioDirector.PlayUi(UiCue.PanelClose);
+        }
     }
 
     private void HandleMissionBoardCommands(double delta)
@@ -2169,6 +2198,16 @@ public partial class SystemFlightView : Node3D
             || Controls.PressedOnce(InputAction.UiPause))
         {
             CloseMissionPanel();
+            return;
+        }
+
+        // C8: из доски контрактов сразу к рынку с предвыбранным товаром «Снабжения».
+        // M / View — на всех устройствах; B — только на клавиатуре (на геймпаде A занята приёмом контракта).
+        bool marketShortcut = Controls.PressedOnce(InputAction.FlightMarket)
+            || (Controls.LastDevice == InputDeviceKind.KeyboardMouse && Controls.PressedOnce(InputAction.MarketBuy));
+        if (marketShortcut)
+        {
+            OpenMarketFromBoard();
             return;
         }
 
@@ -2232,11 +2271,26 @@ public partial class SystemFlightView : Node3D
         }
     }
 
-    private void OpenMarketPanel()
+    private void OpenMarketFromBoard()
+    {
+        SimulationSnapshot? board = LatestSnapshot;
+        if (board is null || !board.DockedStation)
+        {
+            CloseMissionPanel();
+            return;
+        }
+
+        int commodityId = _missionPanel.MarketShortcutCommodityId(board);
+        CloseMissionPanel(playSound: false);
+        OpenMarketPanel(commodityId);
+    }
+
+    private void OpenMarketPanel(int commodityId = -1)
     {
         ReleaseFlightControls();
         _marketOpen = true;
-        _marketPanel.Selected = 0;
+        _marketPanel.Snapshot = LatestSnapshot;
+        _marketPanel.PrepareForOpen(commodityId);
         _marketPanel.Visible = true;
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
@@ -2265,22 +2319,49 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        // Количество: ←/→, A/D (ui_left/ui_right) или Q/E; на геймпаде D-pad/стик влево-вправо.
+        if (Controls.PressedOnce(InputAction.UiLeft) || Controls.PressedOnce(InputAction.FlightYawLeft))
+        {
+            _marketPanel.CycleQuantity(-1);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiRight) || Controls.PressedOnce(InputAction.FlightYawRight))
+        {
+            _marketPanel.CycleQuantity(1);
+            return;
+        }
+
+        // Сортировка/фильтр: F (клавиатура) или Tab/Shift+Tab, на геймпаде RB/LB.
+        if (Controls.PressedOnce(InputAction.FlightLand) || Controls.PressedOnce(InputAction.UiTabNext))
+        {
+            _marketPanel.CycleSort(1);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiTabPrev))
+        {
+            _marketPanel.CycleSort(-1);
+            return;
+        }
+
         if (Controls.RepeatPressed(InputAction.UiUp))
         {
-            _marketPanel.Selected = Math.Max(0, _marketPanel.Selected - 1);
+            _marketPanel.MoveSelection(-1);
         }
         else if (Controls.RepeatPressed(InputAction.UiDown))
         {
-            int count = LatestSnapshot?.Market.Count ?? 0;
-            _marketPanel.Selected = Math.Min(count - 1, _marketPanel.Selected + 1);
+            _marketPanel.MoveSelection(1);
         }
         else if (Controls.PressedOnce(InputAction.MarketBuy))
         {
-            SendCommand(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+            _marketPanel.Snapshot = LatestSnapshot;
+            SendCommand(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, _marketPanel.BuyQuantityForCommand()));
         }
         else if (Controls.PressedOnce(InputAction.MarketSell))
         {
-            SendCommand(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+            _marketPanel.Snapshot = LatestSnapshot;
+            SendCommand(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, _marketPanel.SellQuantityForCommand()));
         }
     }
 

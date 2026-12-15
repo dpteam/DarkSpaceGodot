@@ -48,6 +48,9 @@ public enum PauseLeaveKind
 
     /// <summary>Закрыть игру (в сети — с корректным закрытием комнаты).</summary>
     Quit,
+
+    /// <summary>Досрочно завершить смену и открыть «Полётный лист» (только одиночная игра/хост).</summary>
+    FinishRun,
 }
 
 /// <summary>
@@ -80,6 +83,7 @@ public partial class PauseMenuPanel : Control
 
     private const float PanelWidth = 376f;
     private const float PanelHeight = 372f;
+    private const float PanelHeightWithFinishRun = 420f;
     private const float PanelMarginOuter = 3f;
     private const float PanelInnerBorderInset = 6f;
     private const float TitleBaselineOffset = 34f;
@@ -93,6 +97,7 @@ public partial class PauseMenuPanel : Control
     private const float ItemLabelInsetX = 24f;
     private const float ItemBaselineOffset = 22f;
     private const float DescriptionBaselineOffset = 300f;
+    private const float DescriptionBaselineWithFinishRun = 337f;
     private const float FooterLineFromBottom = 36f;
     private const float FooterBaselineFromBottom = 16f;
 
@@ -131,6 +136,7 @@ public partial class PauseMenuPanel : Control
         Continue,
         Settings,
         Guide,
+        FinishRun,
         Leave,
         Quit,
     }
@@ -139,6 +145,7 @@ public partial class PauseMenuPanel : Control
     private PauseMenuMode _mode = PauseMenuMode.Single;
     private PauseMenuContext _context = PauseMenuContext.Flight;
     private bool _hubFromContinue;
+    private bool _runActive;
     private string _sessionInfo = string.Empty;
     private int _selected;
     private bool _confirming;
@@ -158,6 +165,12 @@ public partial class PauseMenuPanel : Control
     /// <summary>Игрок подтвердил выход из паузы (после подсостояния подтверждения).</summary>
     public event Action<PauseLeaveKind>? LeaveRequested;
 
+    /// <summary>
+    /// Игрок подтвердил «Завершить смену сейчас»: вид полёта отправляет <c>AbandonRunCommand</c>
+    /// (в одиночной игре или на хосте) и показывает «Полётный лист».
+    /// </summary>
+    public event Action? FinishRunRequested;
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -174,8 +187,9 @@ public partial class PauseMenuPanel : Control
     /// </summary>
     /// <param name="mode">Режим (одиночный/хост/клиент) — влияет на тексты и пункт выхода.</param>
     /// <param name="sessionInfo">Строка сессии для шапки панели (может быть пустой).</param>
-    public void Open(PauseMenuMode mode, string sessionInfo)
-        => Open(mode, sessionInfo, PauseMenuContext.Flight, hubFromContinue: false);
+    /// <param name="runActive">Идёт ли сейчас активная смена (показывает пункт «Завершить смену сейчас»).</param>
+    public void Open(PauseMenuMode mode, string sessionInfo, bool runActive = true)
+        => Open(mode, sessionInfo, PauseMenuContext.Flight, hubFromContinue: false, runActive);
 
     /// <summary>
     /// Показывает паузу в 3D-хабе станции (запуск из главного меню: «Новая игра» или «Продолжить»).
@@ -186,14 +200,15 @@ public partial class PauseMenuPanel : Control
     public void OpenForStation(string stationName, bool hubFromContinue = false)
     {
         string info = string.IsNullOrWhiteSpace(stationName) ? string.Empty : $"СТАНЦИЯ «{stationName}»";
-        Open(PauseMenuMode.Single, info, PauseMenuContext.StationHub, hubFromContinue);
+        Open(PauseMenuMode.Single, info, PauseMenuContext.StationHub, hubFromContinue, runActive: false);
     }
 
-    private void Open(PauseMenuMode mode, string sessionInfo, PauseMenuContext context, bool hubFromContinue)
+    private void Open(PauseMenuMode mode, string sessionInfo, PauseMenuContext context, bool hubFromContinue, bool runActive)
     {
         _mode = mode;
         _context = context;
         _hubFromContinue = hubFromContinue;
+        _runActive = runActive;
         _sessionInfo = sessionInfo ?? string.Empty;
         BuildItems();
         _selected = 0;
@@ -257,10 +272,7 @@ public partial class PauseMenuPanel : Control
 
             if (Controls.PressedOnce(InputAction.UiConfirm))
             {
-                PauseLeaveKind kind = _confirmKind;
-                _confirming = false;
-                AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
-                LeaveRequested?.Invoke(kind);
+                ConfirmPending();
                 return;
             }
 
@@ -333,10 +345,7 @@ public partial class PauseMenuPanel : Control
                 {
                     if (GetConfirmRect(true).HasPoint(mouseButton.Position))
                     {
-                        PauseLeaveKind kind = _confirmKind;
-                        _confirming = false;
-                        AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
-                        LeaveRequested?.Invoke(kind);
+                        ConfirmPending();
                     }
                     else if (GetConfirmRect(false).HasPoint(mouseButton.Position))
                     {
@@ -477,11 +486,31 @@ public partial class PauseMenuPanel : Control
             : "D-pad — выбор · A — выбрать · B — продолжить";
     }
 
-    private static Rect2 GetPanelRect(Vector2 size) => new(
+    private void ConfirmPending()
+    {
+        PauseLeaveKind kind = _confirmKind;
+        _confirming = false;
+        if (kind == PauseLeaveKind.FinishRun)
+        {
+            AudioDirector.PlayUi(UiCue.Confirm);
+            FinishRunRequested?.Invoke();
+            QueueRedraw();
+            return;
+        }
+
+        AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
+        LeaveRequested?.Invoke(kind);
+    }
+
+    private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
+
+    private float CurrentPanelHeight => HasFinishRunItem ? PanelHeightWithFinishRun : PanelHeight;
+
+    private Rect2 GetPanelRect(Vector2 size) => new(
         (size.X - PanelWidth) * 0.5f,
-        (size.Y - PanelHeight) * 0.5f,
+        (size.Y - CurrentPanelHeight) * 0.5f,
         PanelWidth,
-        PanelHeight);
+        CurrentPanelHeight);
 
     private Rect2 GetItemRect(int index)
     {
@@ -565,6 +594,19 @@ public partial class PauseMenuPanel : Control
                 OpenGuide();
                 break;
 
+            case PauseItem.FinishRun:
+                if (_mode == PauseMenuMode.Client)
+                {
+                    // Завершение смены — host-only команда; клиенту показываем отказ без подтверждения.
+                    AudioDirector.PlayUi(UiCue.Denied);
+                    break;
+                }
+
+                _confirming = true;
+                _confirmKind = PauseLeaveKind.FinishRun;
+                AudioDirector.PlayUi(UiCue.Click);
+                break;
+
             case PauseItem.Leave:
                 _confirming = true;
                 _confirmKind = PendingLeaveKind;
@@ -594,6 +636,11 @@ public partial class PauseMenuPanel : Control
         _items.Add(PauseItem.Continue);
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
+        if (_runActive && !IsStationHub)
+        {
+            _items.Add(PauseItem.FinishRun);
+        }
+
         _items.Add(PauseItem.Leave);
         _items.Add(PauseItem.Quit);
     }
@@ -603,6 +650,9 @@ public partial class PauseMenuPanel : Control
         PauseItem.Continue => "Продолжить",
         PauseItem.Settings => "Настройки",
         PauseItem.Guide => "Путеводитель",
+        PauseItem.FinishRun => _mode == PauseMenuMode.Client
+            ? "Завершить смену сейчас (только хост)"
+            : "Завершить смену сейчас",
         PauseItem.Leave => _mode switch
         {
             PauseMenuMode.Host => "Закрыть комнату и выйти в меню",
@@ -622,6 +672,9 @@ public partial class PauseMenuPanel : Control
             : "Вернуться в полёт — мышь снова захвачена.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
+        PauseItem.FinishRun => _mode == PauseMenuMode.Client
+            ? "Только хост может завершить смену в сетевой игре."
+            : "Досрочно закрыть смену и открыть «Полётный лист».",
         PauseItem.Leave => _mode switch
         {
             PauseMenuMode.Host => "Комната закроется для всех. Потребуется подтверждение.",
@@ -649,6 +702,7 @@ public partial class PauseMenuPanel : Control
 
         return item switch
         {
+            PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
             PauseItem.Quit => RunUiFormat.TextDim,
             _ => RunUiFormat.TextMain,
@@ -692,7 +746,7 @@ public partial class PauseMenuPanel : Control
         {
             DrawString(
                 font,
-                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaselineOffset),
+                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + (HasFinishRunItem ? DescriptionBaselineWithFinishRun : DescriptionBaselineOffset)),
                 RunUiFormat.FitSingleLine(
                     font,
                     ItemDescription(_items[_selected]),
@@ -783,7 +837,7 @@ public partial class PauseMenuPanel : Control
 
         DrawString(
             font,
-            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaselineOffset),
+            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + (HasFinishRunItem ? DescriptionBaselineWithFinishRun : DescriptionBaselineOffset)),
             RunUiFormat.FitSingleLine(font, ItemDescription(LeaveItemForConfirm()), panel.Size.X - (ItemInsetX * 2f), DescriptionFontSize),
             HorizontalAlignment.Left,
             -1f,
@@ -791,10 +845,21 @@ public partial class PauseMenuPanel : Control
             RunUiFormat.TextDim);
     }
 
-    private PauseItem LeaveItemForConfirm() => _confirmKind == PauseLeaveKind.Quit ? PauseItem.Quit : PauseItem.Leave;
+    private PauseItem LeaveItemForConfirm() => _confirmKind switch
+    {
+        PauseLeaveKind.Quit => PauseItem.Quit,
+        PauseLeaveKind.FinishRun => PauseItem.FinishRun,
+        _ => PauseItem.Leave,
+    };
 
     private (string Title, string Line1, string Line2) ConfirmationText() => _confirmKind switch
     {
+        PauseLeaveKind.FinishRun => (
+            "ЗАВЕРШИТЬ СМЕНУ СЕЙЧАС?",
+            "Завершить смену и открыть «Полётный лист»?",
+            _mode == PauseMenuMode.Host
+                ? "Хост завершит смену для всех игроков."
+                : "Награды и статистика попадут в «Полётный лист»."),
         PauseLeaveKind.ToMenu => IsStationHub
             ? (
                 "ВЫЙТИ В МЕНЮ?",

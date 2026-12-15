@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
@@ -55,8 +56,14 @@ public partial class RunHudOverlay : Control
     private const int TrackerFont = 11;
     private const int TrackerSmallFont = 10;
 
+    private const float CompassX = 8f;
+    private const float CompassY = 104f;
+    private const float CompassWidth = 308f;
+    private const float CompassHeight = 38f;
+
     private readonly List<NoticeEntry> _entries = new();
     private long _lastSeenNoticeId;
+    private string _deadlineWarnedMissionKey = string.Empty;
     private float _blinkTime;
     private float _feedTop = TrackerTop + 60f;
 
@@ -94,6 +101,11 @@ public partial class RunHudOverlay : Control
         if (Snapshot is { } snapshot)
         {
             IngestNotices(snapshot.Notices);
+            CheckDeadlineWarning(snapshot);
+        }
+        else
+        {
+            _deadlineWarnedMissionKey = string.Empty;
         }
 
         if (HudVisible)
@@ -170,8 +182,46 @@ public partial class RunHudOverlay : Control
         }
 
         DrawTopStrip(font, snapshot, size);
+        DrawContractCompass(font, snapshot);
         DrawMissionTracker(font, snapshot, size);
         DrawFeed(font, size);
+    }
+
+    /// <summary>
+    /// C4: локальное предупреждение за 30 секунд до дедлайна контракта (один раз на контракт).
+    /// Раньше игрок узнавал о штрафе только из уведомления ядра после провала.
+    /// </summary>
+    private void CheckDeadlineWarning(SimulationSnapshot snapshot)
+    {
+        if (snapshot.Mission is not { } mission)
+        {
+            _deadlineWarnedMissionKey = string.Empty;
+            return;
+        }
+
+        string key = mission.Offer.OfferIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + ":"
+            + mission.AcceptedAtSimTime.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        if (key != _deadlineWarnedMissionKey)
+        {
+            _deadlineWarnedMissionKey = string.Empty;
+        }
+
+        if (_deadlineWarnedMissionKey.Length > 0)
+        {
+            return;
+        }
+
+        double remaining = Math.Max(0.0, mission.DeadlineSimTime - snapshot.SimTime);
+        if (remaining <= QuickWinUi.DeadlineUrgentSeconds && remaining > 0.0)
+        {
+            _deadlineWarnedMissionKey = key;
+            PushLocalToast(
+                NoticeKind.Warning,
+                $"Дедлайн контракта «{mission.Offer.Title}»: осталось {RunUiFormat.Time(remaining)} с! "
+                + "Сдайте контракт на станции (G) — иначе репутация −"
+                + QuickWinUi.Int(WorldSimulation.MissionExpiredReputationPenalty) + ".");
+        }
     }
 
     private void IngestNotices(IReadOnlyList<SimulationNotice> notices)
@@ -379,6 +429,14 @@ public partial class RunHudOverlay : Control
             -1f,
             TrackerFont,
             RunUiFormat.Green);
+        Color deadlineColor = QuickWinUi.DeadlineColor(deadlineRemaining);
+        if (deadlineRemaining <= QuickWinUi.DeadlineUrgentSeconds)
+        {
+            // Красное мигание на пороге 30 секунд — как у таймера смены на 10 секундах.
+            bool bright = (int)(_blinkTime / (float)TimerBlinkPeriod) % 2 == 0;
+            deadlineColor = bright ? RunUiFormat.Red : new Color(0.48f, 0.1f, 0.1f);
+        }
+
         DrawString(
             font,
             new Vector2(x + w - 88f, y + 15f),
@@ -386,7 +444,7 @@ public partial class RunHudOverlay : Control
             HorizontalAlignment.Right,
             80f,
             TrackerSmallFont,
-            deadlineRemaining <= 30.0 ? RunUiFormat.Yellow : RunUiFormat.TextMain);
+            deadlineColor);
 
         double distance = 0.0;
         if (Model is not null && offer.TargetBodyIndex >= 0 && offer.TargetBodyIndex < Model.BodyCount)
@@ -446,7 +504,9 @@ public partial class RunHudOverlay : Control
         }
         else
         {
-            footer = $"Награда {offer.RewardCredits} кр · Реп. +{offer.RewardReputation}";
+            double earnedAfter = snapshot.Run.EarnedCredits + offer.RewardCredits;
+            double remainingAfter = Math.Max(0.0, snapshot.Run.QuotaCredits - earnedAfter);
+            footer = $"+{offer.RewardCredits} кр → {QuickWinUi.Int(earnedAfter)}/{QuickWinUi.Int(snapshot.Run.QuotaCredits)} (ост. {QuickWinUi.Int(remainingAfter)}) · Реп. +{offer.RewardReputation}";
         }
 
         DrawString(
@@ -542,14 +602,130 @@ public partial class RunHudOverlay : Control
 
     private static string RefuelCostLabel(SimulationSnapshot snapshot)
     {
-        double missing = ShipPhysicsProfile.Default.FuelMass - snapshot.Fuel;
-        if (missing <= 1e-9)
+        int cost = QuickWinUi.RefuelCost(snapshot.Fuel);
+        return cost <= 0 ? "бак полон" : $"{cost} кр.";
+    }
+
+    /// <summary>
+    /// C6: компас цели контракта — компактная плашка слева под статусом полёта со стрелкой
+    /// к цели (планете или станции сдачи), расстоянием в а.е./км, курсом и подсказкой N.
+    /// Работает по интерполированному снимку (Present), поэтому одинаково ведёт себя в
+    /// одиночной игре, у хоста и у сетевого клиента (снимки 20 Гц).
+    /// </summary>
+    private void DrawContractCompass(Font font, SimulationSnapshot snapshot)
+    {
+        if (snapshot.Mission is not { } mission || Model is null)
         {
-            return "бак полон";
+            return;
         }
 
-        int cost = Math.Max(0, (int)Math.Ceiling((missing * WorldSimulation.RefuelPricePerUnit) - 1e-9));
-        return $"{cost} кр.";
+        MissionOffer offer = mission.Offer;
+        SimulationSnapshot source = Present ?? snapshot;
+        bool readyToReport = mission.Status == MissionStatus.ReadyToReport;
+        Vector3D targetPosition;
+        string targetName;
+        int targetIndex;
+        if (readyToReport)
+        {
+            if (!Model.HasStation)
+            {
+                return;
+            }
+
+            targetPosition = Model.StationPosition(source.SimTime);
+            targetName = Model.Station?.Name is { Length: > 0 } stationName
+                ? stationName
+                : string.IsNullOrEmpty(snapshot.StationName) ? "станция" : snapshot.StationName;
+            targetIndex = WorldSimulation.StationTargetIndex;
+        }
+        else
+        {
+            if (offer.TargetBodyIndex < 0 || offer.TargetBodyIndex >= Model.BodyCount)
+            {
+                return;
+            }
+
+            targetPosition = Model.BodyPosition(offer.TargetBodyIndex, source.SimTime);
+            targetName = Model.Body(offer.TargetBodyIndex).Planet.Name;
+            targetIndex = offer.TargetBodyIndex;
+        }
+
+        Vector3D relative = targetPosition - source.Position;
+        double distanceAu = relative.Length;
+        (double forward, double strafe, double lift) = ShipAxes.WorldToLocal(source.Orientation, relative);
+        double yaw = Math.Atan2(strafe, forward);
+        double yawDegrees = yaw * 180.0 / Math.PI;
+        double bearing = (yawDegrees + 360.0) % 360.0;
+        string sector = CompassSector(yawDegrees);
+        _ = lift;
+
+        float x = CompassX;
+        float y = CompassY;
+        float w = CompassWidth;
+        float h = CompassHeight;
+        var rect = new Rect2(x, y, w, h);
+        Color accent = readyToReport ? RunUiFormat.Green : RunUiFormat.Yellow;
+        DrawRect(rect, RunUiFormat.HudBg);
+        DrawRect(rect, RunUiFormat.WithAlpha(accent, 0.75f), false, 1f);
+        DrawRect(new Rect2(x, y, 3f, h), accent);
+
+        // Стрелка компаса: вверх — цель прямо по носу, вправо — справа по борту, вниз — за кормой.
+        var center = new Vector2(x + 21f, y + (h * 0.5f));
+        DrawArc(center, 12f, 0f, Mathf.Tau, 24, RunUiFormat.WithAlpha(accent, 0.55f), 1f);
+        var direction = new Vector2((float)Math.Sin(yaw), -(float)Math.Cos(yaw));
+        if (direction.LengthSquared() < 1e-6f)
+        {
+            direction = Vector2.Up;
+        }
+
+        direction = direction.Normalized();
+        Vector2 tip = center + (direction * 9f);
+        Vector2 tail = center - (direction * 6f);
+        DrawLine(tail, tip, accent, 2f);
+        var perpendicular = new Vector2(-direction.Y, direction.X);
+        DrawLine(tip, center + (direction * 3f) + (perpendicular * 4f), accent, 2f);
+        DrawLine(tip, center + (direction * 3f) - (perpendicular * 4f), accent, 2f);
+        DrawRect(new Rect2(center.X - 1.5f, center.Y - 1.5f, 3f, 3f), accent);
+
+        string title = readyToReport
+            ? $"СДАТЬ: СТАНЦИЯ · {targetName}"
+            : $"ЦЕЛЬ КОНТРАКТА · {targetName}";
+        DrawString(
+            font,
+            new Vector2(x + 38f, y + 15f),
+            RunUiFormat.FitSingleLine(font, title, w - 44f, 11),
+            HorizontalAlignment.Left,
+            -1f,
+            11,
+            accent);
+
+        bool targetSelected = snapshot.TargetBodyIndex == targetIndex
+            || (readyToReport && snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex);
+        string navHint = targetSelected || snapshot.AutoNav.Active
+            ? Controls.Format(snapshot.AutoNav.Active ? "{autonav} — отмена" : "{autonav} — автонавигация")
+            : Controls.Format("{target_next} — навести · {autonav} — авто");
+        string line2 =
+            $"{FlightScaleBands.FormatDistanceAu(distanceAu)} · {sector} {bearing.ToString("000", CultureInfo.InvariantCulture)}° · {navHint}";
+        DrawString(
+            font,
+            new Vector2(x + 38f, y + 31f),
+            RunUiFormat.FitSingleLine(font, line2, w - 44f, 10),
+            HorizontalAlignment.Left,
+            -1f,
+            10,
+            RunUiFormat.TextMain);
+    }
+
+    private static string CompassSector(double yawDegrees)
+    {
+        double normalized = ((yawDegrees + 360.0) % 360.0 + 360.0) % 360.0;
+        return normalized switch
+        {
+            <= 45.0 or >= 315.0 => "СПЕРЕДИ",
+            < 135.0 => "СПРАВА",
+            <= 225.0 => "СЗАДИ",
+            _ => "СЛЕВА",
+        };
     }
 
     private void DrawPanel(Rect2 rect)

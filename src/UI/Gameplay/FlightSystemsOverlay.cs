@@ -4,6 +4,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Gameplay.Ship;
 using DarkSpace.UI.Input;
@@ -13,15 +14,18 @@ namespace DarkSpace.UI.Gameplay;
 
 /// <summary>
 /// Игровой HUD систем полёта V2 (PS1, 640×480): режим скорости (импульс/суперкруиз/«Каскадёр»),
-/// панель активной автонавигации (фаза, цель, дистанция, прогресс, ETA, топливо), статус
-/// «Каскадёра» (зарядка, стадии транзита, кулдаун) и контекстные подсказки клавиш.
+/// топливо с числом и ценой заправки, панель активной автонавигации (фаза, цель, дистанция,
+/// прогресс, ETA, топливо и прогноз остатка), статус «Каскадёра» (зарядка, стадии транзита,
+/// кулдаун, причина отказа, цена прыжка в массе и % бака), предупреждение об автосбросе
+/// суперкруиза у тела и контекстные подсказки клавиш.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Панель располагается слева под штатным блоком «Статус» (x = 8..288, y ≥ 104) и не пересекается
-/// с трекером контракта/лентой уведомлений справа (x ≥ 326), прицелом в центре и приборной
-/// панелью внизу. Все данные берутся из <see cref="SimulationSnapshot"/> (поля v7 <c>SpeedMode</c>,
-/// <c>AutoNav</c>, <c>CascadeDrive</c>) и <see cref="StarSystemModel"/>; никаких правил игры здесь нет.
+/// Панель располагается слева под компасом цели контракта (x = 8..288, y ≥ 146) и не пересекается
+/// с компасом (y 104..142), трекером контракта/лентой уведомлений справа (x ≥ 326), прицелом
+/// в центре, строкой помощи (y ≥ 330) и приборной панелью внизу. Все данные берутся из
+/// <see cref="SimulationSnapshot"/> (поля v7 <c>SpeedMode</c>, <c>AutoNav</c>, <c>CascadeDrive</c>)
+/// и <see cref="StarSystemModel"/>; никаких правил игры здесь нет.
 /// </para>
 /// <para>
 /// Ввод не перехватывается (<see cref="Control.MouseFilter"/> = <c>Ignore</c>); видимостью управляет
@@ -32,12 +36,15 @@ public partial class FlightSystemsOverlay : Control
 {
     private const float PanelX = 8.0f;
     private const float PanelWidth = 280.0f;
-    private const float PanelGap = 4.0f;
-    private const float StartY = 104.0f;
+    private const float PanelGap = 3.0f;
+    private const float StartY = 146.0f;
     private const float PadX = 8.0f;
     private const int TitleFont = 11;
     private const int LineFont = 10;
-    private const int SmallFont = 9;
+    private const int SmallFont = 10;
+
+    private const float AutoDropHorizonSeconds = 4.0f;
+    private const float AutoDropProbeStepSeconds = 0.25f;
 
     private static readonly Color Violet = new(0.78f, 0.55f, 1.0f);
     private static readonly Color ModeColor = new(0.95f, 0.97f, 1.0f);
@@ -106,10 +113,15 @@ public partial class FlightSystemsOverlay : Control
         DrawSetTransform(offset, 0.0f, new Vector2(scale, scale));
 
         float y = StartY;
-        y = DrawSpeedMode(font, snapshot, y);
+        y = DrawSpeedAndFuel(font, snapshot, y);
         y += PanelGap;
 
-        bool showAutoNav = snapshot.AutoNav.Active || snapshot.AutoNav.Phase == AutoNavPhase.Arrived;
+        bool cascadeBusy = snapshot.CascadeDrive.Phase is CascadeDrivePhase.Charging
+            or CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3;
+        AutoNavSnapshot auto = snapshot.AutoNav;
+        bool showAutoNav = auto.Active
+            || auto.Phase == AutoNavPhase.Arrived
+            || (auto.Phase == AutoNavPhase.Denied && !cascadeBusy);
         if (showAutoNav)
         {
             y = DrawAutoNav(font, snapshot, y);
@@ -118,7 +130,17 @@ public partial class FlightSystemsOverlay : Control
 
         y = DrawCascade(font, snapshot, y);
         y += PanelGap;
-        DrawContextHints(font, snapshot, y);
+
+        string autoDropWarning = ComputeAutoDropWarning(snapshot);
+        if (autoDropWarning.Length > 0)
+        {
+            DrawAutoDropWarning(font, autoDropWarning, y);
+        }
+        else
+        {
+            DrawContextHints(font, snapshot, y);
+        }
+
         DrawHold(font);
     }
 
@@ -151,9 +173,10 @@ public partial class FlightSystemsOverlay : Control
         DrawRect(new Rect2(barX, barY, barW * progress, barH), RunUiFormat.Yellow);
     }
 
-    private float DrawSpeedMode(Font font, SimulationSnapshot snapshot, float y)
+    /// <summary>Режим скорости и топливо: числовая масса, процент бака, шкала и цена заправки.</summary>
+    private float DrawSpeedAndFuel(Font font, SimulationSnapshot snapshot, float y)
     {
-        const float height = 24.0f;
+        const float height = 36.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         Color color = snapshot.SpeedMode switch
         {
@@ -169,7 +192,7 @@ public partial class FlightSystemsOverlay : Control
         };
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 16.0f),
+            new Vector2(PanelX + PadX, y + 14.0f),
             "РЕЖИМ: " + mode,
             HorizontalAlignment.Left,
             -1.0f,
@@ -178,16 +201,42 @@ public partial class FlightSystemsOverlay : Control
         string speed = snapshot.SpeedMode == FlightSpeedMode.Cascade
             ? CascadeShortStatus(snapshot.CascadeDrive)
             : FlightScaleBands.FormatSpeedAu(snapshot.Speed, snapshot.Supercruise);
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 16.0f, speed, SmallFont, ModeColor);
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 14.0f, speed, SmallFont, ModeColor);
+
+        double maxFuel = ShipPhysicsProfile.Default.FuelMass;
+        double fuel = snapshot.Fuel;
+        double fraction = QuickWinUi.FuelFraction(fuel);
+        Color fuelColor = QuickWinUi.FuelColor(fuel);
+        int percent = (int)Math.Round(fraction * 100.0);
+        int refuelCost = QuickWinUi.RefuelCost(fuel);
+        string refuelText = refuelCost > 0
+            ? Controls.Format("{refuel}: ") + refuelCost.ToString(CultureInfo.InvariantCulture) + " кр."
+            : "бак полон";
+        string fuelLine = $"ТОПЛИВО {QuickWinUi.Number1(fuel)}/{QuickWinUi.Number1(maxFuel)} ед · {percent}% · {refuelText}";
+        DrawString(
+            font,
+            new Vector2(PanelX + PadX, y + 27.0f),
+            RunUiFormat.FitSingleLine(font, fuelLine, PanelWidth - (PadX * 2.0f), SmallFont),
+            HorizontalAlignment.Left,
+            -1.0f,
+            SmallFont,
+            fuelColor);
+        DrawBar(new Rect2(PanelX + PadX, y + 30.0f, PanelWidth - (PadX * 2.0f), 4.0f), (float)fraction, fuelColor);
         return y + height;
     }
 
+    /// <summary>Панель автонавигации: фаза, цель, прогресс, ETA, топливо с резервом и прогноз остатка.</summary>
     private float DrawAutoNav(Font font, SimulationSnapshot snapshot, float y)
     {
         AutoNavSnapshot auto = snapshot.AutoNav;
-        const float height = 68.0f;
+        const float height = 72.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
-        Color titleColor = auto.Phase == AutoNavPhase.Arrived ? RunUiFormat.Green : RunUiFormat.Cyan;
+        Color titleColor = auto.Phase switch
+        {
+            AutoNavPhase.Arrived => RunUiFormat.Green,
+            AutoNavPhase.Denied => RunUiFormat.Red,
+            _ => RunUiFormat.Cyan,
+        };
         string rightHint = Controls.Format(auto.Active ? "{autonav} — отмена" : "{autonav} — снова");
         float hintWidth = font.GetStringSize(rightHint, HorizontalAlignment.Left, -1.0f, SmallFont).X;
         string title = "АВТОНАВИГАЦИЯ · " + AutoNavPhaseTitle(auto.Phase);
@@ -205,7 +254,7 @@ public partial class FlightSystemsOverlay : Control
         string targetLine = "Цель: " + target + " · " + FlightScaleBands.FormatDistanceAu(auto.DistanceAu);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 27.0f),
+            new Vector2(PanelX + PadX, y + 26.0f),
             RunUiFormat.FitSingleLine(font, targetLine, PanelWidth - (PadX * 2.0f), LineFont),
             HorizontalAlignment.Left,
             -1.0f,
@@ -213,29 +262,63 @@ public partial class FlightSystemsOverlay : Control
             RunUiFormat.TextMain);
 
         double progress = Math.Clamp(auto.Progress, 0.0, 1.0);
-        string progressLine = "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
-            + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
+        string progressLine = auto.Phase == AutoNavPhase.Denied
+            ? "Отказ: " + QuickWinUi.AutoNavReasonText(auto.Reason)
+            : "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
+                + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 40.0f),
-            progressLine,
+            new Vector2(PanelX + PadX, y + 38.0f),
+            RunUiFormat.FitSingleLine(font, progressLine, PanelWidth - (PadX * 2.0f), LineFont),
             HorizontalAlignment.Left,
             -1.0f,
             LineFont,
-            RunUiFormat.TextMain);
+            auto.Phase == AutoNavPhase.Denied ? RunUiFormat.Red : RunUiFormat.TextMain);
 
-        string fuelLine = "Топливо: нужно " + auto.FuelRequired.ToString("0.00", CultureInfo.InvariantCulture)
-            + " / есть " + snapshot.Fuel.ToString("0.0", CultureInfo.InvariantCulture);
+        string fuelLine = "Топливо: нужно " + QuickWinUi.Number1(auto.FuelRequired)
+            + " · резерв " + QuickWinUi.Number1(WorldSimulation.AutoNavFuelReserve)
+            + " · есть " + QuickWinUi.Number1(snapshot.Fuel);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 53.0f),
+            new Vector2(PanelX + PadX, y + 50.0f),
             RunUiFormat.FitSingleLine(font, fuelLine, PanelWidth - (PadX * 2.0f), LineFont),
             HorizontalAlignment.Left,
             -1.0f,
             LineFont,
-            auto.FuelSufficient ? RunUiFormat.TextDim : RunUiFormat.Red);
+            auto.FuelSufficient ? RunUiFormat.TextMain : RunUiFormat.Red);
 
-        DrawBar(new Rect2(PanelX + PadX, y + 58.0f, PanelWidth - (PadX * 2.0f), 6.0f), (float)progress, titleColor);
+        double requiredWithReserve = auto.FuelRequired + WorldSimulation.AutoNavFuelReserve;
+        double remaining = snapshot.Fuel - requiredWithReserve;
+        int refuelCost = QuickWinUi.RefuelCost(snapshot.Fuel);
+        string refuelHint = refuelCost > 0
+            ? Controls.Format("{refuel}: ") + refuelCost.ToString(CultureInfo.InvariantCulture) + " кр."
+            : "бак полон";
+        string forecastLine;
+        Color forecastColor;
+        if (remaining < -1e-9)
+        {
+            forecastLine = "Не хватит " + QuickWinUi.Number1(-remaining)
+                + " ед. — заправка на станции (" + refuelHint + ")";
+            forecastColor = RunUiFormat.Red;
+        }
+        else
+        {
+            double remainingPct = QuickWinUi.FuelFraction(remaining) * 100.0;
+            forecastLine = "Останется " + QuickWinUi.Number1(remaining) + " ед (" + ((int)Math.Round(remainingPct)).ToString(CultureInfo.InvariantCulture)
+                + "% бака) · " + refuelHint;
+            forecastColor = QuickWinUi.FuelColor(remaining);
+        }
+
+        DrawString(
+            font,
+            new Vector2(PanelX + PadX, y + 62.0f),
+            RunUiFormat.FitSingleLine(font, forecastLine, PanelWidth - (PadX * 2.0f), SmallFont),
+            HorizontalAlignment.Left,
+            -1.0f,
+            SmallFont,
+            forecastColor);
+
+        DrawBar(new Rect2(PanelX + PadX, y + 65.0f, PanelWidth - (PadX * 2.0f), 5.0f), (float)progress, titleColor);
         return y + height;
     }
 
@@ -251,19 +334,20 @@ public partial class FlightSystemsOverlay : Control
             case CascadeDrivePhase.Stage3:
                 return DrawCascadeTransit(font, snapshot, cascade, y);
             case CascadeDrivePhase.Cooldown:
-                return DrawCascadeCooldown(font, cascade, y);
+                return DrawCascadeCooldown(font, snapshot, cascade, y);
             default:
                 return DrawCascadeIdle(font, snapshot, cascade, y);
         }
     }
 
+    /// <summary>«Каскадёр» готов: цена прыжка в массе и % бака или причина последнего отказа.</summary>
     private float DrawCascadeIdle(Font font, SimulationSnapshot snapshot, CascadeDriveSnapshot cascade, float y)
     {
-        const float height = 24.0f;
+        const float height = 32.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 16.0f),
+            new Vector2(PanelX + PadX, y + 14.0f),
             "КАСКАДЁР: ГОТОВ",
             HorizontalAlignment.Left,
             -1.0f,
@@ -271,42 +355,106 @@ public partial class FlightSystemsOverlay : Control
             RunUiFormat.Green);
         bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
         string hint = hasTarget ? Controls.Format("{cascade} — прыжок") : Controls.Format("{cascade} — нужна цель ({target_next})");
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 16.0f, hint, SmallFont, RunUiFormat.Cyan);
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 14.0f, hint, SmallFont, RunUiFormat.Cyan);
+
+        string reason = cascade.Reason;
+        bool hasDenialReason = reason.Length > 0
+            && reason is not ("charging" or "arrived" or "jump" or "cancelled" or "target-changed" or "dock-command" or "system-changed" or "run-abandoned");
+        string secondLine;
+        Color secondColor;
+        if (hasDenialReason)
+        {
+            secondLine = "Причина: " + QuickWinUi.CascadeReasonText(reason);
+            if (reason == "mass-lock")
+            {
+                secondLine += " · отойдите от тела (≥ 0.05 а.е.)";
+            }
+            else if (reason == "insufficient-fuel")
+            {
+                secondLine += " · заправка на станции (" + Controls.Format("{refuel}") + ")";
+            }
+
+            secondColor = RunUiFormat.Yellow;
+        }
+        else if (hasTarget && Model is not null && TryEstimateCascadeCost(snapshot, out double cost, out string targetName))
+        {
+            double maxFuel = ShipPhysicsProfile.Default.FuelMass;
+            int costPct = (int)Math.Round(Math.Clamp(cost / Math.Max(1e-9, maxFuel), 0.0, 1.0) * 100.0);
+            double after = snapshot.Fuel - cost;
+            if (after < -1e-9)
+            {
+                secondLine = "Цена ≈" + QuickWinUi.Number1(cost) + " ед (" + costPct.ToString(CultureInfo.InvariantCulture)
+                    + "% бака) · НЕ ХВАТИТ " + QuickWinUi.Number1(Math.Max(0.0, -after)) + " ед — нужна заправка";
+                secondColor = RunUiFormat.Red;
+            }
+            else
+            {
+                secondLine = "Цена ≈" + QuickWinUi.Number1(cost) + " ед (" + costPct.ToString(CultureInfo.InvariantCulture)
+                    + "% бака) · останется " + QuickWinUi.Number1(after) + " ед · " + targetName;
+                secondColor = costPct >= 25 ? RunUiFormat.Yellow : RunUiFormat.TextMain;
+            }
+        }
+        else if (hasTarget)
+        {
+            secondLine = "Цена прыжка зависит от дистанции до цели.";
+            secondColor = RunUiFormat.TextDim;
+        }
+        else
+        {
+            secondLine = "Выберите цель (" + Controls.Format("{target_next}") + " / карта) — покажу цену и % бака.";
+            secondColor = RunUiFormat.TextDim;
+        }
+
+        DrawString(
+            font,
+            new Vector2(PanelX + PadX, y + 27.0f),
+            RunUiFormat.FitSingleLine(font, secondLine, PanelWidth - (PadX * 2.0f), LineFont),
+            HorizontalAlignment.Left,
+            -1.0f,
+            LineFont,
+            secondColor);
         return y + height;
     }
 
     private float DrawCascadeCharging(Font font, SimulationSnapshot snapshot, CascadeDriveSnapshot cascade, float y)
     {
-        const float height = 52.0f;
+        const float height = 48.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         double progress = Math.Clamp(cascade.ChargeProgress, 0.0, 1.0);
-        string title = "КАСКАДЁР: ЗАРЯД " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
+        double remainingCharge = Math.Max(0.0, WorldSimulation.CascadeChargeSeconds * (1.0 - progress));
+        string title = "КАСКАДЁР: ЗАРЯД " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
+            + "% · " + QuickWinUi.Number1(remainingCharge) + " с";
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 15.0f),
-            title,
+            new Vector2(PanelX + PadX, y + 14.0f),
+            RunUiFormat.FitSingleLine(font, title, PanelWidth - (PadX * 2.0f) - 96.0f, TitleFont),
             HorizontalAlignment.Left,
             -1.0f,
             TitleFont,
             RunUiFormat.Yellow);
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 15.0f, Controls.Format("{cascade} — отмена"), SmallFont, RunUiFormat.Yellow);
-        DrawBar(new Rect2(PanelX + PadX, y + 21.0f, PanelWidth - (PadX * 2.0f), 8.0f), (float)progress, RunUiFormat.Yellow);
-        string line = "Цена " + cascade.FuelCost.ToString("0.00", CultureInfo.InvariantCulture)
-            + " топл. · " + TargetName(cascade.TargetKind, cascade.TargetBodyIndex, snapshot);
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 14.0f, Controls.Format("{cascade} — отмена"), SmallFont, RunUiFormat.Yellow);
+        DrawBar(new Rect2(PanelX + PadX, y + 19.0f, PanelWidth - (PadX * 2.0f), 7.0f), (float)progress, RunUiFormat.Yellow);
+
+        double maxFuel = ShipPhysicsProfile.Default.FuelMass;
+        int costPct = (int)Math.Round(Math.Clamp(cascade.FuelCost / Math.Max(1e-9, maxFuel), 0.0, 1.0) * 100.0);
+        double after = snapshot.Fuel - cascade.FuelCost;
+        string line = "Цена " + QuickWinUi.Number1(cascade.FuelCost) + " ед (" + costPct.ToString(CultureInfo.InvariantCulture)
+            + "% бака) · останется " + QuickWinUi.Number1(Math.Max(0.0, after)) + " ед · "
+            + TargetName(cascade.TargetKind, cascade.TargetBodyIndex, snapshot);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 44.0f),
+            new Vector2(PanelX + PadX, y + 41.0f),
             RunUiFormat.FitSingleLine(font, line, PanelWidth - (PadX * 2.0f), LineFont),
             HorizontalAlignment.Left,
             -1.0f,
             LineFont,
-            RunUiFormat.TextMain);
+            after < -1e-9 ? RunUiFormat.Red : RunUiFormat.TextMain);
         return y + height;
     }
 
     private float DrawCascadeTransit(Font font, SimulationSnapshot snapshot, CascadeDriveSnapshot cascade, float y)
     {
-        const float height = 52.0f;
+        const float height = 48.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         int stage = Math.Clamp(cascade.Stage, 1, WorldSimulation.CascadeStageCount);
         string title = "КАСКАД " + stage.ToString(CultureInfo.InvariantCulture) + "/"
@@ -314,21 +462,21 @@ public partial class FlightSystemsOverlay : Control
             + " · " + CascadeStageTitle(cascade.Phase);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 15.0f),
+            new Vector2(PanelX + PadX, y + 14.0f),
             title,
             HorizontalAlignment.Left,
             -1.0f,
             TitleFont,
             Violet);
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 15.0f, "транзит", SmallFont, RunUiFormat.TextDim);
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 14.0f, "транзит", SmallFont, RunUiFormat.TextDim);
         DrawBar(
-            new Rect2(PanelX + PadX, y + 21.0f, PanelWidth - (PadX * 2.0f), 8.0f),
+            new Rect2(PanelX + PadX, y + 19.0f, PanelWidth - (PadX * 2.0f), 7.0f),
             (float)Math.Clamp(cascade.StageProgress, 0.0, 1.0),
             Violet);
         string line = "Отмена недоступна · " + TargetName(cascade.TargetKind, cascade.TargetBodyIndex, snapshot);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 44.0f),
+            new Vector2(PanelX + PadX, y + 41.0f),
             RunUiFormat.FitSingleLine(font, line, PanelWidth - (PadX * 2.0f), LineFont),
             HorizontalAlignment.Left,
             -1.0f,
@@ -337,38 +485,40 @@ public partial class FlightSystemsOverlay : Control
         return y + height;
     }
 
-    private float DrawCascadeCooldown(Font font, CascadeDriveSnapshot cascade, float y)
+    private float DrawCascadeCooldown(Font font, SimulationSnapshot snapshot, CascadeDriveSnapshot cascade, float y)
     {
-        const float height = 34.0f;
+        const float height = 32.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         double total = Math.Max(1e-6, cascade.CooldownSeconds);
         double remaining = Math.Clamp(cascade.CooldownRemainingSeconds, 0.0, total);
-        string title = "КУЛДАУН " + remaining.ToString("0.0", CultureInfo.InvariantCulture) + " с";
+        string title = "КАСКАДЁР: КУЛДАУН " + QuickWinUi.Number1(remaining) + " с";
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 15.0f),
+            new Vector2(PanelX + PadX, y + 14.0f),
             title,
             HorizontalAlignment.Left,
             -1.0f,
             TitleFont,
             RunUiFormat.Cyan);
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 15.0f, "КАСКАДЁР", SmallFont, RunUiFormat.TextDim);
+        string right = Controls.Format("{cascade} — ждите");
+        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 14.0f, right, SmallFont, RunUiFormat.TextDim);
         DrawBar(
-            new Rect2(PanelX + PadX, y + 21.0f, PanelWidth - (PadX * 2.0f), 6.0f),
+            new Rect2(PanelX + PadX, y + 19.0f, PanelWidth - (PadX * 2.0f), 6.0f),
             (float)(remaining / total),
             RunUiFormat.Cyan);
+        _ = snapshot;
         return y + height;
     }
 
-    private float DrawContextHints(Font font, SimulationSnapshot snapshot, float y)
+    private void DrawContextHints(Font font, SimulationSnapshot snapshot, float y)
     {
-        const float height = 36.0f;
+        const float height = 30.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         BuildContextHintLines(snapshot, out string first, out string second);
         float maxWidth = PanelWidth - (PadX * 2.0f);
         DrawString(
             font,
-            new Vector2(PanelX + PadX, y + 14.0f),
+            new Vector2(PanelX + PadX, y + 12.0f),
             RunUiFormat.FitSingleLine(font, first, maxWidth, LineFont),
             HorizontalAlignment.Left,
             -1.0f,
@@ -378,15 +528,140 @@ public partial class FlightSystemsOverlay : Control
         {
             DrawString(
                 font,
-                new Vector2(PanelX + PadX, y + 27.0f),
+                new Vector2(PanelX + PadX, y + 25.0f),
                 RunUiFormat.FitSingleLine(font, second, maxWidth, LineFont),
                 HorizontalAlignment.Left,
                 -1.0f,
                 LineFont,
                 RunUiFormat.Cyan);
         }
+    }
 
-        return y + height;
+    /// <summary>
+    /// Предупреждение об автосбросе суперкруиза у тела/станции: прогноз по текущей позиции и
+    /// скорости до 4 секунд вперёд (тот же порог <c>SpeedLimitAt &lt; MaxSpeed</c>, что и в ядре).
+    /// </summary>
+    private string ComputeAutoDropWarning(SimulationSnapshot snapshot)
+    {
+        if (!snapshot.Supercruise || snapshot.SpeedMode != FlightSpeedMode.Supercruise || Model is null)
+        {
+            return string.Empty;
+        }
+
+        SimulationSnapshot source = Present ?? snapshot;
+        double maxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
+        int probes = (int)Math.Round(AutoDropHorizonSeconds / AutoDropProbeStepSeconds);
+        for (int step = 0; step <= probes; step++)
+        {
+            double dt = step * AutoDropProbeStepSeconds;
+            double time = source.SimTime + dt;
+            Vector3D predicted = source.Position + (source.Velocity * dt);
+            if (Model.SpeedLimitAt(predicted, time, maxSpeed) >= maxSpeed - 1e-12)
+            {
+                continue;
+            }
+
+            string? bodyName = NearestEnvelopeBodyName(predicted, time);
+            if (bodyName is null)
+            {
+                return string.Empty;
+            }
+
+            string when = step == 0
+                ? "сейчас"
+                : "~" + QuickWinUi.Number1(dt) + " с";
+            return "АВТОСБРОС У «" + bodyName + "» · " + when;
+        }
+
+        return string.Empty;
+    }
+
+    private string? NearestEnvelopeBodyName(Vector3D position, double time)
+    {
+        if (Model is null)
+        {
+            return null;
+        }
+
+        double bestClearance = position.Length - Model.StarRadius;
+        string bestName = "звезда";
+        for (int i = 0; i < Model.BodyCount; i++)
+        {
+            double clearance = Model.DistanceToBody(i, position, time) - Model.BodyRadius(i);
+            if (clearance < bestClearance)
+            {
+                bestClearance = clearance;
+                bestName = Model.Body(i).Planet.Name;
+            }
+        }
+
+        if (Model.HasStation)
+        {
+            double clearance = Model.DistanceToStation(position, time) - Model.StationRadius;
+            if (clearance < bestClearance)
+            {
+                bestClearance = clearance;
+                bestName = Model.Station?.Name is { Length: > 0 } stationName ? stationName : "станция";
+            }
+        }
+
+        return bestName;
+    }
+
+    private void DrawAutoDropWarning(Font font, string warning, float y)
+    {
+        const float height = 30.0f;
+        var rect = new Rect2(PanelX, y, PanelWidth, height);
+        DrawRect(rect, new Color(0.12f, 0.06f, 0.02f, 0.9f));
+        DrawRect(rect, RunUiFormat.Yellow, false, 1.5f);
+        DrawRect(new Rect2(PanelX, y, 3.0f, height), RunUiFormat.Yellow);
+        DrawString(
+            font,
+            new Vector2(PanelX + PadX, y + 13.0f),
+            RunUiFormat.FitSingleLine(font, "⚠ " + warning, PanelWidth - (PadX * 2.0f), TitleFont),
+            HorizontalAlignment.Left,
+            -1.0f,
+            TitleFont,
+            RunUiFormat.Yellow);
+        DrawString(
+            font,
+            new Vector2(PanelX + PadX, y + 25.0f),
+            RunUiFormat.FitSingleLine(font, "Тормозите или сверните — иначе сброс", PanelWidth - (PadX * 2.0f), SmallFont),
+            HorizontalAlignment.Left,
+            -1.0f,
+            SmallFont,
+            RunUiFormat.TextMain);
+    }
+
+    private bool TryEstimateCascadeCost(SimulationSnapshot snapshot, out double cost, out string targetName)
+    {
+        cost = 0.0;
+        targetName = string.Empty;
+        if (Model is null)
+        {
+            return false;
+        }
+
+        SimulationSnapshot source = Present ?? snapshot;
+        if (snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex && Model.HasStation)
+        {
+            double distance = Model.DistanceToStation(source.Position, source.SimTime);
+            double standoff = WorldSimulation.AutoNavStationStandoff(Model);
+            cost = WorldSimulation.CascadeFuelCost(Math.Max(0.0, distance - standoff));
+            targetName = Model.Station?.Name is { Length: > 0 } stationName ? stationName : "станция";
+            return true;
+        }
+
+        if (snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < Model.BodyCount)
+        {
+            double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, source.Position, source.SimTime);
+            double standoff = WorldSimulation.AutoNavPlanetStandoff(Model, snapshot.TargetBodyIndex);
+            cost = WorldSimulation.CascadeFuelCost(Math.Max(0.0, distance - standoff));
+            targetName = Model.Body(snapshot.TargetBodyIndex).Planet.Name;
+            return true;
+        }
+
+        return false;
     }
 
     private void BuildContextHintLines(SimulationSnapshot snapshot, out string first, out string second)
@@ -506,7 +781,7 @@ public partial class FlightSystemsOverlay : Control
     {
         CascadeDrivePhase.Charging => "ЗАРЯД " + ((int)Math.Round(Math.Clamp(cascade.ChargeProgress, 0.0, 1.0) * 100.0)).ToString(CultureInfo.InvariantCulture) + "%",
         CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3 => "КАСКАД " + Math.Clamp(cascade.Stage, 1, WorldSimulation.CascadeStageCount).ToString(CultureInfo.InvariantCulture) + "/" + WorldSimulation.CascadeStageCount.ToString(CultureInfo.InvariantCulture),
-        CascadeDrivePhase.Cooldown => "КУЛДАУН " + cascade.CooldownRemainingSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " с",
+        CascadeDrivePhase.Cooldown => "КУЛДАУН " + QuickWinUi.Number1(cascade.CooldownRemainingSeconds) + " с",
         _ => "ГОТОВ",
     };
 
