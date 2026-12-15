@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Simulation;
 
 namespace DarkSpace.Core.Network.Net;
@@ -361,6 +363,12 @@ public sealed class RoomClient : IDisposable
     /// <summary>Событие выхода игрока из хаба станции (удаление его аватара).</summary>
     public event Action<HubPresenceEvent>? HubPresenceLeft;
 
+    /// <summary>Событие хост-авторитетного состояния аркадного стола в буфете.</summary>
+    public event Action<ArcadeStateMessage>? ArcadeStateReceived;
+
+    /// <summary>Событие итога завершённого аркадного матча.</summary>
+    public event Action<ArcadeResultMessage>? ArcadeResultReceived;
+
     /// <summary>Событие закрытия/отказа/потери соединения (причина).</summary>
     public event Action<string>? Disconnected;
 
@@ -572,6 +580,66 @@ public sealed class RoomClient : IDisposable
         try
         {
             SendRaw(new HubPresenceClientMessage(x, y, z, yaw, anim ?? string.Empty, id, left));
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Просит хоста создать аркадный стол в буфете (доступно в фазе <see cref="RoomClientState.Playing"/>).</summary>
+    /// <param name="kind">Вид игры.</param>
+    /// <param name="maxSeats">Максимум мест (2..4).</param>
+    /// <param name="tableId">Желаемый идентификатор стола (пусто — хост назначит сам).</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendArcadeCreate(ArcadeGameKind kind, int maxSeats = ArcadeTableRules.MaxSeats, string tableId = "")
+        => TrySendArcade(new ArcadeCreateClientMessage(
+            ArcadeTableRules.KindToWire(kind),
+            ArcadeTableRules.ClampMaxSeats(maxSeats),
+            tableId ?? string.Empty));
+
+    /// <summary>Занимает место или становится наблюдателем за аркадным столом.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="observe">Только наблюдать.</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendArcadeJoin(string tableId, bool observe = false)
+        => TrySendArcade(new ArcadeJoinClientMessage(tableId ?? string.Empty, observe));
+
+    /// <summary>Покидает аркадный стол.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendArcadeLeave(string tableId)
+        => TrySendArcade(new ArcadeLeaveClientMessage(tableId ?? string.Empty));
+
+    /// <summary>Отправляет игровой ввод/готовность за аркадным столом.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="action">Действие ввода.</param>
+    /// <param name="value">Первый числовой аргумент.</param>
+    /// <param name="value2">Второй числовой аргумент.</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendArcadeInput(string tableId, ArcadeInputAction action, double value = 0.0, double value2 = 0.0)
+        => TrySendArcade(new ArcadeInputClientMessage(tableId ?? string.Empty, (int)action, value, value2));
+
+    /// <summary>Голосует за реванш после завершённого матча.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendArcadeRematch(string tableId)
+        => TrySendArcade(new ArcadeRematchClientMessage(tableId ?? string.Empty));
+
+    private bool TrySendArcade(NetMessage message)
+    {
+        lock (_sync)
+        {
+            if (_state != RoomClientState.Playing)
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            SendRaw(message);
             return true;
         }
         catch (InvalidOperationException)
@@ -835,6 +903,18 @@ public sealed class RoomClient : IDisposable
                 break;
             case HubPresenceClientMessage:
                 break;
+            case ArcadeStateMessage arcadeState:
+                HandleArcadeState(arcadeState);
+                break;
+            case ArcadeResultMessage arcadeResult:
+                HandleArcadeResult(arcadeResult);
+                break;
+            case ArcadeCreateClientMessage:
+            case ArcadeJoinClientMessage:
+            case ArcadeLeaveClientMessage:
+            case ArcadeInputClientMessage:
+            case ArcadeRematchClientMessage:
+                break;
             case PingMessage ping:
                 TrySendReply(new PongMessage(ping.T));
                 break;
@@ -1004,6 +1084,36 @@ public sealed class RoomClient : IDisposable
         {
             HubPresenceLeft?.Invoke(presence);
         }
+    }
+
+    private void HandleArcadeState(ArcadeStateMessage message)
+    {
+        if (string.IsNullOrWhiteSpace(message.TableId) || !ArcadeViewValidator.IsValid(message.State))
+        {
+            return;
+        }
+
+        if (!string.Equals(message.TableId, message.State.TableId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ArcadeStateReceived?.Invoke(message);
+    }
+
+    private void HandleArcadeResult(ArcadeResultMessage message)
+    {
+        if (!ArcadeViewValidator.IsValid(message.Result))
+        {
+            return;
+        }
+
+        if (!string.Equals(message.TableId, message.Result.TableId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ArcadeResultReceived?.Invoke(message);
     }
 
     private void HandlePong(PongMessage pong)

@@ -6,8 +6,10 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.Sockets;
 using System.Threading.Tasks;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
@@ -778,6 +780,150 @@ public sealed class NetDirectIntegrationTests
                 () => annLeft.Count > leftCountBefore && annLeft.Any(e => e.PlayerId == 2 && e.Left),
                 "дисконнект Bob в хабе убирает аватар");
             await WaitUntilAsync(() => host.Lobby.FindPlayer(2) is null, "Bob удалён из ростера");
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_ArcadeDarts_FullMatchRematchLeave_AndSnapshotsStayConsistent()
+    {
+        var host = new RoomHost(WorldSeed, hostName: "Host");
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+
+        var hostStates = new ConcurrentQueue<ArcadeStateMessage>();
+        var hostResults = new ConcurrentQueue<ArcadeResultMessage>();
+        var bobStates = new ConcurrentQueue<ArcadeStateMessage>();
+        var bobResults = new ConcurrentQueue<ArcadeResultMessage>();
+        var annStates = new ConcurrentQueue<ArcadeStateMessage>();
+        var annResults = new ConcurrentQueue<ArcadeResultMessage>();
+        host.ArcadeStateBroadcast += message => hostStates.Enqueue(message);
+        host.ArcadeResultBroadcast += message => hostResults.Enqueue(message);
+        bob.ArcadeStateReceived += message => bobStates.Enqueue(message);
+        bob.ArcadeResultReceived += message => bobResults.Enqueue(message);
+        ann.ArcadeStateReceived += message => annStates.Enqueue(message);
+        ann.ArcadeResultReceived += message => annResults.Enqueue(message);
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && bob.Lobby is { Players.Count: 3 }, "лобби из трёх");
+            Assert.False(bob.SendArcadeCreate(ArcadeGameKind.Darts, 2));
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => bob.State == RoomClientState.Playing && ann.State == RoomClientState.Playing
+                    && bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 },
+                "старт игры");
+
+            // Клиент тоже может создать стол; здесь создаёт хост, а Bob занимает второе место.
+            ArcadeActionResult created = host.CreateArcadeTable(ArcadeGameKind.Darts, 2);
+            Assert.True(created.Ok, created.Error);
+            string tableId = created.TableId;
+            await WaitUntilAsync(
+                () => bobStates.Any(m => m.TableId == tableId) && annStates.Any(m => m.TableId == tableId),
+                "состояние стола доставлено клиентам");
+
+            Assert.True(bob.SendArcadeJoin(tableId));
+            await WaitUntilAsync(
+                () => hostStates.Any(m => m.TableId == tableId && m.State.Seats.Count == 2 && m.State.Seats.Any(s => s.PlayerId == 2 && !s.Ready)),
+                "Bob занял место");
+            Assert.True(bob.SendArcadeInput(tableId, ArcadeInputAction.Ready, 1.0));
+            await WaitUntilAsync(
+                () => hostStates.Any(m => m.TableId == tableId && m.State.Seats.Any(s => s.PlayerId == 2 && s.Ready)),
+                "Bob готов");
+            Assert.True(host.StartArcadeTable(tableId).Ok);
+            await WaitUntilAsync(
+                () => bobStates.Any(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Playing)
+                    && hostStates.Last(m => m.TableId == tableId).State.ActivePlayerId == 1,
+                "матч начат, ход хоста");
+
+            // Полный матч: 3 раунда, по 3 дротика; центр «20» с силой 0.65 даёт ровно 20 очков.
+            for (int round = 0; round < ArcadeTableRules.DartsRounds; round++)
+            {
+                for (int seat = 0; seat < 2; seat++)
+                {
+                    int playerId = seat == 0 ? 1 : 2;
+                    for (int dart = 0; dart < DartsRules.DartsPerTurn; dart++)
+                    {
+                        int expected = ((round * DartsRules.DartsPerTurn) + dart + 1) * 20;
+                        if (playerId == 1)
+                        {
+                            ArcadeActionResult input = host.SubmitArcadeInput(tableId, ArcadeInputAction.ThrowDart, 0.0, 0.65);
+                            Assert.True(input.Ok, input.Error);
+                        }
+                        else
+                        {
+                            Assert.True(bob.SendArcadeInput(tableId, ArcadeInputAction.ThrowDart, 0.0, 0.65));
+                        }
+
+                        await WaitUntilAsync(
+                            () => hostStates.Any(m => m.TableId == tableId
+                                && m.State.Darts.Any(d => d.PlayerId == playerId && d.TotalScore == expected)),
+                            $"бросок игрока {playerId}: {expected}");
+
+                        for (int i = 0; i < 3; i++)
+                        {
+                            host.StepFixed();
+                        }
+                    }
+                }
+            }
+
+            await WaitUntilAsync(
+                () => hostResults.Count >= 1 && bobResults.Count >= 1 && annResults.Count >= 1,
+                "результат матча доставлен всем");
+            ArcadeResultMessage result = hostResults.Last();
+            Assert.Equal(tableId, result.TableId);
+            Assert.Equal("darts", result.Kind);
+            Assert.Equal(0, result.MatchIndex);
+            Assert.Equal(new[] { 1, 2 }, result.Result.WinnerPlayerIds);
+            Assert.Equal(180, result.Result.Scores.Single(s => s.PlayerId == 1).Score);
+            Assert.Equal(180, result.Result.Scores.Single(s => s.PlayerId == 2).Score);
+            await WaitUntilAsync(
+                () => bobStates.LastOrDefault(m => m.TableId == tableId) is { } state
+                    && state.Phase == (int)ArcadeTablePhase.Finished,
+                "Bob видит завершение матча");
+
+            // Реванш: голоса хоста и клиента поднимают новый матч с новым сидом.
+            ulong firstSeed = hostStates.First(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Playing).State.MatchSeed;
+            Assert.True(host.RequestArcadeRematch(tableId).Ok);
+            Assert.True(bob.SendArcadeRematch(tableId));
+            await WaitUntilAsync(
+                () => bobStates.Any(m => m.TableId == tableId && m.State.MatchIndex == 1 && m.Phase == (int)ArcadeTablePhase.Playing)
+                    && bobStates.Last(m => m.TableId == tableId).State.MatchIndex == 1,
+                "реванш начат");
+            ArcadeStateMessage rematch = bobStates.Last(m => m.TableId == tableId);
+            Assert.Equal((int)ArcadeTablePhase.Playing, rematch.Phase);
+            Assert.NotEqual(firstSeed, rematch.State.MatchSeed);
+            Assert.Equal(ArcadeTableRules.ComputeMatchSeed(WorldSeed, string.Empty, tableId, 1), rematch.State.MatchSeed);
+
+            // Выход Bob во время матча не ломает партию: хост-авторитетно остаётся победителем.
+            Assert.True(bob.SendArcadeLeave(tableId));
+            await WaitUntilAsync(
+                () => hostStates.Last(m => m.TableId == tableId) is { } state
+                    && state.State.MatchIndex == 1
+                    && state.Phase == (int)ArcadeTablePhase.Finished
+                    && state.State.Seats.Count == 1
+                    && state.State.WinnerPlayerIds.Count == 1
+                    && state.State.WinnerPlayerIds[0] == 1,
+                "выход Bob завершил матч победой хоста");
+            await WaitUntilAsync(() => hostResults.Count >= 2 && bobResults.Count >= 2 && annResults.Count >= 2, "второй результат доставлен");
+
+            // Снимки мира у всех совпадают (аркада не меняет состояние симуляции).
+            await WaitUntilAsync(
+                () => bob.LatestSnapshot?.Tick == host.LatestSnapshot!.Tick
+                    && ann.LatestSnapshot?.Tick == host.LatestSnapshot!.Tick,
+                "клиенты получили актуальный тик снимка");
+            string digest = SnapshotDigest.Compute(host.LatestSnapshot!);
+            Assert.Equal(digest, SnapshotDigest.Compute(bob.LatestSnapshot!));
+            Assert.Equal(digest, SnapshotDigest.Compute(ann.LatestSnapshot!));
         }
         finally
         {

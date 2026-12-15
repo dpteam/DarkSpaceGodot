@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 
@@ -42,6 +44,9 @@ public sealed class RoomHost : IDisposable
     private readonly string _hostName;
     private readonly int _maxPlayers;
     private readonly int? _configuredInitialMissionOfferIndex;
+    private readonly string _roomCode;
+    private readonly ArcadeTableManager _arcade;
+    private int _arcadeTickCounter;
     private WorldSimulation? _simulation;
     private SimulationSnapshot? _latestSnapshot;
     private RoomPhase _phase = RoomPhase.Lobby;
@@ -65,6 +70,7 @@ public sealed class RoomHost : IDisposable
     /// <param name="freeAccess">Свободный доступ: любой клиент может слать любые команды, кроме host-only.</param>
     /// <param name="maxPlayers">Максимум игроков, включая хоста (1..4, по умолчанию 4).</param>
     /// <param name="initialMissionOfferIndex">Стартовый контракт по умолчанию для <see cref="StartGame"/>.</param>
+    /// <param name="roomCode">Код комнаты (входит в детерминированный сид аркадных столов; может быть пустым в direct-режиме).</param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="runIndex"/> меньше 0 или <paramref name="maxPlayers"/> вне диапазона 1..4.
     /// </exception>
@@ -74,7 +80,8 @@ public sealed class RoomHost : IDisposable
         string hostName = "Host",
         bool freeAccess = false,
         int maxPlayers = NetDefaults.MaxPlayers,
-        int? initialMissionOfferIndex = null)
+        int? initialMissionOfferIndex = null,
+        string roomCode = "")
     {
         if (runIndex < 0)
         {
@@ -100,7 +107,14 @@ public sealed class RoomHost : IDisposable
         _freeAccess = freeAccess;
         _maxPlayers = maxPlayers;
         _configuredInitialMissionOfferIndex = initialMissionOfferIndex;
+        _roomCode = string.IsNullOrWhiteSpace(roomCode) ? string.Empty : roomCode.Trim().ToUpperInvariant();
+        _arcade = new ArcadeTableManager(_worldSeed, _roomCode, NetDefaults.HostPlayerId);
+        _arcade.StateProduced += OnArcadeStateProduced;
+        _arcade.ResultProduced += OnArcadeResultProduced;
     }
+
+    /// <summary>Код комнаты, используемый в сидах аркадных столов (пусто в direct-режиме).</summary>
+    public string RoomCode => _roomCode;
 
     /// <summary>Мировой сид комнаты.</summary>
     public ulong WorldSeed => _worldSeed;
@@ -252,6 +266,12 @@ public sealed class RoomHost : IDisposable
 
     /// <summary>Событие широковещательного присутствия в хабе станции (включая присутствие хоста).</summary>
     public event Action<HubPresenceMessage>? HubPresenceBroadcast;
+
+    /// <summary>Событие широковещательного состояния аркадного стола в буфете (включая локальные действия хоста).</summary>
+    public event Action<ArcadeStateMessage>? ArcadeStateBroadcast;
+
+    /// <summary>Событие широковещательного результата аркадного матча в буфете.</summary>
+    public event Action<ArcadeResultMessage>? ArcadeResultBroadcast;
 
     /// <summary>Событие закрытия комнаты.</summary>
     public event Action? Closed;
@@ -590,6 +610,107 @@ public sealed class RoomHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Создаёт аркадный стол в буфете от имени локального хоста (хост автоматически садится
+    /// на место 0). Доступно только в фазе <see cref="RoomPhase.Playing"/>.
+    /// </summary>
+    /// <param name="kind">Вид игры.</param>
+    /// <param name="maxSeats">Максимум мест (2..4).</param>
+    /// <param name="tableId">Желаемый идентификатор стола или <see langword="null"/> для автогенерации.</param>
+    /// <returns>Результат операции с идентификатором стола.</returns>
+    public ArcadeActionResult CreateArcadeTable(
+        ArcadeGameKind kind,
+        int maxSeats = ArcadeTableRules.MaxSeats,
+        string? tableId = null)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.CreateTable(NetDefaults.HostPlayerId, _hostName, kind, maxSeats, tableId) : gate;
+        }
+    }
+
+    /// <summary>Занимает место (или становится наблюдателем) за аркадным столом от имени локального хоста.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="observe">Только наблюдать.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult JoinArcadeTable(string tableId, bool observe = false)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.Join(NetDefaults.HostPlayerId, _hostName, tableId, observe) : gate;
+        }
+    }
+
+    /// <summary>Локальный хост покидает аркадный стол (выход хоста закрывает стол для всех).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult LeaveArcadeTable(string tableId)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.Leave(NetDefaults.HostPlayerId, tableId) : gate;
+        }
+    }
+
+    /// <summary>Устанавливает готовность локального хоста за аркадным столом (в лобби стола).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="ready">Готовность.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult SetArcadeReady(string tableId, bool ready)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.SetReady(NetDefaults.HostPlayerId, tableId, ready) : gate;
+        }
+    }
+
+    /// <summary>Запускает матч за аркадным столом (только хост комнаты, все готовы, мест ≥ 2).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult StartArcadeTable(string tableId)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.Start(NetDefaults.HostPlayerId, tableId) : gate;
+        }
+    }
+
+    /// <summary>Отправляет игровой ввод локального хоста за аркадным столом.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="action">Действие ввода.</param>
+    /// <param name="value">Первый числовой аргумент.</param>
+    /// <param name="value2">Второй числовой аргумент.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult SubmitArcadeInput(
+        string tableId,
+        ArcadeInputAction action,
+        double value = 0.0,
+        double value2 = 0.0)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.Input(NetDefaults.HostPlayerId, tableId, action, value, value2) : gate;
+        }
+    }
+
+    /// <summary>Голосует за реванш от имени локального хоста после завершённого матча.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns>Результат операции.</returns>
+    public ArcadeActionResult RequestArcadeRematch(string tableId)
+    {
+        lock (_sync)
+        {
+            ArcadeActionResult gate = CheckArcadePlayingLocked();
+            return gate.Ok ? _arcade.Rematch(NetDefaults.HostPlayerId, tableId) : gate;
+        }
+    }
+
     /// <summary>Перемещает симуляцию хоста в систему (доступно после старта).</summary>
     /// <param name="galaxyIndex">Индекс галактики.</param>
     /// <param name="systemIndex">Индекс системы.</param>
@@ -740,6 +861,14 @@ public sealed class RoomHost : IDisposable
             SendHostPingsLocked();
         }
 
+        // Аркадные столы в буфете тикают детерминированно: один аркадный тик (50 мс) на 3 фиксированных тика 60 Гц.
+        _arcadeTickCounter++;
+        if (_arcadeTickCounter >= ArcadeTableRules.HostTicksPerArcadeTick)
+        {
+            _arcadeTickCounter = 0;
+            _arcade.Advance(ArcadeTableRules.ArcadeTickMs);
+        }
+
         if (snapshot.Tick % NetDefaults.SnapshotEveryTicks == 0)
         {
             BroadcastSnapshotLocked(snapshot);
@@ -855,6 +984,26 @@ public sealed class RoomHost : IDisposable
 
             case HubPresenceClientMessage presence:
                 HandleClientHubPresenceLocked(session, presence);
+                break;
+
+            case ArcadeCreateClientMessage arcadeCreate:
+                HandleClientArcadeCreateLocked(session, arcadeCreate);
+                break;
+
+            case ArcadeJoinClientMessage arcadeJoin:
+                HandleClientArcadeJoinLocked(session, arcadeJoin);
+                break;
+
+            case ArcadeLeaveClientMessage arcadeLeave:
+                HandleClientArcadeLeaveLocked(session, arcadeLeave);
+                break;
+
+            case ArcadeInputClientMessage arcadeInput:
+                HandleClientArcadeInputLocked(session, arcadeInput);
+                break;
+
+            case ArcadeRematchClientMessage arcadeRematch:
+                HandleClientArcadeRematchLocked(session, arcadeRematch);
                 break;
 
             case PingMessage ping:
@@ -1125,6 +1274,166 @@ public sealed class RoomHost : IDisposable
         HubPresenceBroadcast?.Invoke(message);
     }
 
+    private ArcadeActionResult CheckArcadePlayingLocked()
+    {
+        if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+        {
+            return ArcadeActionResult.Fail("not_started");
+        }
+
+        return ArcadeActionResult.Success();
+    }
+
+    private void HandleClientArcadeCreateLocked(PeerSession session, ArcadeCreateClientMessage message)
+    {
+        if (CheckArcadePlayingLocked() is { Ok: false } gate)
+        {
+            SendErrorLocked(session, gate.Error);
+            return;
+        }
+
+        if (!ArcadeTableRules.TryParseKind(message.Kind, out ArcadeGameKind kind))
+        {
+            SendErrorLocked(session, ArcadeErrors.Invalid);
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        ArcadeActionResult result = _arcade.CreateTable(
+            playerId,
+            session.Name,
+            kind,
+            message.MaxSeats,
+            message.TableId);
+        if (!result.Ok)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void HandleClientArcadeJoinLocked(PeerSession session, ArcadeJoinClientMessage message)
+    {
+        if (CheckArcadePlayingLocked() is { Ok: false } gate)
+        {
+            SendErrorLocked(session, gate.Error);
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        ArcadeActionResult result = _arcade.Join(playerId, session.Name, message.TableId, message.Observe);
+        if (!result.Ok)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void HandleClientArcadeLeaveLocked(PeerSession session, ArcadeLeaveClientMessage message)
+    {
+        if (CheckArcadePlayingLocked() is { Ok: false } gate)
+        {
+            SendErrorLocked(session, gate.Error);
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        ArcadeActionResult result = _arcade.Leave(playerId, message.TableId);
+        if (!result.Ok)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void HandleClientArcadeInputLocked(PeerSession session, ArcadeInputClientMessage message)
+    {
+        if (CheckArcadePlayingLocked() is { Ok: false } gate)
+        {
+            SendErrorLocked(session, gate.Error);
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        ArcadeActionResult result = _arcade.Input(
+            playerId,
+            message.TableId,
+            (ArcadeInputAction)message.Action,
+            message.Value,
+            message.Value2);
+        if (!result.Ok)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void HandleClientArcadeRematchLocked(PeerSession session, ArcadeRematchClientMessage message)
+    {
+        if (CheckArcadePlayingLocked() is { Ok: false } gate)
+        {
+            SendErrorLocked(session, gate.Error);
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        ArcadeActionResult result = _arcade.Rematch(playerId, message.TableId);
+        if (!result.Ok)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void OnArcadeStateProduced(ArcadeTableView view)
+    {
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            var message = new ArcadeStateMessage(
+                view.TableId,
+                view.Kind,
+                view.Phase,
+                view.Revision,
+                view);
+            string json = NetMessageCodec.Encode(message);
+            byte[] frame = NetFrameCodec.EncodeFrame(json);
+            List<PeerSession> targets = JoinedSessionsLocked();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                SendRawLocked(targets[i], json, frame);
+            }
+
+            ArcadeStateBroadcast?.Invoke(message);
+        }
+    }
+
+    private void OnArcadeResultProduced(ArcadeResultView result)
+    {
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            var message = new ArcadeResultMessage(
+                result.TableId,
+                result.Kind,
+                result.MatchIndex,
+                result.Revision,
+                result);
+            string json = NetMessageCodec.Encode(message);
+            byte[] frame = NetFrameCodec.EncodeFrame(json);
+            List<PeerSession> targets = JoinedSessionsLocked();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                SendRawLocked(targets[i], json, frame);
+            }
+
+            ArcadeResultBroadcast?.Invoke(message);
+        }
+    }
+
     private void HandlePongLocked(PeerSession session, PongMessage pong)
     {
         if (session.PendingPingT is not long sentT || sentT != pong.T)
@@ -1213,6 +1522,7 @@ public sealed class RoomHost : IDisposable
                 _simulation.Enqueue(new RotateCommand(playerId, 0, 0.0, 0.0, 0.0));
             }
 
+            _arcade.Disconnect(playerId);
             Log.Info("RoomHost", $"Игрок {playerId} ({leftName}) отключён: {reason ?? "closed"}.");
             BroadcastLobbyLocked();
             notify = true;

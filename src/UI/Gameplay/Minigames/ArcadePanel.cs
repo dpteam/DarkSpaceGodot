@@ -51,6 +51,9 @@ public enum ArcadeCommand
 
     /// <summary>Прямой выбор игры 3 («Очко 21»).</summary>
     SelectGame3 = 12,
+
+    /// <summary>Сетевой стол / мультиплеер в буфете (M / Back / кнопка «СТОЛ [M]»).</summary>
+    Multiplayer = 13,
 }
 
 /// <summary>
@@ -142,6 +145,13 @@ public partial class ArcadePanel : Control
 
     /// <summary>Активная игра сменилась (аргумент — индекс 0..2: змейка, дартс, очко 21).</summary>
     public event Action<int>? GameChanged;
+
+    /// <summary>
+    /// Запрошен переход к сетевым столам (клавиша <c>M</c>, геймпад <c>Back</c>, кнопка
+    /// «СТОЛ [M]» или пункт меню паузы). Панель остаётся открытой — закрытием и открытием
+    /// <see cref="ArcadeMatchPanel"/> управляет владелец (например, <c>StationHubController</c>).
+    /// </summary>
+    public event Action? MultiplayerRequested;
 
     /// <summary>Открыта ли панель в данный момент.</summary>
     public bool IsOpen => _isOpen;
@@ -323,6 +333,9 @@ public partial class ArcadePanel : Control
                 return true;
             case ArcadeCommand.Pause:
                 OpenPauseMenu();
+                return true;
+            case ArcadeCommand.Multiplayer:
+                RequestMultiplayer();
                 return true;
         }
 
@@ -541,7 +554,7 @@ public partial class ArcadePanel : Control
     {
         if (_pauseMenuOpen)
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 var row = new Rect2(164f, 218f + (i * 28f), 312f, 25f);
                 if (row.HasPoint(position))
@@ -550,12 +563,18 @@ public partial class ArcadePanel : Control
                     {
                         0 => ArcadeCommand.Confirm,
                         1 => ArcadeCommand.TabNext,
+                        2 => ArcadeCommand.Multiplayer,
                         _ => ArcadeCommand.Pause,
                     };
                 }
             }
 
             return null;
+        }
+
+        if (new Rect2(326f, 15f, 104f, 18f).HasPoint(position))
+        {
+            return ArcadeCommand.Multiplayer;
         }
 
         for (int i = 0; i < GameCount; i++)
@@ -619,6 +638,8 @@ public partial class ArcadePanel : Control
                 return ArcadeCommand.SelectGame2;
             case Key.Key3:
                 return ArcadeCommand.SelectGame3;
+            case Key.M:
+                return ArcadeCommand.Multiplayer;
             default:
                 return null;
         }
@@ -646,6 +667,7 @@ public partial class ArcadePanel : Control
         JoyButton.DpadDown => ArcadeCommand.Down,
         JoyButton.DpadLeft => ArcadeCommand.Left,
         JoyButton.DpadRight => ArcadeCommand.Right,
+        JoyButton.Back => ArcadeCommand.Multiplayer,
         _ => null,
     };
 
@@ -754,12 +776,22 @@ public partial class ArcadePanel : Control
                 ClosePauseMenu(resume: true);
                 SwitchGame(2);
                 return true;
+            case ArcadeCommand.Multiplayer:
+                ClosePauseMenu(resume: true);
+                RequestMultiplayer();
+                return true;
             case ArcadeCommand.Pause:
                 Close();
                 return true;
             default:
                 return true;
         }
+    }
+
+    private void RequestMultiplayer()
+    {
+        PlayCue(UiCue.Click);
+        MultiplayerRequested?.Invoke();
     }
 
     private void ClosePauseMenu(bool resume)

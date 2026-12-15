@@ -7,7 +7,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using Xunit;
@@ -385,6 +387,134 @@ public sealed class NetRelayIntegrationTests
             await WaitUntilAsync(
                 () => c2Left.Count > leftBefore && c2Left.Any(e => e.PlayerId == 2 && e.Left),
                 "relay: дисконнект Bob убирает аватар");
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+            connector.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Relay_ArcadeCards_StateInputResultAndDisconnect_AreDeliveredThroughRelay()
+    {
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host", roomCode: RoomCode);
+        using var connector = new RelayHostConnector(host);
+        await connector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+
+        var hostStates = new ConcurrentQueue<ArcadeStateMessage>();
+        var hostResults = new ConcurrentQueue<ArcadeResultMessage>();
+        var c1States = new ConcurrentQueue<ArcadeStateMessage>();
+        var c2States = new ConcurrentQueue<ArcadeStateMessage>();
+        var c2Results = new ConcurrentQueue<ArcadeResultMessage>();
+        host.ArcadeStateBroadcast += message => hostStates.Enqueue(message);
+        host.ArcadeResultBroadcast += message => hostResults.Enqueue(message);
+        c1.ArcadeStateReceived += message => c1States.Enqueue(message);
+        c2.ArcadeStateReceived += message => c2States.Enqueue(message);
+        c2.ArcadeResultReceived += message => c2Results.Enqueue(message);
+
+        try
+        {
+            await c1.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Bob");
+            await c2.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && c1.Lobby is { Players.Count: 3 }, "relay: лобби");
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing
+                    && c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "relay: старт игры");
+
+            // Создаёт стол клиент (arcade_create через relay), хост-комната садится вторым и стартует.
+            Assert.True(c1.SendArcadeCreate(ArcadeGameKind.Cards, 2));
+            await WaitUntilAsync(
+                () => hostStates.Any(m => m.Kind == "cards" && m.State.Seats.Count == 1 && m.State.Seats[0].PlayerId == 2)
+                    && c1States.Any(m => m.Kind == "cards")
+                    && c2States.Any(m => m.Kind == "cards"),
+                "relay: стол создан клиентом и разослан");
+            ArcadeStateMessage created = hostStates.First(m => m.Kind == "cards");
+            string tableId = created.TableId;
+            Assert.Equal("C1", tableId);
+            Assert.Equal("Bob", created.State.Seats[0].Name);
+            Assert.True(created.State.Seats[0].Ready);
+
+            Assert.True(host.JoinArcadeTable(tableId).Ok);
+            await WaitUntilAsync(
+                () => c1States.Last(m => m.TableId == tableId).State.Seats.Count == 2
+                    && c1States.Last(m => m.TableId == tableId).State.ActivePlayerId == 0,
+                "relay: хост занял второе место");
+            Assert.True(host.StartArcadeTable(tableId).Ok);
+            await WaitUntilAsync(
+                () => c1States.Any(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Playing)
+                    && c2States.Any(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Playing),
+                "relay: матч 21 начат");
+            ArcadeStateMessage started = c1States.Last(m => m.TableId == tableId);
+            Assert.Equal(
+                ArcadeTableRules.ComputeMatchSeed(WorldSeed, RoomCode, tableId, 0),
+                started.State.MatchSeed);
+
+            // Пара ходов через relay: активный игрок «хватит» (или ставки/раздача, если открылось окно ставок).
+            for (int step = 0; step < 3; step++)
+            {
+                ArcadeTableView view = c1States.Last(m => m.TableId == tableId).State;
+                if (view.Phase != (int)ArcadeTablePhase.Playing)
+                {
+                    break;
+                }
+
+                int revisionBefore = c1States.Last(m => m.TableId == tableId).Revision;
+                int expectedRevision = revisionBefore + 1;
+                if (view.BettingOpen)
+                {
+                    expectedRevision = revisionBefore + 2;
+                    Assert.True(host.SubmitArcadeInput(tableId, ArcadeInputAction.CardsDeal).Ok);
+                    Assert.True(c1.SendArcadeInput(tableId, ArcadeInputAction.CardsDeal));
+                }
+                else if (view.ActivePlayerId == 1)
+                {
+                    Assert.True(host.SubmitArcadeInput(tableId, ArcadeInputAction.CardsStand).Ok);
+                }
+                else if (view.ActivePlayerId == 2)
+                {
+                    Assert.True(c1.SendArcadeInput(tableId, ArcadeInputAction.CardsStand));
+                }
+                else
+                {
+                    break;
+                }
+
+                await WaitUntilAsync(
+                    () => c1States.Any(m => m.TableId == tableId && m.Revision >= expectedRevision),
+                    $"relay: состояние после шага {step + 1}");
+                for (int i = 0; i < 3; i++)
+                {
+                    host.StepFixed();
+                }
+            }
+
+            // Выход клиента из-за стола во время матча: матч завершается, результат доходит по relay.
+            ArcadeTableView beforeLeave = c1States.Last(m => m.TableId == tableId).State;
+            Assert.Equal((int)ArcadeTablePhase.Playing, beforeLeave.Phase);
+            c1.Close();
+            await WaitUntilAsync(
+                () => hostStates.Any(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Finished
+                    && m.State.Seats.Count == 1 && m.State.Seats[0].PlayerId == 1)
+                    && hostResults.Count >= 1 && c2Results.Count >= 1,
+                "relay: выход Bob завершил матч и доставил результат");
+            ArcadeResultMessage result = c2Results.Last();
+            Assert.Equal(tableId, result.TableId);
+            Assert.Equal("cards", result.Kind);
+            Assert.Equal(new[] { 1 }, result.Result.WinnerPlayerIds);
+            Assert.True(ArcadeViewValidator.IsValid(result.Result));
+
+            // Хост закрывает стол — клиенты получают Closed.
+            Assert.True(host.LeaveArcadeTable(tableId).Ok);
+            await WaitUntilAsync(
+                () => c2States.Any(m => m.TableId == tableId && m.Phase == (int)ArcadeTablePhase.Closed),
+                "relay: стол закрыт хостом");
         }
         finally
         {
