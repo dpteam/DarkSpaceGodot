@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using DarkSpace.Core.Input;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -132,16 +133,17 @@ public partial class MultiplayerMenuPanel : Control
 
     private void BuildUi()
     {
-        var dim = new ColorRect
-        {
-            Color = new Color(0.01f, 0.015f, 0.03f, 0.78f),
-            MouseFilter = MouseFilterEnum.Stop,
-        };
-        dim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        // Живой космос меню остаётся видимым за панелью: мягкая градиентная шторка
+        // (слева темнее — текст читается, справа планета просвечивает), а не глухая заливка.
+        TextureRect dim = MenuCosmosView.CreateBackdropShade(0.60f, 0.28f);
+        dim.MouseFilter = MouseFilterEnum.Stop;
         AddChild(dim);
 
         var panel = new PanelContainer { Name = "Panel" };
         panel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        panel.AddThemeStyleboxOverride(
+            "panel",
+            MultiplayerUi.Box(new Color(0.015f, 0.020f, 0.035f, 0.52f), new Color(0.0f, 0.55f, 0.55f, 0.55f)));
         panel.OffsetLeft = 18;
         panel.OffsetTop = 8;
         panel.OffsetRight = -18;

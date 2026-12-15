@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -174,16 +175,16 @@ public partial class MultiplayerLobbyPanel : Control
 
     private void BuildUi()
     {
-        var dim = new ColorRect
-        {
-            Color = new Color(0.01f, 0.015f, 0.03f, 0.80f),
-            MouseFilter = MouseFilterEnum.Stop,
-        };
-        dim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        // Космос сетевой комнаты просвечивает за лобби: градиентная шторка + полупрозрачная панель.
+        TextureRect dim = MenuCosmosView.CreateBackdropShade(0.62f, 0.30f);
+        dim.MouseFilter = MouseFilterEnum.Stop;
         AddChild(dim);
 
         var panel = new PanelContainer { Name = "LobbyPanel" };
         panel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        panel.AddThemeStyleboxOverride(
+            "panel",
+            MultiplayerUi.Box(new Color(0.015f, 0.020f, 0.035f, 0.52f), new Color(0.0f, 0.55f, 0.55f, 0.55f)));
         panel.OffsetLeft = 14;
         panel.OffsetTop = 8;
         panel.OffsetRight = -14;
@@ -218,7 +219,9 @@ public partial class MultiplayerLobbyPanel : Control
         root.AddChild(_infoLabel);
 
         var listPanel = new PanelContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
-        listPanel.AddThemeStyleboxOverride("panel", MultiplayerUi.Box(new Color(0.008f, 0.012f, 0.025f, 0.92f), new Color(0.0f, 0.55f, 0.55f, 0.55f)));
+        // Полупрозрачный список: строки игроков всё равно на своих тёмных плашках, а сквозь
+        // пустые слоты просвечивает планета сетевой системы (живой космос за лобби).
+        listPanel.AddThemeStyleboxOverride("panel", MultiplayerUi.Box(new Color(0.008f, 0.012f, 0.025f, 0.62f), new Color(0.0f, 0.55f, 0.55f, 0.55f)));
         root.AddChild(listPanel);
         _playersBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _playersBox.AddThemeConstantOverride("separation", 2);

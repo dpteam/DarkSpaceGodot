@@ -24,12 +24,13 @@ using Godot;
 namespace DarkSpace.UI.Menus;
 
 /// <summary>
-/// Главное меню игры с процедурным фоном в стиле SpaceEngine.
+/// Главное меню игры: живой «игровой» 3D-космос в фоне и PS1-виджеты поверх него.
 /// </summary>
 /// <remarks>
-/// Фон рисуется шейдером <c>assets/shaders/planet_background.gdshader</c>. Планета, система
-/// и цветовая палитра выбираются процедурно: каждый запуск/обновление берёт случайную
-/// звёздную систему из вселенной и генерирует планету, а её тип определяет вид фона.
+/// Фон — реальная 3D-сцена в <see cref="MenuCosmosView"/>: система и планета из
+/// <c>StarSystemModel</c> (тот же процедурный мир, что и в полёте), шейдер планеты по её типу,
+/// атмосферная оболочка, небо и свет звезды. Старый 2D-шейдер
+/// <c>assets/shaders/planet_background.gdshader</c> сохранён как запасной вариант.
 /// Никаких растровых ассетов не используется — всё считает GPU.
 /// </remarks>
 public partial class MainMenu : Control
@@ -52,8 +53,13 @@ public partial class MainMenu : Control
     private const float QuitDelaySeconds = 0.16f;
     private const float AbortDeniedVolumeOffsetDb = -3f;
 
+    /// <summary>Сколько систем максимум перебирает фон меню, обходя чёрные дыры (тёмный кадр).</summary>
+    private const int MaxBackgroundSystems = 6;
+
     private ColorRect _background = null!;
     private ShaderMaterial _material = null!;
+    private MenuCosmosView _cosmos = null!;
+    private bool _cosmosActive;
     private MenuTitle _title = null!;
     private MenuStatusBar _statusBar = null!;
     private SettingsPanel _settingsPanel = null!;
@@ -91,6 +97,13 @@ public partial class MainMenu : Control
 
         _background = GetNode<ColorRect>("Background");
         _material = (ShaderMaterial)_background.Material;
+
+        // Живой 3D-космос: настоящая система/планета из ядра в SubViewport, поверх старого
+        // 2D-шейдера (он остаётся запасным вариантом). Слой сразу над Background, под UI.
+        _cosmos = new MenuCosmosView { Name = "MenuCosmos" };
+        AddChild(_cosmos);
+        MoveChild(_cosmos, 1);
+
         _title = GetNode<MenuTitle>("Layout/Title");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
@@ -184,8 +197,16 @@ public partial class MainMenu : Control
             button.ButtonDown += () => AudioDirector.PlayUi(UiCue.Click);
         }
 
-        _settingsPanel.SpinToggled += on => _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
-        _settingsPanel.StarsToggled += on => _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
+        _settingsPanel.SpinToggled += on =>
+        {
+            _material.SetShaderParameter("spin_speed", on ? SpinSpeed : 0.0f);
+            _cosmos.SetSpinEnabled(on);
+        };
+        _settingsPanel.StarsToggled += on =>
+        {
+            _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
+            _cosmos.SetStarsEnabled(on);
+        };
         _settingsPanel.RerollRequested += OnRerollRequested;
         _settingsPanel.Closed += OnSettingsClosed;
     }
@@ -307,7 +328,7 @@ public partial class MainMenu : Control
     {
         Vector2 size = GetViewportRect().Size;
         float aspect = size.Y > 0 ? size.X / size.Y : 1.6f;
-        if (Mathf.Abs(aspect - _aspect) > 0.001f)
+        if (_background.Visible && Mathf.Abs(aspect - _aspect) > 0.001f)
         {
             _aspect = aspect;
             _material.SetShaderParameter("aspect", _aspect);
@@ -412,12 +433,15 @@ public partial class MainMenu : Control
         }
 
         _multiplayerPanel.Open();
+        // Логотип/кнопки/статус уступают место сетевой панели: сквозь неё виден живой космос.
+        SetMenuChromeVisible(false);
         Controls.Push(InputContext.MenuModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
     private void OnMultiplayerMenuClosed()
     {
+        SetMenuChromeVisible(true);
         PopMenuModal();
         AudioDirector.PlayUi(UiCue.PanelClose);
         _multiplayerButton.CallDeferred(Control.MethodName.GrabFocus);
@@ -427,6 +451,9 @@ public partial class MainMenu : Control
     {
         _multiplayerPanel.Visible = false;
         _lobbyPanel.Open();
+        // В лобби показываем космос именно той комнаты: мир хоста для клиента,
+        // мир комнаты для хоста — та же система и планета, что будут в полёте.
+        ShowNetworkSessionBackground();
         AudioDirector.PlayUi(UiCue.Confirm);
     }
 
@@ -435,6 +462,7 @@ public partial class MainMenu : Control
         _lobbyPanel.Visible = false;
         Controls.Reset(InputContext.MenuModal);
         _multiplayerPanel.Open();
+        RefreshBackground();
         if (!string.IsNullOrEmpty(error))
         {
             _multiplayerPanel.ShowError(error);
@@ -603,7 +631,15 @@ public partial class MainMenu : Control
 
     private void SetMenuVisualsVisible(bool visible)
     {
-        GetNode<CanvasItem>("Background").Visible = visible;
+        _background.Visible = visible && !_cosmosActive;
+        _cosmos.Visible = visible && _cosmosActive;
+        _cosmos.SetPaused(!visible);
+        SetMenuChromeVisible(visible);
+    }
+
+    /// <summary>Скрывает логотип, кнопки и статус-строку, не трогая фон (космос).</summary>
+    private void SetMenuChromeVisible(bool visible)
+    {
         GetNode<CanvasItem>("Layout").Visible = visible;
         GetNode<CanvasItem>("StatusBar").Visible = visible;
     }
@@ -670,26 +706,109 @@ public partial class MainMenu : Control
 
     /// <summary>
     /// Заново генерирует фон: выбирает случайную звёздную систему текущей вселенной,
-    /// генерирует планету и задаёт параметры шейдера.
+    /// генерирует планету и обновляет живую 3D-сцену космоса (и запасной 2D-шейдер).
     /// </summary>
     public void RefreshBackground()
+    {
+        RefreshBackground(null, null, null, preferStationHost: false, animate: true);
+    }
+
+    /// <summary>
+    /// Показывает космос сетевой сессии: та же система и планета у станции, что будут в общем
+    /// полёте (мир хоста для клиента, мир комнаты для хоста).
+    /// </summary>
+    public void ShowNetworkSessionBackground()
+    {
+        if (_netSession is null || !_netSession.IsActive || _netSession.WorldSeed == 0UL)
+        {
+            return;
+        }
+
+        ulong worldSeed = _netSession.WorldSeed;
+        int systemIndex = GameContext.FindFirstStationSystemIndex(worldSeed);
+        RefreshBackground(worldSeed, systemIndex, null, preferStationHost: true, animate: true);
+    }
+
+    private void RefreshBackground(
+        ulong? worldSeedOverride,
+        int? systemIndexOverride,
+        int? planetIndexOverride,
+        bool preferStationHost,
+        bool animate)
     {
         _backgroundSeed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
         var rng = new DeterministicRandom(_backgroundSeed);
 
-        ulong worldSeed = GameContext.GetOrCreate().WorldSeed;
-        int galaxyIndex = rng.NextInt(0, GalaxyGenerator.MaxGalaxyCount);
+        ulong worldSeed = worldSeedOverride ?? GameContext.GetOrCreate().WorldSeed;
+        int galaxyIndex = worldSeedOverride.HasValue ? 0 : rng.NextInt(0, GalaxyGenerator.MaxGalaxyCount);
         GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, galaxyIndex);
-        int systemIndex = rng.NextInt(0, galaxy.StarCount);
-        StarSystemData system = StarSystemGenerator.GenerateSystem(galaxy, systemIndex);
-        int planetIndex = rng.NextInt(0, system.PlanetCount);
-        PlanetData planet = PlanetGenerator.GeneratePlanet(system, planetIndex);
+        int systemIndex = systemIndexOverride ?? rng.NextInt(0, galaxy.StarCount);
+
+        // Одна генерация модели на фон: из неё берём и планету-героя, и 3D-сцену.
+        // Свободный ролл меню обходит системы с чёрной дырой (иначе кадр почти чёрный);
+        // мир сетевой сессии показываем как есть — это реальный мир будущего полёта.
+        StarSystemModel? model = null;
+        for (int attempt = 0; attempt < MaxBackgroundSystems; attempt++)
+        {
+            try
+            {
+                model = StarSystemModel.Create(galaxy, systemIndex);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("MainMenu", $"3D-космос меню недоступен (система {systemIndex}): {ex.Message}");
+                model = null;
+                break;
+            }
+
+            bool lastAttempt = attempt == MaxBackgroundSystems - 1;
+            if (systemIndexOverride.HasValue || model.System.Star != SpectralClass.BlackHole || lastAttempt)
+            {
+                break;
+            }
+
+            systemIndex = rng.NextInt(0, galaxy.StarCount);
+        }
+
+        StarSystemData system = model?.System ?? StarSystemGenerator.GenerateSystem(galaxy, systemIndex);
+        int planetCount = model is { BodyCount: > 0 } ? model.BodyCount : Math.Max(1, system.PlanetCount);
+        int defaultIndex = preferStationHost && model?.Station is { } station
+            ? station.HostBodyIndex
+            : rng.NextInt(0, planetCount);
+        int planetIndex = Math.Clamp(planetIndexOverride ?? defaultIndex, 0, planetCount - 1);
+        PlanetData planet = model is not null
+            ? model.Body(planetIndex).Planet
+            : PlanetGenerator.GeneratePlanet(system, planetIndex);
 
         ApplyPlanet(planet);
+        ApplyCosmos(model, planetIndex, animate);
         AudioDirector.SetMenuAmbience(true, planet.Seed, MenuAmbienceFadeInSeconds);
         _statusBar.SetText(
             $"Система «{system.Name}» · {planet.Name} · {planet.Type} · сигнал 0x{planet.Seed & 0xFFFFFF:X6}");
         Log.Info("MainMenu", $"Фон меню: {system.Name} / {planet.Name} ({planet.Type}).");
+    }
+
+    /// <summary>
+    /// Передаёт реальную модель системы в 3D-космос меню. При любой ошибке генерации
+    /// остаётся прежний 2D-шейдер <c>planet_background.gdshader</c> — он не удалён.
+    /// </summary>
+    private void ApplyCosmos(StarSystemModel? model, int planetIndex, bool animate)
+    {
+        if (model is null || model.BodyCount <= 0)
+        {
+            _cosmosActive = false;
+            _background.Visible = true;
+            _cosmos.Visible = false;
+            return;
+        }
+
+        _cosmos.SetSpinEnabled(_settingsPanel.SpinEnabled);
+        _cosmos.SetStarsEnabled(_settingsPanel.StarsEnabled);
+        _cosmos.ShowSystem(model, planetIndex, animate);
+        _cosmosActive = _cosmos.HasContent;
+        _background.Visible = !_cosmosActive;
+        _cosmos.Visible = _cosmosActive;
+        _cosmos.SetPaused(!_cosmosActive);
     }
 
     /// <inheritdoc />
