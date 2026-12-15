@@ -83,6 +83,46 @@ theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
 theme_override_font_sizes/font_size = 13
 text = "ЗВУК"
 
+[node name="PresetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/SoundPage"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="PresetCaption" type="Label" parent="Center/Frame/Content/Pages/SoundPage/PresetRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
+theme_override_font_sizes/font_size = 10
+text = "Пресет: Стандарт"
+vertical_alignment = 1
+
+[node name="PresetStandard" type="Button" parent="Center/Frame/Content/Pages/SoundPage/PresetRow"]
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 10
+text = "Стандарт"
+
+[node name="PresetQuiet" type="Button" parent="Center/Frame/Content/Pages/SoundPage/PresetRow"]
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 10
+text = "Тихий"
+
+[node name="PresetHeadphones" type="Button" parent="Center/Frame/Content/Pages/SoundPage/PresetRow"]
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 10
+text = "Наушники"
+
+[node name="PresetLoud" type="Button" parent="Center/Frame/Content/Pages/SoundPage/PresetRow"]
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 10
+text = "Громкий"
+
 [node name="MasterRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/SoundPage"]
 layout_mode = 2
 theme_override_constants/separation = 8
@@ -223,6 +263,24 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 12
 button_pressed = true
 text = "Космические плазменные волны"
+
+[node name="DiagnosticsRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/SoundPage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CopyDiagnosticsButton" type="Button" parent="Center/Frame/Content/Pages/SoundPage/DiagnosticsRow"]
+custom_minimum_size = Vector2(220, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Скопировать диагностику"
+
+[node name="DiagnosticsStatus" type="Label" parent="Center/Frame/Content/Pages/SoundPage/DiagnosticsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.49, 0.99, 0, 1)
+theme_override_font_sizes/font_size = 10
+text = ""
+vertical_alignment = 1
 
 [node name="SoundHint" type="Label" parent="Center/Frame/Content/Pages/SoundPage"]
 layout_mode = 2

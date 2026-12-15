@@ -98,6 +98,14 @@ theme_override_font_sizes/font_size = 14
 text = "Настройки"
 script = ExtResource("5_button")
 
+[node name="WhatsNewButton" type="Button" parent="Layout/Menu"]
+custom_minimum_size = Vector2(210, 30)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 14
+text = "Что нового"
+script = ExtResource("5_button")
+
 [node name="QuitButton" type="Button" parent="Layout/Menu"]
 custom_minimum_size = Vector2(210, 30)
 layout_mode = 2
@@ -105,6 +113,23 @@ size_flags_horizontal = 0
 theme_override_font_sizes/font_size = 14
 text = "Выход"
 script = ExtResource("5_button")
+
+[node name="VersionLabel" type="Label" parent="."]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -220.0
+offset_top = 12.0
+offset_right = -16.0
+offset_bottom = 30.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
+theme_override_font_sizes/font_size = 11
+text = "v0.2.1-Alpha2"
+horizontal_alignment = 2
+vertical_alignment = 1
 
 [node name="StatusBar" type="Control" parent="."]
 layout_mode = 1
