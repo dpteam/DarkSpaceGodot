@@ -8,6 +8,7 @@ using DarkSpace.Core.Network.Net;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 using GodotInput = Godot.Input;
@@ -57,6 +58,13 @@ public partial class MultiplayerLobbyPanel : Control
     private float _refreshTimer;
     private int _selectedPlayerId = -1;
     private bool _leaving;
+    private bool _open;
+
+    /// <summary>
+    /// Открыто ли лобби логически (сразу после <c>Open</c>; во время портального
+    /// закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Лобби закрыто игроком (или после разрыва); аргумент — текст ошибки для меню (или null).</summary>
     public event Action<string?>? Closed;
@@ -91,6 +99,7 @@ public partial class MultiplayerLobbyPanel : Control
     }
 
     /// <summary>Показывает лобби и подписывается на актуальное состояние сессии.</summary>
+    /// <remarks>Появление лобби происходит на пике короткого портального перехода.</remarks>
     public void Open()
     {
         _leaving = false;
@@ -100,20 +109,29 @@ public partial class MultiplayerLobbyPanel : Control
         _rowSignature = string.Empty;
         _copyFeedbackTimer = 0f;
         _copyFeedbackLabel.Text = string.Empty;
-        Visible = true;
         _startButton.Disabled = false;
         _readyButton.Disabled = false;
         _freeAccessToggle.Disabled = false;
-        Refresh();
-        NetSession? session = NetSession.Instance;
-        if (session is { IsHost: true })
+        _open = true;
+        UiPortalTransition.Run(this, () =>
         {
-            _startButton.CallDeferred(Control.MethodName.GrabFocus);
-        }
-        else
-        {
-            _readyButton.CallDeferred(Control.MethodName.GrabFocus);
-        }
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            Refresh();
+            NetSession? session = NetSession.Instance;
+            if (session is { IsHost: true })
+            {
+                _startButton.CallDeferred(Control.MethodName.GrabFocus);
+            }
+            else
+            {
+                _readyButton.CallDeferred(Control.MethodName.GrabFocus);
+            }
+        });
     }
 
     /// <inheritdoc />
@@ -144,7 +162,7 @@ public partial class MultiplayerLobbyPanel : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return;
         }
@@ -363,7 +381,7 @@ public partial class MultiplayerLobbyPanel : Control
 
     private void OnDisconnected(string message)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return;
         }
@@ -385,7 +403,7 @@ public partial class MultiplayerLobbyPanel : Control
     public void Refresh()
     {
         NetSession? session = NetSession.Instance;
-        if (session is null || !Visible)
+        if (session is null || !_open || !Visible)
         {
             return;
         }
@@ -766,13 +784,41 @@ public partial class MultiplayerLobbyPanel : Control
         _ => NetRole.Quartermaster,
     };
 
+    /// <summary>
+    /// Немедленно скрывает лобби при старте сетевой игры (смена сцены): без анимации и без
+    /// события <see cref="Closed"/>. Вызывается на пике портала под сменой сцены.
+    /// </summary>
+    public void HideForGameStart()
+    {
+        _open = false;
+        _leaving = true;
+        Visible = false;
+        UiPortalTransition.ReleaseFocusInside(this);
+    }
+
     private void LeaveAndClose()
     {
+        if (!_open)
+        {
+            return;
+        }
+
+        _open = false;
         _leaving = true;
         string? error = _lastError.Length > 0 ? _lastError : null;
+        UiPortalTransition.ReleaseFocusInside(this);
         NetSession.Instance?.Leave();
-        Visible = false;
-        _lastError = string.Empty;
-        Closed?.Invoke(error);
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            UiPortalTransition.ReleaseFocusInside(this);
+            _lastError = string.Empty;
+            Closed?.Invoke(error);
+        });
     }
 }

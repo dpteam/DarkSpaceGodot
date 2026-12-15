@@ -532,9 +532,10 @@ public partial class MainMenu : Control
             return;
         }
 
+        // Логотип/кнопки/статус уступают место сетевой панели на пике портала:
+        // сквозь неё виден живой космос.
+        UiPortalTransition.Run(this, () => SetMenuChromeVisible(false));
         _multiplayerPanel.Open();
-        // Логотип/кнопки/статус уступают место сетевой панели: сквозь неё виден живой космос.
-        SetMenuChromeVisible(false);
         Controls.Push(InputContext.MenuModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -549,11 +550,15 @@ public partial class MainMenu : Control
 
     private void OnMultiplayerLobbyEntered()
     {
-        _multiplayerPanel.Visible = false;
+        // Панель сетевой игры и фон меняются под непрозрачным порталом, затем лобби раскрывается.
+        UiPortalTransition.Run(this, () =>
+        {
+            _multiplayerPanel.HideForLobby();
+            // В лобби показываем космос именно той комнаты: мир хоста для клиента,
+            // мир комнаты для хоста — та же система и планета, что будут в полёте.
+            ShowNetworkSessionBackground();
+        });
         _lobbyPanel.Open();
-        // В лобби показываем космос именно той комнаты: мир хоста для клиента,
-        // мир комнаты для хоста — та же система и планета, что будут в полёте.
-        ShowNetworkSessionBackground();
         AudioDirector.PlayUi(UiCue.Confirm);
     }
 
@@ -571,14 +576,20 @@ public partial class MainMenu : Control
 
     private void OnNetGameStarted()
     {
-        if (_netGameTransition || _warp.IsTransitioning || _netSession is null || !_netSession.IsActive)
+        if (_netGameTransition || (_warp.IsTransitioning && !_warp.IsUiTransitioning)
+            || _netSession is null || !_netSession.IsActive)
         {
             return;
         }
 
         _netGameTransition = true;
-        _lobbyPanel.Visible = false;
-        _multiplayerPanel.Visible = false;
+        // Лобби/панель всасываются в портал как есть; скрываем их на пике под непрозрачным
+        // порталом вместе со сменой сцены (WarpOverlay переносит UI-пик на пик сцены).
+        UiPortalTransition.Run(this, () =>
+        {
+            _lobbyPanel.HideForGameStart();
+            _multiplayerPanel.HideForLobby();
+        });
         AudioDirector.PlayUi(UiCue.Confirm);
         Log.Info("MainMenu", $"Старт сетевой игры: {MultiplayerText.ModeLabel(_netSession.Mode)}, сид 0x{_netSession.WorldSeed:X16}.");
         ChangeSceneWithWarp(GameScene);
@@ -593,10 +604,19 @@ public partial class MainMenu : Control
         }
 
         ulong seed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
-        GameContext.StartNew(seed);
-        AudioDirector.PlayUi(UiCue.Confirm);
         (string stationName, PlanetType planetType, int systemIndex) = ResolveHubPlace(seed);
-        StartHub(seed, stationName, planetType, systemIndex, fromContinue: false);
+        AudioDirector.PlayUi(UiCue.Confirm);
+        // Кадр меню втягивается в портал, на пике под ним открывается станционное интро/хаб.
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_hub != null)
+            {
+                return;
+            }
+
+            GameContext.StartNew(seed);
+            StartHub(seed, stationName, planetType, systemIndex, fromContinue: false);
+        });
     }
 
     /// <summary>
@@ -653,7 +673,7 @@ public partial class MainMenu : Control
 
     private void StartHub(ulong seed, string stationName, PlanetType planetType, int systemIndex, bool fromContinue)
     {
-        CloseHubPause(playSound: false);
+        CloseHubPause(playSound: false, animate: false);
         var scene = GD.Load<PackedScene>(HubScene);
         _hub = scene.Instantiate<StationHubView>();
         _hub.Name = "StationHub";
@@ -752,7 +772,7 @@ public partial class MainMenu : Control
         }
 
         _quitting = true;
-        CloseHubPause(playSound: false);
+        CloseHubPause(playSound: false, animate: false);
         FreeHub();
         Controls.Reset(InputContext.Menu);
         SetMenuVisualsVisible(true);
@@ -764,7 +784,7 @@ public partial class MainMenu : Control
         timer.Timeout += () => GetTree().Quit();
     }
 
-    private void CloseHubPause(bool playSound = true)
+    private void CloseHubPause(bool playSound = true, bool animate = true)
     {
         if (!_hubPauseOpen)
         {
@@ -772,7 +792,7 @@ public partial class MainMenu : Control
         }
 
         _hubPauseOpen = false;
-        _hubPauseMenu.Close(playSound);
+        _hubPauseMenu.Close(playSound, animate);
         if (Controls.In(InputContext.Pause))
         {
             // Смена контекста взводит release-гейт: зажатый Esc не переоткроет паузу и не уйдёт в хаб.
@@ -803,19 +823,23 @@ public partial class MainMenu : Control
     private void OnHubCancelled()
     {
         // Подтверждённый выход из паузы (или отмена вне панели): возвращаем меню без смены сцены.
+        // Возврат в меню происходит на пике портала: кадр хаба/паузы всасывается, меню раскрывается.
         bool fromContinue = _hubFromContinue;
-        CloseHubPause(playSound: false);
         _hubFromContinue = false;
-        FreeHub();
-        GameContext.SetPendingMissionOffer(null);
-        Controls.Reset(InputContext.Menu);
-        SetMenuVisualsVisible(true);
-        AudioDirector.SetState(AudioState.Menu, _hubSeed, MenuAmbienceFadeOutSeconds);
-        Button focus = fromContinue && !_continueButton.Disabled
-            ? _continueButton
-            : GetNode<Button>("Layout/Menu/NewGameButton");
-        focus.CallDeferred(Control.MethodName.GrabFocus);
-        Log.Info("MainMenu", fromContinue ? "3D-хаб станции закрыт: возврат в главное меню." : "3D-хаб станции отменён игроком.");
+        UiPortalTransition.Run(this, () =>
+        {
+            CloseHubPause(playSound: false);
+            FreeHub();
+            GameContext.SetPendingMissionOffer(null);
+            Controls.Reset(InputContext.Menu);
+            SetMenuVisualsVisible(true);
+            AudioDirector.SetState(AudioState.Menu, _hubSeed, MenuAmbienceFadeOutSeconds);
+            Button focus = fromContinue && !_continueButton.Disabled
+                ? _continueButton
+                : GetNode<Button>("Layout/Menu/NewGameButton");
+            focus.CallDeferred(Control.MethodName.GrabFocus);
+            Log.Info("MainMenu", fromContinue ? "3D-хаб станции закрыт: возврат в главное меню." : "3D-хаб станции отменён игроком.");
+        });
     }
 
     private void FreeHub()
@@ -850,13 +874,14 @@ public partial class MainMenu : Control
 
     private void ChangeSceneWithWarp(string scenePath)
     {
-        if (_warp.IsTransitioning)
+        if (_warp.IsTransitioning && !_warp.IsUiTransitioning)
         {
             return;
         }
 
         // Кадр меню втягивается в портал, под непрозрачным порталом меняется сцена,
-        // затем портал раскрывает уже игровой экран.
+        // затем портал раскрывает уже игровой экран. Активный лёгкий UI-переход
+        // поглощается сценным: его пик выполняется на пике смены сцены.
         _warp.ChangeSceneAbsorb(scenePath, WarpOverlay.DefaultAbsorb, WarpOverlay.DefaultHold, WarpOverlay.DefaultRelease);
     }
 
@@ -1034,7 +1059,7 @@ public partial class MainMenu : Control
         if (_hubPauseOpen && _hubPauseMenu != null)
         {
             _hubPauseOpen = false;
-            _hubPauseMenu.Close(playSound: false);
+            _hubPauseMenu.Close(playSound: false, animate: false);
         }
 
         if (_netSession != null)

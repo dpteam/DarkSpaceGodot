@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Social;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -58,9 +59,13 @@ public partial class WeeklyGatheringPanel : Control
     private static readonly Color ButtonBackground = new(0.03f, 0.05f, 0.08f, 0.9f);
 
     private WeeklyGathering? _gathering;
+    private bool _open;
 
-    /// <summary>Открыта ли панель в данный момент.</summary>
-    public bool IsOpen => Visible;
+    /// <summary>
+    /// Открыта ли панель логически (сразу после <c>Open</c>; во время портального
+    /// закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Поставщик абсолютного номера недели; по умолчанию — локальная дата на границе UI.</summary>
     public Func<int> WeekNumberProvider { get; set; } = WeeklyGatheringStore.CurrentWeekNumber;
@@ -81,15 +86,40 @@ public partial class WeeklyGatheringPanel : Control
         ulong worldSeed = WorldSeedProvider();
         _gathering = WeeklyGatheringGenerator.Generate(weekNumber, worldSeed);
         _ = WeeklyGatheringStore.Store;
-        Visible = true;
+        _open = true;
         QueueRedraw();
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            QueueRedraw();
+        });
     }
 
     /// <summary>Закрывает панель и сбрасывает отложенную запись доски почёта на диск.</summary>
     public void Close()
     {
-        Visible = false;
+        if (!_open)
+        {
+            return;
+        }
+
+        _open = false;
         WeeklyGatheringStore.SaveNowIfDirty();
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            QueueRedraw();
+        });
     }
 
     /// <inheritdoc />
@@ -112,7 +142,7 @@ public partial class WeeklyGatheringPanel : Control
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
     {
-        if (!Visible || @event is not InputEventMouseButton { Pressed: true } mouse)
+        if (!_open || !Visible || @event is not InputEventMouseButton { Pressed: true } mouse)
         {
             return;
         }

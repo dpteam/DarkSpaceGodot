@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DarkSpace.UI.Net;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -22,6 +23,13 @@ public partial class RoomBrowserPanel : Control
     private Button _refreshButton = null!;
     private Button _closeButton = null!;
     private bool _loading;
+    private bool _open;
+
+    /// <summary>
+    /// Открыт ли список логически (сразу после <c>Open</c>; во время портального
+    /// закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Выбрана комната для входа (код).</summary>
     public event Action<string>? JoinRequested;
@@ -52,7 +60,7 @@ public partial class RoomBrowserPanel : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return;
         }
@@ -68,23 +76,76 @@ public partial class RoomBrowserPanel : Control
     /// <param name="masterUrl">Адрес мастера.</param>
     public void Open(string masterUrl)
     {
-        Visible = true;
+        if (_open)
+        {
+            // Повторное открытие уже показанного списка — обычное обновление без перехода.
+            if (Visible)
+            {
+                StartLoad(masterUrl);
+            }
+
+            return;
+        }
+
+        _open = true;
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            StartLoad(masterUrl);
+        });
+    }
+
+    /// <summary>Закрывает список (с коротким портальным переходом).</summary>
+    /// <param name="animate">false — скрыть немедленно (родительская панель сама закрывается под порталом).</param>
+    /// <param name="afterHidden">Необязательное действие после скрытия/завершения перехода.</param>
+    public void HideBrowser(bool animate = true, Action? afterHidden = null)
+    {
+        if (!_open)
+        {
+            if (!animate)
+            {
+                Visible = false;
+                afterHidden?.Invoke();
+            }
+
+            return;
+        }
+
+        _open = false;
+        UiPortalTransition.ReleaseFocusInside(this);
+        if (!animate)
+        {
+            Visible = false;
+            Closed?.Invoke();
+            afterHidden?.Invoke();
+            return;
+        }
+
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            UiPortalTransition.ReleaseFocusInside(this);
+            Closed?.Invoke();
+            afterHidden?.Invoke();
+        });
+    }
+
+    private void StartLoad(string masterUrl)
+    {
         _statusLabel.Text = "Запрос списка комнат…";
         ClearList();
         _refreshButton.Disabled = true;
         LoadAsync(masterUrl);
-    }
-
-    /// <summary>Закрывает список.</summary>
-    public void HideBrowser()
-    {
-        if (!Visible)
-        {
-            return;
-        }
-
-        Visible = false;
-        Closed?.Invoke();
     }
 
     private void BuildUi()
@@ -130,7 +191,7 @@ public partial class RoomBrowserPanel : Control
         root.AddChild(_refreshButton);
 
         _closeButton = MultiplayerUi.Button("Назад", 24, 12);
-        _closeButton.Pressed += HideBrowser;
+        _closeButton.Pressed += () => HideBrowser();
         root.AddChild(_closeButton);
     }
 
@@ -156,7 +217,10 @@ public partial class RoomBrowserPanel : Control
                 {
                     _loading = false;
                     _refreshButton.Disabled = false;
-                    _statusLabel.Text = ex.Message;
+                    if (_open)
+                    {
+                        _statusLabel.Text = ex.Message;
+                    }
                 });
             }
         });
@@ -167,6 +231,11 @@ public partial class RoomBrowserPanel : Control
         _loading = false;
         _refreshButton.Disabled = false;
         ClearList();
+        if (!_open)
+        {
+            return;
+        }
+
         if (rooms.Count == 0)
         {
             _statusLabel.Text = "Активных комнат нет. Создайте комнату или обновите список.";
@@ -183,11 +252,7 @@ public partial class RoomBrowserPanel : Control
             var button = MultiplayerUi.Button($"{room.Code} · {room.RoomName} · {room.HostName} · {room.Players}/{room.MaxPlayers} · {status}", 26, 12);
             string code = room.Code;
             button.Disabled = playing || full;
-            button.Pressed += () =>
-            {
-                HideBrowser();
-                JoinRequested?.Invoke(code);
-            };
+            button.Pressed += () => HideBrowser(afterHidden: () => JoinRequested?.Invoke(code));
             _roomButtons.Add(button);
             _list.AddChild(button);
         }

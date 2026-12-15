@@ -5,6 +5,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -38,6 +39,7 @@ public partial class MultiplayerMenuPanel : Control
     private Button _backButton = null!;
     private RoomBrowserPanel? _browser;
     private bool _busy;
+    private bool _open;
 
     /// <summary>Сессия успешно создана/подключена — можно показывать лобби.</summary>
     public event Action? LobbyEntered;
@@ -45,8 +47,11 @@ public partial class MultiplayerMenuPanel : Control
     /// <summary>Панель закрыта (Назад/Esc).</summary>
     public event Action? Closed;
 
-    /// <summary>Открыта ли панель.</summary>
-    public bool IsOpen => Visible;
+    /// <summary>
+    /// Открыта ли панель логически (сразу после <c>Open</c>; во время портального
+    /// закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Идёт ли сейчас подключение/создание комнаты.</summary>
     public bool IsBusy => _busy;
@@ -81,6 +86,7 @@ public partial class MultiplayerMenuPanel : Control
     }
 
     /// <summary>Показывает экран и обновляет поля из сохранённых настроек.</summary>
+    /// <remarks>Появление панели происходит на пике короткого портального перехода.</remarks>
     public void Open()
     {
         MultiplayerSettings.EnsureLoaded();
@@ -91,22 +97,54 @@ public partial class MultiplayerMenuPanel : Control
         _errorLabel.Text = string.Empty;
         _statusLabel.Text = $"По умолчанию мастер: {MultiplayerSettings.DefaultMasterUrl} (порты 27500/27501/27502). Локально: http://127.0.0.1:27500.";
         SetBusy(false, string.Empty);
-        Visible = true;
-        _createButton.CallDeferred(Control.MethodName.GrabFocus);
+        _open = true;
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            _createButton.CallDeferred(Control.MethodName.GrabFocus);
+        });
     }
 
-    /// <summary>Скрывает экран.</summary>
+    /// <summary>Скрывает экран с коротким портальным переходом.</summary>
     public void Close()
     {
-        if (!Visible)
+        if (!_open)
         {
             return;
         }
 
         SaveFields();
+        _open = false;
+        UiPortalTransition.ReleaseFocusInside(this);
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            _browser?.HideBrowser(animate: false);
+            UiPortalTransition.ReleaseFocusInside(this);
+            Closed?.Invoke();
+        });
+    }
+
+    /// <summary>
+    /// Немедленно скрывает панель при переходе в лобби (без анимации и без события
+    /// <see cref="Closed"/>): вызывается на пике портала, когда лобби уже готово открыться.
+    /// </summary>
+    public void HideForLobby()
+    {
+        _open = false;
         Visible = false;
-        _browser?.HideBrowser();
-        Closed?.Invoke();
+        _browser?.HideBrowser(animate: false);
+        UiPortalTransition.ReleaseFocusInside(this);
     }
 
     /// <summary>Показывает ошибку в панели (например, после разрыва соединения в лобби).</summary>
@@ -119,7 +157,7 @@ public partial class MultiplayerMenuPanel : Control
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || _browser is { Visible: true })
+        if (!_open || !Visible || _browser is { IsOpen: true } or { Visible: true })
         {
             return;
         }

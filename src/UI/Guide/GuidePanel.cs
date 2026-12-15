@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Guide;
 using DarkSpace.Core.Input;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -181,6 +182,7 @@ public partial class GuidePanel : Control
     private string _preorderMessage = string.Empty;
     private float _teaserElapsed;
     private bool _teaserLoading;
+    private bool _open;
 
     /// <summary>
     /// Каталог, который показывает панель. По умолчанию — <see cref="GuideCatalog.Default"/>.
@@ -206,8 +208,11 @@ public partial class GuidePanel : Control
         }
     }
 
-    /// <summary>Открыта ли панель в данный момент.</summary>
-    public bool IsOpen => Visible;
+    /// <summary>
+    /// Открыта ли панель логически (сразу после <c>Open</c>; во время портального
+    /// закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <inheritdoc />
     public override void _Process(double delta)
@@ -245,17 +250,43 @@ public partial class GuidePanel : Control
         ClampSelection();
         EnsureSectionVisible();
         EnsureEntryVisible();
-        Visible = true;
+        _open = true;
         QueueRedraw();
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            QueueRedraw();
+        });
     }
 
     /// <summary>
     /// Скрывает панель. Состояние навигации и счётчик предзаказов сохраняются до следующего
     /// <see cref="Open"/>.
     /// </summary>
+    /// <remarks>Скрытие происходит на пике короткого портального перехода.</remarks>
     public void Close()
     {
-        Visible = false;
+        if (!_open)
+        {
+            return;
+        }
+
+        _open = false;
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            QueueRedraw();
+        });
     }
 
     /// <summary>
@@ -274,7 +305,7 @@ public partial class GuidePanel : Control
     /// </remarks>
     public bool HandleKey(Key key)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return false;
         }
@@ -289,7 +320,7 @@ public partial class GuidePanel : Control
     /// </summary>
     public bool HandleAction(InputAction action)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return false;
         }
