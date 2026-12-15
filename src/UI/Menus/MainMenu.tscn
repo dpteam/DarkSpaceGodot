@@ -74,6 +74,14 @@ theme_override_font_sizes/font_size = 14
 text = "Сетевая игра"
 script = ExtResource("5_button")
 
+[node name="WeeklyButton" type="Button" parent="Layout/Menu"]
+custom_minimum_size = Vector2(210, 30)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 14
+text = "Сходка недели"
+script = ExtResource("5_button")
+
 [node name="GuideButton" type="Button" parent="Layout/Menu"]
 custom_minimum_size = Vector2(210, 30)
 layout_mode = 2

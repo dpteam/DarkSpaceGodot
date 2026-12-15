@@ -41,6 +41,7 @@ public partial class MainMenu : Control
     private const string HubScene = "res://src/Gameplay/Station/StationHubView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
+    private const string WeeklyPanelScene = "res://src/UI/Menus/WeeklyGatheringPanel.tscn";
 
     /// <summary>Слой паузы хаба: выше HUD хаба (10) и UI-контроллера хаба (20), ниже WarpOverlay (90) и Ps1Overlay (100).</summary>
     private const int HubPauseLayerIndex = 30;
@@ -68,9 +69,11 @@ public partial class MainMenu : Control
     private MenuStatusBar _statusBar = null!;
     private SettingsPanel _settingsPanel = null!;
     private GuidePanel _guidePanel = null!;
+    private WeeklyGatheringPanel _weeklyPanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
     private Button _multiplayerButton = null!;
+    private Button _weeklyButton = null!;
     private Button _settingsButton = null!;
     private MultiplayerMenuPanel _multiplayerPanel = null!;
     private MultiplayerLobbyPanel _lobbyPanel = null!;
@@ -116,6 +119,7 @@ public partial class MainMenu : Control
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
         _multiplayerButton = GetNode<Button>("Layout/Menu/MultiplayerButton");
+        _weeklyButton = GetNode<Button>("Layout/Menu/WeeklyButton");
         _settingsButton = GetNode<Button>("Layout/Menu/SettingsButton");
 
         SettingsStore.EnsureLoaded();
@@ -127,6 +131,11 @@ public partial class MainMenu : Control
         _guidePanel = GD.Load<PackedScene>(GuidePanelScene).Instantiate<GuidePanel>();
         _guidePanel.MouseFilter = MouseFilterEnum.Stop;
         AddChild(_guidePanel);
+
+        _weeklyPanel = GD.Load<PackedScene>(WeeklyPanelScene).Instantiate<WeeklyGatheringPanel>();
+        _weeklyPanel.MouseFilter = MouseFilterEnum.Stop;
+        AddChild(_weeklyPanel);
+        _weeklyPanel.CloseRequested += OnWeeklyGatheringClosed;
 
         _multiplayerPanel = new MultiplayerMenuPanel { Name = "MultiplayerMenu" };
         AddChild(_multiplayerPanel);
@@ -198,6 +207,7 @@ public partial class MainMenu : Control
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
         _multiplayerButton.Pressed += OnMultiplayer;
+        _weeklyButton.Pressed += OnWeeklyGathering;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         _settingsButton.Pressed += OnSettings;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += OnQuitPressed;
@@ -230,7 +240,8 @@ public partial class MainMenu : Control
 
     private void OnSettings()
     {
-        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -280,7 +291,8 @@ public partial class MainMenu : Control
 
     private void OnGuide()
     {
-        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -302,6 +314,54 @@ public partial class MainMenu : Control
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
+    private void OnWeeklyGathering()
+    {
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+        {
+            return;
+        }
+
+        if (_weeklyPanel.IsOpen)
+        {
+            CloseMenuWeekly();
+            return;
+        }
+
+        if (_guidePanel.IsOpen)
+        {
+            _guidePanel.Close();
+            PopMenuModal();
+        }
+
+        if (_settingsPanel.IsOpen)
+        {
+            _settingsPanel.Close();
+            PopMenuModal();
+        }
+
+        _weeklyPanel.Open();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnWeeklyGatheringClosed()
+    {
+        if (!_weeklyPanel.IsOpen)
+        {
+            return;
+        }
+
+        CloseMenuWeekly();
+    }
+
+    private void CloseMenuWeekly()
+    {
+        _weeklyPanel.Close();
+        PopMenuModal();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _weeklyButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
     private void OnRerollRequested()
     {
         AudioDirector.SetMenuAmbience(true, _backgroundSeed, RerollAmbienceFadeSeconds);
@@ -310,7 +370,7 @@ public partial class MainMenu : Control
 
     private void OnQuitPressed()
     {
-        if (_warp.IsTransitioning || _quitting)
+        if (_warp.IsTransitioning || _quitting || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -327,14 +387,23 @@ public partial class MainMenu : Control
     public override void _Input(InputEvent @event)
     {
         // Пока идёт 3D-хаб станции, весь ввод забирают StationHubView и панели хаба; меню не вмешивается.
-        if (_hub != null || !_guidePanel.IsOpen || _warp.IsTransitioning)
+        if (_hub != null || _warp.IsTransitioning || (!_guidePanel.IsOpen && !_weeklyPanel.IsOpen))
         {
             return;
         }
 
         // Пока открыт путеводитель, ввод принадлежит ему: гасим события до GUI,
-        // чтобы Enter/Space/A не нажимали кнопки меню под панелью.
-        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion or InputEventMouseButton)
+        // чтобы Enter/Space/A не нажимали кнопки меню под панелью. У сходки недели
+        // мышь должна доходить до её кнопки «ЗАКРЫТЬ», поэтому мышь не гасим.
+        if (_guidePanel.IsOpen)
+        {
+            if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion or InputEventMouseButton)
+            {
+                GetViewport().SetInputAsHandled();
+            }
+        }
+        else if (_weeklyPanel.IsOpen
+            && (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion))
         {
             GetViewport().SetInputAsHandled();
         }
@@ -354,7 +423,11 @@ public partial class MainMenu : Control
 
         if (_hub == null && !_warp.IsTransitioning)
         {
-            if (_guidePanel.IsOpen)
+            if (_weeklyPanel.IsOpen)
+            {
+                HandleMenuWeeklyActions();
+            }
+            else if (_guidePanel.IsOpen)
             {
                 HandleMenuGuideActions();
             }
@@ -370,6 +443,16 @@ public partial class MainMenu : Control
         {
             _lastHints = hints;
             _statusBar.SetHints(_lastHints);
+        }
+    }
+
+    private void HandleMenuWeeklyActions()
+    {
+        bool back = Controls.PressedOnce(InputAction.UiBack);
+        bool pause = Controls.PressedOnce(InputAction.UiPause);
+        if (back || pause)
+        {
+            CloseMenuWeekly();
         }
     }
 
@@ -426,7 +509,7 @@ public partial class MainMenu : Control
 
     private void OnMultiplayer()
     {
-        if (_warp.IsTransitioning || _hub != null || _lobbyPanel.Visible)
+        if (_warp.IsTransitioning || _hub != null || _lobbyPanel.Visible || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -504,7 +587,7 @@ public partial class MainMenu : Control
     private void OnNewGame()
     {
         if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
-            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -780,7 +863,7 @@ public partial class MainMenu : Control
     private void OnContinue()
     {
         if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
-            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen)
         {
             return;
         }
@@ -962,6 +1045,7 @@ public partial class MainMenu : Control
         // Плееры живут в autoload'е AudioDirector, поэтому эмбиент меню нужно явно погасить при уходе сцены.
         AudioDirector.SetMenuAmbience(false, 0UL, MenuAmbienceFadeOutSeconds);
         SettingsStore.SaveNowIfDirty();
+        WeeklyGatheringStore.SaveNowIfDirty();
     }
 
     private void ApplyPlanet(PlanetData planet)
