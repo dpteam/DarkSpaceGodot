@@ -1,9 +1,11 @@
 using System;
-using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Social;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -29,17 +31,89 @@ public partial class RunSummaryPanel : Control
     private const int QuotaFont = 12;
     private const int StatFont = 11;
     private const int StatStep = 19;
-    private const int RankFont = 14;
+    private const int RankFont = 13;
+    private const int SealTitleFont = 11;
+    private const int SealTextFont = 10;
+    private const int SealGlyphFont = 18;
     private const int ButtonFont = 13;
+    private const float SealBoxTop = 346f;
+    private const float SealBoxHeight = 54f;
+    private static readonly Color LongHaulSealColor = new(1f, 0.6f, 0.25f);
+
+    private SimulationSnapshot? _snapshot;
+    private RecognitionSeal _seal = RecognitionSeal.None;
+    private WeeklyGathering? _gathering;
+    private bool _socialCached;
+    private ulong _socialRunSeed;
+    private int _socialRunIndex;
+    private RunStatus _socialStatus;
 
     /// <summary>Последний дискретный снимок симуляции (источник итогов смены).</summary>
-    public SimulationSnapshot? Snapshot { get; set; }
+    /// <remarks>
+    /// Присвоение обновляет печать признания и строку сходки; для закрытой смены один раз
+    /// записывает итог в локальную доску почёта (без влияния на снимок и симуляцию).
+    /// </remarks>
+    public SimulationSnapshot? Snapshot
+    {
+        get => _snapshot;
+        set
+        {
+            _snapshot = value;
+            UpdateSocialState(value);
+        }
+    }
 
     /// <summary>Прогресс удержания выхода в меню 0..1 (0 — не показывать).</summary>
     public float HoldProgress { get; set; }
 
     /// <inheritdoc />
-    public override void _Process(double delta) => QueueRedraw();
+    public override void _Process(double delta)
+    {
+        WeeklyGatheringStore.Tick(delta);
+        QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        WeeklyGatheringStore.SaveNowIfDirty();
+        base._ExitTree();
+    }
+
+    private void UpdateSocialState(SimulationSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            _seal = RecognitionSeal.None;
+            _gathering = null;
+            _socialCached = false;
+            return;
+        }
+
+        RunSnapshot run = snapshot.Run;
+        bool sameRun = _socialCached
+            && _socialRunSeed == run.RunSeed
+            && _socialRunIndex == run.RunIndex
+            && _socialStatus == run.Status;
+        if (sameRun)
+        {
+            return;
+        }
+
+        _socialCached = true;
+        _socialRunSeed = run.RunSeed;
+        _socialRunIndex = run.RunIndex;
+        _socialStatus = run.Status;
+        _seal = RecognitionSealCatalog.Evaluate(run);
+        if (run.Status == RunStatus.Active)
+        {
+            return;
+        }
+
+        int weekNumber = WeeklyGatheringStore.CurrentWeekNumber();
+        WeeklyGatheringStore.RecordRun(snapshot, weekNumber);
+        _gathering = WeeklyGatheringGenerator.Generate(weekNumber, snapshot.WorldSeed);
+    }
 
     /// <inheritdoc />
     public override void _Draw()
@@ -258,10 +332,10 @@ public partial class RunSummaryPanel : Control
                 i == 0 || i == 4 ? RunUiFormat.TextMain : RunUiFormat.TextDim);
         }
 
-        // Звание.
+        // Звание, примечание и печать признания.
         DrawString(
             font,
-            new Vector2(x + 28f, y + 340f),
+            new Vector2(x + 28f, y + 329f),
             $"Звание: «{run.RankTitle}»",
             HorizontalAlignment.Left,
             -1f,
@@ -269,12 +343,60 @@ public partial class RunSummaryPanel : Control
             RunUiFormat.Cyan);
         DrawString(
             font,
-            new Vector2(x + 28f, y + 360f),
+            new Vector2(x + 28f, y + 344f),
             "Репутация фракции и мир сохраняются между сменами.",
             HorizontalAlignment.Left,
             -1f,
-            StatFont,
+            SealTextFont,
             RunUiFormat.TextDim);
+
+        var sealBox = new Rect2(x + 18f, y + SealBoxTop, w - 36f, SealBoxHeight);
+        Color sealColor = SealColor(_seal.Kind);
+        DrawRect(sealBox, new Color(0.025f, 0.037f, 0.06f, 0.9f));
+        DrawRect(sealBox, sealColor, false, 1f);
+
+        float sealTextX = sealBox.Position.X + 38f;
+        float sealTextW = sealBox.Size.X - 50f;
+        DrawString(
+            font,
+            new Vector2(sealBox.Position.X + 12f, sealBox.Position.Y + 22f),
+            _seal.Glyph,
+            HorizontalAlignment.Left,
+            -1f,
+            SealGlyphFont,
+            sealColor);
+
+        string sealTitle = _seal.Awarded
+            ? $"ПЕЧАТЬ ПРИЗНАНИЯ · «{_seal.Title}»"
+            : "ПЕЧАТЬ ПРИЗНАНИЯ · пока не заслужена";
+        DrawString(
+            font,
+            new Vector2(sealTextX, sealBox.Position.Y + 15f),
+            RunUiFormat.FitSingleLine(font, sealTitle, sealTextW, SealTitleFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SealTitleFont,
+            sealColor);
+        DrawString(
+            font,
+            new Vector2(sealTextX, sealBox.Position.Y + 28f),
+            RunUiFormat.FitSingleLine(font, _seal.Description, sealTextW, SealTextFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SealTextFont,
+            RunUiFormat.TextMain);
+
+        string gatheringLine = _gathering is { } gathering
+            ? $"Сходка недели {gathering.Code}: «{gathering.Title}» · цель: {gathering.TargetSystem} / {gathering.TargetPlanet}"
+            : "Сходка недели: данные недоступны.";
+        DrawString(
+            font,
+            new Vector2(sealTextX, sealBox.Position.Y + 41f),
+            RunUiFormat.FitSingleLine(font, gatheringLine, sealTextW, SealTextFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SealTextFont,
+            RunUiFormat.Cyan);
 
         // Кнопки-подсказки внизу.
         float buttonY = y + h - 44f;
@@ -312,4 +434,13 @@ public partial class RunSummaryPanel : Control
             ButtonFont,
             RunUiFormat.Cyan);
     }
+
+    private static Color SealColor(RecognitionSealKind kind) => kind switch
+    {
+        RecognitionSealKind.Contract => RunUiFormat.Green,
+        RecognitionSealKind.Profit => RunUiFormat.Yellow,
+        RecognitionSealKind.Research => RunUiFormat.Cyan,
+        RecognitionSealKind.LongHaul => LongHaulSealColor,
+        _ => RunUiFormat.DimBorder,
+    };
 }
