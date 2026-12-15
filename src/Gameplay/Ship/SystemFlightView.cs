@@ -1604,6 +1604,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _hubController?.Refresh();
+        UpdateHubPresence(delta);
         if (_currSnapshot is { } current)
         {
             UpdateFlightAudio(current, delta);
@@ -1665,6 +1666,7 @@ public partial class SystemFlightView : Node3D
             hostPlanetSeed: hostPlanetSeed);
         _dockedHub.BoardingRequested += OnDockedBoardingRequested;
         _dockedHub.PauseRequested += OnDockedHubPauseRequested;
+        OpenHubPresence();
 
         _hubController = new StationHubController(
             this,
@@ -1741,6 +1743,7 @@ public partial class SystemFlightView : Node3D
         }
 
         CloseDockedHubPause(playSound: false);
+        CloseHubPresence();
         _dockedHubOpen = false;
         StationHubView? hub = _dockedHub;
         _dockedHub = null;
