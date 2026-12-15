@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.2%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.2 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-780%20unit%20%2B%2015%20integration-brightgreen" alt="780 unit + 15 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-829%20unit%20%2B%2022%20integration-brightgreen" alt="829 unit + 22 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.2 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 780 unit + 15 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v7` в CI |
+| **Проверки** | 829 unit + 22 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v7` в CI |
 | **Статус** | активная разработка; ветка одна — `main` |
 
 ---
@@ -103,6 +103,14 @@
 - **Контракты (`L` на станции/в хабе):** 3 детерминированных предложения — «Доставка» (сесть на целевую планету → вернуться на станцию), «Разведка» (удержаться 3 с в зоне планеты или сесть на неё → сдать на станции), «Снабжение» (купить товар на станции C, доставить и сесть на планету X → сдать на станции); один активный контракт, расторжение — удержанием `X` (0.6 с) удерживаемой кнопкой/клавишей.
 - **Трюм и заправка:** ёмкость трюма 50 ед. (частичная покупка/отказ «трюм полон»), заправка на станции `R` по 3 кр./ед. (`RefuelCommand`), учёт торговой прибыли и расходов на топливо в сводке.
 - **HUD смены:** квота и таймер, трекер контракта с целью/дистанцией/прогрессом/дедлайном/наградой, лента уведомлений (id, важность, затухание), топливо/кредиты/трюм/заряд ПК, маркер цели и контекстные подсказки `F/G/N/J/E/L/R`.
+
+### Сетевая игра (M1 MVP)
+
+- **«Сетевая игра» в меню:** listen-server хост + 1–3 клиента на одном корабле (общий корабль/экипаж). Панель: имя, адрес мастера (по умолчанию **`http://play.dartpower.xyz:27500`**, редактируется/`DARKSPACE_MASTER_URL`), «Создать комнату (мастер + relay)», «Хост напрямую (LAN/IP, TCP 27502)», вход по 6-символьному коду комнаты, прямой `IP:порт`, «Список комнат».
+- **Мастер-сервер и relay (`servers/DarkSpace.Servers`, .NET 8):** HTTP REST комнаты с TTL/heartbeat/тикетами (TCP **27500**), TCP-туннель relay (TCP **27501**, outbound-only — не нужны входящие порты у игроков), direct-хост (TCP **27502**). Скрипты: `tools\run-servers.cmd` (запуск `--mode all`), `servers\allow-firewall-ports.cmd` / `remove-firewall-ports.cmd` (правило брандмауэра Windows для 27500–27502), `--public-host` для VPS; релизный `DarkSpace-servers-win-x64.zip`.
+- **Лобби:** код комнаты, игроки (цвет, имя, `★ ХОСТ`, роль, готовность, пинг), роли **Пилот / Штурман / Квартирмейстер / Экипаж** (маска команд в сетевом слое; `NextRun/AbandonRun` только хост), тумблер «Свободный доступ» (по умолчанию вкл), «Начать игру» у хоста / «Готов» у клиента; переход в общий полёт через портал.
+- **В полёте:** хост — авторитетный `RoomHost` 60 Гц; клиенты — 20 Гц JSON-снимки с jitter-буфером 120 мс и интерполяцией (`NetworkSnapshotTimeline`), без предсказания (задержка ≈ RTT + ~120 мс); все команды/панели/хаб станции идут через единый `SendCommand`; `CrewOverlay` — состав экипажа, пинг, код комнаты, чат (клавиша **Y**, геймпад R3; Enter — отправить, Esc — отмена, полётный ввод блокируется); «СВЯЗЬ ПОТЕРЯНА»/«Хост закрыл комнату» → возврат в меню; Esc хоста закрывает комнату (`host_closed`, DELETE с мастера).
+- **Ограничения MVP:** нет late join/реконнекта/host migration/голоса; хаб станции локальный у каждого; TCP+JSON без шифрования (для друзей, мастер за HTTPS-прокси на VPS); публичный `play.dartpower.xyz:27500` требует проброса портов 27500/27501 (+27502 для direct) и правила брандмауэра.
 
 ### Карта, станция и рынок
 
@@ -154,7 +162,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v7`, 12 знаков после запятой под AU-масштаб; golden `a9b15dfb…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 780 unit + 15 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 829 unit + 22 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -182,6 +190,7 @@
 | Станция | `WASD`/стрелки, мышь, `Shift`, `Space` | Ходьба, обзор, бег, прыжок |
 | Станция | `E`/`Enter` | Взаимодействие (NPC, терминал контрактов, заправка, шлюз) |
 | Меню/панели | `W/S`/`↑↓`/`←→`, `Tab`/`Shift+Tab`, `Enter`/`Space`, `Esc` | Навигация, вкладки настроек, подтвердить, назад |
+| Сетевая игра | `Y` (геймпад `R3`) — чат в полёте; `Enter` — отправить, `Esc` — отмена | Ввод и отправка сообщений, блокировка полётных клавиш на время набора |
 | Числа | `1`–`4` в диалогах, `1`–`4` в ПК, `B`/`N` на рынке | Выбор реплики, прошивка, купить/продать |
 
 ### Геймпад (Xbox / PlayStation)
@@ -409,6 +418,14 @@ flowchart LR
 | [`docs/controls-gamepad-plan.md`](docs/controls-gamepad-plan.md) | исследование | аудит конфликтов управления, единая грамматика, раскладки KB/Xbox/PS |
 | [`docs/controls-gamepad-implementation.md`](docs/controls-gamepad-implementation.md) | реализовано | `Controls` autoload, контексты, палитра команд, геймпад, вкладка «Управление» |
 | [`docs/exe-icon-fix.md`](docs/exe-icon-fix.md) | исправлено | иконка Windows EXE: `icon.ico`, `modify_resources`, `windows_native_icon` |
+| [`docs/multiplayer-design.md`](docs/multiplayer-design.md) | дизайн | аудит и MVP сетевого режима «общий корабль/экипаж» |
+| [`docs/multiplayer-core-net.md`](docs/multiplayer-core-net.md) | реализовано | Core-слой сети: `RoomHost`/`RoomClient`, роли, 20 Гц снимки, direct/relay TCP |
+| [`docs/multiplayer-servers.md`](docs/multiplayer-servers.md) | реализовано | мастер HTTP REST (27500) и TCP relay (27501), порты 27500–27502, скрипты брандмауэра |
+| [`docs/multiplayer-ui-integration.md`](docs/multiplayer-ui-integration.md) | реализовано | меню «Сетевая игра», лобби, сетевой полёт, `CrewOverlay`/чат, «как поиграть с другом» |
+| [`docs/ref-master-relay-architecture.md`](docs/ref-master-relay-architecture.md) | референс | разбор мастера/релея/клиент-сервера DPTDOOM2/DPTDOOM2D |
+| [`docs/ref-enet-adhoc.md`](docs/ref-enet-adhoc.md) | референс | ENet 1.3 на C# и relay-протокол из AdHoc |
+| [`docs/inventory-survival-plan.md`](docs/inventory-survival-plan.md) | исследование | инвентарь, инструменты, добыча по биомам, выживание и роверы на всех планетах |
+| [`docs/ref-holidays-dpt-social.md`](docs/ref-holidays-dpt-social.md) | референс | праздничные темы и механики DPT_Social/NeoMinis |
 | [`docs/space-sky-nebula.md`](docs/space-sky-nebula.md) | реализовано | объёмные туманности и Млечный Путь в `space_sky.gdshader` |
 | [`docs/guide-update-2026-12.md`](docs/guide-update-2026-12.md) | реализовано | обновление внутриигрового путеводителя (9 разделов, 60+ статей) |
 | [`docs/ref-pioneer-flight.md`](docs/ref-pioneer-flight.md) | референс | разбор архитектуры и физики полёта Pioneer (только идеи) |
@@ -421,7 +438,9 @@ flowchart LR
 
 ## Дорожная карта
 
-- **Кооперативные сходки (M1+):** сеть ENet listen-server, 2–4 игрока на одном корабле (две вахты), лобби на станции, «Соборная десятина», «Тихий груз», «Аварийный ребут», «Восемь секунд до тверди» — [`docs/friendslop-runs-catalog.md`](docs/friendslop-runs-catalog.md), [`docs/friendslop-runs-roles-loop.md`](docs/friendslop-runs-roles-loop.md), [`docs/friendslop-runs-tech.md`](docs/friendslop-runs-tech.md).
+- **Сетевой MVP уже в игре:** общий корабль/экипаж 2–4, мастер+relay, лобби и чат; дальше — кооп-сходки («Соборная десятина», «Тихий груз», «Аварийный ребут», «Восемь секунд до тверди»), late join/реконнект, шифрование — [`docs/multiplayer-design.md`](docs/multiplayer-design.md), [`docs/multiplayer-ui-integration.md`](docs/multiplayer-ui-integration.md), [`docs/friendslop-runs-catalog.md`](docs/friendslop-runs-catalog.md), [`docs/friendslop-runs-roles-loop.md`](docs/friendslop-runs-roles-loop.md), [`docs/friendslop-runs-tech.md`](docs/friendslop-runs-tech.md).
+- **Инвентарь и выживание на всех планетах:** слоты/вес/стаки, оружие, мультитулы и добыча ресурсов по биомам (barren — камни/редкоземы + кислородный баллон; землеподобные — дерево/растения + «Конвертор воздуха»; дюны — песок и редкая нефть с отсылкой на запах тухлых яиц в гайде), роверы на всех планетах, крафт и подарочные коробки — [`docs/inventory-survival-plan.md`](docs/inventory-survival-plan.md), [`ROADMAP.md`](ROADMAP.md).
+- **Праздничные события:** сезонные фишки (календарь с инъекцией даты), новогодние снежные планеты/тематические контракты/подарки, «У вас чот слишком крупный подарок, почистите инвентарь» — [`ROADMAP.md`](ROADMAP.md), [`docs/ref-holidays-dpt-social.md`](docs/ref-holidays-dpt-social.md).
 - **Станции на планетах и поселения:** переиспользовать свободный 3D-хаб (`StationHubView`) для планетных станций/поселений/баз — та же схема «комнаты + NPC + терминалы + выход к кораблю», плюс 3D-поверхность/ровер — [`ROADMAP.md`](ROADMAP.md), [`docs/station-hub-world.md`](docs/station-hub-world.md).
 - **Посадка глубже (No Man's Sky-style):** 3D-рельеф/чанки и вылазка на поверхности вместо полноэкранного фона, ровер, POI — [`docs/landing-plan.md`](docs/landing-plan.md).
 - **Космические исследования:** октодеревья и quadtree, воксельные планеты и cube-sphere, L-системы и суперформула для жизни, Kepler/N-body/ОТО, климат и сиды, SpaceEngine-подобный рендеринг — [`docs/cosmos-study-generation.md`](docs/cosmos-study-generation.md), [`docs/cosmos-study-physics.md`](docs/cosmos-study-physics.md), [`docs/cosmos-study-rendering.md`](docs/cosmos-study-rendering.md), [`docs/cosmos-study-seeds-climate.md`](docs/cosmos-study-seeds-climate.md), [`docs/cosmos-study-voxel-planets.md`](docs/cosmos-study-voxel-planets.md), [`docs/cosmos-study-life.md`](docs/cosmos-study-life.md).

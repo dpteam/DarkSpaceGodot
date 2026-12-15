@@ -11,7 +11,7 @@
 - По решению пользователя остаёмся на **Godot 4.7.2 stable .NET / net8.0**; dev-релизы не используем.
 - Актуализация документации: **2026-10-15**.
 - `main` — единственная ветка; main-only процесс по решению DartPower.
-- Последняя локальная проверка: **780 unit + 15 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v7` (`a9b15dfb…`).
+- Последняя локальная проверка: **829 unit + 22 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v7` (`a9b15dfb…`). Версия: **0.2.1-Alpha**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -28,6 +28,38 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Мультиплеер M1 MVP (мастер + relay + сетевой полёт/экипаж) — 2026-12-15
+
+- **Исследования:** `docs/multiplayer-design.md`, `docs/ref-master-relay-architecture.md` (DPTDOOM2/2D),
+  `docs/ref-enet-adhoc.md` (AdHoc ENet 1.3 и relay), `docs/friendslop-runs-tech.md`.
+- **Серверы (`fa3b72b`, `servers/DarkSpace.Servers`, net8.0):** мастер HTTP REST (TCP **27500**:
+  `/v1/rooms` create/heartbeat/delete/list/resolve, 6-символьный код, TTL 30 с, `hostToken`/`relayToken`,
+  `/healthz`), TCP relay-туннель (TCP **27501**: `relay_register`/`relay_join`/`relay_peer`/`relay_from_client`/
+  `relay_to_client`/`relay_broadcast`), direct-порт **27502**; `--mode all|master|relay`, `--public-host`,
+  `--selftest` 137/137, `servers/test-servers.ps1` 63 проверки; скрипты `servers/allow-firewall-ports.cmd` /
+  `remove-firewall-ports.cmd` / `tools/run-servers.cmd`; CI job `servers`, релизный `DarkSpace-servers-win-x64.zip`.
+  Дока: `docs/multiplayer-servers.md`, `servers/README.md`.
+- **Core-слой сети (`c0b577e`):** `src/Core/Network/Net/**`: TCP JSON-фрейминг (4B BE + JSON ≤1 МБ),
+  `RoomHost` (listen-server: хост slot 0/PlayerId 1, клиенты slots 1–3; `NetRole` Pilot/Navigator/Quartermaster/
+  Crew, `RolePolicy`, `freeAccess`, `NextRun/AbandonRun` только хост; 60 Гц `WorldSimulation`, 20 Гц снимки
+  одним кодированием на всех; чат/ping/pong/disconnect/host_closed/reject; `initialMissionOfferIndex`),
+  `RoomClient`, `DirectHostListener`, `RelayHostConnector`, `RelayClientConnector`, `FramedTcpConnection`.
+  Дока: `docs/multiplayer-core-net.md`.
+- **UI/интеграция (`f33725f`):** autoload `NetSession` (`src/UI/Net/**`, мастер по умолчанию
+  **`http://play.dartpower.xyz:27500`**, override `DARKSPACE_MASTER_URL`/поле/`user://multiplayer.cfg`,
+  heartbeat 10 с, `MasterApiClient`), главное меню 6-я кнопка «Сетевая игра», `MultiplayerMenuPanel`
+  (имя/мастер/создать комнату/хост напрямую/код/прямой IP/список комнат), `RoomBrowserPanel`,
+  `MultiplayerLobbyPanel` (код, слоты, роли, «Свободный доступ» вкл, готовность, пинг, старт хоста),
+  `CrewOverlay` (экипаж/пинг/код/чат по `Y`/R3, «СВЯЗЬ ПОТЕРЯНА»/«Хост закрыл комнату»);
+  `SystemFlightView` режимы Host (`RoomHost.StepFixed` + `LatestSnapshot`) и Client (20 Гц → `NetworkSnapshotTimeline`,
+  буфер 120 мс + `FlightPresentationInterpolator`), все команды через `SendCommand`, `NextRun` только хост;
+  новое действие `FlightChat` (Y/R3). E2E на реальных серверах (relay и direct): хост+клиент, лобби/роли/старт/
+  полёт/чат/закрытие хоста — PASS; сборка 0/0, **829 unit + 22 integration**, golden v7 не тронут.
+  Дока: `docs/multiplayer-ui-integration.md`. Сетевой стек готов к праздничным фишкам (см. P5.6).
+- **Планы (`dac9d8b`):** `docs/inventory-survival-plan.md` (инвентарь/выживание/роверы на всех планетах,
+  добыча по биомам, «Конвертор воздуха», кислородный баллон, нефть с запахом тухлых яиц),
+  `docs/ref-holidays-dpt-social.md`, `ROADMAP.md` (P0.7, P5.6). Версия поднята до **0.2.1-Alpha**.
 
 #### Свободная станция, полётные системы V2, звук, геймпады и финальная интеграция — 2026-12-15
 
