@@ -61,6 +61,15 @@ public partial class AudioDirector : Node
     private const float TypeThrottleSeconds = 0.035f;
     private const float SliderThrottleSeconds = 0.030f;
     private const float VoiceThrottleSeconds = 0.045f;
+    private const int SpatialPoolSize = 6;
+    private const int SpatialCacheLimit = 96;
+    private const float SpatialAzimuthStep = 0.2f;
+    private const float SpatialElevationStep = 0.2f;
+    private const float SpatialDistanceStep = 0.25f;
+    private const int SpatialAzimuthMaxIndex = 16;
+    private const int SpatialElevationMaxIndex = 8;
+    private const int SpatialDistanceMaxIndex = 64;
+    private const float VoiceSpatialAzimuthRange = 0.5f;
 
     private static readonly UiCue[] StartupUiCues =
     {
@@ -79,6 +88,14 @@ public partial class AudioDirector : Node
         UiCue.ScannerContact,
         UiCue.DockingComplete,
     };
+
+    private readonly record struct SpatialCacheKey(
+        string ClipId,
+        int AzimuthIndex,
+        int ElevationIndex,
+        int DistanceIndex,
+        AcousticSpace Space,
+        SoundRoute Route);
 
     private sealed class BakedClip
     {
@@ -143,6 +160,10 @@ public partial class AudioDirector : Node
     private readonly AudioStreamWav?[,] _spaceEvents = new AudioStreamWav?[3, SpaceEventVariantCount];
     private readonly AudioStreamPlayer[] _uiPlayers = new AudioStreamPlayer[UiPoolSize];
     private readonly AudioStreamPlayer[] _sfxPlayers = new AudioStreamPlayer[SfxPoolSize];
+    private readonly AudioStreamPlayer[] _spatialPlayers = new AudioStreamPlayer[SpatialPoolSize];
+    private readonly Dictionary<SpatialCacheKey, AudioStreamWav> _spatialCache = new();
+    private readonly AudioStreamWav?[,] _hullSpaceEvents = new AudioStreamWav?[3, SpaceEventVariantCount];
+    private readonly HrtfSpatializer _hrtf = new(PlatformProfile.LowSpec ? HrtfSettings.LowSpec : HrtfSettings.Headphones);
     private readonly List<AudioStreamPlayer> _allPlayers = new();
 
     private GameSettings _settings = new();
@@ -170,6 +191,7 @@ public partial class AudioDirector : Node
     private DeterministicRandom _uiRng = new(AudioSeeds.UiRoot ^ 0xA0D10UL);
     private DeterministicRandom _sfxRng = new(AudioSeeds.SpaceRoot ^ 0x5F0F0UL);
     private DeterministicRandom _spaceSchedulerRng = new(AudioSeeds.SpaceRoot);
+    private DeterministicRandom _voiceRng = new(AudioSeeds.UiRoot ^ 0x564F_4943UL);
 
     private bool _menuWanted;
     private bool _spaceWanted;
@@ -188,6 +210,7 @@ public partial class AudioDirector : Node
     private bool _engineBoost;
     private int _uiPoolIndex;
     private int _sfxPoolIndex;
+    private int _spatialPoolIndex;
     private bool _portalActive;
     private bool _cancelFadeActive;
     private float _cancelFadeRemaining;
@@ -323,6 +346,20 @@ public partial class AudioDirector : Node
         Instance?.HandlePlayUi(cue, volumeOffsetDb);
     }
 
+    /// <summary>
+    /// Проигрывает UI-кью пространственно (HRTF-бинаурально, шина UI): бортовой сигнал не
+    /// глушится вакуумом, кэшируется по квантованным азимуту/элевации/дистанции.
+    /// </summary>
+    /// <param name="cue">UI-кью.</param>
+    /// <param name="azimuthRad">Азимут, рад (0 — спереди, +π/2 — справа).</param>
+    /// <param name="elevationRad">Элевация, рад (0 — горизонт, + — сверху).</param>
+    /// <param name="distance">Дистанция, м.</param>
+    /// <param name="volumeOffsetDb">Дополнительная громкость в dB.</param>
+    public static void PlayUiSpatial(UiCue cue, float azimuthRad, float elevationRad, float distance, float volumeOffsetDb = 0f)
+    {
+        Instance?.HandlePlayUiSpatial(cue, azimuthRad, elevationRad, distance, volumeOffsetDb);
+    }
+
     /// <summary>Проигрывает короткий процедурный «голосовой» блип NPC (шина UI, анти-спам 45 мс на тембр).</summary>
     /// <param name="kind">Тембр (вид NPC).</param>
     /// <param name="variant">Вариант 0..3.</param>
@@ -332,6 +369,26 @@ public partial class AudioDirector : Node
         Instance?.HandlePlayVoiceBlip(kind, variant, volumeDb);
     }
 
+    /// <summary>
+    /// Проигрывает «голосовой» блип NPC пространственно (HRTF, шина UI, анти-спам 45 мс на тембр).
+    /// </summary>
+    /// <param name="kind">Тембр (вид NPC).</param>
+    /// <param name="variant">Вариант 0..3.</param>
+    /// <param name="azimuthRad">Азимут, рад (0 — спереди, +π/2 — справа).</param>
+    /// <param name="elevationRad">Элевация, рад.</param>
+    /// <param name="distance">Дистанция, м.</param>
+    /// <param name="volumeDb">Громкость в dB.</param>
+    public static void PlayVoiceSpatial(
+        VoiceBlipKind kind,
+        int variant,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        float volumeDb = -8f)
+    {
+        Instance?.HandlePlayVoiceSpatial(kind, variant, azimuthRad, elevationRad, distance, volumeDb);
+    }
+
     /// <summary>Проигрывает одноразовый SFX из банка (шина зависит от кью).</summary>
     /// <param name="cue">SFX-кью.</param>
     /// <param name="volumeDb">Дополнительная громкость в dB.</param>
@@ -339,6 +396,27 @@ public partial class AudioDirector : Node
     public static void PlaySfx(SfxCue cue, float volumeDb = 0f, float pitchScale = 1f)
     {
         Instance?.HandlePlaySfx(cue, volumeDb, pitchScale);
+    }
+
+    /// <summary>
+    /// Проигрывает космический SFX пространственно (HRTF): в вакууме — через структурный
+    /// hull-фильтр (<see cref="SoundRoute.HullStructural"/>), в атмосфере/станции — полным спектром.
+    /// </summary>
+    /// <param name="cue">SFX-кью.</param>
+    /// <param name="azimuthRad">Азимут, рад (0 — спереди, +π/2 — справа).</param>
+    /// <param name="elevationRad">Элевация, рад.</param>
+    /// <param name="distance">Дистанция, м.</param>
+    /// <param name="volumeDb">Дополнительная громкость в dB.</param>
+    /// <param name="pitchScale">Множитель высоты/скорости (1 — норма).</param>
+    public static void PlaySfxSpatial(
+        SfxCue cue,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        float volumeDb = 0f,
+        float pitchScale = 1f)
+    {
+        Instance?.HandlePlaySfxSpatial(cue, azimuthRad, elevationRad, distance, volumeDb, pitchScale);
     }
 
     /// <summary>Проигрывает одноразовый клип банка по строковому id.</summary>
@@ -690,6 +768,11 @@ public partial class AudioDirector : Node
             _sfxPlayers[i] = CreatePlayer($"SfxVoice{i}");
         }
 
+        for (int i = 0; i < SpatialPoolSize; i++)
+        {
+            _spatialPlayers[i] = CreatePlayer($"SpatialVoice{i}", "UI");
+        }
+
         _portalAbsorbPlayer = CreatePlayer("PortalAbsorb", "Portal");
         _portalImpactPlayer = CreatePlayer("PortalImpact", "Portal");
         _portalReleasePlayer = CreatePlayer("PortalRelease", "Portal");
@@ -1021,6 +1104,185 @@ public partial class AudioDirector : Node
         return stream;
     }
 
+    private AudioStreamWav? GetSpaceEventStreamForMix(SfxCue cue, int variant)
+    {
+        return AcousticEnvironment.ForState(State).IsVacuum
+            ? GetHullSpaceEventStream(cue, variant)
+            : GetSpaceEventStream(cue, variant);
+    }
+
+    private AudioStreamWav? GetHullSpaceEventStream(SfxCue cue, int variant)
+    {
+        int cueIndex = (int)cue;
+        if (cueIndex < 0 || cueIndex >= 3)
+        {
+            return null;
+        }
+
+        int v = ((variant % SpaceEventVariantCount) + SpaceEventVariantCount) % SpaceEventVariantCount;
+        if (_hullSpaceEvents[cueIndex, v] is AudioStreamWav cached)
+        {
+            return cached;
+        }
+
+        AudioStreamWav? raw = GetSpaceEventStream(cue, v);
+        if (raw == null)
+        {
+            return null;
+        }
+
+        PcmBuffer? buffer = DecodeStream(raw);
+        if (buffer == null)
+        {
+            return null;
+        }
+
+        AcousticTransmission hull = AcousticEnvironment.Vacuum.Resolve(SoundRoute.HullStructural);
+        PcmBuffer processed = AcousticEnvironment.Apply(buffer, hull);
+        if (processed.Peak() <= 1e-5f)
+        {
+            return null;
+        }
+
+        byte[] pcm = PcmEncoder.Encode16Le(processed);
+        AudioStreamWav stream = CreateStream(pcm, processed.SampleRate, processed.Channels, processed.Frames, false);
+        _hullSpaceEvents[cueIndex, v] = stream;
+        _bankStreams++;
+        _bankBytes += pcm.Length;
+        return stream;
+    }
+
+    private static PcmBuffer? DecodeStream(AudioStreamWav? stream)
+    {
+        if (stream == null)
+        {
+            return null;
+        }
+
+        byte[] data = stream.Data;
+        if (data == null || data.Length < 2)
+        {
+            return null;
+        }
+
+        int channels = stream.Stereo ? 2 : 1;
+        float[] decoded = PcmEncoder.Decode16Le(data, channels, out int frames);
+        if (frames <= 0)
+        {
+            return null;
+        }
+
+        if (channels == 1)
+        {
+            var mono = new float[frames];
+            Array.Copy(decoded, mono, frames);
+            return new PcmBuffer(stream.MixRate, 1, mono);
+        }
+
+        var left = new float[frames];
+        var right = new float[frames];
+        for (int i = 0; i < frames; i++)
+        {
+            left[i] = decoded[i * 2];
+            right[i] = decoded[(i * 2) + 1];
+        }
+
+        return new PcmBuffer(stream.MixRate, 2, left, right);
+    }
+
+    private AudioStreamWav? GetSpatialStream(
+        string clipId,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        AudioStreamWav? rawStream,
+        SoundRoute route)
+    {
+        if (rawStream == null)
+        {
+            return null;
+        }
+
+        float safeAzimuth = float.IsFinite(azimuthRad) ? azimuthRad : 0f;
+        float safeElevation = float.IsFinite(elevationRad) ? elevationRad : 0f;
+        float safeDistance = float.IsFinite(distance) && distance > 0f ? distance : 0f;
+        int azIndex = Math.Clamp(
+            (int)MathF.Round(safeAzimuth / SpatialAzimuthStep), -SpatialAzimuthMaxIndex, SpatialAzimuthMaxIndex);
+        int elIndex = Math.Clamp(
+            (int)MathF.Round(safeElevation / SpatialElevationStep), -SpatialElevationMaxIndex, SpatialElevationMaxIndex);
+        int distIndex = Math.Clamp(
+            (int)MathF.Round(safeDistance / SpatialDistanceStep), 0, SpatialDistanceMaxIndex);
+
+        AcousticEnvironment env = AcousticEnvironment.ForState(State);
+        var key = new SpatialCacheKey(clipId, azIndex, elIndex, distIndex, env.Space, route);
+        if (_spatialCache.TryGetValue(key, out AudioStreamWav? cached))
+        {
+            return cached;
+        }
+
+        PcmBuffer? buffer = DecodeStream(rawStream);
+        if (buffer == null)
+        {
+            return null;
+        }
+
+        float qAz = azIndex * SpatialAzimuthStep;
+        float qEl = elIndex * SpatialElevationStep;
+        float qDist = distIndex * SpatialDistanceStep;
+
+        // Бортовые/радио-маршруты идут напрямую (без вакуумного приглушения); внешние — через среду.
+        if (route != SoundRoute.Radio && route != SoundRoute.Onboard)
+        {
+            AcousticTransmission transmission = env.Resolve(route, qDist);
+            if (!transmission.IsAudible)
+            {
+                return null;
+            }
+
+            buffer = AcousticEnvironment.Apply(buffer, transmission);
+            if (buffer.Peak() <= 1e-5f)
+            {
+                return null;
+            }
+        }
+
+        PcmBuffer spatial = _hrtf.Spatialize(buffer, qAz, qEl, qDist, 1f);
+        if (spatial.Peak() <= 1e-5f)
+        {
+            return null;
+        }
+
+        byte[] pcm = PcmEncoder.Encode16Le(spatial);
+        AudioStreamWav stream = CreateStream(pcm, spatial.SampleRate, 2, spatial.Frames, false);
+        if (_spatialCache.Count >= SpatialCacheLimit)
+        {
+            _spatialCache.Clear();
+        }
+
+        _spatialCache[key] = stream;
+        _bankStreams++;
+        _bankBytes += pcm.Length;
+        return stream;
+    }
+
+    private bool PlaySpatialStream(AudioStreamWav? stream, string bus, float volumeDb, float pitchScale)
+    {
+        if (stream == null)
+        {
+            return false;
+        }
+
+        int slot = _spatialPoolIndex++ % _spatialPlayers.Length;
+        AudioStreamPlayer player = _spatialPlayers[slot];
+        player.Stop();
+        player.Stream = stream;
+        player.Bus = bus;
+        player.VolumeDb = float.IsFinite(volumeDb) ? volumeDb : 0f;
+        player.PitchScale = Mathf.Clamp(float.IsFinite(pitchScale) ? pitchScale : 1f, 0.25f, 4f);
+        player.Play();
+        return true;
+    }
+
     private AudioStreamWav? GetUiStream(UiCue cue, int variant)
     {
         if (cue == UiCue.Type)
@@ -1049,28 +1311,38 @@ public partial class AudioDirector : Node
 
     // ------------------------------------------------------------------ UI / SFX / One-shot
 
-    private void HandlePlayUi(UiCue cue, float volumeOffsetDb)
+    private static float UiThrottleSeconds(UiCue cue) => cue switch
     {
-        _cueCount++;
-        if (!IsAvailable)
-        {
-            return;
-        }
+        UiCue.Hover => HoverThrottleSeconds,
+        UiCue.Type => TypeThrottleSeconds,
+        UiCue.Slider => SliderThrottleSeconds,
+        _ => 0f,
+    };
 
-        float throttle = cue switch
-        {
-            UiCue.Hover => HoverThrottleSeconds,
-            UiCue.Type => TypeThrottleSeconds,
-            UiCue.Slider => SliderThrottleSeconds,
-            _ => 0f,
-        };
+    private bool PassUiThrottle(UiCue cue)
+    {
+        float throttle = UiThrottleSeconds(cue);
         int cueIndex = (int)cue;
         if (throttle > 0f && _time - _uiLastTime[cueIndex] < throttle)
         {
-            return;
+            return false;
         }
 
         _uiLastTime[cueIndex] = _time;
+        return true;
+    }
+
+    private static string UiClipKey(UiCue cue, int variant) => variant == 0
+        ? $"ui:{cue}"
+        : $"ui:{cue}:{variant}";
+
+    private void HandlePlayUi(UiCue cue, float volumeOffsetDb)
+    {
+        _cueCount++;
+        if (!IsAvailable || !PassUiThrottle(cue))
+        {
+            return;
+        }
 
         int variant = cue == UiCue.Type ? _uiRng.NextInt(UiSynth.TypeVariantCount) : 0;
         AudioStreamWav? stream = GetUiStream(cue, variant);
@@ -1091,15 +1363,85 @@ public partial class AudioDirector : Node
         };
         float jitterDb = _uiRng.NextFloat(-UiGainJitterDb, UiGainJitterDb);
         float pitch = MathF.Pow(2f, cents / 1200f);
+        float volumeDb = volumeOffsetDb + jitterDb;
+
+        // Важные бортовые сигналы (карта/захват/тревоги) позиционируются HRTF; вакуум их не глушит.
+        if (TryGetUiSpatialPreset(cue, out float azimuth, out float elevation, out float distance))
+        {
+            AudioStreamWav? spatial = GetSpatialStream(
+                UiClipKey(cue, variant), azimuth, elevation, distance, stream, SoundRoute.Onboard);
+            if (PlaySpatialStream(spatial, "UI", volumeDb, pitch))
+            {
+                return;
+            }
+        }
 
         int slot = _uiPoolIndex++ % _uiPlayers.Length;
         AudioStreamPlayer player = _uiPlayers[slot];
         player.Stop();
         player.Stream = stream;
         player.Bus = "UI";
-        player.VolumeDb = volumeOffsetDb + jitterDb;
+        player.VolumeDb = volumeDb;
         player.PitchScale = pitch;
         player.Play();
+    }
+
+    private void HandlePlayUiSpatial(UiCue cue, float azimuthRad, float elevationRad, float distance, float volumeOffsetDb)
+    {
+        _cueCount++;
+        if (!IsAvailable || !PassUiThrottle(cue))
+        {
+            return;
+        }
+
+        int variant = cue == UiCue.Type ? _uiRng.NextInt(UiSynth.TypeVariantCount) : 0;
+        AudioStreamWav? stream = GetUiStream(cue, variant);
+        if (stream == null)
+        {
+            return;
+        }
+
+        float jitterDb = _uiRng.NextFloat(-UiGainJitterDb, UiGainJitterDb);
+        AudioStreamWav? spatial = GetSpatialStream(
+            UiClipKey(cue, variant), azimuthRad, elevationRad, distance, stream, SoundRoute.Onboard);
+        PlaySpatialStream(spatial, "UI", volumeOffsetDb + jitterDb, 1f);
+    }
+
+    private bool TryGetUiSpatialPreset(UiCue cue, out float azimuth, out float elevation, out float distance)
+    {
+        switch (cue)
+        {
+            case UiCue.MapPing:
+                azimuth = -0.45f;
+                elevation = -0.10f;
+                distance = 1.0f;
+                return true;
+            case UiCue.TargetLock:
+                azimuth = 0.30f;
+                elevation = 0.05f;
+                distance = 1.0f;
+                return true;
+            case UiCue.FuelWarning:
+                azimuth = 0f;
+                elevation = 0.15f;
+                distance = 1.0f;
+                return true;
+            case UiCue.ScannerContact:
+                azimuth = _uiRng.NextFloat(-0.5f, 0.5f);
+                elevation = 0f;
+                distance = 1.0f;
+                return true;
+            case UiCue.DockingComplete:
+                azimuth = -0.2f;
+                elevation = -0.15f;
+                distance = 1.25f;
+                return true;
+            default:
+                azimuth = 0f;
+                elevation = 0f;
+                distance = 1f;
+                return false;
+        }
     }
 
     private AudioStreamWav? GetVoiceStream(VoiceBlipKind kind, int variant)
@@ -1119,35 +1461,70 @@ public partial class AudioDirector : Node
         return stream;
     }
 
-    private void HandlePlayVoiceBlip(VoiceBlipKind kind, int variant, float volumeDb)
+    private bool TryBeginVoiceBlip(VoiceBlipKind kind)
     {
         _cueCount++;
         if (!IsAvailable || !Enum.IsDefined(kind))
         {
-            return;
+            return false;
         }
 
         int ki = (int)kind;
         if (_time - _voiceLastTime[ki] < VoiceThrottleSeconds)
         {
-            return;
+            return false;
         }
 
         _voiceLastTime[ki] = _time;
-        AudioStreamWav? stream = GetVoiceStream(kind, variant);
-        if (stream == null)
+        return true;
+    }
+
+    private void HandlePlayVoiceBlip(VoiceBlipKind kind, int variant, float volumeDb)
+    {
+        if (!TryBeginVoiceBlip(kind))
         {
             return;
         }
 
-        int slot = _uiPoolIndex++ % _uiPlayers.Length;
-        AudioStreamPlayer player = _uiPlayers[slot];
-        player.Stop();
-        player.Stream = stream;
-        player.Bus = "UI";
-        player.VolumeDb = volumeDb;
-        player.PitchScale = 1f;
-        player.Play();
+        // NPC-реплика в хабе: лёгкий детерминированный HRTF-разброс по стерео (слева/справа/центр).
+        float azimuth = _voiceRng.NextFloat(-VoiceSpatialAzimuthRange, VoiceSpatialAzimuthRange);
+        PlayVoiceSpatialInternal(kind, variant, azimuth, 0f, 1f, volumeDb);
+    }
+
+    private void HandlePlayVoiceSpatial(
+        VoiceBlipKind kind,
+        int variant,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        float volumeDb)
+    {
+        if (!TryBeginVoiceBlip(kind))
+        {
+            return;
+        }
+
+        PlayVoiceSpatialInternal(kind, variant, azimuthRad, elevationRad, distance, volumeDb);
+    }
+
+    private void PlayVoiceSpatialInternal(
+        VoiceBlipKind kind,
+        int variant,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        float volumeDb)
+    {
+        AudioStreamWav? raw = GetVoiceStream(kind, variant);
+        if (raw == null)
+        {
+            return;
+        }
+
+        int v = ((variant % UiSynth.VoiceVariantCount) + UiSynth.VoiceVariantCount) % UiSynth.VoiceVariantCount;
+        string clipKey = $"voice:{kind}:{v}";
+        AudioStreamWav? spatial = GetSpatialStream(clipKey, azimuthRad, elevationRad, distance, raw, SoundRoute.Onboard);
+        PlaySpatialStream(spatial, "UI", volumeDb, 1f);
     }
 
     private void HandlePlaySfx(SfxCue cue, float volumeDb, float pitchScale)
@@ -1159,13 +1536,41 @@ public partial class AudioDirector : Node
         }
 
         int variant = _sfxRng.NextInt(SpaceEventVariantCount);
-        AudioStreamWav? stream = GetSpaceEventStream(cue, variant);
+        AudioStreamWav? stream = GetSpaceEventStreamForMix(cue, variant);
         if (stream == null)
         {
             return;
         }
 
         PlayOnPool(stream, "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
+    }
+
+    private void HandlePlaySfxSpatial(
+        SfxCue cue,
+        float azimuthRad,
+        float elevationRad,
+        float distance,
+        float volumeDb,
+        float pitchScale)
+    {
+        _cueCount++;
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        int variant = _sfxRng.NextInt(SpaceEventVariantCount);
+        AudioStreamWav? raw = GetSpaceEventStream(cue, variant);
+        if (raw == null)
+        {
+            return;
+        }
+
+        AcousticEnvironment env = AcousticEnvironment.ForState(State);
+        SoundRoute route = env.IsVacuum ? SoundRoute.HullStructural : SoundRoute.Airborne;
+        string clipKey = $"sfx:{cue}:{variant}";
+        AudioStreamWav? spatial = GetSpatialStream(clipKey, azimuthRad, elevationRad, distance, raw, route);
+        PlaySpatialStream(spatial, "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
     }
 
     private void HandlePlayOneShot(string clipId, float volumeDb, float pitchScale)
@@ -1180,13 +1585,13 @@ public partial class AudioDirector : Node
         switch (key)
         {
             case "plasma_whistler":
-                PlayOnPool(GetSpaceEventStream(SfxCue.PlasmaWhistler, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
+                PlayOnPool(GetSpaceEventStreamForMix(SfxCue.PlasmaWhistler, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
                 return;
             case "plasma_chorus":
-                PlayOnPool(GetSpaceEventStream(SfxCue.PlasmaChorus, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
+                PlayOnPool(GetSpaceEventStreamForMix(SfxCue.PlasmaChorus, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
                 return;
             case "plasma_crackle":
-                PlayOnPool(GetSpaceEventStream(SfxCue.PlasmaCrackle, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
+                PlayOnPool(GetSpaceEventStreamForMix(SfxCue.PlasmaCrackle, 0), "Space", volumeDb + SpaceEventVolumeDb, pitchScale);
                 return;
             case "portal_absorb":
                 EnsurePortalClipsSync();
@@ -1531,7 +1936,7 @@ public partial class AudioDirector : Node
         double roll = _spaceSchedulerRng.NextDouble();
         SfxCue cue = roll < 0.40 ? SfxCue.PlasmaWhistler : roll < 0.65 ? SfxCue.PlasmaChorus : SfxCue.PlasmaCrackle;
         int variant = _spaceSchedulerRng.NextInt(SpaceEventVariantCount);
-        AudioStreamWav? stream = GetSpaceEventStream(cue, variant);
+        AudioStreamWav? stream = GetSpaceEventStreamForMix(cue, variant);
         if (stream != null)
         {
             PlayOnPool(stream, "Space", SpaceEventVolumeDb, 1f);
@@ -1667,6 +2072,11 @@ public partial class AudioDirector : Node
         }
 
         foreach (AudioStreamPlayer player in _sfxPlayers)
+        {
+            player.Stop();
+        }
+
+        foreach (AudioStreamPlayer player in _spatialPlayers)
         {
             player.Stop();
         }

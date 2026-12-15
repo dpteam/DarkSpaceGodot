@@ -30,7 +30,9 @@
 - `FastMath.cs` — детерминированная таблица синуса (4096 отсчётов + линейная интерполяция) для тяжёлых рецептов.
 - `NoiseGenerator.cs` — white/pink (Келлет, 3 полюса, пересчёт от 44.1 кГц)/brown/sample-and-hold на `DeterministicRandom`.
 - `Envelopes.cs` — `Smooth01`, `Hann`, `ExpDecay`, `ExpGlide`, `AdsrHold`, `Adsrr`, `EdgeFade`.
-- `Filters.cs` — TPT SVF (`Process`, `Prepare`/`ProcessPrecomputed` для блочной модуляции среза), one-pole LP/HP, `DcBlocker`.
+- `Filters.cs` — TPT SVF (`Process`, `Prepare`/`ProcessPrecomputed` для блочной модуляции среза), one-pole LP/HP, `DcBlocker`, `PeakingBiquad` (RBJ, double — pinna-гребни HRTF и резонанс корпуса).
+- `HrtfSpatializer.cs` — процедурный бинауральный HRTF (ITD 0–0.65 мс, тень головы/ILD, pinna/элевация, 1/r + воздух, лимит пика), `HrtfSettings`/`HrtfParams`; см. `docs/audio-hrtf.md`.
+- `AcousticEnvironment.cs` — среды `Vacuum/Cockpit/StationInterior/PlanetAtmosphere/Underwater`, маршруты `Airborne/HullStructural/Radio/Onboard`, `AcousticTransmission`, `Apply` (ФНЧ/ФВЧ/резонанс/реверб) и вакуумный hull-фильтр 320 Гц; см. `docs/audio-hrtf.md`.
 - `Effects.cs` — `tanh`-насыщение, `BitCrusher` (квантование + hold), `FeedbackDelay` с ФНЧ в петле, `SchroederReverb` (4 комба + 2 всепроходных), равномощная панорама.
 - `PcmOps.cs` — усиление, нормализация peak/RMS/RMS с потолком пика, удаление DC (средним и блокером 20 Гц), LP/HP, насыщение, `SoftLimitInPlace`, биткраш, микширование/панорама/кроссфейд.
 - `LoopTools.cs` — `MakeSeamless` (равномощный кроссфейд хвоста в начало), `FoldTail` (свёртка хвостов), `SeamDiscontinuity`.
@@ -111,6 +113,9 @@ Master (индекс 0, AudioEffectHardLimiter: CeilingDb −1.0, PreGainDb 0, R
 ```csharp
 // UI / SFX
 AudioDirector.PlayUi(UiCue cue, float volumeOffsetDb = 0f);
+AudioDirector.PlayUiSpatial(UiCue cue, float azimuthRad, float elevationRad, float distance, float volumeOffsetDb = 0f);
+AudioDirector.PlayVoiceSpatial(VoiceBlipKind kind, int variant, float azimuthRad, float elevationRad, float distance, float volumeDb = -8f);
+AudioDirector.PlaySfxSpatial(SfxCue cue, float azimuthRad, float elevationRad, float distance, float volumeDb = 0f, float pitchScale = 1f);
 AudioDirector.PlaySfx(SfxCue cue, float volumeDb = 0f, float pitchScale = 1f);
 AudioDirector.PlayOneShot(string clipId, float volumeDb = 0f, float pitchScale = 1f);
 //   clipId: "ui_*", "plasma_whistler|chorus|crackle", "portal_absorb|impact|release"
@@ -143,6 +148,7 @@ AudioDirector.GetCurrentDiagnostics(); // AudioDiagnostics? (driver, mix, device
 - Планировщик космических событий: при `SetSpaceAmbience(true)` детерминированный `DeterministicRandom(Combine(seed, "audio.space.scheduler", 0))`: первое событие через 4–9 с, далее каждые 8–22 с; веса вистлер 0.40 / хор 0.25 / треск 0.35; вариант 0..4; отключается тумблером `SpacePlasma`.
 - `SetEngineState` сохраняет значения и после фонового бейка кабины/двигателя управляет `EngineLoop` (`GainMultiplier = thrust`, `PitchScale = 0.85 + 0.35·thrust`), `CockpitLoop` играет на `Flight`. `SetState(Flight/Docked)` включает `SpaceLoop` + кабину + двигатель; `Planet/Underwater` — кабину/двигатель без космоса; `Menu` — только эмбиент меню; `None` — гасит всё.
 - `StopAll(fade)`: останавливает UI/SFX, гасит лупы и портал (при `fade=0` — мгновенно, 20–40 мс для каналов).
+- **HRTF и вакуум (см. `docs/audio-hrtf.md`):** `MapPing/TargetLock/FuelWarning/ScannerContact/DockingComplete` в `PlayUi` и голосовые блипы `PlayVoiceBlip` идут через процедурный `HrtfSpatializer` (кэш по квантованным az/el/dist + пул `SpatialVoice0..5`, шина `UI`, бортовой маршрут `Onboard` — вакуум не глушит). Космические `Plasma*` (`PlaySfx`/`PlayOneShot`/планировщик) в `AudioState.Flight`/`None` (вакуум) проходят через hull-тракт `AcousticEnvironment` (ФНЧ 320 Гц, HP 35 Гц, резонанс 190 Гц +3 дБ, gain 0.42, лёгкий реверб; кэш `_hullSpaceEvents`), в `Docked`/`Planet`/`Menu`/`Underwater` — обычный тракт среды. `PlayUiSpatial`/`PlayVoiceSpatial`/`PlaySfxSpatial` — публичные HRTF-вызовы; пресет HRTF выбирается по `PlatformProfile.LowSpec` (`LowSpec` иначе `Headphones`).
 
 ### 2.4. События `WarpOverlay` и синхронизация портала
 
