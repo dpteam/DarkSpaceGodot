@@ -89,34 +89,20 @@ internal static class V2TestKit
     /// </summary>
     public static ulong FindWorldSeed(Func<PlanetType, bool> planet0Predicate, bool requireStation)
     {
-        string key = $"{requireStation}:{planet0Predicate}";
-        lock (SeedCache)
-        {
-            if (SeedCache.TryGetValue(key, out ulong cached))
-            {
-                return cached;
-            }
-        }
-
+        // Кэш по строковому ключу делегата раньше смешивал разные предикаты (у всех лямбд
+        // одинаковый ToString), из-за чего порядок параллельных тестов мог влиять на выбор мира.
         for (ulong seed = 0; seed < 4096; seed++)
         {
             GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(seed, 0);
             StarSystemModel model = StarSystemModel.Create(galaxy, 0);
             if (model.BodyCount > 0 && model.HasStation == requireStation && planet0Predicate(model.Body(0).Planet.Type))
             {
-                lock (SeedCache)
-                {
-                    SeedCache[key] = seed;
-                }
-
                 return seed;
             }
         }
 
         throw new Xunit.Sdk.XunitException("Не найден подходящий мировой сид для теста.");
     }
-
-    private static readonly Dictionary<string, ulong> SeedCache = new();
 
     /// <summary>Минимальный зазор от точки до поверхностей всех тел системы (отрицательный — внутри тела).</summary>
     public static double MinimumClearance(StarSystemModel model, Vector3D position, double time)

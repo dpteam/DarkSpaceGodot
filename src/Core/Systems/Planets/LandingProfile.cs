@@ -60,11 +60,11 @@ public static class LandingProfile
     /// <summary>Высота выравнивания (flare), км.</summary>
     public const double FlareAltitudeKm = 1.5;
 
-    /// <summary>Стоимость посадки (списывается при старте снижения), масса топлива.</summary>
-    public const double LandingFuelCost = 1.5;
+    /// <summary>Стоимость посадки (списывается при старте снижения), масса топлива (0.75 после топливного ребаланса).</summary>
+    public const double LandingFuelCost = 0.75;
 
-    /// <summary>Стоимость взлёта (списывается при старте взлёта), масса топлива.</summary>
-    public const double TakeoffFuelCost = 2.5;
+    /// <summary>Стоимость взлёта (списывается при старте взлёта), масса топлива (1.25 после топливного ребаланса).</summary>
+    public const double TakeoffFuelCost = 1.25;
 
     /// <summary>Максимальная относительная скорость мягкого касания (авто-посадка), AU/с (≈ 1.42 км/с физ.).</summary>
     public const double MaxTouchdownSpeed = 5.0e-4;

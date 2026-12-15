@@ -244,9 +244,10 @@ public sealed class LandingTests
             Assert.NotNull(sim);
         }
 
-        // 4) Недостаточно топлива для посадки + резерва взлёта (< 4.0): отказ; ровно 4.0 — успех с резервом 2.5.
+        // 4) Недостаточно топлива для посадки + резерва взлёта: отказ; ровно сумма — успех с резервом взлёта.
         {
-            ShipPhysicsProfile lowFuel = ShipPhysicsProfile.Default with { FuelMass = 3.999 };
+            double dockNeed = LandingProfile.LandingFuelCost + LandingProfile.TakeoffFuelCost;
+            ShipPhysicsProfile lowFuel = ShipPhysicsProfile.Default with { FuelMass = dockNeed - 0.001 };
             var sim = new WorldSimulation(LandingWorldSeed, lowFuel);
             StarSystemModel model = sim.SystemModel;
             (Vector3D start, Vector3D nose) = V2TestKit.PlanetNormalApproach(sim, 0, clearance: 10.0 * model.BodyRadius(0));
@@ -255,9 +256,9 @@ public sealed class LandingTests
             sim.Enqueue(new DockCommand(1, 1));
             sim.Advance(V2TestKit.Dt60);
             Assert.Equal(LandingPhase.None, sim.LandingPhase);
-            V2TestKit.Close(3.999, sim.Fuel, 1e-12);
+            V2TestKit.Close(dockNeed - 0.001, sim.Fuel, 1e-12);
 
-            ShipPhysicsProfile exactFuel = ShipPhysicsProfile.Default with { FuelMass = 4.0 };
+            ShipPhysicsProfile exactFuel = ShipPhysicsProfile.Default with { FuelMass = dockNeed };
             var exact = new WorldSimulation(LandingWorldSeed, exactFuel);
             (Vector3D start2, Vector3D nose2) = V2TestKit.PlanetNormalApproach(exact, 0, clearance: 10.0 * exact.SystemModel.BodyRadius(0));
             V2TestKit.PlaceAt(exact, start2, nose2, speed: 0.0);
@@ -265,7 +266,11 @@ public sealed class LandingTests
             exact.Enqueue(new DockCommand(1, 1));
             exact.Advance(V2TestKit.Dt60);
             Assert.Equal(LandingPhase.Descent, exact.LandingPhase);
-            V2TestKit.Close(2.5, exact.Fuel, 1e-12, "после посадки остаётся ровно резерв взлёта 2.5");
+            V2TestKit.Close(
+                LandingProfile.TakeoffFuelCost,
+                exact.Fuel,
+                1e-12,
+                "после посадки остаётся ровно резерв взлёта");
             for (int tick = 0; tick < 480; tick++)
             {
                 exact.Advance(V2TestKit.Dt60);

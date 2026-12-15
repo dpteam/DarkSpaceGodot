@@ -20,11 +20,13 @@ public static class SnapshotDigest
 {
     /// <summary>
     /// Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.
+    /// v7: поля систем полёта (<c>SpeedMode</c>, <c>CascadeDrive</c>, <c>AutoNav</c>); по-прежнему 12 знаков
+    /// после запятой (1e-12 AU ≈ 0.15 м).
     /// v6: поля смены «Смена» (<c>Run</c>, <c>Mission</c>, <c>MissionOffers</c>, <c>Notices</c>,
     /// <c>Reputation</c>, <c>TradeCargoCapacity</c>); по-прежнему 12 знаков после запятой (1e-12 AU ≈ 0.15 м).
     /// v5: реалистичный масштаб AU/κ-сжатие, поле <c>Landing</c> в снимке, 12 знаков после запятой.
     /// </summary>
-    public const string FormatVersion = "darkspace-snapshot-v6";
+    public const string FormatVersion = "darkspace-snapshot-v7";
 
     /// <summary>
     /// Сколько знаков после запятой сохраняется у вещественных чисел снимка (12: квант 1e-12 AU ≈ 0.15 м).

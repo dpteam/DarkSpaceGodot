@@ -5,7 +5,7 @@ using Xunit;
 
 namespace DarkSpace.Tests.Unit;
 
-/// <summary>Тесты заправки на станции: цена 2 кр./ед., ceil, отказы и уведомления.</summary>
+/// <summary>Тесты заправки на станции: цена 3 кр./ед., ceil, отказы и уведомления.</summary>
 public sealed class RefuelTests
 {
     private static void BurnFuel(WorldSimulation sim, int cycles)
@@ -87,7 +87,7 @@ public sealed class RefuelTests
 
         M0TestKit.DockAtStation(sim);
         int sequence = 0;
-        for (int guard = 0; guard < 40 && sim.Credits >= cost; guard++)
+        for (int guard = 0; guard < 100 && sim.Credits >= cost; guard++)
         {
             sim.Enqueue(new BuyItemCommand(1, sequence++, 14, 1)); // «Рационы» — дешёвый предмет
             sim.Advance(M0TestKit.Dt);

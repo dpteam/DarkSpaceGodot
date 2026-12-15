@@ -52,6 +52,9 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="Notices">Лента детерминированных уведомлений (старые → новые, ограничена MaxNotices); добавлено в v6.</param>
 /// <param name="Reputation">Репутация игрока по всем фракциям; добавлено в v6.</param>
 /// <param name="TradeCargoCapacity">Лимит торгового трюма в единицах товара; добавлено в v6.</param>
+/// <param name="SpeedMode">Явный режим скорости: Impulse / Supercruise / Cascade; добавлено в v7.</param>
+/// <param name="CascadeDrive">Состояние внутрисистемного гиперпривода «Каскадёр»; добавлено в v7.</param>
+/// <param name="AutoNav">Состояние детерминированной автонавигации к выбранной цели; добавлено в v7.</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -90,4 +93,7 @@ public sealed record SimulationSnapshot(
     IReadOnlyList<MissionOffer> MissionOffers,
     IReadOnlyList<SimulationNotice> Notices,
     IReadOnlyDictionary<FactionType, int> Reputation,
-    int TradeCargoCapacity);
+    int TradeCargoCapacity,
+    FlightSpeedMode SpeedMode,
+    CascadeDriveSnapshot CascadeDrive,
+    AutoNavSnapshot AutoNav);

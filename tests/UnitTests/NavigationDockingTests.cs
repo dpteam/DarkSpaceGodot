@@ -2,6 +2,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.Systems.Planets;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
@@ -70,7 +71,7 @@ public sealed class NavigationDockingTests
         Assert.Equal(LandingPhase.Descent, sim.LandingPhase);
         Assert.Equal(-1, sim.DockedBodyIndex);
         double fuelAfterStart = sim.Fuel;
-        V2TestKit.Close(50.0 - 1.5, fuelAfterStart, 1e-12);
+        V2TestKit.Close(50.0 - LandingProfile.LandingFuelCost, fuelAfterStart, 1e-12);
 
         // Оставшиеся 8 с снижения (всего 240 тиков по 1/30).
         for (int i = 1; i < 240; i++)
@@ -120,7 +121,7 @@ public sealed class NavigationDockingTests
         sim.Advance(Dt);
         Assert.Equal(LandingPhase.Takeoff, sim.LandingPhase);
         Assert.Equal(-1, sim.DockedBodyIndex);
-        V2TestKit.Close(fuelLanded - 2.5, sim.Fuel, 1e-12);
+        V2TestKit.Close(fuelLanded - LandingProfile.TakeoffFuelCost, sim.Fuel, 1e-12);
 
         for (int i = 1; i < 120; i++)
         {

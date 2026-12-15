@@ -173,7 +173,9 @@ public sealed class CollisionResponseTests
     [Fact]
     public void StationContact_HighSpeedDestroys_LowSpeedBounces()
     {
-        ulong stationSeed = V2TestKit.FindWorldSeed(_ => true, requireStation: true);
+        ulong stationSeed = V2TestKit.FindWorldSeed(
+            type => type != PlanetType.GasGiant && type != PlanetType.Ice,
+            requireStation: true);
         StarSystemModel model = new WorldSimulation(stationSeed).SystemModel;
         StationData station = model.Station!;
         double contact = model.StationRadius + ScaleModelV2.HullClearanceAu;

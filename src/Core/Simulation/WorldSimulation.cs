@@ -67,8 +67,8 @@ public sealed partial class WorldSimulation
     /// <summary>Лимит торгового трюма в единицах товара.</summary>
     public const int TradeCargoCapacity = 50;
 
-    /// <summary>Цена заправки за единицу топлива (массы), кредиты.</summary>
-    public const double RefuelPricePerUnit = 2.0;
+    /// <summary>Цена заправки за единицу топлива (массы), кредиты (3 кр./ед.: полный бак 150 кр. ≈ 6 % квоты).</summary>
+    public const double RefuelPricePerUnit = 3.0;
 
     /// <summary>Время удержания в зоне сканирования для контракта «Разведка», игровые секунды.</summary>
     public const double SurveyHoldSeconds = 3.0;
@@ -105,6 +105,9 @@ public sealed partial class WorldSimulation
 
     /// <summary>Доля топлива, расходуемая на один межгалактический прыжок.</summary>
     public const double JumpFuelFraction = 0.25;
+
+    /// <summary>Специальный индекс цели <see cref="SetTargetCommand"/>: космическая станция текущей системы.</summary>
+    public const int StationTargetIndex = -2;
 
     /// <summary>Максимальная скорость суперкруиза, AU/с.</summary>
     public const double SupercruiseMaxSpeed = ScaleModelV2.SupercruiseMaxSpeed;
@@ -395,8 +398,19 @@ public sealed partial class WorldSimulation
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="profile">Физический профиль корабля игрока (по умолчанию — <see cref="ShipPhysicsProfile.Default"/>).</param>
     /// <param name="runIndex">Номер смены (0 — первая; должен быть неотрицательным).</param>
+    /// <param name="initialMissionOfferIndex">
+    /// Опциональный абсолютный индекс контракта с начальной доски (хаб станции до старта полёта):
+    /// если индекс есть на доске системы 0, контракт сразу активен с тика 0 (<see cref="MissionStatus.Accepted"/>),
+    /// цель установлена, курсор доски сдвинут, добавлено уведомление <c>mission-accepted</c>.
+    /// <see langword="null"/> — обычное поведение без активного контракта; неизвестный индекс безопасно
+    /// отклоняется уведомлением <c>mission-accept-denied</c>.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен.</exception>
-    public WorldSimulation(ulong worldSeed, ShipPhysicsProfile? profile = null, int runIndex = 0)
+    public WorldSimulation(
+        ulong worldSeed,
+        ShipPhysicsProfile? profile = null,
+        int runIndex = 0,
+        int? initialMissionOfferIndex = null)
     {
         if (runIndex < 0)
         {
@@ -414,6 +428,10 @@ public sealed partial class WorldSimulation
         _computer.TryLoadBuiltIn(DefaultComputerProgramId);
         ResetRunProgress();
         AddNotice(NoticeKind.Info, "run-started", RunBriefingText());
+        if (initialMissionOfferIndex is int offerIndex)
+        {
+            ApplyInitialMissionOffer(offerIndex);
+        }
     }
 
     /// <summary>
@@ -513,6 +531,10 @@ public sealed partial class WorldSimulation
         _supercruiseSpeed = 0.0;
         ResetLocalFrame();
         ResetLanding();
+        ResetAutoNavState();
+        ResetCascadeDrive();
+        _thrustCommand = Vector3D.Zero;
+        _rotationCommand = Vector3D.Zero;
 
         // Старт у станции, как в Elite: игрок выходит из станции у планеты-хозяина.
         // Позиция станции и планеты берётся на текущем времени SimTime.
@@ -626,13 +648,23 @@ public sealed partial class WorldSimulation
             Apply(_pending.Dequeue());
         }
 
+        UpdateCascadeDrivePrePhysics(deltaSeconds);
+        UpdateAutoNavigationPrePhysics(deltaSeconds);
+
         if (!Destroyed)
         {
-            if (LandingPhase is LandingPhase.Descent or LandingPhase.Takeoff)
+            if (IsCascadeInTransit)
+            {
+                AdvanceCascadeTransit(deltaSeconds);
+            }
+            else if (LandingPhase is LandingPhase.Descent or LandingPhase.Takeoff)
             {
                 AdvanceLanding(deltaSeconds);
             }
-            else if (DockedBodyIndex < 0 && !DockedStation)
+            else if (DockedBodyIndex < 0 && !DockedStation
+                && _cascadePhase != CascadeDrivePhase.Stage1
+                && _cascadePhase != CascadeDrivePhase.Stage2
+                && _cascadePhase != CascadeDrivePhase.Stage3)
             {
                 IntegratePhysics(deltaSeconds);
             }
@@ -650,6 +682,7 @@ public sealed partial class WorldSimulation
             UpdateDockedPosition();
         }
 
+        PostStepAutoNavigation();
         UpdateRunAndMission(deltaSeconds);
     }
 
@@ -812,7 +845,7 @@ public sealed partial class WorldSimulation
 
         // Мягкий ограничитель вблизи тел не даёт проскочить цель на полной тяге:
         // он тормозит с SpeedAcceleration (= ApproachDecel), а не обнуляет скорость.
-        double speedLimit = ApproachAssistEnabled
+        double speedLimit = ApproachAssistEnabled && !_autoNavLimiterBypass
             ? SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed)
             : _profile.MaxSpeed;
         if (_speed > speedLimit)
@@ -1133,6 +1166,8 @@ public sealed partial class WorldSimulation
 
     private void DestroyShip(Vector3D position)
     {
+        AbortAutoNav("destroyed", NoticeKind.Warning, addNotice: true);
+        ResetCascadeDrive("destroyed");
         bool wasActive = _runStatus == RunStatus.Active;
         if (wasActive && _activeMission is { } mission)
         {
@@ -1197,7 +1232,10 @@ public sealed partial class WorldSimulation
             new List<MissionOffer>(_offers),
             new List<SimulationNotice>(_notices),
             CaptureReputation(),
-            TradeCargoCapacity);
+            TradeCargoCapacity,
+            SpeedMode,
+            CaptureCascadeDriveSnapshot(),
+            CaptureAutoNavSnapshot());
     }
 
     /// <summary>Формирует наблюдаемое состояние смены и итогов для снимка.</summary>
@@ -1301,6 +1339,9 @@ public sealed partial class WorldSimulation
         _supercruiseSpeed = 0.0;
         ResetLocalFrame();
         ResetLanding();
+        AbortAutoNav("initialized", NoticeKind.Warning, addNotice: false);
+        ResetAutoNavState();
+        ResetCascadeDrive();
         if (_flightMode == FlightMode.EliteAligned)
         {
             // Скорость InitializeShip в EliteAligned — скорость в активной системе отсчёта;
@@ -1335,9 +1376,27 @@ public sealed partial class WorldSimulation
                 break;
 
             case RotateCommand rotate:
+                if (CascadeBusy)
+                {
+                    break;
+                }
+
                 if (LandingPhase == LandingPhase.None
                     && double.IsFinite(rotate.Pitch) && double.IsFinite(rotate.Yaw) && double.IsFinite(rotate.Roll))
                 {
+                    bool nonzero = Math.Abs(rotate.Pitch) > 1.0e-6
+                        || Math.Abs(rotate.Yaw) > 1.0e-6
+                        || Math.Abs(rotate.Roll) > 1.0e-6;
+                    if (_autoNavActive)
+                    {
+                        if (!nonzero)
+                        {
+                            break;
+                        }
+
+                        AbortAutoNav("manual-rotation", NoticeKind.Warning, addNotice: true);
+                    }
+
                     _rotationCommand = new Vector3D(rotate.Pitch, rotate.Yaw, rotate.Roll);
                 }
 
@@ -1423,40 +1482,25 @@ public sealed partial class WorldSimulation
             case AbandonRunCommand:
                 ApplyAbandonRun();
                 break;
+
+            case SetAutoNavigateCommand autoNavigate:
+                ApplyAutoNavigate(autoNavigate);
+                break;
+
+            case SetCascadeDriveCommand cascadeDrive:
+                if (_autoNavActive)
+                {
+                    AbortAutoNav("manual-cascade", NoticeKind.Warning, addNotice: true);
+                }
+
+                ApplyCascadeDrive(cascadeDrive);
+                break;
         }
     }
 
-    private void ApplySupercruise(SetSupercruiseCommand command)
+    /// <summary>Внутреннее включение суперкруиза автопилотом (без проверки командных условий).</summary>
+    private void EngageSupercruiseInternal()
     {
-        if (!command.Engage)
-        {
-            // Выключение всегда разрешено, если суперкруиз активен, и не тратит топливо.
-            if (SupercruiseActive)
-            {
-                SupercruiseActive = false;
-                _supercruiseSpeed = 0.0;
-                _speed = Math.Min(_speed, _profile.MaxSpeed);
-                _velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
-                ResetLocalFrame();
-                _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, Vector3D.Zero, _angularVelocity);
-            }
-
-            return;
-        }
-
-        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || LandingPhase != LandingPhase.None
-            || Fuel <= 0.0 || SupercruiseActive || _flightMode != FlightMode.EliteAligned)
-        {
-            return;
-        }
-
-        // Включать суперкруиз можно только вне тормозного конверта любого тела (c_norm = 0.04444 AU).
-        double speedLimit = SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed);
-        if (speedLimit < _profile.MaxSpeed)
-        {
-            return;
-        }
-
         SupercruiseActive = true;
         if (_frameBodyIndex >= 0)
         {
@@ -1475,10 +1519,72 @@ public sealed partial class WorldSimulation
         ResetLocalFrame();
     }
 
+    /// <summary>Внутреннее выключение суперкруиза (команда, автопилот или «Каскадёр»).</summary>
+    private void DisengageSupercruiseInternal()
+    {
+        if (!SupercruiseActive)
+        {
+            return;
+        }
+
+        SupercruiseActive = false;
+        _supercruiseSpeed = 0.0;
+        _speed = Math.Min(_speed, _profile.MaxSpeed);
+        _velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
+        ResetLocalFrame();
+        _gForce = Systems.Physics.GForce.Local(_orientation, _velocity, Vector3D.Zero, _angularVelocity);
+    }
+
+    private void ApplySupercruise(SetSupercruiseCommand command)
+    {
+        if (_autoNavActive)
+        {
+            AbortAutoNav("manual-supercruise", NoticeKind.Warning, addNotice: true);
+        }
+
+        if (CascadeBusy)
+        {
+            return;
+        }
+
+        if (!command.Engage)
+        {
+            // Выключение всегда разрешено, если суперкруиз активен, и не тратит топливо.
+            DisengageSupercruiseInternal();
+            return;
+        }
+
+        if (Destroyed || DockedBodyIndex >= 0 || DockedStation || LandingPhase != LandingPhase.None
+            || Fuel <= 0.0 || SupercruiseActive || _flightMode != FlightMode.EliteAligned)
+        {
+            return;
+        }
+
+        // Включать суперкруиз можно только вне тормозного конверта любого тела (c_norm = 0.04444 AU).
+        double speedLimit = SystemModel.SpeedLimitAt(_position, SimTime, _profile.MaxSpeed);
+        if (speedLimit < _profile.MaxSpeed)
+        {
+            return;
+        }
+
+        EngageSupercruiseInternal();
+    }
+
     private void ApplyMove(MoveCommand move)
     {
         if (!double.IsFinite(move.Forward) || !double.IsFinite(move.Strafe) || !double.IsFinite(move.Lift))
         {
+            return;
+        }
+
+        if (CascadeBusy)
+        {
+            // На зарядке и каскадном транзите штурвал заблокирован; отмена зарядки — J (Engage=false).
+            if (!_autoNavActive)
+            {
+                _thrustCommand = Vector3D.Zero;
+            }
+
             return;
         }
 
@@ -1490,6 +1596,16 @@ public sealed partial class WorldSimulation
         }
 
         var thrust = new Vector3D(move.Forward, move.Strafe, move.Lift);
+        if (_autoNavActive)
+        {
+            if (thrust.Length <= 1.0e-6)
+            {
+                // Нулевая команда не должна затирать тягу автопилота и не считается ручным вводом.
+                return;
+            }
+
+            AbortAutoNav("manual-thrust", NoticeKind.Warning, addNotice: true);
+        }
         if (thrust.Length > 1e-6 && DockedBodyIndex >= 0)
         {
             // Любая тяга снимает корабль со стыковки (легаси-путь; посадка V2 использует TakeOffCommand).
@@ -1516,21 +1632,51 @@ public sealed partial class WorldSimulation
 
     private void ApplySetTarget(SetTargetCommand target)
     {
-        if (LandingPhase != LandingPhase.None)
+        if (LandingPhase != LandingPhase.None || IsCascadeInTransit)
         {
             return;
         }
 
-        TargetBodyIndex = target.BodyIndex >= 0 && target.BodyIndex < SystemModel.BodyCount
-            ? target.BodyIndex
-            : -1;
+        int newTarget;
+        if (target.BodyIndex == StationTargetIndex)
+        {
+            newTarget = SystemModel.HasStation ? StationTargetIndex : -1;
+        }
+        else
+        {
+            newTarget = target.BodyIndex >= 0 && target.BodyIndex < SystemModel.BodyCount
+                ? target.BodyIndex
+                : -1;
+        }
+
+        if (_autoNavActive && newTarget != TargetBodyIndex)
+        {
+            AbortAutoNav("target-changed", NoticeKind.Warning, addNotice: true);
+        }
+
+        if (_cascadePhase == CascadeDrivePhase.Charging && newTarget != _cascadeSourceTargetIndex)
+        {
+            CancelCascade("target-changed", NoticeKind.Info);
+        }
+
+        TargetBodyIndex = newTarget;
     }
 
     private void ApplyDockStation()
     {
-        if (Destroyed)
+        if (Destroyed || IsCascadeInTransit)
         {
             return;
+        }
+
+        if (_cascadePhase == CascadeDrivePhase.Charging)
+        {
+            CancelCascade("dock-command", NoticeKind.Info);
+        }
+
+        if (_autoNavActive)
+        {
+            AbortAutoNav("dock-command", NoticeKind.Warning, addNotice: true);
         }
 
         if (!SystemModel.HasStation)
@@ -1747,6 +1893,21 @@ public sealed partial class WorldSimulation
 
     private void ApplyJump(JumpCommand jump)
     {
+        if (IsCascadeInTransit)
+        {
+            return;
+        }
+
+        if (_cascadePhase == CascadeDrivePhase.Charging)
+        {
+            CancelCascade("jump", NoticeKind.Info);
+        }
+
+        if (_autoNavActive)
+        {
+            AbortAutoNav("jump", NoticeKind.Warning, addNotice: true);
+        }
+
         double cost = MaxFuel * JumpFuelFraction;
         if (Destroyed || DockedBodyIndex >= 0 || DockedStation || LandingPhase != LandingPhase.None
             || !double.IsFinite(Fuel) || Fuel + 1e-12 < cost)
@@ -2296,6 +2457,12 @@ public sealed partial class WorldSimulation
             return;
         }
 
+        AcceptMissionOffer(selected);
+    }
+
+    /// <summary>Активирует выбранное предложение (общая логика команды и старта из хаба).</summary>
+    private void AcceptMissionOffer(MissionOffer selected)
+    {
         _activeMission = new MissionState(
             selected,
             MissionStatus.Accepted,
@@ -2305,28 +2472,62 @@ public sealed partial class WorldSimulation
         TargetBodyIndex = selected.TargetBodyIndex;
         _offerCursor = selected.OfferIndex + 1;
         RegenerateOffers();
+        if (_autoNavActive)
+        {
+            AbortAutoNav("target-changed", NoticeKind.Warning, addNotice: true);
+        }
 
-        string text;
+        AddNotice(NoticeKind.Success, "mission-accepted", MissionAcceptedText(selected));
+    }
+
+    private static string MissionAcceptedText(MissionOffer selected)
+    {
         switch (selected.Type)
         {
             case MissionType.Delivery:
-                text = "Контракт принят: доставка «" + CommodityName(selected.CommodityId) + "» → "
+                return "Контракт принят: доставка «" + CommodityName(selected.CommodityId) + "» → "
                     + selected.TargetPlanetName + ". Стыкуйтесь с планетой: F.";
-                break;
 
             case MissionType.Survey:
-                text = "Контракт принят: разведка " + selected.TargetPlanetName
+                return "Контракт принят: разведка " + selected.TargetPlanetName
                     + ". Держитесь в зоне сканирования " + InvariantText.Number(selected.HoldSeconds) + " с.";
-                break;
 
             default:
-                text = "Контракт принят: снабжение " + selected.TargetPlanetName + ". Купите "
+                return "Контракт принят: снабжение " + selected.TargetPlanetName + ". Купите "
                     + InvariantText.Int(selected.Quantity) + " ед. «" + CommodityName(selected.CommodityId)
                     + "» на рынке (M).";
-                break;
+        }
+    }
+
+    /// <summary>
+    /// Активирует контракт с начальной доски (хаб станции до старта полёта). Неизвестный индекс
+    /// безопасно отклоняется уведомлением mission-accept-denied, состояние не меняется.
+    /// </summary>
+    private void ApplyInitialMissionOffer(int offerIndex)
+    {
+        if (_runStatus != RunStatus.Active || Destroyed)
+        {
+            AddNotice(NoticeKind.Warning, "mission-accept-denied", "Контракт недоступен: смена закрыта или корабль уничтожен.");
+            return;
         }
 
-        AddNotice(NoticeKind.Success, "mission-accepted", text);
+        MissionOffer? selected = null;
+        foreach (MissionOffer offer in _offers)
+        {
+            if (offer.OfferIndex == offerIndex)
+            {
+                selected = offer;
+                break;
+            }
+        }
+
+        if (selected is null || selected.TargetBodyIndex < 0 || selected.TargetBodyIndex >= SystemModel.BodyCount)
+        {
+            AddNotice(NoticeKind.Warning, "mission-accept-denied", "Такого контракта нет на доске.");
+            return;
+        }
+
+        AcceptMissionOffer(selected);
     }
 
     private void ApplyAbandonMission()
@@ -2420,6 +2621,16 @@ public sealed partial class WorldSimulation
         {
             AddNotice(NoticeKind.Warning, "run-abandon-denied", "Смена уже закрыта.");
             return;
+        }
+
+        if (_autoNavActive)
+        {
+            AbortAutoNav("run-abandoned", NoticeKind.Warning, addNotice: true);
+        }
+
+        if (_cascadePhase == CascadeDrivePhase.Charging)
+        {
+            CancelCascade("run-abandoned", NoticeKind.Warning);
         }
 
         if (_activeMission is { } mission)

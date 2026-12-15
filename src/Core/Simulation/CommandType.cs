@@ -65,4 +65,10 @@ public enum CommandType
 
     /// <summary>Досрочно прервать активную смену (статус Abandoned).</summary>
     AbandonRun,
+
+    /// <summary>Включить или отменить детерминированную автонавигацию к выбранной цели.</summary>
+    SetAutoNavigate,
+
+    /// <summary>Запустить зарядку или отменить зарядку внутрисистемного гиперпривода «Каскадёр».</summary>
+    SetCascadeDrive,
 }

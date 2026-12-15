@@ -106,9 +106,19 @@ public sealed partial class WorldSimulation
     /// </summary>
     private void ApplyDock(DockCommand dock)
     {
-        if (Destroyed)
+        if (Destroyed || IsCascadeInTransit)
         {
             return;
+        }
+
+        if (_cascadePhase == CascadeDrivePhase.Charging)
+        {
+            CancelCascade("dock-command", NoticeKind.Info);
+        }
+
+        if (_autoNavActive)
+        {
+            AbortAutoNav("dock-command", NoticeKind.Warning, addNotice: true);
         }
 
         if (_landingPhase != LandingPhase.None)
@@ -219,9 +229,14 @@ public sealed partial class WorldSimulation
     /// </summary>
     private void ApplyTakeOff()
     {
-        if (Destroyed || _landingPhase != LandingPhase.Landed)
+        if (Destroyed || CascadeBusy || _landingPhase != LandingPhase.Landed)
         {
             return;
+        }
+
+        if (_autoNavActive)
+        {
+            AbortAutoNav("landing", NoticeKind.Warning, addNotice: true);
         }
 
         if (Fuel + 1e-9 < LandingProfile.TakeoffFuelCost)

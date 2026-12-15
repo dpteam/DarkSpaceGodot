@@ -25,12 +25,23 @@ public sealed class GameServer
     private readonly Dictionary<int, IMessageTransport> _connections = new();
     private long _outSequence;
 
-    /// <summary>Создаёт сервер с заданным мировым сидом и номером смены.</summary>
+    /// <summary>
+    /// Создаёт сервер с заданным мировым сидом и номером смены; опционально сразу активирует
+    /// контракт, принятый в 3D-хабе станции до старта полётной сцены.
+    /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="runIndex">Номер смены (0 — первая).</param>
-    public GameServer(ulong worldSeed, int runIndex = 0)
+    /// <param name="initialMissionOfferIndex">
+    /// Абсолютный индекс предложения с начальной доски системы 0 (см. <c>MissionGenerator.GenerateOffers</c>);
+    /// <see langword="null"/> — обычное поведение (доска без активного контракта). Неверный индекс
+    /// отклоняется безопасно: контракт не активируется, в ленту добавляется <c>mission-accept-denied</c>.
+    /// </param>
+    public GameServer(ulong worldSeed, int runIndex = 0, int? initialMissionOfferIndex = null)
     {
-        _simulation = new WorldSimulation(worldSeed, runIndex: runIndex);
+        _simulation = new WorldSimulation(
+            worldSeed,
+            runIndex: runIndex,
+            initialMissionOfferIndex: initialMissionOfferIndex);
     }
 
     /// <summary>

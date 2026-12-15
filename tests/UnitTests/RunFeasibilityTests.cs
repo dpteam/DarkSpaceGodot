@@ -278,6 +278,10 @@ public sealed class RunFeasibilityTests
             $"Полный рейс {roundTripSeconds:F1} с не уложился в дедлайн {offer.DeadlineSeconds:F0} с.");
         Assert.True(roundTripSeconds < WorldSimulation.RunTimeLimitSeconds,
             $"Полный рейс {roundTripSeconds:F1} с не уложился в смену 900 с.");
+        // Топливный ребаланс (суперкруиз 0.01 массы/с, посадка 0.75, взлёт 1.25): ручной рейс
+        // с посадкой и полным циклом разгон/торможение оставляет комфортный запас ≥ 35 % бака.
+        Assert.True(completed.Fuel >= 0.35 * sim.MaxFuel,
+            $"После ручного рейса должен остаться запас ≥35 %: осталось {completed.Fuel:F2} из {sim.MaxFuel}.");
         Assert.True(completed.Fuel > 0.0, "Топлива должно хватить на рейс без заправки.");
     }
 }

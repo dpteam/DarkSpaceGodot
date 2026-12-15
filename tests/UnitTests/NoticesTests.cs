@@ -113,7 +113,7 @@ public sealed class NoticesTests
     [Fact]
     public void Notices_FuelLowAndFuelEmpty_FireOnce()
     {
-        var profile = ShipPhysicsProfile.Default with { FuelMass = 0.5 };
+        var profile = ShipPhysicsProfile.Default with { FuelMass = 0.1 };
         var sim = new WorldSimulation(0x51A7UL, profile);
         V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));

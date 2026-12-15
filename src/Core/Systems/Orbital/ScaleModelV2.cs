@@ -152,8 +152,11 @@ public static class ScaleModelV2
     /// <summary>Ускорение разгона/торможения суперкруиза, AU/с².</summary>
     public const double SupercruiseAcceleration = 4.0;
 
-    /// <summary>Расход топлива в суперкруизе на полном газу, массы/с.</summary>
-    public const double SupercruiseFuelRate = 0.05;
+    /// <summary>
+    /// Расход топлива в суперкруизе на полном газу, массы/с (0.01: полный бак 50 массы —
+    /// 5000 с непрерывного полного газа; крейсерский ход автопилота на нулевом газе не тратит топливо).
+    /// </summary>
+    public const double SupercruiseFuelRate = 0.01;
 
     /// <summary>Нормированный зазор тормозного конверта для maxSpeed = 0.02 AU/с: v²/(2a) = 0.044444 AU.</summary>
     public const double BrakingEnvelopeClearance = 0.02 * 0.02 / (2.0 * ApproachDecel);

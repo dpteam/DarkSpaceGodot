@@ -55,7 +55,7 @@ public sealed class ScalePhysicsTests
         Assert.Equal(9.0, GForce.CriticalThreshold);
         V2TestKit.Close(1.0, WorldSimulation.SupercruiseMaxSpeed, 1e-15);
         V2TestKit.Close(4.0, WorldSimulation.SupercruiseAcceleration, 1e-15);
-        V2TestKit.Close(0.05, WorldSimulation.SupercruiseFuelRate, 1e-15);
+        V2TestKit.Close(0.01, WorldSimulation.SupercruiseFuelRate, 1e-15);
     }
 
     [Fact]
@@ -431,7 +431,7 @@ public sealed class ScalePhysicsTests
         V2TestKit.Close(1.0, quarter.Speed, 1e-12);
         V2TestKit.Close(1.0, quarter.Velocity.Length, 1e-12);
         V2TestKit.Close(0.125, (quarter.Position - WorldSimulation.ShipSpawn).Length, 1e-11, "путь разгона v²/(2a) = 0.125 AU");
-        V2TestKit.Close(50.0 - (0.05 * 0.25), quarter.Fuel, 1e-12);
+        V2TestKit.Close(50.0 - (WorldSimulation.SupercruiseFuelRate * 0.25), quarter.Fuel, 1e-12);
 
         for (int i = 0; i < 15; i++) // ещё 0.25 с, всего 0.5 с
         {
@@ -441,7 +441,7 @@ public sealed class ScalePhysicsTests
         SimulationSnapshot half = sim.CaptureSnapshot();
         V2TestKit.Close(0.375, (half.Position - WorldSimulation.ShipSpawn).Length, 1e-10, "0.5 с = 0.375 AU");
         V2TestKit.Close(1.0, half.Speed, 1e-12);
-        V2TestKit.Close(50.0 - (0.05 * 0.5), half.Fuel, 1e-12);
+        V2TestKit.Close(50.0 - (WorldSimulation.SupercruiseFuelRate * 0.5), half.Fuel, 1e-12);
         Vector3D nose = half.Orientation.Rotate(ShipAxes.Forward);
         V2TestKit.Close(1.0, Vector3D.Dot(half.Velocity.Normalized(), nose), 1e-12);
     }
@@ -552,7 +552,7 @@ public sealed class ScalePhysicsTests
     [Fact]
     public void Supercruise_AutoDropsWhenFuelIsEmpty_WithoutSpike()
     {
-        var sim = new WorldSimulation(Seed, ShipPhysicsProfile.Default with { FuelMass = 0.5 });
+        var sim = new WorldSimulation(Seed, ShipPhysicsProfile.Default with { FuelMass = 0.1 });
         V2TestKit.PlaceAt(sim, WorldSimulation.ShipSpawn, new Vector3D(0.0, 0.0, 1.0), 0.0);
         sim.Enqueue(new SetSupercruiseCommand(1, 0, true));
         sim.Enqueue(new MoveCommand(1, 1, 1.0, 0.0));
@@ -617,9 +617,9 @@ public sealed class ScalePhysicsTests
     }
 
     [Fact]
-    public void Digest_V6_DependsOnSupercruiseField()
+    public void Digest_V7_DependsOnSupercruiseField()
     {
-        Assert.Equal("darkspace-snapshot-v6", SnapshotDigest.FormatVersion);
+        Assert.Equal("darkspace-snapshot-v7", SnapshotDigest.FormatVersion);
         Assert.Equal(12, SnapshotDigest.DecimalPlaces);
         SimulationSnapshot snapshot = new WorldSimulation(Seed).CaptureSnapshot();
         Assert.False(snapshot.Supercruise);

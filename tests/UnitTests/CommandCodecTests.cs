@@ -30,6 +30,10 @@ public sealed class CommandCodecTests
         yield return new object[] { new RefuelCommand(1, 76) };
         yield return new object[] { new NextRunCommand(1, 77) };
         yield return new object[] { new AbandonRunCommand(1, 78) };
+        yield return new object[] { new SetAutoNavigateCommand(1, 79, true) };
+        yield return new object[] { new SetAutoNavigateCommand(1, 80, false) };
+        yield return new object[] { new SetCascadeDriveCommand(1, 81, true) };
+        yield return new object[] { new SetCascadeDriveCommand(1, 82, false) };
     }
 
     [Theory]

@@ -13,21 +13,20 @@ public sealed class SimulationReplayTests
     private const double Dt = 1.0 / 60.0;
     private const int Ticks = 660;
 
-    // Reviewed fixture v6 (darkspace-snapshot-v6, 12 decimals, + Run/Mission/MissionOffers/Notices/Reputation/TradeCargoCapacity).
+    // Reviewed fixture v7 (darkspace-snapshot-v7, 12 decimals, + SpeedMode/CascadeDrive/AutoNav).
     // Scenario: accelerate 60% for 5 s, pitch+roll 1..3 s, brake 60% for 5 s, coast 1 s.
-    // Physics/flight state is identical to v5 (speed 0.0010601398425966898 AU/s, fuel 45.0, position unchanged):
+    // Physics/flight state is identical to v5/v6 (speed 0.0010601398425966898 AU/s, fuel 45.0, position unchanged):
     // the ship starts 20 km from the station in the host planet's local frame, leaves that frame near tick ~55,
     // the approach limiter holds speed near 0.015 AU/s, and 5 s of braking at 60% leaves Speed ≈ 0.001060 AU/s;
     // Fuel = 45.0 because 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned. The hash changed only because
-    // the snapshot schema gained the deterministic M0 «Смена» fields: run state (active, 889 s left at tick 660),
-    // three generated contract offers, the «Смена 1 открыта» notice (id 1), zeroed reputation map and
-    // TradeCargoCapacity = 50. DescriptionGenerator formats gravity with InvariantCulture so contract
-    // briefings in the snapshot are identical under ru-RU and en-US (final hash 933bf2c4...).
-    // Intermediate local hash with culture-dependent descriptions: 5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436
-    // Never update this literal automatically.
+    // the snapshot schema gained the deterministic flight-system fields (SpeedMode = Impulse, CascadeDrive = Idle,
+    // AutoNav = inactive Idle/None) and the format version was bumped to v7; M0 «Смена» fields are unchanged.
+    // v6 golden: 933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e
+    // Intermediate local v6 hash with culture-dependent descriptions: 5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436
     // v5 golden: 413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d
     // v4 golden (variant C, SU units): e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8
-    private const string EliteGolden = "933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e";
+    // Never update this literal automatically.
+    private const string EliteGolden = "a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]
@@ -86,6 +85,15 @@ public sealed class SimulationReplayTests
         Assert.NotEmpty(result.Snapshot.Notices);
         Assert.Equal("run-started", result.Snapshot.Notices[0].Code);
         Assert.Equal(4, result.Snapshot.Reputation.Count);
+        // v7 flight-system fields are present with deterministic defaults in the golden snapshot.
+        Assert.Equal(FlightSpeedMode.Impulse, result.Snapshot.SpeedMode);
+        Assert.Equal(CascadeDrivePhase.Idle, result.Snapshot.CascadeDrive.Phase);
+        Assert.Equal(0, result.Snapshot.CascadeDrive.Stage);
+        Assert.Equal(0.0, result.Snapshot.CascadeDrive.FuelCost);
+        Assert.False(result.Snapshot.AutoNav.Active);
+        Assert.Equal(AutoNavPhase.Idle, result.Snapshot.AutoNav.Phase);
+        Assert.Equal(NavigationTargetKind.None, result.Snapshot.AutoNav.TargetKind);
+        Assert.Equal(-1, result.Snapshot.AutoNav.TargetBodyIndex);
     }
 
     [Fact]

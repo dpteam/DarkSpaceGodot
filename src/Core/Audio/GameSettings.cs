@@ -1,0 +1,170 @@
+using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace DarkSpace.Core.Audio;
+
+/// <summary>
+/// Пользовательские настройки игры (звук, графика меню, PS1-эффект) с культурно-независимой
+/// JSON-сериализацией (файл <c>user://settings.json</c>).
+/// </summary>
+/// <remarks>
+/// Чистая модель без Godot: IO выполняет <c>SettingsStore</c> в UI-слое, а unit-тесты
+/// проверяют округление, клампы и round-trip JSON.
+/// </remarks>
+public sealed class GameSettings
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
+    };
+
+    /// <summary>Включено ли вращение планеты на фоне меню.</summary>
+    public bool SpinEnabled { get; set; } = true;
+
+    /// <summary>Включены ли звёзды на фоне меню.</summary>
+    public bool StarsEnabled { get; set; } = true;
+
+    /// <summary>Включён ли PS1-постэффект (<c>Ps1Overlay</c>).</summary>
+    public bool Ps1Enabled { get; set; } = true;
+
+    /// <summary>Полноэкранный режим окна.</summary>
+    public bool Fullscreen { get; set; }
+
+    /// <summary>Общая громкость (0..1), по умолчанию 0.85.</summary>
+    public float MasterVolume { get; set; } = AudioMixMath.DefaultMasterVolume;
+
+    /// <summary>Громкость музыки/меню (0..1), по умолчанию 0.65.</summary>
+    public float MusicVolume { get; set; } = AudioMixMath.DefaultMusicVolume;
+
+    /// <summary>Громкость эмбиента (0..1), по умолчанию 0.70.</summary>
+    public float AmbienceVolume { get; set; } = AudioMixMath.DefaultAmbienceVolume;
+
+    /// <summary>Громкость эффектов/портала (0..1), по умолчанию 0.85.</summary>
+    public float EffectsVolume { get; set; } = AudioMixMath.DefaultEffectsVolume;
+
+    /// <summary>Громкость интерфейса (0..1), по умолчанию 0.80.</summary>
+    public float UiVolume { get; set; } = AudioMixMath.DefaultUiVolume;
+
+    /// <summary>Глобальное «молчание» (Mute).</summary>
+    public bool Muted { get; set; }
+
+    /// <summary>Включены ли редкие космические плазменные события (вистлер/хор/треск).</summary>
+    public bool SpacePlasma { get; set; } = true;
+
+    /// <summary>Возвращает копию настроек.</summary>
+    public GameSettings Clone() => new()
+    {
+        SpinEnabled = SpinEnabled,
+        StarsEnabled = StarsEnabled,
+        Ps1Enabled = Ps1Enabled,
+        Fullscreen = Fullscreen,
+        MasterVolume = MasterVolume,
+        MusicVolume = MusicVolume,
+        AmbienceVolume = AmbienceVolume,
+        EffectsVolume = EffectsVolume,
+        UiVolume = UiVolume,
+        Muted = Muted,
+        SpacePlasma = SpacePlasma,
+    };
+
+    /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
+    public void Normalize()
+    {
+        MasterVolume = ClampVolume(MasterVolume, AudioMixMath.DefaultMasterVolume);
+        MusicVolume = ClampVolume(MusicVolume, AudioMixMath.DefaultMusicVolume);
+        AmbienceVolume = ClampVolume(AmbienceVolume, AudioMixMath.DefaultAmbienceVolume);
+        EffectsVolume = ClampVolume(EffectsVolume, AudioMixMath.DefaultEffectsVolume);
+        UiVolume = ClampVolume(UiVolume, AudioMixMath.DefaultUiVolume);
+    }
+
+    /// <summary>Громкость указанной группы (0..1).</summary>
+    /// <param name="group">Группа громкости.</param>
+    public float GetVolume(AudioGroup group) => group switch
+    {
+        AudioGroup.Master => MasterVolume,
+        AudioGroup.Music => MusicVolume,
+        AudioGroup.Ambience => AmbienceVolume,
+        AudioGroup.Effects => EffectsVolume,
+        AudioGroup.Ui => UiVolume,
+        _ => MasterVolume,
+    };
+
+    /// <summary>Устанавливает громкость группы с клампом в [0; 1].</summary>
+    /// <param name="group">Группа громкости.</param>
+    /// <param name="value">Новое значение.</param>
+    public void SetVolume(AudioGroup group, float value)
+    {
+        float fallback = AudioMixMath.DefaultVolume(group);
+        float clamped = ClampVolume(value, fallback);
+        switch (group)
+        {
+            case AudioGroup.Master:
+                MasterVolume = clamped;
+                break;
+            case AudioGroup.Music:
+                MusicVolume = clamped;
+                break;
+            case AudioGroup.Ambience:
+                AmbienceVolume = clamped;
+                break;
+            case AudioGroup.Effects:
+                EffectsVolume = clamped;
+                break;
+            case AudioGroup.Ui:
+                UiVolume = clamped;
+                break;
+        }
+    }
+
+    /// <summary>Сериализует настройки в отформатированный JSON (camelCase, инвариантная культура).</summary>
+    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+
+    /// <summary>Разбирает JSON настроек; при ошибке возвращает false и настройки по умолчанию.</summary>
+    /// <param name="json">Текст JSON.</param>
+    /// <param name="settings">Результат (нормализованный) либо новые настройки по умолчанию при ошибке.</param>
+    /// <returns><see langword="true"/>, если JSON успешно разобран.</returns>
+    public static bool TryFromJson(string? json, out GameSettings settings)
+    {
+        settings = new GameSettings();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            GameSettings? parsed = JsonSerializer.Deserialize<GameSettings>(json, JsonOptions);
+            if (parsed == null)
+            {
+                return false;
+            }
+
+            parsed.Normalize();
+            settings = parsed;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static float ClampVolume(float value, float fallback)
+    {
+        if (!float.IsFinite(value))
+        {
+            return fallback;
+        }
+
+        return Math.Clamp(value, 0f, 1f);
+    }
+}

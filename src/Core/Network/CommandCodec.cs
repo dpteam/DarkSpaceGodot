@@ -97,6 +97,12 @@ public static class CommandCodec
                 break;
             case AbandonRunCommand:
                 break;
+            case SetAutoNavigateCommand autoNavigate:
+                obj["engage"] = autoNavigate.Engage;
+                break;
+            case SetCascadeDriveCommand cascadeDrive:
+                obj["engage"] = cascadeDrive.Engage;
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -160,6 +166,8 @@ public static class CommandCodec
                 CommandType.Refuel => new RefuelCommand(playerId, sequence),
                 CommandType.NextRun => new NextRunCommand(playerId, sequence),
                 CommandType.AbandonRun => new AbandonRunCommand(playerId, sequence),
+                CommandType.SetAutoNavigate => new SetAutoNavigateCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
+                CommandType.SetCascadeDrive => new SetCascadeDriveCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }
