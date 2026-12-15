@@ -11,13 +11,14 @@ public sealed class GuideCatalogTests
 
     private static readonly string[] ExpectedSectionIds =
     {
-        "how-to-read", "survival", "astronomy", "physics",
+        "how-to-read", "flight-and-run", "survival", "astronomy", "physics",
         "architect", "retro", "salvage", "dlc-and-future",
     };
 
     private static readonly string[] ExpectedSectionTitles =
     {
         "Как читать",
+        "Смена и полёт",
         "Первые 30 дней",
         "Навигация по звёздам",
         "Законы пустоты",
@@ -50,11 +51,11 @@ public sealed class GuideCatalogTests
     }
 
     [Fact]
-    public void DefaultCatalog_HasEightRequiredSectionsInOrder()
+    public void DefaultCatalog_HasNineRequiredSectionsInOrder()
     {
         GuideCatalog catalog = GuideCatalog.Default;
 
-        Assert.Equal(8, catalog.Sections.Count);
+        Assert.Equal(9, catalog.Sections.Count);
         Assert.Equal(ExpectedSectionIds, catalog.Sections.Select(section => section.Id).ToArray());
         Assert.Equal(ExpectedSectionTitles, catalog.Sections.Select(section => section.Title).ToArray());
     }
@@ -71,6 +72,11 @@ public sealed class GuideCatalogTests
             {
                 Assert.InRange(section.Entries.Length, 2, 3);
             }
+            else if (section.Id is "flight-and-run" or "physics" or "dlc-and-future")
+            {
+                // Практические разделы и раздел планов крупнее лорных: до 10 статей.
+                Assert.InRange(section.Entries.Length, 5, 10);
+            }
             else
             {
                 Assert.InRange(section.Entries.Length, 5, 7);
@@ -80,7 +86,7 @@ public sealed class GuideCatalogTests
         }
 
         int total = catalog.Sections.Sum(section => section.Entries.Length);
-        Assert.InRange(total, 45, 55);
+        Assert.InRange(total, 60, 70);
     }
 
     [Fact]
@@ -331,12 +337,25 @@ public sealed class GuideCatalogTests
     [InlineData("колобками")]
     [InlineData("256 галактик")]
     [InlineData("QQ23")]
-    [InlineData("34 кредита")]
+    [InlineData("2 кр./ед.")]
     [InlineData("20-30 минут")]
     [InlineData("Орден Хранителей")]
     [InlineData("Синдикат Пустоты")]
     [InlineData("Великий Архитектор")]
     [InlineData("281 474 976 712 644")]
+    [InlineData("149 597 870.7")]
+    [InlineData("6371 км")]
+    [InlineData("0.0046505")]
+    [InlineData("Каскадёр")]
+    [InlineData("Автонавигация")]
+    [InlineData("трёх каскадов")]
+    [InlineData("ШЛЮЗ 3")]
+    [InlineData("WASD")]
+    [InlineData("квота 2500 кр")]
+    [InlineData("Доставка")]
+    [InlineData("Разведка")]
+    [InlineData("Снабжение")]
+    [InlineData("трюм")]
     [InlineData("0.1.0")]
     [InlineData("999 кр.")]
     public void Content_CoversRequiredTopics(string keyword)
