@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **1368 unit + 31 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **1586 unit + 31 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,31 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Вторая волна субагентов: фото-режим, HRTF, «Чернильница», обёртки, ровер, бой, A-Life 2a, быстрые победы меню — 2026-12-16
+
+- **EventDirector Phase 0 «Чернильница» (`c6504cd`):** `src/Core/Events/**` — 8 карт с выборами/таймаутами/
+  кулдаунами, взвешенная колода/reshuffle, `EventOutcome` как данные, JSON; `docs/event-director-phase0.md`.
+- **Редкие контракты-обёртки (`9a803c8`):** «Проклятый тостер», «Торт особой важности», «Товарищ по грузу»
+  (производный сид, не чаще 1 на доску ≈11%, метка `РЕДКОЕ`, детерминированные бонусы/штрафы и
+  уведомления; схема снимка/golden не менялись); `docs/rare-contract-wrappers.md`.
+- **HRTF и вакуумная акустика (`3f5b093`):** `HrtfSpatializer` (ITD/ILD/pinna/дистанция, пресеты
+  Headphones/Speakers/LowSpec/Bypass), `AcousticEnvironment` (Vacuum: воздух 0, корпус ФНЧ 320 Гц,
+  радио/борт без фильтра; Cockpit/StationInterior/PlanetAtmosphere/Underwater), `AudioDirector`
+  (`PlayUiSpatial/PlayVoiceSpatial/PlaySfxSpatial`, HRTF для MapPing/TargetLock/тревог/голосов,
+  hull-тракт для plasma_* в вакууме); `docs/audio-hrtf.md`.
+- **Combat Phase 0 (`7a617fb`):** `src/Core/Combat/**` — ENG/SYS/WEP, тепло/перегрев, щиты по дугам,
+  импульсы/лучи/ракеты/ECM/lock, 4 лорных профиля, JSON; `docs/combat-phase0.md`.
+- **Rover Phase 0 (`f4dfa1d`):** `src/Core/Rover/**` — движение по `PlanetTerrain` (уклон/сцепление/
+  опрокидывание/границы), батарея/рекуперация, груз `ItemContainer` 8/60, апгрейды, бур по биомам, JSON;
+  `docs/rover-phase0.md`.
+- **Menu quick wins (`52db582`):** «Что нового»/версия в меню, пресеты громкости, «Скопировать
+  диагностику», честная подпись «Продолжить», геймпад-глифы; `docs/menu-quick-wins.md`.
+- **Фото-режим (`c036c8a`):** `F9` — обзор кабина/внешний вид, зум/FOV, фильтры ОБЫЧНЫЙ/PS1/Ч-Б/СЕПИЯ/CRT,
+  сетка, скрытие HUD (`H`), PNG в `user://screenshots/` без HUD; `InputContext.PhotoMode`; `docs/photo-mode.md`.
+- **A-Life Phase 2a (`a8e5402`):** `TrafficLedger`, `NewsQueue` с задержкой, `WorldDirector`,
+  `DeficitSignal`, JSON, read-only мост к `LivingUniverse`; `docs/alife-phase2a.md`.
+- **Проверки:** сборка 0/0; **1586 unit + 31 integration**; headless smoke меню/хаба/полёта — exit 0.
 
 #### Волна фич и багфиксов после кооп-плейтеста (пинги, A-Life станции, инвентарь Phase 0, сходка, диковинки, сеть, станция, полёт, переходы) — 2026-12-16
 
