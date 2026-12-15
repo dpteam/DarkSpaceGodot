@@ -1992,7 +1992,6 @@ public partial class SystemFlightView : Node3D
         if (_pauseMenu is not null)
         {
             _pauseMenu.Close();
-            _pauseMenu.Visible = false;
         }
         if (_netMode != NetSessionMode.Off)
         {
