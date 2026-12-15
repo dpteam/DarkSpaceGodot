@@ -34,6 +34,19 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Фикс сингл-старта со станции и паузы в хабе — 2026-12-16
+
+- **Одиночное «Продолжить»:** после загрузки сохранения идёт через `ResolveHubPlace` + `StartHub` (3D-хаб
+  станции → шлюз → сцена старта → портал → полёт) под непрозрачным порталом, а не сразу в `SystemFlightView`.
+  «Новая игра» уже так делала; прямой старт «с корабля в космосе» в сингле убран (сетевой флоу не менялся).
+- **Пауза в хабе станции:** `StationHubView.PauseRequested` → `MainMenu` открывает `PauseMenuPanel`
+  (`OpenForStation`, слой 30): Продолжить / Настройки / Путеводитель / «В меню (отменить новую игру / выйти в
+  меню)» с подтверждением / «Выход из игры»; `SetInputBlocked(true)` + `Controls.Push(InputContext.Pause)`,
+  мышь отпущена; в доковом хабе поверх полёта `Esc` по-прежнему возвращает в корабль.
+- `PromptFormatter.StationHint`: «Esc — пауза»; доки `docs/hub-pause-continue-fix.md`, `docs/pause-menu.md`,
+  `docs/station-hub-world.md`. Проверено: сборка 0/0, 829 unit + 22 integration, headless/оконные прогоны
+  newgame/continue/quit (0 ошибок); мастер-сервер не трогался.
+
 #### Пауза, реальные планеты/космос в меню, идеи и патч 0.2.1-Alpha2 — 2026-12-15
 
 - **Пауза (`fe90ef1`):** `PauseMenuPanel` + `InputContext.Pause` + интеграция в `SystemFlightView`:

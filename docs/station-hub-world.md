@@ -93,7 +93,7 @@
 | `Space` | Прыжок (только с земли/в пределах coyote time; удержание не даёт бесконечных прыжков) |
 | Мышь | Вращение камеры (yaw/pitch), `Input.MouseMode = Captured` на время прогулки |
 | `E` (или `Enter`) | Взаимодействие с ближайшей точкой в радиусе ~2.2 м |
-| `Esc` | Если задан `onCancel` — `Cancel()` (возврат в меню); иначе `Skip()` (посадка). При открытой модальной панели (`SetInputBlocked(true)`) `Esc` хабу не принадлежит — его обрабатывает UI |
+| `Esc` | Если у хаба есть подписчик `PauseRequested` (хаб из главного меню: «Новая игра»/«Продолжить») — мгновенно поднимает `PauseRequested`, и паузу открывает интегратор (`PauseMenuPanel`); иначе — прежнее поведение: при заданном `onCancel` `Cancel()` (доковый хаб возвращается в полёт), без `onCancel` — `Skip()` (посадка). При открытой модальной панели (`SetInputBlocked(true)`) `Esc` хабу не принадлежит — его обрабатывает UI |
 | ЛКМ | Если захват мыши был потерян (alt-tab) — вернуть захват |
 | Во время сцены старта | `Enter` / `Space` / `Esc` / ЛКМ — пропустить сцену (`Skip()` → `onBoardShip`) |
 
@@ -151,6 +151,7 @@ public event Action? RefuelKioskActivated;
 public event Action<string, string>? NpcInteracted;      // (npcId, displayName)
 public event Action? BoardingRequested;
 public event Action<HubInteractable>? InteractableActivated;
+public event Action? PauseRequested;                     // Esc/B/Start в прогулке; если есть подписчик — интегратор открывает паузу вместо Cancel()
 ```
 
 ### 5.3. Методы
@@ -192,7 +193,7 @@ public void SetCameraYaw(float yawRadians);// принудительно зад�
 
 - **Сцена старта:** `PlayLaunchSequence()` / `BoardingRequested` → белая вспышка (0.28–0.8 с), корабль «Утренняя Звезда» у станции: зажигание (0.5–1.05 с), отход по дуге с пламенем, свечением, искрами и светом двигателя (до 3.65 с), карточка «БОРТ <код> · «УТРЕННЯЯ ЗВЕЗДА»» и печать «СМЕНА НАЧАЛАСЬ · ДА ХРАНИТ ВАС АРХИТЕКТОР» (с 1.2/1.65 с); на 3.8–4.5 с — финальная вспышка → тёмный кадр → `Finished` + `onBoardShip`. Итого ≈ 4.5 с.
 - **Мышь:** захват (`Captured`) устанавливается в `Begin` и возвращается после `SetInputBlocked(false)`; отпускается (`Visible`) при `SetInputBlocked(true)`, `Cancel`, `Skip`, завершении посадки и выходе из дерева. В headless-режиме режим мыши не переключается.
-- **`Esc`:** при `onCancel != null` вызывает `Cancel()`; если `onCancel` не задан — `Skip()` (посадка). При `SetInputBlocked(true)` хаб не обрабатывает ввод и не помечает события обработанными — клавиши/клики доходят до панели UI.
+- **`Esc`:** если на `PauseRequested` кто-то подписан (хаб из главного меню), поднимает `PauseRequested` без `Cancel()`/`Skip()`; подписчик обязан вызвать `SetInputBlocked(true)` и показать панель. Без подписчика — прежнее поведение: при `onCancel != null` вызывает `Cancel()`; если `onCancel` не задан — `Skip()` (посадка). При `SetInputBlocked(true)` хаб не обрабатывает ввод и не помечает события обработанными — клавиши/клики доходят до панели UI.
 - **Модальные панели:** пока `SetInputBlocked(true)`, физика продолжает удерживать игрока на полу, но горизонтальная скорость обнуляется, ввод игнорируется, промпт и верхняя подсказка скрыты; HUD-заголовки остаются.
 - **Повторный запуск:** `Begin` после `Cancel`/`Skip`/завершения запускает прогулку заново (позиция, камера, экипаж, HUD, створки шлюза сбрасываются).
 - **Ввод во время старта:** `Enter`/`Space`/`Esc`/ЛКМ → `Skip()` (мгновенное завершение с `onBoardShip`). После завершения `IsPlaying == false`, 3D скрыта, HUD показывает непрозрачный тёмный кадр до смены сцены интегратором.
@@ -256,8 +257,18 @@ private void OnNewGame()
         planetType: planetType,
         crewCount: 1,                       // 2–4 в кооп-лобби
         onBoardShip: OnHubBoardShip,        // вызывается после сцены старта (~4.5 с) — переход в полёт
-        onCancel: OnHubCancelled);          // Esc без модальной панели — возврат в меню
+        onCancel: OnHubCancelled);          // Cancel() (в т.ч. подтверждённый «В меню» из паузы) — возврат в меню
+    _hub.PauseRequested += OnHubPauseRequested; // Esc/B/Start → PauseMenuPanel на CanvasLayer 30 (см. docs/pause-menu.md §4.4)
     Log.Info("MainMenu", $"Запуск хаба станции: «{stationName}», {planetType}, сид 0x{seed:X16}.");
+}
+
+private void OnHubPauseRequested()
+{
+    if (_hub is null || _hubPauseOpen || !_hub.IsPlaying || _hub.IsInputBlocked || _hub.IsLaunching) return;
+    _hubPauseOpen = true;
+    _hub.SetInputBlocked(true);
+    _hubPauseMenu.OpenForStation(_hub.StationName, _hubFromContinue);
+    Controls.Push(InputContext.Pause);
 }
 
 private void OpenMissionBoard()
@@ -294,7 +305,7 @@ private void FreeHub()
 }
 ```
 
-**«Продолжить»** — без изменений (сразу в `SystemFlightView`, без хаба). **Будущий доступ из докового полёта:** когда `SystemFlightView` научится «выйти на станцию» (например, по клавише у пристыкованной станции), он может тем же способом создать `StationHubView`, вызвать `Begin(worldSeed, stationName, planetType, crewCount, onBoardShip: () => вернуться в полёт, onCancel: () => вернуться в полёт)`, а по возвращении — `Teleport("start")`/`"airlock"` для нужной точки. Сцена не зависит от `MainMenu` и `GameContext`: все параметры приходят в `Begin`.
+**«Продолжить» (одиночная игра):** после загрузки сохранения также вызывает `GameContext.StartNew(save.World.WorldSeed)`, `ResolveHubPlace(seed)` и `StartHub(seed, stationName, planetType, systemIndex, fromContinue: true)` под непрозрачным порталом (`_warp.Release`), без `PendingMissionOffer`. После посадки в шлюзе — обычная сцена старта и переход в `SystemFlightView`. При активной `NetSession` «Продолжить» и сетевое лобби работают по-прежнему: сразу `SystemFlightView` без хаба. **Будущий доступ из докового полёта:** когда `SystemFlightView` научится «выйти на станцию» (например, по клавише у пристыкованной станции), он может тем же способом создать `StationHubView`, вызвать `Begin(worldSeed, stationName, planetType, crewCount, onBoardShip: () => вернуться в полёт, onCancel: () => вернуться в полёт)`, а по возвращении — `Teleport("start")`/`"airlock"` для нужной точки. Сцена не зависит от `MainMenu` и `GameContext`: все параметры приходят в `Begin`.
 
 **Замечания по интеграции:**
 - Хаб рисует собственный HUD (`HubHudOverlay`, слой 10): заголовок станции/комнаты, верхнюю подсказку и промпт. Панели UI-агента должны быть на слое ≥ 10 (лучше 20), чтобы перекрывать промпт; при `SetInputBlocked(true)` промпт и подсказка скрываются сами.

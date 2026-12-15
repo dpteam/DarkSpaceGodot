@@ -24,6 +24,16 @@ public enum PauseMenuMode
     Client,
 }
 
+/// <summary>Где открыта пауза: в полёте или в 3D-хабе станции (влияет на тексты и подсказки).</summary>
+public enum PauseMenuContext
+{
+    /// <summary>Полёт / «Полётный лист»: пауза поверх симуляции.</summary>
+    Flight,
+
+    /// <summary>Свободный 3D-хаб станции: игрок замер на станции, симуляция смены ещё не началась.</summary>
+    StationHub,
+}
+
 /// <summary>Что именно подтвердил игрок в паузе (реакцию выполняет вид полёта).</summary>
 public enum PauseLeaveKind
 {
@@ -127,6 +137,8 @@ public partial class PauseMenuPanel : Control
 
     private readonly List<PauseItem> _items = new();
     private PauseMenuMode _mode = PauseMenuMode.Single;
+    private PauseMenuContext _context = PauseMenuContext.Flight;
+    private bool _hubFromContinue;
     private string _sessionInfo = string.Empty;
     private int _selected;
     private bool _confirming;
@@ -163,8 +175,25 @@ public partial class PauseMenuPanel : Control
     /// <param name="mode">Режим (одиночный/хост/клиент) — влияет на тексты и пункт выхода.</param>
     /// <param name="sessionInfo">Строка сессии для шапки панели (может быть пустой).</param>
     public void Open(PauseMenuMode mode, string sessionInfo)
+        => Open(mode, sessionInfo, PauseMenuContext.Flight, hubFromContinue: false);
+
+    /// <summary>
+    /// Показывает паузу в 3D-хабе станции (запуск из главного меню: «Новая игра» или «Продолжить»).
+    /// Пункт выхода подписывается под контекст: отмена новой игры или выход из текущей сессии.
+    /// </summary>
+    /// <param name="stationName">Название станции для строки сессии (может быть пустой).</param>
+    /// <param name="hubFromContinue"><see langword="true"/> — хаб открыт кнопкой «Продолжить».</param>
+    public void OpenForStation(string stationName, bool hubFromContinue = false)
+    {
+        string info = string.IsNullOrWhiteSpace(stationName) ? string.Empty : $"СТАНЦИЯ «{stationName}»";
+        Open(PauseMenuMode.Single, info, PauseMenuContext.StationHub, hubFromContinue);
+    }
+
+    private void Open(PauseMenuMode mode, string sessionInfo, PauseMenuContext context, bool hubFromContinue)
     {
         _mode = mode;
+        _context = context;
+        _hubFromContinue = hubFromContinue;
         _sessionInfo = sessionInfo ?? string.Empty;
         BuildItems();
         _selected = 0;
@@ -173,6 +202,8 @@ public partial class PauseMenuPanel : Control
         AudioDirector.PlayUi(UiCue.PanelOpen);
         QueueRedraw();
     }
+
+    private bool IsStationHub => _context == PauseMenuContext.StationHub;
 
     /// <summary>Скрывает панель и закрывает вложенные оверлеи, снимая их контексты ввода.</summary>
     /// <param name="playSound">Проигрывать ли звук закрытия панели.</param>
@@ -377,7 +408,7 @@ public partial class PauseMenuPanel : Control
             RunUiFormat.Green);
 
         string subtitle = _mode == PauseMenuMode.Single
-            ? "СИМУЛЯЦИЯ НА ПАУЗЕ · СМЕНА ОСТАНОВЛЕНА"
+            ? (IsStationHub ? "СТАНЦИЯ НА ПАУЗЕ · ИГРОК ЗАМЕР" : "СИМУЛЯЦИЯ НА ПАУЗЕ · СМЕНА ОСТАНОВЛЕНА")
             : "СИМУЛЯЦИЯ ПРОДОЛЖАЕТСЯ — ВЫ В СЕТЕВОЙ ИГРЕ";
         DrawString(
             font,
@@ -576,7 +607,9 @@ public partial class PauseMenuPanel : Control
         {
             PauseMenuMode.Host => "Закрыть комнату и выйти в меню",
             PauseMenuMode.Client => "Покинуть комнату",
-            _ => "В меню (смена будет потеряна)",
+            _ => IsStationHub
+                ? (_hubFromContinue ? "В меню (выйти в меню)" : "В меню (отменить новую игру)")
+                : "В меню (смена будет потеряна)",
         },
         PauseItem.Quit => "Выход из игры",
         _ => string.Empty,
@@ -584,18 +617,26 @@ public partial class PauseMenuPanel : Control
 
     private string ItemDescription(PauseItem item) => item switch
     {
-        PauseItem.Continue => "Вернуться в полёт — мышь снова захвачена.",
+        PauseItem.Continue => IsStationHub
+            ? "Вернуться на станцию — мышь снова захвачена."
+            : "Вернуться в полёт — мышь снова захвачена.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
         PauseItem.Leave => _mode switch
         {
             PauseMenuMode.Host => "Комната закроется для всех. Потребуется подтверждение.",
             PauseMenuMode.Client => "Выход из комнаты в главное меню.",
-            _ => "Смена будет потеряна. Потребуется подтверждение.",
+            _ => IsStationHub
+                ? (_hubFromContinue
+                    ? "Выход в главное меню. Потребуется подтверждение."
+                    : "Новая игра отменится. Потребуется подтверждение.")
+                : "Смена будет потеряна. Потребуется подтверждение.",
         },
         PauseItem.Quit => _mode == PauseMenuMode.Host
             ? "Комната закроется для всех, игра завершится."
-            : "Закрыть игру. Прогресс текущей смены не сохраняется.",
+            : IsStationHub
+                ? "Закрыть игру. Прогресс станции не сохраняется."
+                : "Закрыть игру. Прогресс текущей смены не сохраняется.",
         _ => string.Empty,
     };
 
@@ -754,10 +795,15 @@ public partial class PauseMenuPanel : Control
 
     private (string Title, string Line1, string Line2) ConfirmationText() => _confirmKind switch
     {
-        PauseLeaveKind.ToMenu => (
-            "ВЫЙТИ В МЕНЮ?",
-            "Прогресс смены не сохраняется.",
-            "Корабль и контракты будут потеряны."),
+        PauseLeaveKind.ToMenu => IsStationHub
+            ? (
+                "ВЫЙТИ В МЕНЮ?",
+                _hubFromContinue ? "Текущая смена не сохраняется." : "Новая игра будет отменена.",
+                "Вы вернётесь в главное меню.")
+            : (
+                "ВЫЙТИ В МЕНЮ?",
+                "Прогресс смены не сохраняется.",
+                "Корабль и контракты будут потеряны."),
         PauseLeaveKind.CloseRoom => (
             "ЗАКРЫТЬ КОМНАТУ?",
             "Комната закроется для всех игроков.",
@@ -769,7 +815,7 @@ public partial class PauseMenuPanel : Control
         _ => (
             "ВЫЙТИ ИЗ ИГРЫ?",
             _mode == PauseMenuMode.Host ? "Комната закроется для всех." : "Настройки будут сохранены.",
-            "Прогресс смены не сохраняется."),
+            IsStationHub ? "Прогресс станции не сохраняется." : "Прогресс смены не сохраняется."),
     };
 
     private void OpenSettings()

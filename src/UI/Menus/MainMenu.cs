@@ -12,6 +12,7 @@ using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
@@ -40,6 +41,9 @@ public partial class MainMenu : Control
     private const string HubScene = "res://src/Gameplay/Station/StationHubView.tscn";
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
+
+    /// <summary>Слой паузы хаба: выше HUD хаба (10) и UI-контроллера хаба (20), ниже WarpOverlay (90) и Ps1Overlay (100).</summary>
+    private const int HubPauseLayerIndex = 30;
     private static readonly InputAction[] GuideNavigateActions =
     {
         InputAction.UiLeft, InputAction.UiRight, InputAction.UiPageUp, InputAction.UiPageDown,
@@ -74,6 +78,10 @@ public partial class MainMenu : Control
     private bool _netGameTransition;
     private StationHubView? _hub;
     private StationHubController? _hubController;
+    private CanvasLayer _hubPauseLayer = null!;
+    private PauseMenuPanel _hubPauseMenu = null!;
+    private bool _hubPauseOpen;
+    private bool _hubFromContinue;
     private ulong _hubSeed;
     private bool _quitting;
     private string _lastHints = string.Empty;
@@ -128,6 +136,15 @@ public partial class MainMenu : Control
         _lobbyPanel = new MultiplayerLobbyPanel { Name = "MultiplayerLobby" };
         AddChild(_lobbyPanel);
         _lobbyPanel.Closed += OnMultiplayerLobbyClosed;
+
+        // Пауза 3D-хаба станции (New Game/Continue): отдельный CanvasLayer поверх HUD/панелей хаба.
+        _hubPauseLayer = new CanvasLayer { Name = "HubPauseLayer", Layer = HubPauseLayerIndex };
+        AddChild(_hubPauseLayer);
+        _hubPauseMenu = new PauseMenuPanel { Name = "HubPauseMenu", Visible = false };
+        _hubPauseLayer.AddChild(_hubPauseMenu);
+        _hubPauseMenu.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _hubPauseMenu.ResumeRequested += OnHubPauseResumeRequested;
+        _hubPauseMenu.LeaveRequested += OnHubPauseLeaveRequested;
 
         _netSession = NetSession.Instance;
         if (_netSession != null)
@@ -496,7 +513,7 @@ public partial class MainMenu : Control
         GameContext.StartNew(seed);
         AudioDirector.PlayUi(UiCue.Confirm);
         (string stationName, PlanetType planetType, int systemIndex) = ResolveHubPlace(seed);
-        StartHub(seed, stationName, planetType, systemIndex);
+        StartHub(seed, stationName, planetType, systemIndex, fromContinue: false);
     }
 
     /// <summary>
@@ -551,17 +568,20 @@ public partial class MainMenu : Control
         }
     }
 
-    private void StartHub(ulong seed, string stationName, PlanetType planetType, int systemIndex)
+    private void StartHub(ulong seed, string stationName, PlanetType planetType, int systemIndex, bool fromContinue)
     {
+        CloseHubPause(playSound: false);
         var scene = GD.Load<PackedScene>(HubScene);
         _hub = scene.Instantiate<StationHubView>();
         _hub.Name = "StationHub";
         _hub.AutoStartOnReady = false;
+        _hub.PauseRequested += OnHubPauseRequested;
         AddChild(_hub);
 
         // 3D-хаб рисуется в корневом viewport под 2D-канвасом меню, поэтому прячем фон/меню/статус.
         SetMenuVisualsVisible(false);
         _hubSeed = seed;
+        _hubFromContinue = fromContinue;
         _hub.Begin(
             worldSeed: seed,
             stationName: stationName,
@@ -586,7 +606,99 @@ public partial class MainMenu : Control
         AudioDirector.SetState(AudioState.Menu, seed, MenuAmbienceFadeOutSeconds);
         Log.Info(
             "MainMenu",
-            $"Запуск 3D-хаба станции: «{_hub.StationName}», планета {planetType}, система {systemIndex}, сид 0x{seed:X16}.");
+            $"Запуск 3D-хаба станции ({(fromContinue ? "Продолжить" : "Новая игра")}): «{_hub.StationName}», планета {planetType}, система {systemIndex}, сид 0x{seed:X16}.");
+    }
+
+    private void OnHubPauseRequested()
+    {
+        if (_hub is null || _hubPauseOpen || _warp.IsTransitioning || !_hub.IsPlaying || _hub.IsInputBlocked || _hub.IsLaunching)
+        {
+            return;
+        }
+
+        _hubPauseOpen = true;
+        _hub.SetInputBlocked(true);
+        _hubPauseMenu.OpenForStation(_hub.StationName, _hubFromContinue);
+        Controls.Push(InputContext.Pause);
+        Log.Info("MainMenu", "Пауза станции открыта.");
+    }
+
+    private void OnHubPauseResumeRequested()
+    {
+        if (!_hubPauseOpen)
+        {
+            return;
+        }
+
+        CloseHubPause();
+        Log.Info("MainMenu", "Пауза станции закрыта: возврат в хаб.");
+    }
+
+    private void OnHubPauseLeaveRequested(PauseLeaveKind kind)
+    {
+        if (kind == PauseLeaveKind.Quit)
+        {
+            OnHubPauseQuit();
+            return;
+        }
+
+        if (!_hubPauseOpen)
+        {
+            return;
+        }
+
+        StationHubView? hub = _hub;
+        CloseHubPause();
+        if (hub != null && GodotObject.IsInstanceValid(hub) && hub.IsPlaying)
+        {
+            // Cancel синхронно поднимет onCancel -> OnHubCancelled (FreeHub + возврат меню).
+            hub.Cancel();
+        }
+        else
+        {
+            OnHubCancelled();
+        }
+    }
+
+    private void OnHubPauseQuit()
+    {
+        if (_quitting)
+        {
+            return;
+        }
+
+        _quitting = true;
+        CloseHubPause(playSound: false);
+        FreeHub();
+        Controls.Reset(InputContext.Menu);
+        SetMenuVisualsVisible(true);
+        AudioDirector.PlayUi(UiCue.Back);
+        AudioDirector.StopAll(QuitFadeSeconds);
+        SettingsStore.SaveNowIfDirty();
+        Log.Info("MainMenu", "Выход из игры из паузы станции.");
+        SceneTreeTimer timer = GetTree().CreateTimer(QuitDelaySeconds);
+        timer.Timeout += () => GetTree().Quit();
+    }
+
+    private void CloseHubPause(bool playSound = true)
+    {
+        if (!_hubPauseOpen)
+        {
+            return;
+        }
+
+        _hubPauseOpen = false;
+        _hubPauseMenu.Close(playSound);
+        if (Controls.In(InputContext.Pause))
+        {
+            // Смена контекста взводит release-гейт: зажатый Esc не переоткроет паузу и не уйдёт в хаб.
+            Controls.Pop(InputContext.Pause);
+        }
+
+        if (_hub != null && GodotObject.IsInstanceValid(_hub) && _hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
     }
 
     private void OnHubBoardShip()
@@ -606,23 +718,31 @@ public partial class MainMenu : Control
 
     private void OnHubCancelled()
     {
-        // Esc в хабе без модальной панели — отмена «Новой игры»: возвращаем меню без смены сцены.
+        // Подтверждённый выход из паузы (или отмена вне панели): возвращаем меню без смены сцены.
+        bool fromContinue = _hubFromContinue;
+        CloseHubPause(playSound: false);
+        _hubFromContinue = false;
         FreeHub();
         GameContext.SetPendingMissionOffer(null);
         Controls.Reset(InputContext.Menu);
         SetMenuVisualsVisible(true);
         AudioDirector.SetState(AudioState.Menu, _hubSeed, MenuAmbienceFadeOutSeconds);
-        GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
-        Log.Info("MainMenu", "3D-хаб станции отменён игроком.");
+        Button focus = fromContinue && !_continueButton.Disabled
+            ? _continueButton
+            : GetNode<Button>("Layout/Menu/NewGameButton");
+        focus.CallDeferred(Control.MethodName.GrabFocus);
+        Log.Info("MainMenu", fromContinue ? "3D-хаб станции закрыт: возврат в главное меню." : "3D-хаб станции отменён игроком.");
     }
 
     private void FreeHub()
     {
+        CloseHubPause(playSound: false);
         if (_hub is null)
         {
             return;
         }
 
+        _hub.PauseRequested -= OnHubPauseRequested;
         _hubController?.Dispose();
         _hubController = null;
         _hub.QueueFree();
@@ -670,6 +790,7 @@ public partial class MainMenu : Control
     private async Task ContinueAsync()
     {
         // Сразу втягиваем меню в портал: загрузка идёт, пока портал держится непрозрачным.
+        bool networkSession = _netSession is { IsActive: true };
         _warp.BeginAbsorb(WarpOverlay.DefaultAbsorb);
 
         var session = GameContext.GetOrCreate();
@@ -684,8 +805,20 @@ public partial class MainMenu : Control
 
             GameContext.StartNew(save.World.WorldSeed);
             Log.Info("MainMenu", $"Продолжение игры. Игрок «{save.Metadata.PlayerName}».");
-            if (!_warp.SwapSceneAndRelease(GameScene, WarpOverlay.DefaultRelease))
+            if (networkSession)
             {
+                // Сетевая сессия продолжает стартовать сразу в полёт (лобби/комната не меняются).
+                if (!_warp.SwapSceneAndRelease(GameScene, WarpOverlay.DefaultRelease))
+                {
+                    _warp.Release(WarpOverlay.DefaultRelease);
+                }
+            }
+            else
+            {
+                // Одиночное «Продолжить» идёт тем же путём, что «Новая игра»: сначала 3D-хаб станции.
+                ulong seed = save.World.WorldSeed;
+                (string stationName, PlanetType planetType, int systemIndex) = ResolveHubPlace(seed);
+                StartHub(seed, stationName, planetType, systemIndex, fromContinue: true);
                 _warp.Release(WarpOverlay.DefaultRelease);
             }
         }
@@ -814,6 +947,12 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _ExitTree()
     {
+        if (_hubPauseOpen && _hubPauseMenu != null)
+        {
+            _hubPauseOpen = false;
+            _hubPauseMenu.Close(playSound: false);
+        }
+
         if (_netSession != null)
         {
             _netSession.GameStarted -= OnNetGameStarted;

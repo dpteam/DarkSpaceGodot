@@ -367,11 +367,11 @@ public static class PromptFormatter
     {
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [H] — путеводитель · [Esc] — меню";
+            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [H] — путеводитель · [Esc] — пауза";
         }
 
         return Format(
-            "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {guide} путеводитель · {pause} меню",
+            "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
     }

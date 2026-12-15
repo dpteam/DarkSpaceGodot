@@ -30,7 +30,8 @@ namespace DarkSpace.Gameplay.Station;
 /// <see cref="MissionTerminalActivated"/>, <see cref="RefuelKioskActivated"/>, <see cref="NpcInteracted"/>,
 /// <see cref="BoardingRequested"/>, <see cref="InteractableActivated"/> и вызывает <see cref="SetInputBlocked"/>,
 /// пока открыта модальная панель. Посадка на корабль запускает короткую сцену старта внутри хаба и затем
-/// вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели вызывает <see cref="Cancel"/>.
+/// вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели поднимает <see cref="PauseRequested"/>
+/// (если есть подписчик — пауза интегратора), иначе вызывает <see cref="Cancel"/>.
 /// </para>
 /// </remarks>
 public partial class StationHubView : Node3D
@@ -121,6 +122,14 @@ public partial class StationHubView : Node3D
 
     /// <summary>Общее событие: сработала любая интерактивная точка (поднимается вместе со специфичным событием).</summary>
     public event Action<HubInteractable>? InteractableActivated;
+
+    /// <summary>
+    /// Событие: игрок нажал Esc/B/Start в прогулке по станции и интегратор хочет открыть паузу.
+    /// Если на событие кто-то подписан, <c>Esc</c> не вызывает <see cref="Cancel"/> и не завершает прогулку:
+    /// интегратор сам блокирует ввод (<see cref="SetInputBlocked"/>) и показывает панель паузы.
+    /// Если подписчиков нет (например, доковый хаб поверх полёта), сохраняется прежнее поведение <c>Esc</c>.
+    /// </summary>
+    public event Action? PauseRequested;
 
     private HubPhase _phase = HubPhase.Idle;
     private bool _startedOnce;
@@ -310,7 +319,7 @@ public partial class StationHubView : Node3D
     /// <param name="planetType">Тип планеты для палитры планеты за окнами и в сцене старта.</param>
     /// <param name="crewCount">Размер экипажа 1–4: спутники с другими окрасами идут следом за игроком.</param>
     /// <param name="onBoardShip">Callback после завершения сцены старта корабля (переход в полёт); также поднимается <see cref="FinishedEventHandler"/>.</param>
-    /// <param name="onCancel">Callback отмены (Esc без модальной панели или <see cref="Cancel"/>); также поднимается <see cref="CancelledEventHandler"/>.</param>
+    /// <param name="onCancel">Callback отмены (<see cref="Cancel"/> или Esc без модальной панели и без подписчика <see cref="PauseRequested"/>); также поднимается <see cref="CancelledEventHandler"/>.</param>
     public void Begin(
         ulong worldSeed,
         string stationName,
@@ -709,6 +718,20 @@ public partial class StationHubView : Node3D
         if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.PaletteOpen))
         {
             OpenHubGuide();
+            return;
+        }
+
+        if (PauseRequested != null)
+        {
+            // Интегратор открывает паузу (MainMenu): Esc/B/Start — мгновенно, без удержания и выхода в меню.
+            _exitHold.Reset();
+            _hud.HoldProgress = 0f;
+            _hud.HoldLabel = string.Empty;
+            if (Controls.PressedOnce(InputAction.UiPause))
+            {
+                PauseRequested.Invoke();
+            }
+
             return;
         }
 
