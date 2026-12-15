@@ -103,16 +103,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
-          Compress-Archive -Path 'build/windows/*' -DestinationPath 'artifacts/DarkSpace-windows-x64.zip' -Force
+          Compress-Archive -Path 'build/windows/*' -DestinationPath 'artifacts/DarkSpace-client-windows-x64.zip' -Force
           Compress-Archive -Path 'build/servers/*' -DestinationPath 'artifacts/DarkSpace-servers-win-x64.zip' -Force
-          Get-Item 'artifacts/DarkSpace-windows-x64.zip', 'artifacts/DarkSpace-servers-win-x64.zip' | Select-Object Name, Length
+          Get-Item 'artifacts/DarkSpace-client-windows-x64.zip', 'artifacts/DarkSpace-servers-win-x64.zip' | Select-Object Name, Length
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: darkspace-windows-x64-${{ github.sha }}
+          name: darkspace-client-windows-x64-${{ github.sha }}
           path: |
-            artifacts/DarkSpace-windows-x64.zip
+            artifacts/DarkSpace-client-windows-x64.zip
             artifacts/DarkSpace-servers-win-x64.zip
           if-no-files-found: error
           retention-days: 30
@@ -125,15 +125,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_REF -like 'refs/tags/*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
-            $title = "Dark Space $tag"
+            $title = "Dark Space $tag — client + servers"
           } else {
             $tag = 'nightly'
-            $title = 'Dark Space — nightly (свежая сборка с main)'
+            $title = 'Dark Space — nightly (client + servers, свежая сборка с main)'
           }
           $notes = @"
           Автоматическая сборка Windows x64 из коммита $env:GITHUB_SHA.
 
-          Как играть: распакуйте ``DarkSpace-windows-x64.zip`` и запустите ``DarkSpace.exe``.
+          Как играть: распакуйте ``DarkSpace-client-windows-x64.zip`` и запустите ``DarkSpace.exe``.
 
           Мастер и релей для игры с друзьями: распакуйте ``DarkSpace-servers-win-x64.zip`` и запустите ``DarkSpace.Servers.exe`` (режим ``--mode all``, порты TCP 27500 — мастер, 27501 — релей, 27502 — прямой хост игры; подробности в ``README.md`` внутри архива).
           Сборка сделана GitHub Actions из ветки ``main`` / тега ``$tag``.
@@ -146,5 +146,5 @@ jobs:
             gh release edit $tag --title $title --notes $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed: $LASTEXITCODE" }
           }
-          gh release upload $tag artifacts/DarkSpace-windows-x64.zip artifacts/DarkSpace-servers-win-x64.zip --clobber
+          gh release upload $tag artifacts/DarkSpace-client-windows-x64.zip artifacts/DarkSpace-servers-win-x64.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
