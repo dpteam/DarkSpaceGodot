@@ -9,6 +9,13 @@ using Godot;
 
 namespace DarkSpace.UI.Gameplay.Emotes;
 
+/// <summary>Где показывать баннер выбранной эмоции: внизу по центру (хаб) или слева над подсказкой (полёт).</summary>
+public enum EmoteBannerPlacement
+{
+    BottomCenter,
+    FlightLeft,
+}
+
 /// <summary>
 /// Колесо эмоций (PS1, 640×480): радиальное меню из 8 секторов с анимацией открытия.
 /// Владелец открывает панель по удержанию действия <see cref="InputAction.EmoteWheel"/> и
@@ -37,6 +44,9 @@ public partial class EmoteWheelPanel : Control
 
     /// <summary>Текущая эмоция под курсором колеса.</summary>
     public EmoteDefinition? SelectedEmote => EmoteCatalog.Get(_selected);
+
+    /// <summary>Размещение баннера эмоции (по умолчанию — внизу по центру, как в хабе).</summary>
+    public EmoteBannerPlacement BannerPlacement { get; set; } = EmoteBannerPlacement.BottomCenter;
 
     /// <summary>Игрок выбрал эмоцию (после подтверждения).</summary>
     public event Action<EmoteDefinition>? EmoteChosen;
@@ -541,10 +551,11 @@ public partial class EmoteWheelPanel : Control
         }
 
         Color color = Rgb(emote.Rgb);
-        const float width = 360f;
+        float width = BannerPlacement == EmoteBannerPlacement.FlightLeft ? 300f : 360f;
         const float height = 42f;
-        float x = (size.X - width) * 0.5f;
-        float y = size.Y - 100f;
+        float x = BannerPlacement == EmoteBannerPlacement.FlightLeft ? 8f : (size.X - width) * 0.5f;
+        // В полёте баннер сидит слева над строкой подсказок (y≈280..322), не перекрывая сканер.
+        float y = BannerPlacement == EmoteBannerPlacement.FlightLeft ? size.Y - 200f : size.Y - 100f;
         var box = new Rect2(x, y, width, height);
         DrawRect(box, new Color(0.02f, 0.03f, 0.055f, 0.92f * alpha));
         DrawRect(box, new Color(color.R, color.G, color.B, 0.85f * alpha), false, 1.5f);

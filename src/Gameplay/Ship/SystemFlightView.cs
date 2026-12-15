@@ -336,7 +336,11 @@ public partial class SystemFlightView : Node3D
 
     private void SetupEmoteWheel()
     {
-        var wheel = new EmoteWheelPanel { Name = "EmoteWheel" };
+        var wheel = new EmoteWheelPanel
+        {
+            Name = "EmoteWheel",
+            BannerPlacement = EmoteBannerPlacement.FlightLeft,
+        };
         _hudLayer.AddChild(wheel);
         wheel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         wheel.EmoteChosen += OnFlightEmoteChosen;
