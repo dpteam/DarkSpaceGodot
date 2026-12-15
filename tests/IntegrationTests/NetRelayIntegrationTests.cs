@@ -1,0 +1,600 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.Simulation;
+using Xunit;
+
+namespace DarkSpace.Tests.Integration;
+
+/// <summary>Интеграционные тесты relay-туннеля: <see cref="RelayHostConnector"/> + <see cref="RelayClientConnector"/> + <see cref="RoomClient"/>.</summary>
+public sealed class NetRelayIntegrationTests
+{
+    private const string RoomCode = "ABC123";
+    private const string RelayToken = "secret-token";
+    private const ulong WorldSeed = 0x4E455432303236UL;
+
+    [Fact]
+    public async Task Relay_TwoClients_FullFlow_AndSnapshotsMatchHostDigest()
+    {
+        int offerIndex = NetDirectIntegrationTests.FindOfferIndex(WorldSeed, 0);
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
+        using var connector = new RelayHostConnector(host);
+        await connector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+        Assert.True(connector.IsConnected);
+
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+        host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+        var c1Chat = new ConcurrentQueue<ChatServerMessage>();
+        var c2Chat = new ConcurrentQueue<ChatServerMessage>();
+        var c1Ticks = new ConcurrentQueue<long>();
+        var c2Ticks = new ConcurrentQueue<long>();
+        var c1Pongs = new ConcurrentQueue<long>();
+        var c1Disconnect = new ConcurrentQueue<string>();
+        var startMessages = new ConcurrentQueue<StartMessage>();
+        c1.ChatReceived += chat => c1Chat.Enqueue(chat);
+        c2.ChatReceived += chat => c2Chat.Enqueue(chat);
+        c1.SnapshotReceived += snapshot => c1Ticks.Enqueue(snapshot.Tick);
+        c2.SnapshotReceived += snapshot => c2Ticks.Enqueue(snapshot.Tick);
+        c1.PongReceived += t => c1Pongs.Enqueue(t);
+        c1.Disconnected += reason => c1Disconnect.Enqueue(reason);
+        c1.GameStarted += start => startMessages.Enqueue(start);
+
+        try
+        {
+            await c1.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Bob");
+            await c2.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Ann");
+            Assert.Equal(2, c1.LocalPlayerId);
+            Assert.Equal(1, c1.Slot);
+            Assert.Equal(3, c2.LocalPlayerId);
+            Assert.Equal(2, c2.Slot);
+            Assert.Equal(WorldSeed, c1.WorldSeed);
+
+            await WaitUntilAsync(
+                () => c1.Lobby is { Players.Count: 3 } && c2.Lobby is { Players.Count: 3 } && host.Players.Count == 3,
+                "relay-лобби с тремя игроками");
+            Assert.Equal("Bob", c1.Lobby!.Players[1].Name);
+            Assert.Equal("Ann", c1.Lobby.Players[2].Name);
+
+            c1.SendRole(NetRole.Pilot);
+            c1.SendReady(true);
+            c2.SendRole(NetRole.Quartermaster);
+            c2.SendReady(true);
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2) is { Role: "pilot", Ready: true }
+                    && host.Lobby.FindPlayer(3) is { Role: "quartermaster", Ready: true },
+                "relay: роли и готовность применены");
+            await WaitUntilAsync(
+                () => c2.Lobby?.FindPlayer(2) is { Role: "pilot", Ready: true },
+                "relay: обновление лобби доставлено");
+
+            Assert.True(host.StartGame(offerIndex));
+            await WaitUntilAsync(
+                () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing,
+                "relay: клиенты в Playing");
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "relay: начальный снимок tick 0");
+            Assert.True(startMessages.TryPeek(out StartMessage? start));
+            Assert.Equal(offerIndex, start!.InitialMissionOfferIndex);
+            Assert.Equal(offerIndex, c1.LatestSnapshot!.Mission!.Offer.OfferIndex);
+            Assert.Equal(offerIndex, c2.LatestSnapshot!.Mission!.Offer.OfferIndex);
+
+            for (int i = 0; i < 60; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot?.Tick == 60 && c2.LatestSnapshot?.Tick == 60,
+                "relay: снимки tick 60");
+            await WaitUntilAsync(() => c1Ticks.Contains(60L) && c2Ticks.Contains(60L), "relay: события tick 60");
+
+            string digest = SnapshotDigest.Compute(host.LatestSnapshot!);
+            Assert.Equal(digest, SnapshotDigest.Compute(c1.LatestSnapshot!));
+            Assert.Equal(digest, SnapshotDigest.Compute(c2.LatestSnapshot!));
+            long[] expectedTicks = Enumerable.Range(0, 21).Select(i => i * 3L).ToArray();
+            Assert.Equal(expectedTicks, c1Ticks.ToArray());
+            Assert.Equal(expectedTicks, c2Ticks.ToArray());
+
+            c1.SendChat("relay привет");
+            await WaitUntilAsync(
+                () => c1Chat.Any(m => m.Text == "relay привет") && c2Chat.Any(m => m.Text == "relay привет"),
+                "relay: чат доставлен");
+            ChatServerMessage chat = c2Chat.First(m => m.Text == "relay привет");
+            Assert.Equal(2, chat.From);
+            Assert.Equal("Bob", chat.FromName);
+
+            long pingT = c1.SendPing();
+            await WaitUntilAsync(() => c1Pongs.Contains(pingT), "relay: pong");
+            await WaitUntilAsync(() => c1.PingMs >= 1, "relay: PingMs");
+
+            int acceptedBefore = accepted.Count;
+            c2.SubmitCommand(new MoveCommand(1, c2.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(() => c2.LastError == "command_denied:role:Move", "relay: отказ роли");
+            Assert.Equal(acceptedBefore, accepted.Count);
+
+            c1.SubmitCommand(new MoveCommand(1, c1.NextSequence(), 0.7, 0.0, 0.0));
+            await WaitUntilAsync(() => accepted.Count > acceptedBefore, "relay: команда пилота принята");
+            Assert.Contains((2, CommandType.Move), accepted);
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 63, "relay: снимок tick 63");
+            Assert.True(c1.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot));
+
+            c1.SubmitCommand(new NextRunCommand(1, c1.NextSequence()));
+            await WaitUntilAsync(() => c1.LastError == "command_denied:host:NextRun", "relay: NextRun запрещён");
+
+            // Отключение клиента через relay: relay шлёт relay_peer left, хост обновляет лобби.
+            c2.Close();
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(3) is null && c1.Lobby?.Players.Count == 2,
+                "relay: отключённый клиент удалён из лобби");
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 66, "relay: оставшийся клиент получает снимки");
+
+            // Закрытие хоста: host_closed через relay, оба соединения закрываются.
+            connector.Close();
+            await WaitUntilAsync(() => c1.State == RoomClientState.Disconnected, "relay: клиент отключён после закрытия хоста");
+            Assert.Contains("host_closed", c1Disconnect);
+            Assert.True(host.IsClosed);
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+            connector.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Relay_Errors_WrongTokenAndUnknownRoom_AreReported()
+    {
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(1UL);
+        using var badConnector = new RelayHostConnector(host);
+        RelayException badToken = await Assert.ThrowsAsync<RelayException>(
+            () => badConnector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, "wrong-token"));
+        Assert.Contains("bad token", badToken.Message);
+        Assert.False(badConnector.IsConnected);
+
+        using var goodConnector = new RelayHostConnector(host);
+        await goodConnector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+        Assert.True(goodConnector.IsConnected);
+
+        using var client = new RoomClient { AutoPingIntervalMs = 0 };
+        RelayException noRoom = await Assert.ThrowsAsync<RelayException>(
+            () => client.ConnectRelay("127.0.0.1", relay.Port, "NOPE99", "Bob"));
+        Assert.Contains("room", noRoom.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(RoomClientState.Idle, client.State);
+        goodConnector.Close();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string description, int timeoutMs = 5000)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.ElapsedMilliseconds >= timeoutMs)
+            {
+                throw new Xunit.Sdk.XunitException($"Таймаут {timeoutMs} мс: {description}");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>
+    /// Минимальный TCP-relay по замороженному протоколу: комнаты, connId, relay_peer/from_client/to_client.
+    /// Использует реальные сокеты localhost и <see cref="FramedTcpConnection"/>.
+    /// </summary>
+    private sealed class FakeRelayServer : IDisposable
+    {
+        private readonly string _expectedToken;
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _sync = new();
+        private readonly Dictionary<string, RoomState> _rooms = new();
+        private readonly List<FramedTcpConnection> _connections = new();
+        private readonly Task _acceptTask;
+        private bool _disposed;
+
+        public FakeRelayServer(string expectedToken)
+        {
+            _expectedToken = expectedToken;
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _acceptTask = Task.Run(AcceptLoopAsync);
+        }
+
+        public int Port { get; }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                _listener.Stop();
+            }
+            catch (SocketException)
+            {
+            }
+
+            List<FramedTcpConnection> connections;
+            lock (_sync)
+            {
+                connections = new List<FramedTcpConnection>(_connections);
+                _connections.Clear();
+            }
+
+            foreach (FramedTcpConnection connection in connections)
+            {
+                connection.Close();
+            }
+
+            try
+            {
+                _acceptTask.Wait(1000);
+            }
+            catch (AggregateException)
+            {
+            }
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient tcp;
+                try
+                {
+                    tcp = await _listener.AcceptTcpClientAsync(_cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (SocketException)
+                {
+                    break;
+                }
+
+                var connection = new FramedTcpConnection(tcp);
+                lock (_sync)
+                {
+                    _connections.Add(connection);
+                }
+
+                _ = Task.Run(() => HandleConnectionAsync(connection));
+            }
+        }
+
+        private async Task HandleConnectionAsync(FramedTcpConnection connection)
+        {
+            try
+            {
+                string? firstJson = await connection.ReadJsonAsync(_cts.Token);
+                if (firstJson is null)
+                {
+                    return;
+                }
+
+                NetMessage first;
+                try
+                {
+                    first = NetMessageCodec.Decode(firstJson);
+                }
+                catch (FormatException)
+                {
+                    await SendAndCloseAsync(connection, new RelayErrorMessage("bad frame"));
+                    return;
+                }
+
+                if (first is RelayRegisterMessage register)
+                {
+                    await HandleHostAsync(connection, register);
+                }
+                else if (first is RelayJoinMessage join)
+                {
+                    await HandleClientAsync(connection, join);
+                }
+                else
+                {
+                    await SendAndCloseAsync(connection, new RelayErrorMessage("expected relay_register or relay_join"));
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException
+                or IOException
+                or ObjectDisposedException
+                or SocketException
+                or EndOfStreamException
+                or InvalidDataException)
+            {
+                // Соединение закрыто.
+            }
+            finally
+            {
+                connection.Close();
+                lock (_sync)
+                {
+                    _connections.Remove(connection);
+                }
+            }
+        }
+
+        private async Task HandleHostAsync(FramedTcpConnection connection, RelayRegisterMessage register)
+        {
+            RoomState room;
+            lock (_sync)
+            {
+                if (register.Token != _expectedToken)
+                {
+                    room = null!;
+                }
+                else if (_rooms.TryGetValue(register.Room, out RoomState? existing) && existing.Host is not null)
+                {
+                    room = null!;
+                }
+                else
+                {
+                    room = new RoomState(register.Room);
+                    _rooms[register.Room] = room;
+                    room.Host = connection;
+                }
+            }
+
+            if (room is null)
+            {
+                string error = register.Token != _expectedToken ? "bad token" : "room busy";
+                await SendAndCloseAsync(connection, new RelayErrorMessage(error));
+                return;
+            }
+
+            await connection.SendJsonAsync(
+                NetMessageCodec.Encode(new RelayRegisteredMessage(register.Room)),
+                _cts.Token);
+
+            try
+            {
+                while (true)
+                {
+                    string? json = await connection.ReadJsonAsync(_cts.Token);
+                    if (json is null)
+                    {
+                        break;
+                    }
+
+                    NetMessage message;
+                    try
+                    {
+                        message = NetMessageCodec.Decode(json);
+                    }
+                    catch (FormatException)
+                    {
+                        continue;
+                    }
+
+                    if (message is RelayToClientMessage toClient)
+                    {
+                        FramedTcpConnection? target = null;
+                        lock (_sync)
+                        {
+                            if (room.Clients.TryGetValue(toClient.ConnId, out ClientEntry? entry))
+                            {
+                                target = entry.Connection;
+                            }
+                        }
+
+                        if (target is not null)
+                        {
+                            try
+                            {
+                                await target.SendJsonAsync(toClient.Data, _cts.Token);
+                            }
+                            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or SocketException)
+                            {
+                                // Клиент уже закрылся.
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                lock (_sync)
+                {
+                    if (ReferenceEquals(room.Host, connection))
+                    {
+                        room.Host = null;
+                    }
+                }
+            }
+        }
+
+        private async Task HandleClientAsync(FramedTcpConnection connection, RelayJoinMessage join)
+        {
+            int connId;
+            RoomState room;
+            FramedTcpConnection? hostConnection;
+            lock (_sync)
+            {
+                if (!_rooms.TryGetValue(join.Room, out RoomState? found) || found.Host is null)
+                {
+                    room = null!;
+                    connId = 0;
+                    hostConnection = null;
+                }
+                else
+                {
+                    room = found;
+                    connId = ++found.NextConnId;
+                    hostConnection = found.Host;
+                }
+            }
+
+            if (room is null)
+            {
+                await SendAndCloseAsync(connection, new RelayErrorMessage("room not found"));
+                return;
+            }
+
+            // Сначала relay_joined клиенту, затем регистрируем и уведомляем хоста.
+            await connection.SendJsonAsync(
+                NetMessageCodec.Encode(new RelayJoinedMessage(connId, join.Room)),
+                _cts.Token);
+
+            lock (_sync)
+            {
+                room.Clients[connId] = new ClientEntry(connection, join.Name);
+            }
+
+            await hostConnection!.SendJsonAsync(
+                NetMessageCodec.Encode(new RelayPeerMessage(connId, "joined", join.Name ?? string.Empty)),
+                _cts.Token);
+
+            try
+            {
+                while (true)
+                {
+                    string? json = await connection.ReadJsonAsync(_cts.Token);
+                    if (json is null)
+                    {
+                        break;
+                    }
+
+                    FramedTcpConnection? host = null;
+                    lock (_sync)
+                    {
+                        if (ReferenceEquals(room.Host, hostConnection))
+                        {
+                            host = hostConnection;
+                        }
+                    }
+
+                    if (host is not null)
+                    {
+                        await host.SendJsonAsync(
+                            NetMessageCodec.Encode(new RelayFromClientMessage(connId, json)),
+                            _cts.Token);
+                    }
+                }
+            }
+            finally
+            {
+                bool removed = false;
+                lock (_sync)
+                {
+                    if (room.Clients.TryGetValue(connId, out ClientEntry? current)
+                        && ReferenceEquals(current.Connection, connection))
+                    {
+                        removed = room.Clients.Remove(connId);
+                    }
+                }
+
+                if (removed)
+                {
+                    FramedTcpConnection? host = null;
+                    lock (_sync)
+                    {
+                        if (ReferenceEquals(room.Host, hostConnection))
+                        {
+                            host = hostConnection;
+                        }
+                    }
+
+                    if (host is not null)
+                    {
+                        try
+                        {
+                            await host.SendJsonAsync(
+                                NetMessageCodec.Encode(new RelayPeerMessage(connId, "left", join.Name ?? string.Empty)),
+                                _cts.Token);
+                        }
+                        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or SocketException)
+                        {
+                            // Хост уже закрыт.
+                        }
+                    }
+                }
+            }
+        }
+
+        private static async Task SendAndCloseAsync(FramedTcpConnection connection, NetMessage message)
+        {
+            try
+            {
+                await connection.SendJsonAsync(NetMessageCodec.Encode(message));
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or SocketException)
+            {
+            }
+
+            connection.Close();
+        }
+
+        private sealed class RoomState
+        {
+            public RoomState(string room)
+            {
+                Room = room;
+            }
+
+            public string Room { get; }
+
+            public FramedTcpConnection? Host { get; set; }
+
+            public Dictionary<int, ClientEntry> Clients { get; } = new();
+
+            public int NextConnId { get; set; }
+        }
+
+        private sealed class ClientEntry
+        {
+            public ClientEntry(FramedTcpConnection connection, string name)
+            {
+                Connection = connection;
+                Name = name;
+            }
+
+            public FramedTcpConnection Connection { get; }
+
+            public string Name { get; }
+        }
+    }
+}

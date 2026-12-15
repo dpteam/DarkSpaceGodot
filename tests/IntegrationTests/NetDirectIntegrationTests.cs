@@ -1,0 +1,505 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Net.Sockets;
+using System.Threading.Tasks;
+using DarkSpace.Core.Generation;
+using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.Systems.Orbital;
+using Xunit;
+
+namespace DarkSpace.Tests.Integration;
+
+/// <summary>Интеграционные тесты direct TCP: <see cref="DirectHostListener"/> + <see cref="RoomClient"/>.</summary>
+public sealed class NetDirectIntegrationTests
+{
+    private const ulong WorldSeed = 0x4E455432303236UL; // "NET2O26"
+
+    [Fact]
+    public void DefaultPorts_AreDarkSpaceExclusive()
+    {
+        Assert.Equal(27502, NetDefaults.DirectPort);
+        Assert.Equal(27501, NetDefaults.RelayPort);
+        Assert.Equal(27500, NetDefaults.MasterHttpPort);
+        Assert.Equal(1, NetDefaults.ProtocolVersion);
+        Assert.Equal(4, NetDefaults.MaxPlayers);
+    }
+
+    [Fact]
+    public async Task Direct_TwoClients_FullLobbyGameFlow_AndSnapshotsMatchHostDigest()
+    {
+        int offerIndex = FindOfferIndex(WorldSeed, 0);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+        var rejected = new ConcurrentQueue<(int PlayerId, CommandType Type, string Reason)>();
+        host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+        host.CommandRejected += (pid, type, reason) => rejected.Enqueue((pid, type, reason));
+
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        Assert.True(listener.Port > 0);
+        Assert.True(listener.IsRunning);
+
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+        var c1LobbyEvents = new ConcurrentQueue<LobbyState>();
+        var c1Chat = new ConcurrentQueue<ChatServerMessage>();
+        var c2Chat = new ConcurrentQueue<ChatServerMessage>();
+        var c1Ticks = new ConcurrentQueue<long>();
+        var c2Ticks = new ConcurrentQueue<long>();
+        var c1Start = new ConcurrentQueue<StartMessage>();
+        var c2Start = new ConcurrentQueue<StartMessage>();
+        var c1Pongs = new ConcurrentQueue<long>();
+        var c1DisconnectReasons = new ConcurrentQueue<string>();
+        c1.LobbyChanged += state => c1LobbyEvents.Enqueue(state);
+        c1.SnapshotReceived += snapshot => c1Ticks.Enqueue(snapshot.Tick);
+        c2.SnapshotReceived += snapshot => c2Ticks.Enqueue(snapshot.Tick);
+        c1.ChatReceived += chat => c1Chat.Enqueue(chat);
+        c2.ChatReceived += chat => c2Chat.Enqueue(chat);
+        c1.GameStarted += start => c1Start.Enqueue(start);
+        c2.GameStarted += start => c2Start.Enqueue(start);
+        c1.PongReceived += t => c1Pongs.Enqueue(t);
+        c1.Disconnected += reason => c1DisconnectReasons.Enqueue(reason);
+
+        try
+        {
+            await c1.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await c2.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+
+            Assert.Equal(2, c1.LocalPlayerId);
+            Assert.Equal(1, c1.Slot);
+            Assert.Equal(3, c2.LocalPlayerId);
+            Assert.Equal(2, c2.Slot);
+            Assert.Equal(WorldSeed, c1.WorldSeed);
+            Assert.Equal(0, c1.RunIndex);
+            Assert.Equal(4, c1.MaxPlayers);
+            Assert.Equal("Host", c1.HostName);
+            Assert.Equal(RoomClientState.Lobby, c1.State);
+            Assert.Equal(RoomClientState.Lobby, c2.State);
+
+            await WaitUntilAsync(
+                () => c1.Lobby is { Players.Count: 3 } && c2.Lobby is { Players.Count: 3 } && host.Players.Count == 3,
+                "лобби с тремя игроками");
+
+            LobbyPlayerDto hostPlayer = c1.Lobby!.Players[0];
+            Assert.Equal(1, hostPlayer.PlayerId);
+            Assert.Equal(0, hostPlayer.Slot);
+            Assert.Equal("Host", hostPlayer.Name);
+            Assert.Equal("pilot", hostPlayer.Role);
+            Assert.True(hostPlayer.Ready);
+            Assert.True(hostPlayer.IsHost);
+            Assert.Equal(0, hostPlayer.PingMs);
+            Assert.Equal("Bob", c1.Lobby.Players[1].Name);
+            Assert.Equal("navigator", c1.Lobby.Players[1].Role);
+            Assert.Equal("Ann", c1.Lobby.Players[2].Name);
+            Assert.Equal("quartermaster", c1.Lobby.Players[2].Role);
+            Assert.False(c1.Lobby.Players[1].Ready);
+            Assert.True(c1LobbyEvents.Count >= 2);
+
+            c1.SendRole(NetRole.Pilot);
+            c1.SendReady(true);
+            c2.SendReady(true);
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2) is { Role: "pilot", Ready: true }
+                    && host.Lobby.FindPlayer(3) is { Role: "quartermaster", Ready: true },
+                "роли и готовность применены хостом");
+            await WaitUntilAsync(
+                () => c2.Lobby?.FindPlayer(2) is { Role: "pilot", Ready: true }
+                    && c1.Lobby?.FindPlayer(3) is { Ready: true },
+                "обновления лобби доставлены клиентам");
+
+            Assert.True(host.StartGame(offerIndex));
+            await WaitUntilAsync(
+                () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing,
+                "клиенты перешли в Playing");
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "начальный снимок tick 0");
+
+            Assert.True(c1Start.TryPeek(out StartMessage? start1));
+            Assert.Equal(WorldSeed, start1!.WorldSeed);
+            Assert.Equal(0, start1.RunIndex);
+            Assert.Equal(offerIndex, start1.InitialMissionOfferIndex);
+            Assert.True(c2Start.TryPeek(out StartMessage? start2));
+            Assert.Equal(offerIndex, start2!.InitialMissionOfferIndex);
+
+            Assert.NotNull(c1.LatestSnapshot!.Mission);
+            Assert.Equal(offerIndex, c1.LatestSnapshot.Mission!.Offer.OfferIndex);
+            Assert.Equal(MissionStatus.Accepted, c1.LatestSnapshot.Mission.Status);
+            Assert.Equal(offerIndex, c2.LatestSnapshot!.Mission!.Offer.OfferIndex);
+            Assert.Equal(offerIndex, c1.InitialMissionOfferIndex);
+            Assert.Equal(offerIndex, c2.InitialMissionOfferIndex);
+            Assert.Equal(offerIndex, host.LatestSnapshot!.Mission!.Offer.OfferIndex);
+
+            for (int i = 0; i < 60; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot?.Tick == 60 && c2.LatestSnapshot?.Tick == 60,
+                "снимки tick 60 у обоих клиентов");
+            await WaitUntilAsync(
+                () => c1Ticks.Contains(60L) && c2Ticks.Contains(60L),
+                "события SnapshotReceived для tick 60");
+
+            SimulationSnapshot hostSnapshot = host.LatestSnapshot!;
+            string hostDigest = SnapshotDigest.Compute(hostSnapshot);
+            Assert.Equal(hostDigest, SnapshotDigest.Compute(c1.LatestSnapshot!));
+            Assert.Equal(hostDigest, SnapshotDigest.Compute(c2.LatestSnapshot!));
+            Assert.Equal(hostSnapshot.Position, c1.LatestSnapshot!.Position);
+            Assert.Equal(hostSnapshot.Orientation, c1.LatestSnapshot.Orientation);
+            Assert.Equal(hostSnapshot.Credits, c1.LatestSnapshot.Credits);
+            Assert.Equal(hostSnapshot.Fuel, c1.LatestSnapshot.Fuel);
+            Assert.Equal(hostSnapshot.SystemName, c1.LatestSnapshot.SystemName);
+            Assert.Equal(hostDigest, SnapshotDigest.Compute(c1.LatestSnapshot));
+
+            long[] expectedTicks = Enumerable.Range(0, 21).Select(i => i * 3L).ToArray();
+            Assert.Equal(expectedTicks, c1Ticks.ToArray());
+            Assert.Equal(expectedTicks, c2Ticks.ToArray());
+
+            c1.SendChat("  Привет   экипажу! ");
+            await WaitUntilAsync(
+                () => c1Chat.Any(m => m.Text == "Привет экипажу!") && c2Chat.Any(m => m.Text == "Привет экипажу!"),
+                "чат от клиента доставлен всем");
+            ChatServerMessage chat = c2Chat.First(m => m.Text == "Привет экипажу!");
+            Assert.Equal(2, chat.From);
+            Assert.Equal("Bob", chat.FromName);
+
+            host.SendHostChat("Слушаю");
+            await WaitUntilAsync(
+                () => c2Chat.Any(m => m.From == 1 && m.FromName == "Host" && m.Text == "Слушаю"),
+                "чат от хоста доставлен клиенту");
+
+            long pingT = c1.SendPing();
+            await WaitUntilAsync(() => c1Pongs.Contains(pingT), "pong на ping клиента");
+            await WaitUntilAsync(() => c1.PingMs >= 1, "PingMs обновлён после pong");
+
+            // Quartermaster (Ann) не может управлять кораблём.
+            int acceptedBefore = accepted.Count;
+            c2.SubmitCommand(new MoveCommand(1, c2.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(() => c2.LastError == "command_denied:role:Move", "отказ роли Quartermaster на Move");
+            Assert.Contains((3, CommandType.Move, "role"), rejected);
+            Assert.Equal(acceptedBefore, accepted.Count);
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 63, "снимок tick 63");
+            Assert.Equal(0.0, c1.LatestSnapshot!.Thrust.Length);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot));
+
+            // Pilot (Bob) управляет кораблём; PlayerId команды нормализуется к 2.
+            int acceptedBeforePilot = accepted.Count;
+            c1.SubmitCommand(new MoveCommand(1, c1.NextSequence(), 0.8, 0.0, 0.0));
+            await WaitUntilAsync(() => accepted.Count > acceptedBeforePilot, "Pilot Move принят хостом");
+            Assert.Contains((2, CommandType.Move), accepted);
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 66, "снимок tick 66");
+            Assert.True(c1.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot));
+
+            // NextRun запрещён клиенту-пилоту.
+            int acceptedBeforeNextRun = accepted.Count;
+            c1.SubmitCommand(new NextRunCommand(1, c1.NextSequence()));
+            await WaitUntilAsync(() => c1.LastError == "command_denied:host:NextRun", "NextRun запрещён клиенту");
+            Assert.Contains((2, CommandType.NextRun, "host"), rejected);
+            Assert.Equal(acceptedBeforeNextRun, accepted.Count);
+
+            // Свободный доступ: Ann (Quartermaster) может слать Rotate, но NextRun всё ещё нельзя.
+            host.SetFreeAccess(true);
+            int acceptedBeforeFree = accepted.Count;
+            c2.SubmitCommand(new RotateCommand(1, c2.NextSequence(), 0.5, 0.0, 0.0));
+            await WaitUntilAsync(() => accepted.Count > acceptedBeforeFree, "freeAccess Rotate принят");
+            Assert.Contains((3, CommandType.Rotate), accepted);
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c2.LatestSnapshot?.Tick == 69, "снимок tick 69");
+            Assert.True(c2.LatestSnapshot!.Rotation.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c2.LatestSnapshot));
+
+            c2.SubmitCommand(new NextRunCommand(1, c2.NextSequence()));
+            await WaitUntilAsync(() => c2.LastError == "command_denied:host:NextRun", "NextRun запрещён и при freeAccess");
+
+            // Отключение клиента: хост убирает его из лобби, второй клиент продолжает получать снимки.
+            c2.Close();
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(3) is null && host.Players.Count == 2,
+                "хост удалил отключённого игрока");
+            await WaitUntilAsync(() => c1.Lobby?.Players.Count == 2, "лобби обновлено у оставшегося клиента");
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot?.Tick == 72 && host.LatestSnapshot?.Tick == 72,
+                "оставшийся клиент получает снимки после отключения");
+
+            // Закрытие хоста: host_closed и Disconnected.
+            listener.Close();
+            await WaitUntilAsync(() => c1.State == RoomClientState.Disconnected, "клиент отключён после закрытия хоста");
+            Assert.Contains("host_closed", c1DisconnectReasons);
+            Assert.True(host.IsClosed);
+            Assert.False(listener.IsRunning);
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_FourthClient_RejectedFull_AndHostRemainsUsable()
+    {
+        var host = new RoomHost(1UL);
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        var clients = new List<RoomClient>();
+        try
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                var client = new RoomClient { AutoPingIntervalMs = 0 };
+                clients.Add(client);
+                await client.ConnectDirect("127.0.0.1", listener.Port, $"P{i}");
+            }
+
+            await WaitUntilAsync(() => host.Players.Count == 4 && clients.All(c => c.Lobby?.Players.Count == 4), "4 игрока в лобби");
+
+            var fourth = new RoomClient { AutoPingIntervalMs = 0 };
+            clients.Add(fourth);
+            RoomRejectedException error = await Assert.ThrowsAsync<RoomRejectedException>(
+                () => fourth.ConnectDirect("127.0.0.1", listener.Port, "Fourth"));
+            Assert.Equal("full", error.Reason);
+            Assert.Equal("full", fourth.RejectReason);
+            Assert.Equal(RoomClientState.Disconnected, fourth.State);
+            Assert.Equal(4, host.Players.Count);
+
+            var chatReceived = new ConcurrentQueue<ChatServerMessage>();
+            clients[0].ChatReceived += chat => chatReceived.Enqueue(chat);
+            clients[0].SendChat("still here");
+            await WaitUntilAsync(() => chatReceived.Any(m => m.Text == "still here"), "хост продолжает обслуживать клиентов");
+        }
+        finally
+        {
+            foreach (RoomClient client in clients)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Direct_RawRejectionsMalformedAndOversizedFrames_DoNotCrashHost()
+    {
+        var host = new RoomHost(1UL);
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await WaitUntilAsync(() => bob.Lobby?.Players.Count == 2, "Bob в лобби");
+
+            // Malformed JSON → error, соединение живо.
+            using (var raw = new FramedTcpConnection(await ConnectTcpAsync(listener.Port)))
+            {
+                await raw.SendJsonAsync("not a json object");
+                string? response = await ReadWithTimeoutAsync(raw);
+                Assert.NotNull(response);
+                var error = Assert.IsType<ErrorMessage>(NetMessageCodec.Decode(response!));
+                Assert.Equal("malformed", error.Message);
+
+                await raw.SendJsonAsync(NetMessageCodec.Encode(new HelloMessage(99, "Old", "ABC123")));
+                string? rejectJson = await ReadWithTimeoutAsync(raw);
+                Assert.NotNull(rejectJson);
+                var reject = Assert.IsType<RejectMessage>(NetMessageCodec.Decode(rejectJson!));
+                Assert.Equal("version", reject.Reason);
+                Assert.Null(await ReadWithTimeoutAsync(raw));
+            }
+
+            // Пустое имя → reject name.
+            using (var raw = new FramedTcpConnection(await ConnectTcpAsync(listener.Port)))
+            {
+                await raw.SendJsonAsync(NetMessageCodec.Encode(new HelloMessage(1, " \t\r\n ", "ABC123")));
+                string? rejectJson = await ReadWithTimeoutAsync(raw);
+                Assert.NotNull(rejectJson);
+                var reject = Assert.IsType<RejectMessage>(NetMessageCodec.Decode(rejectJson!));
+                Assert.Equal("name", reject.Reason);
+            }
+
+            // Валидный raw-клиент получает welcome/lobby, затем malformed-кадр → error, хост жив.
+            using (var raw = new FramedTcpConnection(await ConnectTcpAsync(listener.Port)))
+            {
+                await raw.SendJsonAsync(NetMessageCodec.Encode(new HelloMessage(1, "Raw", "ABC123")));
+                string? welcomeJson = await ReadWithTimeoutAsync(raw);
+                string? lobbyJson = await ReadWithTimeoutAsync(raw);
+                Assert.NotNull(welcomeJson);
+                Assert.NotNull(lobbyJson);
+                Assert.IsType<WelcomeMessage>(NetMessageCodec.Decode(welcomeJson!));
+                Assert.IsType<LobbyMessage>(NetMessageCodec.Decode(lobbyJson!));
+
+                await raw.SendJsonAsync(NetMessageCodec.Encode(new WelcomeMessage(1, 0, 0, 0, 4, "x")));
+                string? errorJson = await ReadWithTimeoutAsync(raw);
+                Assert.NotNull(errorJson);
+                var error = Assert.IsType<ErrorMessage>(NetMessageCodec.Decode(errorJson!));
+                Assert.StartsWith("unexpected:", error.Message);
+            }
+
+            // Слишком длинный кадр (заголовок > лимита) → хост закрывает только это соединение.
+            using (var oversized = new TcpClient())
+            {
+                await oversized.ConnectAsync("127.0.0.1", listener.Port);
+                NetworkStream stream = oversized.GetStream();
+                byte[] header = new byte[4];
+                BinaryPrimitives.WriteUInt32BigEndian(header, (uint)(NetFrameCodec.MaxFrameBytes + 1));
+                await stream.WriteAsync(header);
+                await stream.FlushAsync();
+                byte[] probe = new byte[1];
+                int read = await stream.ReadAsync(probe, 0, 1).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(0, read);
+            }
+
+            // Bob всё ещё в лобби; хост стартует и рассылает снимки.
+            await WaitUntilAsync(() => host.Players.Count == 2 || host.Players.Count == 3, "хост обработал плохие соединения");
+            Assert.Contains(host.Players, p => p.PlayerId == 2 && p.Name == "Bob");
+            Assert.True(host.StartGame());
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => bob.LatestSnapshot?.Tick == 3, "Bob получает снимки после мусорных peer");
+
+            var late = new RoomClient { AutoPingIntervalMs = 0 };
+            try
+            {
+                RoomRejectedException lateError = await Assert.ThrowsAsync<RoomRejectedException>(
+                    () => late.ConnectDirect("127.0.0.1", listener.Port, "Late"));
+                Assert.Equal("lobby_full", lateError.Reason);
+            }
+            finally
+            {
+                late.Dispose();
+            }
+        }
+        finally
+        {
+            bob.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_DisconnectOfPilot_ClearsThrustAndRotation_WithoutBlockingOthers()
+    {
+        var host = new RoomHost(1UL);
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+        host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3, "два клиента в лобби");
+
+            bob.SendRole(NetRole.Pilot);
+            ann.SendRole(NetRole.Crew);
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2)?.Role == "pilot" && host.Lobby.FindPlayer(3)?.Role == "crew",
+                "роли применены");
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(() => bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 }, "старт игры");
+
+            int before = accepted.Count;
+            bob.SubmitCommand(new MoveCommand(1, bob.NextSequence(), 0.7, 0.2, 0.0));
+            bob.SubmitCommand(new RotateCommand(1, bob.NextSequence(), 0.3, 0.0, 0.0));
+            await WaitUntilAsync(() => accepted.Count >= before + 2, "команды пилота приняты");
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => ann.LatestSnapshot?.Tick == 3, "снимок tick 3 у наблюдателя");
+            Assert.True(host.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.True(host.LatestSnapshot.Rotation.Length > 0.0);
+
+            bob.Close();
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2) is null && ann.Lobby?.Players.Count == 2,
+                "пилот отключён и удалён из лобби");
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => ann.LatestSnapshot?.Tick == 6, "оставшийся клиент получает tick 6");
+            Assert.Equal(0.0, host.LatestSnapshot!.Thrust.Length);
+            Assert.Equal(0.0, host.LatestSnapshot.Rotation.Length);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(ann.LatestSnapshot!));
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
+        }
+    }
+
+    internal static int FindOfferIndex(ulong worldSeed, int runIndex)
+    {
+        StarSystemModel model = StarSystemModel.Create(GalaxyGenerator.GenerateGalaxy(worldSeed, 0), 0);
+        IReadOnlyList<MissionOffer> offers = MissionGenerator.GenerateOffers(worldSeed, 0, 0, runIndex, 0, model);
+        Assert.NotEmpty(offers);
+        return offers[0].OfferIndex;
+    }
+
+    internal static async Task WaitUntilAsync(Func<bool> condition, string description, int timeoutMs = 5000)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.ElapsedMilliseconds >= timeoutMs)
+            {
+                throw new Xunit.Sdk.XunitException($"Таймаут {timeoutMs} мс: {description}");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
+    private static async Task<TcpClient> ConnectTcpAsync(int port)
+    {
+        var client = new TcpClient { NoDelay = true };
+        await client.ConnectAsync("127.0.0.1", port);
+        return client;
+    }
+
+    private static Task<string?> ReadWithTimeoutAsync(FramedTcpConnection connection)
+    {
+        return connection.ReadJsonAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+}

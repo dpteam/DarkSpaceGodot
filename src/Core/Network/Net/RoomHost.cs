@@ -1,0 +1,1062 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Utils.Logging;
+
+namespace DarkSpace.Core.Network.Net;
+
+/// <summary>
+/// Сессионный движок listen-server комнаты (Option A «общий корабль»), не зависящий от сокетов.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Хост занимает слот 0 / <c>PlayerId = 1</c> (роль <see cref="NetRole.Pilot"/>), удалённые клиенты —
+/// слоты 1..3 / <c>PlayerId = 2..4</c>. Комната проходит фазы <see cref="RoomPhase.Lobby"/> →
+/// <see cref="RoomPhase.Playing"/>. В лобби хост принимает <c>hello</c>, <c>ready</c>, <c>role</c>,
+/// <c>chat</c>, <c>ping</c>; в игре — <c>command</c>, <c>chat</c>, <c>ping</c> и рассылает
+/// <c>snapshot</c> каждый 3-й тик 60 Гц (20 Гц).
+/// </para>
+/// <para>
+/// Класс потокобезопасен: методы можно вызывать из игрового цикла и receive-потоков коннекторов.
+/// События могут приходить на фоновом потоке получателя — UI должен маршалить их в главный поток.
+/// </para>
+/// </remarks>
+public sealed class RoomHost : IDisposable
+{
+    /// <summary>Длительность фиксированного тика симуляции (1/60 с).</summary>
+    public const double FixedDeltaSeconds = 1.0 / 60.0;
+
+    /// <summary>Максимум фиксированных шагов за один вызов <see cref="Step(double)"/>.</summary>
+    public const int MaxSimStepsPerFrame = 5;
+
+    /// <summary>Интервал пинга хоста клиентам в секундах.</summary>
+    public const double HostPingIntervalSeconds = 2.0;
+
+    private readonly object _sync = new();
+    private readonly List<PeerSession> _sessions = new();
+    private readonly Dictionary<int, PeerSession> _players = new();
+    private readonly ulong _worldSeed;
+    private readonly int _runIndex;
+    private readonly string _hostName;
+    private readonly int _maxPlayers;
+    private readonly int? _configuredInitialMissionOfferIndex;
+    private WorldSimulation? _simulation;
+    private SimulationSnapshot? _latestSnapshot;
+    private RoomPhase _phase = RoomPhase.Lobby;
+    private bool _closed;
+    private bool _freeAccess;
+    private FlightMode _flightMode = FlightMode.EliteAligned;
+    private double _accumulator;
+    private double _pingTimer;
+
+    /// <summary>
+    /// Создаёт комнату-хост.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="runIndex">Стартовый номер смены (0 — первая).</param>
+    /// <param name="hostName">Имя хоста (санитизируется).</param>
+    /// <param name="freeAccess">Свободный доступ: любой клиент может слать любые команды, кроме host-only.</param>
+    /// <param name="maxPlayers">Максимум игроков, включая хоста (1..4, по умолчанию 4).</param>
+    /// <param name="initialMissionOfferIndex">Стартовый контракт по умолчанию для <see cref="StartGame"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="runIndex"/> меньше 0 или <paramref name="maxPlayers"/> вне диапазона 1..4.
+    /// </exception>
+    public RoomHost(
+        ulong worldSeed,
+        int runIndex = 0,
+        string hostName = "Host",
+        bool freeAccess = false,
+        int maxPlayers = NetDefaults.MaxPlayers,
+        int? initialMissionOfferIndex = null)
+    {
+        if (runIndex < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(runIndex), runIndex, "Номер смены не может быть отрицательным.");
+        }
+
+        if (maxPlayers is < 1 or > NetDefaults.MaxPlayers)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxPlayers),
+                maxPlayers,
+                $"Максимум игроков должен быть в диапазоне 1..{NetDefaults.MaxPlayers}.");
+        }
+
+        _worldSeed = worldSeed;
+        _runIndex = runIndex;
+        _hostName = NetTextSanitizer.SanitizeName(hostName);
+        if (_hostName.Length == 0)
+        {
+            _hostName = "Host";
+        }
+
+        _freeAccess = freeAccess;
+        _maxPlayers = maxPlayers;
+        _configuredInitialMissionOfferIndex = initialMissionOfferIndex;
+    }
+
+    /// <summary>Мировой сид комнаты.</summary>
+    public ulong WorldSeed => _worldSeed;
+
+    /// <summary>Стартовый номер смены.</summary>
+    public int RunIndex => _runIndex;
+
+    /// <summary>Санитизированное имя хоста.</summary>
+    public string HostName => _hostName;
+
+    /// <summary>Максимум игроков в комнате (включая хоста).</summary>
+    public int MaxPlayers => _maxPlayers;
+
+    /// <summary>PlayerId хоста (всегда 1).</summary>
+    public int HostPlayerId => NetDefaults.HostPlayerId;
+
+    /// <summary>Включён ли свободный доступ (любые команды клиентов, кроме host-only).</summary>
+    public bool FreeAccess
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _freeAccess;
+            }
+        }
+    }
+
+    /// <summary>Текущая фаза комнаты.</summary>
+    public RoomPhase Status
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _phase;
+            }
+        }
+    }
+
+    /// <summary>Идёт ли игра (симуляция создана и тикает).</summary>
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _phase == RoomPhase.Playing && _simulation is not null && !_closed;
+            }
+        }
+    }
+
+    /// <summary>Закрыта ли комната.</summary>
+    public bool IsClosed
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _closed;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Последний снимок мира для локального UI хоста (обновляется каждый тик 60 Гц после старта;
+    /// до старта — <see langword="null"/>).
+    /// </summary>
+    public SimulationSnapshot? LatestSnapshot
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _latestSnapshot;
+            }
+        }
+    }
+
+    /// <summary>Текущее состояние лобби/ростера (свежая копия).</summary>
+    public LobbyState Lobby
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return BuildLobbyStateLocked();
+            }
+        }
+    }
+
+    /// <summary>Игроки комнаты (хост первым, затем по слоту).</summary>
+    public IReadOnlyList<LobbyPlayerDto> Players => Lobby.Players;
+
+    /// <summary>Режим полёта, применяемый к симуляции хоста (по умолчанию EliteAligned).</summary>
+    public FlightMode FlightMode
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _flightMode;
+            }
+        }
+        set
+        {
+            lock (_sync)
+            {
+                _flightMode = value;
+                if (_simulation is not null)
+                {
+                    _simulation.FlightMode = value;
+                }
+            }
+        }
+    }
+
+    /// <summary>Событие изменения лобби/ростера/фазы (в том числе при join/leave/ready/role/start).</summary>
+    public event Action<LobbyState>? LobbyChanged;
+
+    /// <summary>Событие старта игры хостом (передаётся сообщение <c>start</c>).</summary>
+    public event Action<StartMessage>? GameStarted;
+
+    /// <summary>Событие подключения игрока в лобби (PlayerId, имя).</summary>
+    public event Action<int, string>? PeerJoined;
+
+    /// <summary>Событие отключения игрока (PlayerId, имя).</summary>
+    public event Action<int, string>? PeerLeft;
+
+    /// <summary>Событие отклонения удалённой команды (PlayerId, тип, причина: role/host).</summary>
+    public event Action<int, CommandType, string>? CommandRejected;
+
+    /// <summary>Событие принятия команды в очередь симуляции (PlayerId, тип).</summary>
+    public event Action<int, CommandType>? CommandAccepted;
+
+    /// <summary>Событие широковещательного чата (включая сообщения хоста).</summary>
+    public event Action<ChatServerMessage>? ChatBroadcast;
+
+    /// <summary>Событие закрытия комнаты.</summary>
+    public event Action? Closed;
+
+    /// <summary>
+    /// Регистрирует новое peer-соединение (например, от <see cref="DirectHostListener"/> или
+    /// <see cref="RelayHostConnector"/>). Первым кадром ожидается <c>hello</c>.
+    /// </summary>
+    /// <param name="link">Ссылка на удалённого peer.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="link"/> равен <see langword="null"/>.</exception>
+    public void AddPeer(IPeerLink link)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        bool closeImmediately = false;
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                closeImmediately = true;
+            }
+            else
+            {
+                var session = new PeerSession(link);
+                _sessions.Add(session);
+                link.FrameReceived += OnPeerFrame;
+                link.Closed += OnPeerClosed;
+            }
+        }
+
+        if (closeImmediately)
+        {
+            try
+            {
+                link.Close("host_closed");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("RoomHost", $"Не удалось закрыть peer после закрытия комнаты: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Включает/выключает свободный доступ клиентов к любым командам, кроме host-only.</summary>
+    /// <param name="enabled">Новое значение.</param>
+    public void SetFreeAccess(bool enabled)
+    {
+        lock (_sync)
+        {
+            _freeAccess = enabled;
+        }
+    }
+
+    /// <summary>
+    /// Меняет роль удалённого игрока (host-only локальный API для UI лобби).
+    /// </summary>
+    /// <param name="playerId">PlayerId клиента (2..4).</param>
+    /// <param name="role">Новая роль.</param>
+    /// <returns><see langword="true"/>, если игрок найден и роль изменена.</returns>
+    public bool SetPlayerRole(int playerId, NetRole role)
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Lobby || !_players.TryGetValue(playerId, out PeerSession? session))
+            {
+                return false;
+            }
+
+            session.Role = role;
+            BroadcastLobbyLocked();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Запускает игру: создаёт <see cref="WorldSimulation"/> с тем же конструктором, что и
+    /// <see cref="GameServer"/>, рассылает <c>start</c>, <c>lobby</c> (<c>playing</c>) и первый снимок.
+    /// </summary>
+    /// <param name="initialMissionOfferIndex">
+    /// Абсолютный индекс стартового контракта; <see langword="null"/> — использовать значение из
+    /// конструктора (если оно не задано, контракт не активируется).
+    /// </param>
+    /// <returns><see langword="true"/>, если игра запущена; <see langword="false"/>, если уже идёт.</returns>
+    /// <exception cref="InvalidOperationException">Комната закрыта.</exception>
+    public bool StartGame(int? initialMissionOfferIndex = null)
+    {
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                throw new InvalidOperationException("Комната закрыта.");
+            }
+
+            if (_phase != RoomPhase.Lobby || _simulation is not null)
+            {
+                return false;
+            }
+
+            int? effectiveOfferIndex = initialMissionOfferIndex ?? _configuredInitialMissionOfferIndex;
+            var simulation = new WorldSimulation(
+                _worldSeed,
+                runIndex: _runIndex,
+                initialMissionOfferIndex: effectiveOfferIndex);
+            simulation.FlightMode = _flightMode;
+            _simulation = simulation;
+            _phase = RoomPhase.Playing;
+            _accumulator = 0;
+            _pingTimer = 0;
+            _latestSnapshot = simulation.CaptureSnapshot();
+
+            var start = new StartMessage(_worldSeed, _runIndex, effectiveOfferIndex);
+            string startJson = NetMessageCodec.Encode(start);
+            byte[] startFrame = NetFrameCodec.EncodeFrame(startJson);
+            List<PeerSession> targets = JoinedSessionsLocked();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                SendRawLocked(targets[i], startJson, startFrame);
+            }
+
+            BroadcastLobbyLocked();
+            BroadcastSnapshotLocked(_latestSnapshot);
+            GameStarted?.Invoke(start);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Ставит локальную команду хоста (PlayerId принудительно = 1) в очередь симуляции.
+    /// </summary>
+    /// <param name="command">Команда.</param>
+    /// <returns><see langword="true"/>, если команда принята; <see langword="false"/>, если игра не идёт.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="command"/> равен <see langword="null"/>.</exception>
+    public bool SubmitLocalCommand(IGameCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return false;
+            }
+
+            if (!NetCommandHelper.HasFiniteNumbers(command))
+            {
+                return false;
+            }
+
+            IGameCommand normalized = NetCommandHelper.WithPlayerId(command, NetDefaults.HostPlayerId);
+            _simulation.Enqueue(normalized);
+            CommandAccepted?.Invoke(NetDefaults.HostPlayerId, command.Type);
+            return true;
+        }
+    }
+
+    /// <summary>Отправляет сообщение чата от имени хоста (PlayerId 1) всем подключённым игрокам.</summary>
+    /// <param name="text">Текст сообщения (санитизируется, до 200 символов).</param>
+    public void SendHostChat(string text)
+    {
+        string clean = NetTextSanitizer.SanitizeChat(text);
+        if (clean.Length == 0)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            BroadcastChatLocked(new ChatServerMessage(NetDefaults.HostPlayerId, _hostName, clean));
+        }
+    }
+
+    /// <summary>Перемещает симуляцию хоста в систему (доступно после старта).</summary>
+    /// <param name="galaxyIndex">Индекс галактики.</param>
+    /// <param name="systemIndex">Индекс системы.</param>
+    /// <exception cref="InvalidOperationException">Игра ещё не запущена.</exception>
+    public void SetCurrentSystem(int galaxyIndex, int systemIndex)
+    {
+        lock (_sync)
+        {
+            if (_simulation is null)
+            {
+                throw new InvalidOperationException("Игра ещё не запущена.");
+            }
+
+            _simulation.SetCurrentSystem(galaxyIndex, systemIndex);
+        }
+    }
+
+    /// <summary>Административно переставляет корабль (доступно после старта, для тестов/загрузки).</summary>
+    /// <param name="position">Позиция в AU.</param>
+    /// <param name="velocity">Скорость в AU/с.</param>
+    /// <exception cref="InvalidOperationException">Игра ещё не запущена.</exception>
+    public void InitializeShip(Vector3D position, Vector3D velocity)
+    {
+        lock (_sync)
+        {
+            if (_simulation is null)
+            {
+                throw new InvalidOperationException("Игра ещё не запущена.");
+            }
+
+            _simulation.InitializeShip(position, velocity);
+        }
+    }
+
+    /// <summary>
+    /// Продвигает симуляцию хоста с фиксированным шагом 1/60 с через аккумулятор
+    /// (не более <see cref="MaxSimStepsPerFrame"/> шагов за вызов, лишний backlog отбрасывается).
+    /// </summary>
+    /// <param name="deltaSeconds">Прошедшее реальное время.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Время отрицательно или не конечно.</exception>
+    public void Step(double deltaSeconds)
+    {
+        if (!double.IsFinite(deltaSeconds) || deltaSeconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(deltaSeconds), deltaSeconds, "Дельта должна быть конечной и неотрицательной.");
+        }
+
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return;
+            }
+
+            _accumulator += deltaSeconds;
+            int steps = 0;
+            while (_accumulator >= FixedDeltaSeconds && steps < MaxSimStepsPerFrame)
+            {
+                StepFixedLocked();
+                _accumulator -= FixedDeltaSeconds;
+                steps++;
+            }
+
+            if (_accumulator >= FixedDeltaSeconds)
+            {
+                _accumulator = 0;
+            }
+        }
+    }
+
+    /// <summary>Продвигает симуляцию ровно на один фиксированный тик 1/60 с (для тестов и точного пейсинга).</summary>
+    public void StepFixed()
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return;
+            }
+
+            StepFixedLocked();
+        }
+    }
+
+    /// <summary>
+    /// Закрывает комнату: рассылает <c>host_closed</c> всем peer, закрывает их соединения и
+    /// поднимает событие <see cref="Closed"/>. Повторные вызовы безопасны.
+    /// </summary>
+    public void Close()
+    {
+        List<PeerSession> targets;
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+            targets = new List<PeerSession>(_sessions);
+            _sessions.Clear();
+            _players.Clear();
+            string closeJson = NetMessageCodec.Encode(new HostClosedMessage());
+            byte[] closeFrame = NetFrameCodec.EncodeFrame(closeJson);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                PeerSession session = targets[i];
+                session.IsClosed = true;
+                session.Link.FrameReceived -= OnPeerFrame;
+                session.Link.Closed -= OnPeerClosed;
+                try
+                {
+                    session.Link.SendEncodedFrame(closeJson, closeFrame);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("RoomHost", $"Не удалось отправить host_closed: {ex.Message}");
+                }
+
+                try
+                {
+                    session.Link.Close("host_closed");
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("RoomHost", $"Не удалось закрыть peer: {ex.Message}");
+                }
+            }
+        }
+
+        Closed?.Invoke();
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => Close();
+
+    private void StepFixedLocked()
+    {
+        WorldSimulation simulation = _simulation!;
+        simulation.Advance(FixedDeltaSeconds);
+        SimulationSnapshot snapshot = simulation.CaptureSnapshot();
+        _latestSnapshot = snapshot;
+
+        _pingTimer += FixedDeltaSeconds;
+        if (_pingTimer >= HostPingIntervalSeconds)
+        {
+            _pingTimer = 0;
+            SendHostPingsLocked();
+        }
+
+        if (snapshot.Tick % NetDefaults.SnapshotEveryTicks == 0)
+        {
+            BroadcastSnapshotLocked(snapshot);
+        }
+    }
+
+    private void OnPeerFrame(IPeerLink link, string json)
+    {
+        try
+        {
+            HandlePeerFrame(link, json);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("RoomHost", $"Ошибка обработки кадра peer {link.PeerId}: {ex.Message}");
+        }
+    }
+
+    private void HandlePeerFrame(IPeerLink link, string json)
+    {
+        lock (_sync)
+        {
+            PeerSession? session = FindSessionLocked(link);
+            if (session is null || session.IsClosed)
+            {
+                return;
+            }
+
+            NetMessage? message;
+            try
+            {
+                message = NetMessageCodec.Decode(json);
+            }
+            catch (FormatException)
+            {
+                SendErrorLocked(session, "malformed");
+                return;
+            }
+
+            HandleMessageLocked(session, message);
+        }
+    }
+
+    private void HandleMessageLocked(PeerSession session, NetMessage message)
+    {
+        if (message is HelloMessage hello)
+        {
+            if (session.HasHello)
+            {
+                SendErrorLocked(session, "already_joined");
+                return;
+            }
+
+            HandleHelloLocked(session, hello);
+            return;
+        }
+
+        if (!session.Joined)
+        {
+            SendErrorLocked(session, "expected_hello");
+            session.IsClosed = true;
+            try
+            {
+                session.Link.Close("expected_hello");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("RoomHost", $"Не удалось закрыть соединение без hello: {ex.Message}");
+            }
+
+            return;
+        }
+
+        switch (message)
+        {
+            case ReadyMessage ready:
+                if (_phase == RoomPhase.Lobby)
+                {
+                    session.Ready = ready.Ready;
+                    BroadcastLobbyLocked();
+                }
+
+                break;
+
+            case RoleMessage role:
+                if (_phase != RoomPhase.Lobby)
+                {
+                    SendErrorLocked(session, "role_locked");
+                }
+                else if (!NetRoleParser.TryParse(role.Role, out NetRole parsed))
+                {
+                    SendErrorLocked(session, "invalid_role");
+                }
+                else
+                {
+                    session.Role = parsed;
+                    BroadcastLobbyLocked();
+                }
+
+                break;
+
+            case CommandMessage command:
+                HandleRemoteCommandLocked(session, command.Command);
+                break;
+
+            case ChatClientMessage chat:
+                HandleClientChatLocked(session, chat.Text);
+                break;
+
+            case PingMessage ping:
+                SendRawLocked(session, NetMessageCodec.Encode(new PongMessage(ping.T)));
+                break;
+
+            case PongMessage pong:
+                HandlePongLocked(session, pong);
+                break;
+
+            default:
+                SendErrorLocked(session, $"unexpected:{message.Type}");
+                break;
+        }
+    }
+
+    private void HandleHelloLocked(PeerSession session, HelloMessage hello)
+    {
+        if (hello.Version != NetDefaults.ProtocolVersion)
+        {
+            SendRejectLocked(session, RejectMessage.ReasonVersion);
+            return;
+        }
+
+        string name = NetTextSanitizer.SanitizeName(hello.PlayerName);
+        if (name.Length == 0)
+        {
+            SendRejectLocked(session, RejectMessage.ReasonName);
+            return;
+        }
+
+        if (_phase == RoomPhase.Playing)
+        {
+            SendRejectLocked(session, RejectMessage.ReasonLobbyFull);
+            return;
+        }
+
+        int slot = FindFreeSlotLocked();
+        if (slot < 0)
+        {
+            SendRejectLocked(session, RejectMessage.ReasonFull);
+            return;
+        }
+
+        int playerId = slot + 1;
+        session.PlayerId = playerId;
+        session.Slot = slot;
+        session.Name = name;
+        session.Role = DefaultRoleForSlot(slot);
+        session.Ready = false;
+        session.PingMs = 0;
+        session.HasHello = true;
+        session.Joined = true;
+        _players[playerId] = session;
+
+        var welcome = new WelcomeMessage(playerId, slot, _worldSeed, _runIndex, _maxPlayers, _hostName);
+        SendRawLocked(session, NetMessageCodec.Encode(welcome));
+        BroadcastLobbyLocked();
+        Log.Info("RoomHost", $"Игрок {playerId} ({name}) вошёл в комнату (слот {slot}).");
+        PeerJoined?.Invoke(playerId, name);
+    }
+
+    private void SendRejectLocked(PeerSession session, string reason)
+    {
+        SendRawLocked(session, NetMessageCodec.Encode(new RejectMessage(reason)));
+        session.IsClosed = true;
+        try
+        {
+            session.Link.Close("rejected:" + reason);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("RoomHost", $"Не удалось закрыть отклонённое соединение: {ex.Message}");
+        }
+    }
+
+    private void HandleRemoteCommandLocked(PeerSession session, string commandJson)
+    {
+        int playerId = session.PlayerId!.Value;
+        if (_phase != RoomPhase.Playing || _simulation is null)
+        {
+            SendErrorLocked(session, "not_started");
+            return;
+        }
+
+        IGameCommand command;
+        try
+        {
+            command = CommandCodec.Decode(commandJson);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            SendErrorLocked(session, "command_invalid");
+            return;
+        }
+
+        if (!NetCommandHelper.HasFiniteNumbers(command))
+        {
+            SendErrorLocked(session, "command_invalid");
+            return;
+        }
+
+        if (!RolePolicy.IsAllowed(session.Role, command.Type, _freeAccess, isHost: false))
+        {
+            string reason = RolePolicy.IsHostOnly(command.Type) ? "host" : "role";
+            SendErrorLocked(session, $"command_denied:{reason}:{command.Type}");
+            CommandRejected?.Invoke(playerId, command.Type, reason);
+            return;
+        }
+
+        IGameCommand normalized = NetCommandHelper.WithPlayerId(command, playerId);
+        _simulation.Enqueue(normalized);
+        CommandAccepted?.Invoke(playerId, command.Type);
+    }
+
+    private void HandleClientChatLocked(PeerSession session, string text)
+    {
+        string clean = NetTextSanitizer.SanitizeChat(text);
+        if (clean.Length == 0)
+        {
+            return;
+        }
+
+        int from = session.PlayerId!.Value;
+        BroadcastChatLocked(new ChatServerMessage(from, session.Name, clean));
+    }
+
+    private void BroadcastChatLocked(ChatServerMessage message)
+    {
+        string json = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(json);
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], json, frame);
+        }
+
+        ChatBroadcast?.Invoke(message);
+    }
+
+    private void HandlePongLocked(PeerSession session, PongMessage pong)
+    {
+        if (session.PendingPingT is not long sentT || sentT != pong.T)
+        {
+            return;
+        }
+
+        double elapsedTicks = Stopwatch.GetTimestamp() - session.PendingPingTimestamp;
+        double elapsedMs = elapsedTicks * 1000.0 / Stopwatch.Frequency;
+        int pingMs = Math.Clamp((int)Math.Ceiling(elapsedMs), 1, 9999);
+        session.PendingPingT = null;
+        if (pingMs != session.PingMs)
+        {
+            session.PingMs = pingMs;
+            BroadcastLobbyLocked();
+        }
+    }
+
+    private void SendHostPingsLocked()
+    {
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            PeerSession session = targets[i];
+            long t = Environment.TickCount64;
+            session.PendingPingT = t;
+            session.PendingPingTimestamp = Stopwatch.GetTimestamp();
+            SendRawLocked(session, NetMessageCodec.Encode(new PingMessage(t)));
+        }
+    }
+
+    private void OnPeerClosed(IPeerLink link, string? reason)
+    {
+        bool notify = false;
+        int leftPlayerId = 0;
+        string leftName = string.Empty;
+        lock (_sync)
+        {
+            PeerSession? session = FindSessionLocked(link);
+            if (session is null)
+            {
+                return;
+            }
+
+            _sessions.Remove(session);
+            link.FrameReceived -= OnPeerFrame;
+            link.Closed -= OnPeerClosed;
+            session.IsClosed = true;
+            if (!session.Joined || session.PlayerId is not int playerId)
+            {
+                return;
+            }
+
+            _players.Remove(playerId);
+            leftPlayerId = playerId;
+            leftName = session.Name;
+            if (_closed)
+            {
+                return;
+            }
+
+            if (_phase == RoomPhase.Playing && _simulation is not null && (session.Role == NetRole.Pilot || _freeAccess))
+            {
+                // Сбрасываем активные органы управления ушедшего, чтобы корабль не «залип» с тягой.
+                _simulation.Enqueue(new MoveCommand(playerId, 0, 0.0, 0.0, 0.0));
+                _simulation.Enqueue(new RotateCommand(playerId, 0, 0.0, 0.0, 0.0));
+            }
+
+            Log.Info("RoomHost", $"Игрок {playerId} ({leftName}) отключён: {reason ?? "closed"}.");
+            BroadcastLobbyLocked();
+            notify = true;
+        }
+
+        if (notify)
+        {
+            PeerLeft?.Invoke(leftPlayerId, leftName);
+        }
+    }
+
+    private void BroadcastLobbyLocked()
+    {
+        LobbyState state = BuildLobbyStateLocked();
+        LobbyMessage message = state.ToMessage();
+        string json = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(json);
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], json, frame);
+        }
+
+        LobbyChanged?.Invoke(state);
+    }
+
+    private void BroadcastSnapshotLocked(SimulationSnapshot snapshot)
+    {
+        List<PeerSession> targets = JoinedSessionsLocked();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        // Снимок сериализуется один раз, кадр кодируется один раз и переиспользуется для всех клиентов.
+        string snapshotJson = MessageCodec.EncodePayload(snapshot);
+        string frameJson = NetMessageCodec.Encode(new SnapshotMessage(snapshotJson));
+        byte[] encodedFrame = NetFrameCodec.EncodeFrame(frameJson);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], frameJson, encodedFrame);
+        }
+    }
+
+    private void SendErrorLocked(PeerSession session, string message)
+    {
+        SendRawLocked(session, NetMessageCodec.Encode(new ErrorMessage(message)));
+    }
+
+    private void SendRawLocked(PeerSession session, string frameJson, byte[]? encodedFrame = null)
+    {
+        try
+        {
+            if (encodedFrame is not null)
+            {
+                session.Link.SendEncodedFrame(frameJson, encodedFrame);
+            }
+            else
+            {
+                session.Link.SendFrame(frameJson);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or System.IO.IOException)
+        {
+            Log.Warning("RoomHost", $"Не удалось отправить кадр peer {session.Link.PeerId}: {ex.Message}");
+        }
+    }
+
+    private LobbyState BuildLobbyStateLocked()
+    {
+        var players = new List<LobbyPlayerDto>(_players.Count + 1)
+        {
+            new LobbyPlayerDto
+            {
+                PlayerId = NetDefaults.HostPlayerId,
+                Slot = NetDefaults.HostSlot,
+                Name = _hostName,
+                Role = NetRoleParser.ToWire(NetRole.Pilot),
+                Ready = true,
+                IsHost = true,
+                PingMs = 0,
+            },
+        };
+
+        var remote = new List<PeerSession>(_players.Values);
+        remote.Sort((a, b) => a.Slot!.Value.CompareTo(b.Slot!.Value));
+        for (int i = 0; i < remote.Count; i++)
+        {
+            PeerSession p = remote[i];
+            players.Add(new LobbyPlayerDto
+            {
+                PlayerId = p.PlayerId!.Value,
+                Slot = p.Slot!.Value,
+                Name = p.Name,
+                Role = NetRoleParser.ToWire(p.Role),
+                Ready = p.Ready,
+                IsHost = false,
+                PingMs = p.PingMs,
+            });
+        }
+
+        return new LobbyState(_worldSeed, _runIndex, _phase, players, _maxPlayers);
+    }
+
+    private List<PeerSession> JoinedSessionsLocked()
+    {
+        var result = new List<PeerSession>(_players.Count);
+        foreach (PeerSession session in _players.Values)
+        {
+            if (session.Joined && !session.IsClosed)
+            {
+                result.Add(session);
+            }
+        }
+
+        result.Sort((a, b) => a.Slot!.Value.CompareTo(b.Slot!.Value));
+        return result;
+    }
+
+    private int FindFreeSlotLocked()
+    {
+        for (int slot = 1; slot < _maxPlayers; slot++)
+        {
+            int playerId = slot + 1;
+            if (!_players.ContainsKey(playerId))
+            {
+                return slot;
+            }
+        }
+
+        return -1;
+    }
+
+    private PeerSession? FindSessionLocked(IPeerLink link)
+    {
+        for (int i = 0; i < _sessions.Count; i++)
+        {
+            if (ReferenceEquals(_sessions[i].Link, link))
+            {
+                return _sessions[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static NetRole DefaultRoleForSlot(int slot)
+    {
+        return slot switch
+        {
+            1 => NetRole.Navigator,
+            2 => NetRole.Quartermaster,
+            _ => NetRole.Crew,
+        };
+    }
+
+    private sealed class PeerSession
+    {
+        public PeerSession(IPeerLink link)
+        {
+            Link = link;
+        }
+
+        public IPeerLink Link { get; }
+
+        public int? PlayerId { get; set; }
+
+        public int? Slot { get; set; }
+
+        public string Name { get; set; } = string.Empty;
+
+        public NetRole Role { get; set; } = NetRole.Crew;
+
+        public bool Ready { get; set; }
+
+        public int PingMs { get; set; }
+
+        public bool HasHello { get; set; }
+
+        public bool Joined { get; set; }
+
+        public bool IsClosed { get; set; }
+
+        public long? PendingPingT { get; set; }
+
+        public long PendingPingTimestamp { get; set; }
+    }
+}

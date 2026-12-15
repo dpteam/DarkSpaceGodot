@@ -1,0 +1,805 @@
+using System;
+using System.Collections.Generic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
+
+namespace DarkSpace.Core.Network.Net;
+
+/// <summary>Строковые значения поля <c>type</c> замороженного JSON-контракта.</summary>
+public static class NetMessageTypes
+{
+    /// <summary>Клиент → хост: приветствие и запрос слота.</summary>
+    public const string Hello = "hello";
+
+    /// <summary>Хост → клиент: назначенные PlayerId/слот и параметры мира.</summary>
+    public const string Welcome = "welcome";
+
+    /// <summary>Хост → клиенты: состояние лобби/ростера.</summary>
+    public const string Lobby = "lobby";
+
+    /// <summary>Клиент → хост: готовность в лобби.</summary>
+    public const string Ready = "ready";
+
+    /// <summary>Клиент → хост: выбор роли.</summary>
+    public const string Role = "role";
+
+    /// <summary>Хост → клиенты: старт симуляции.</summary>
+    public const string Start = "start";
+
+    /// <summary>Клиент → хост: игровая команда (JSON внутри строки).</summary>
+    public const string Command = "command";
+
+    /// <summary>Хост → клиенты: снимок мира (JSON внутри строки).</summary>
+    public const string Snapshot = "snapshot";
+
+    /// <summary>Чат (клиент → хост и хост → клиенты).</summary>
+    public const string Chat = "chat";
+
+    /// <summary>Запрос RTT.</summary>
+    public const string Ping = "ping";
+
+    /// <summary>Ответ RTT.</summary>
+    public const string Pong = "pong";
+
+    /// <summary>Ошибка протокола/команды.</summary>
+    public const string Error = "error";
+
+    /// <summary>Хост закрывает комнату.</summary>
+    public const string HostClosed = "host_closed";
+
+    /// <summary>Отказ после <c>hello</c>.</summary>
+    public const string Reject = "reject";
+
+    /// <summary>Хост → relay: регистрация комнаты.</summary>
+    public const string RelayRegister = "relay_register";
+
+    /// <summary>Relay → хост: регистрация принята.</summary>
+    public const string RelayRegistered = "relay_registered";
+
+    /// <summary>Клиент → relay: вход в комнату.</summary>
+    public const string RelayJoin = "relay_join";
+
+    /// <summary>Relay → клиент: вход принят.</summary>
+    public const string RelayJoined = "relay_joined";
+
+    /// <summary>Relay → хост: клиент подключился/отключился.</summary>
+    public const string RelayPeer = "relay_peer";
+
+    /// <summary>Relay → хост: кадр от клиента.</summary>
+    public const string RelayFromClient = "relay_from_client";
+
+    /// <summary>Хост → relay: кадр клиенту.</summary>
+    public const string RelayToClient = "relay_to_client";
+
+    /// <summary>Relay → хост/клиент: ошибка регистрации/входа.</summary>
+    public const string RelayError = "relay_error";
+}
+
+/// <summary>Базовый класс JSON-сообщения протокола (поле <c>type</c>).</summary>
+public abstract class NetMessage
+{
+    /// <summary>Создаёт сообщение с фиксированным строковым типом.</summary>
+    /// <param name="type">Значение поля <c>type</c>.</param>
+    protected NetMessage(string type)
+    {
+        Type = type;
+    }
+
+    /// <summary>Конструктор для десериализации.</summary>
+    protected NetMessage()
+    {
+        Type = string.Empty;
+    }
+
+    /// <summary>Строковый дискриминатор сообщения (поле <c>type</c>).</summary>
+    [JsonProperty("type", Order = -100)]
+    public string Type { get; protected init; }
+}
+
+/// <summary>Сообщение <c>hello</c>: первый кадр клиента после подключения/входа через relay.</summary>
+public sealed class HelloMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public HelloMessage() : base(NetMessageTypes.Hello)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>hello</c>.</summary>
+    /// <param name="version">Версия протокола (должна быть 1).</param>
+    /// <param name="playerName">Желаемое имя игрока.</param>
+    /// <param name="roomCode">Код комнаты (в direct-режиме информационный).</param>
+    public HelloMessage(int version, string playerName, string roomCode) : base(NetMessageTypes.Hello)
+    {
+        Version = version;
+        PlayerName = playerName;
+        RoomCode = roomCode;
+    }
+
+    /// <summary>Версия протокола.</summary>
+    public int Version { get; init; }
+
+    /// <summary>Желаемое имя игрока.</summary>
+    public string PlayerName { get; init; } = string.Empty;
+
+    /// <summary>Код комнаты.</summary>
+    public string RoomCode { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>welcome</c>: хост назначает клиенту PlayerId/слот и сообщает параметры мира.</summary>
+public sealed class WelcomeMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public WelcomeMessage() : base(NetMessageTypes.Welcome)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>welcome</c>.</summary>
+    /// <param name="playerId">Назначенный PlayerId (2..4).</param>
+    /// <param name="slot">Назначенный слот (1..3).</param>
+    /// <param name="worldSeed">Мировой сид.</param>
+    /// <param name="runIndex">Номер смены.</param>
+    /// <param name="maxPlayers">Максимум игроков в комнате.</param>
+    /// <param name="hostName">Имя хоста.</param>
+    public WelcomeMessage(int playerId, int slot, ulong worldSeed, int runIndex, int maxPlayers, string hostName)
+        : base(NetMessageTypes.Welcome)
+    {
+        PlayerId = playerId;
+        Slot = slot;
+        WorldSeed = worldSeed;
+        RunIndex = runIndex;
+        MaxPlayers = maxPlayers;
+        HostName = hostName;
+    }
+
+    /// <summary>Назначенный PlayerId (2..4).</summary>
+    public int PlayerId { get; init; }
+
+    /// <summary>Назначенный слот (1..3).</summary>
+    public int Slot { get; init; }
+
+    /// <summary>Мировой сид.</summary>
+    public ulong WorldSeed { get; init; }
+
+    /// <summary>Номер смены.</summary>
+    public int RunIndex { get; init; }
+
+    /// <summary>Максимум игроков в комнате.</summary>
+    public int MaxPlayers { get; init; }
+
+    /// <summary>Имя хоста.</summary>
+    public string HostName { get; init; } = string.Empty;
+}
+
+/// <summary>Запись игрока в сообщении <c>lobby</c>.</summary>
+public sealed class LobbyPlayerDto
+{
+    /// <summary>PlayerId (1 — хост, 2..4 — клиенты).</summary>
+    public int PlayerId { get; init; }
+
+    /// <summary>Слот (0 — хост, 1..3 — клиенты).</summary>
+    public int Slot { get; init; }
+
+    /// <summary>Отображаемое имя.</summary>
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>Роль: <c>pilot</c>, <c>navigator</c>, <c>quartermaster</c> или <c>crew</c>.</summary>
+    public string Role { get; init; } = NetRoleParserWire.Crew;
+
+    /// <summary>Готовность в лобби.</summary>
+    public bool Ready { get; init; }
+
+    /// <summary>Является ли игрок хостом.</summary>
+    public bool IsHost { get; init; }
+
+    /// <summary>Последний измеренный пинг в миллисекундах (0 — ещё не измерен).</summary>
+    public int PingMs { get; init; }
+}
+
+/// <summary>Сообщение <c>lobby</c>: полный снимок ростера и фазы комнаты.</summary>
+public sealed class LobbyMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public LobbyMessage() : base(NetMessageTypes.Lobby)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>lobby</c>.</summary>
+    /// <param name="worldSeed">Мировой сид.</param>
+    /// <param name="runIndex">Номер смены.</param>
+    /// <param name="status">Фаза: <c>lobby</c> или <c>playing</c>.</param>
+    /// <param name="players">Список игроков (хост первым).</param>
+    /// <param name="maxPlayers">Максимум игроков.</param>
+    public LobbyMessage(
+        ulong worldSeed,
+        int runIndex,
+        string status,
+        List<LobbyPlayerDto> players,
+        int maxPlayers) : base(NetMessageTypes.Lobby)
+    {
+        WorldSeed = worldSeed;
+        RunIndex = runIndex;
+        Status = status;
+        Players = players;
+        MaxPlayers = maxPlayers;
+    }
+
+    /// <summary>Мировой сид.</summary>
+    public ulong WorldSeed { get; init; }
+
+    /// <summary>Номер смены.</summary>
+    public int RunIndex { get; init; }
+
+    /// <summary>Фаза комнаты: <c>lobby</c> или <c>playing</c>.</summary>
+    public string Status { get; init; } = "lobby";
+
+    /// <summary>Игроки комнаты (хост первым, затем по возрастанию слота).</summary>
+    public List<LobbyPlayerDto> Players { get; init; } = new();
+
+    /// <summary>Максимум игроков.</summary>
+    public int MaxPlayers { get; init; }
+}
+
+/// <summary>Сообщение <c>ready</c>: клиент меняет готовность в лобби.</summary>
+public sealed class ReadyMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ReadyMessage() : base(NetMessageTypes.Ready)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>ready</c>.</summary>
+    /// <param name="ready">Готовность.</param>
+    public ReadyMessage(bool ready) : base(NetMessageTypes.Ready)
+    {
+        Ready = ready;
+    }
+
+    /// <summary>Готовность.</summary>
+    public bool Ready { get; init; }
+}
+
+/// <summary>Сообщение <c>role</c>: клиент выбирает роль.</summary>
+public sealed class RoleMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RoleMessage() : base(NetMessageTypes.Role)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>role</c>.</summary>
+    /// <param name="role">Строковое имя роли.</param>
+    public RoleMessage(string role) : base(NetMessageTypes.Role)
+    {
+        Role = role;
+    }
+
+    /// <summary>Роль: <c>pilot</c>, <c>navigator</c>, <c>quartermaster</c> или <c>crew</c>.</summary>
+    public string Role { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>start</c>: хост запускает симуляцию и рассылку снимков.</summary>
+public sealed class StartMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public StartMessage() : base(NetMessageTypes.Start)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>start</c>.</summary>
+    /// <param name="worldSeed">Мировой сид.</param>
+    /// <param name="runIndex">Номер смены.</param>
+    /// <param name="initialMissionOfferIndex">Индекс стартового контракта или <see langword="null"/>.</param>
+    public StartMessage(ulong worldSeed, int runIndex, int? initialMissionOfferIndex) : base(NetMessageTypes.Start)
+    {
+        WorldSeed = worldSeed;
+        RunIndex = runIndex;
+        InitialMissionOfferIndex = initialMissionOfferIndex;
+    }
+
+    /// <summary>Мировой сид.</summary>
+    public ulong WorldSeed { get; init; }
+
+    /// <summary>Номер смены.</summary>
+    public int RunIndex { get; init; }
+
+    /// <summary>Абсолютный индекс стартового контракта или <see langword="null"/>.</summary>
+    [JsonProperty("initialMissionOfferIndex", NullValueHandling = NullValueHandling.Include)]
+    public int? InitialMissionOfferIndex { get; init; }
+}
+
+/// <summary>Сообщение <c>command</c>: клиент → хост, внутри строки — JSON <see cref="CommandCodec"/>.</summary>
+public sealed class CommandMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public CommandMessage() : base(NetMessageTypes.Command)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>command</c>.</summary>
+    /// <param name="command">JSON-строка команды.</param>
+    public CommandMessage(string command) : base(NetMessageTypes.Command)
+    {
+        Command = command;
+    }
+
+    /// <summary>JSON-строка команды, закодированная <see cref="CommandCodec"/>.</summary>
+    public string Command { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>snapshot</c>: хост → клиенты, внутри строки — JSON <c>SimulationSnapshot</c>.</summary>
+public sealed class SnapshotMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public SnapshotMessage() : base(NetMessageTypes.Snapshot)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>snapshot</c>.</summary>
+    /// <param name="snapshot">JSON-строка снимка.</param>
+    public SnapshotMessage(string snapshot) : base(NetMessageTypes.Snapshot)
+    {
+        Snapshot = snapshot;
+    }
+
+    /// <summary>JSON-строка снимка мира.</summary>
+    public string Snapshot { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>chat</c> от клиента к хосту.</summary>
+public sealed class ChatClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ChatClientMessage() : base(NetMessageTypes.Chat)
+    {
+    }
+
+    /// <summary>Создаёт сообщение чата клиента.</summary>
+    /// <param name="text">Текст сообщения.</param>
+    public ChatClientMessage(string text) : base(NetMessageTypes.Chat)
+    {
+        Text = text;
+    }
+
+    /// <summary>Текст сообщения.</summary>
+    public string Text { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>chat</c> от хоста всем клиентам (с отправителем).</summary>
+public sealed class ChatServerMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ChatServerMessage() : base(NetMessageTypes.Chat)
+    {
+    }
+
+    /// <summary>Создаёт широковещательное сообщение чата.</summary>
+    /// <param name="from">PlayerId отправителя.</param>
+    /// <param name="fromName">Имя отправителя.</param>
+    /// <param name="text">Текст сообщения.</param>
+    public ChatServerMessage(int from, string fromName, string text) : base(NetMessageTypes.Chat)
+    {
+        From = from;
+        FromName = fromName;
+        Text = text;
+    }
+
+    /// <summary>PlayerId отправителя.</summary>
+    public int From { get; init; }
+
+    /// <summary>Имя отправителя.</summary>
+    public string FromName { get; init; } = string.Empty;
+
+    /// <summary>Текст сообщения.</summary>
+    public string Text { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>ping</c> с меткой времени <c>t</c>.</summary>
+public sealed class PingMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public PingMessage() : base(NetMessageTypes.Ping)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>ping</c>.</summary>
+    /// <param name="t">Произвольная метка, возвращаемая в <c>pong</c>.</param>
+    public PingMessage(long t) : base(NetMessageTypes.Ping)
+    {
+        T = t;
+    }
+
+    /// <summary>Метка запроса.</summary>
+    [JsonProperty("t")]
+    public long T { get; init; }
+}
+
+/// <summary>Сообщение <c>pong</c> — эхо метки <c>t</c> из <c>ping</c>.</summary>
+public sealed class PongMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public PongMessage() : base(NetMessageTypes.Pong)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>pong</c>.</summary>
+    /// <param name="t">Метка из соответствующего <c>ping</c>.</param>
+    public PongMessage(long t) : base(NetMessageTypes.Pong)
+    {
+        T = t;
+    }
+
+    /// <summary>Метка запроса.</summary>
+    [JsonProperty("t")]
+    public long T { get; init; }
+}
+
+/// <summary>Сообщение <c>error</c> с текстом ошибки.</summary>
+public sealed class ErrorMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ErrorMessage() : base(NetMessageTypes.Error)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>error</c>.</summary>
+    /// <param name="message">Текст ошибки.</param>
+    public ErrorMessage(string message) : base(NetMessageTypes.Error)
+    {
+        Message = message;
+    }
+
+    /// <summary>Текст ошибки.</summary>
+    public string Message { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>host_closed</c>: хост закрывает комнату и соединения.</summary>
+public sealed class HostClosedMessage : NetMessage
+{
+    /// <summary>Создаёт сообщение <c>host_closed</c>.</summary>
+    public HostClosedMessage() : base(NetMessageTypes.HostClosed)
+    {
+    }
+}
+
+/// <summary>Сообщение <c>reject</c>: отказ после <c>hello</c>.</summary>
+public sealed class RejectMessage : NetMessage
+{
+    /// <summary>Код причины <c>full</c>.</summary>
+    public const string ReasonFull = "full";
+
+    /// <summary>Код причины <c>version</c>.</summary>
+    public const string ReasonVersion = "version";
+
+    /// <summary>Код причины <c>lobby_full</c>.</summary>
+    public const string ReasonLobbyFull = "lobby_full";
+
+    /// <summary>Код причины <c>name</c>.</summary>
+    public const string ReasonName = "name";
+
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RejectMessage() : base(NetMessageTypes.Reject)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>reject</c>.</summary>
+    /// <param name="reason">Код причины отказа.</param>
+    public RejectMessage(string reason) : base(NetMessageTypes.Reject)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>Причина отказа: <c>full</c>, <c>version</c>, <c>lobby_full</c> или <c>name</c>.</summary>
+    public string Reason { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_register</c>: хост регистрирует комнату.</summary>
+public sealed class RelayRegisterMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayRegisterMessage() : base(NetMessageTypes.RelayRegister)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_register</c>.</summary>
+    /// <param name="room">Код комнаты.</param>
+    /// <param name="token">Токен комнаты, выданный мастером.</param>
+    public RelayRegisterMessage(string room, string token) : base(NetMessageTypes.RelayRegister)
+    {
+        Room = room;
+        Token = token;
+    }
+
+    /// <summary>Код комнаты.</summary>
+    public string Room { get; init; } = string.Empty;
+
+    /// <summary>Токен комнаты.</summary>
+    public string Token { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_registered</c>: комната зарегистрирована.</summary>
+public sealed class RelayRegisteredMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayRegisteredMessage() : base(NetMessageTypes.RelayRegistered)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_registered</c>.</summary>
+    /// <param name="room">Код комнаты.</param>
+    public RelayRegisteredMessage(string room) : base(NetMessageTypes.RelayRegistered)
+    {
+        Room = room;
+    }
+
+    /// <summary>Код комнаты.</summary>
+    public string Room { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_join</c>: клиент входит в комнату через relay.</summary>
+public sealed class RelayJoinMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayJoinMessage() : base(NetMessageTypes.RelayJoin)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_join</c>.</summary>
+    /// <param name="room">Код комнаты.</param>
+    /// <param name="name">Имя клиента.</param>
+    public RelayJoinMessage(string room, string name) : base(NetMessageTypes.RelayJoin)
+    {
+        Room = room;
+        Name = name;
+    }
+
+    /// <summary>Код комнаты.</summary>
+    public string Room { get; init; } = string.Empty;
+
+    /// <summary>Имя клиента.</summary>
+    public string Name { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_joined</c>: клиент подключён к комнате.</summary>
+public sealed class RelayJoinedMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayJoinedMessage() : base(NetMessageTypes.RelayJoined)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_joined</c>.</summary>
+    /// <param name="connId">Идентификатор подключения клиента на relay.</param>
+    /// <param name="room">Код комнаты.</param>
+    public RelayJoinedMessage(int connId, string room) : base(NetMessageTypes.RelayJoined)
+    {
+        ConnId = connId;
+        Room = room;
+    }
+
+    /// <summary>Идентификатор подключения клиента на relay.</summary>
+    public int ConnId { get; init; }
+
+    /// <summary>Код комнаты.</summary>
+    public string Room { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_peer</c>: хост получает событие подключения/отключения клиента.</summary>
+public sealed class RelayPeerMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayPeerMessage() : base(NetMessageTypes.RelayPeer)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_peer</c>.</summary>
+    /// <param name="connId">Идентификатор подключения клиента на relay.</param>
+    /// <param name="evt">Событие: <c>joined</c> или <c>left</c>.</param>
+    /// <param name="name">Имя клиента.</param>
+    public RelayPeerMessage(int connId, string evt, string name) : base(NetMessageTypes.RelayPeer)
+    {
+        ConnId = connId;
+        Event = evt;
+        Name = name;
+    }
+
+    /// <summary>Идентификатор подключения клиента на relay.</summary>
+    public int ConnId { get; init; }
+
+    /// <summary>Событие: <c>joined</c> или <c>left</c>.</summary>
+    public string Event { get; init; } = string.Empty;
+
+    /// <summary>Имя клиента.</summary>
+    public string Name { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_from_client</c>: relay передаёт хосту сырой кадр клиента.</summary>
+public sealed class RelayFromClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayFromClientMessage() : base(NetMessageTypes.RelayFromClient)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_from_client</c>.</summary>
+    /// <param name="connId">Идентификатор подключения клиента на relay.</param>
+    /// <param name="data">Сырой JSON-кадр клиента.</param>
+    public RelayFromClientMessage(int connId, string data) : base(NetMessageTypes.RelayFromClient)
+    {
+        ConnId = connId;
+        Data = data;
+    }
+
+    /// <summary>Идентификатор подключения клиента на relay.</summary>
+    public int ConnId { get; init; }
+
+    /// <summary>Сырой JSON-кадр клиента.</summary>
+    public string Data { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_to_client</c>: хост просит relay передать кадр клиенту.</summary>
+public sealed class RelayToClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayToClientMessage() : base(NetMessageTypes.RelayToClient)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_to_client</c>.</summary>
+    /// <param name="connId">Идентификатор подключения клиента на relay.</param>
+    /// <param name="data">Сырой JSON-кадр для клиента.</param>
+    public RelayToClientMessage(int connId, string data) : base(NetMessageTypes.RelayToClient)
+    {
+        ConnId = connId;
+        Data = data;
+    }
+
+    /// <summary>Идентификатор подключения клиента на relay.</summary>
+    public int ConnId { get; init; }
+
+    /// <summary>Сырой JSON-кадр для клиента.</summary>
+    public string Data { get; init; } = string.Empty;
+}
+
+/// <summary>Relay-сообщение <c>relay_error</c>: ошибка регистрации/входа.</summary>
+public sealed class RelayErrorMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public RelayErrorMessage() : base(NetMessageTypes.RelayError)
+    {
+    }
+
+    /// <summary>Создаёт сообщение <c>relay_error</c>.</summary>
+    /// <param name="message">Текст ошибки.</param>
+    public RelayErrorMessage(string message) : base(NetMessageTypes.RelayError)
+    {
+        Message = message;
+    }
+
+    /// <summary>Текст ошибки.</summary>
+    public string Message { get; init; } = string.Empty;
+}
+
+/// <summary>Кодек JSON-сообщений протокола (Newtonsoft.Json, camelCase, устойчивая десериализация).</summary>
+public static class NetMessageCodec
+{
+    private static readonly JsonSerializerSettings Settings = CreateSettings();
+    private static readonly JsonSerializer Serializer = JsonSerializer.Create(Settings);
+
+    /// <summary>Сериализует сообщение в JSON-строку с camelCase-именами полей.</summary>
+    /// <param name="message">Сообщение.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="message"/> равен <see langword="null"/>.</exception>
+    public static string Encode(NetMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return JsonConvert.SerializeObject(message, message.GetType(), Settings);
+    }
+
+    /// <summary>
+    /// Разбирает JSON-сообщение в типизированный DTO по полю <c>type</c>.
+    /// </summary>
+    /// <param name="json">JSON-объект.</param>
+    /// <returns>Типизированное сообщение.</returns>
+    /// <exception cref="FormatException">Некорректный JSON, отсутствует/неизвестен <c>type</c> или тело не подходит.</exception>
+    public static NetMessage Decode(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new FormatException("Пустое сетевое сообщение.");
+        }
+
+        JObject obj;
+        try
+        {
+            obj = JObject.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new FormatException("Некорректный JSON сети.", ex);
+        }
+
+        JToken? typeToken = obj.GetValue("type", StringComparison.OrdinalIgnoreCase);
+        string? type = typeToken?.Type == JTokenType.String ? typeToken.Value<string>() : null;
+        if (string.IsNullOrEmpty(type))
+        {
+            throw new FormatException("В сообщении отсутствует поле type.");
+        }
+
+        type = type.ToLowerInvariant();
+        try
+        {
+            return type switch
+            {
+                NetMessageTypes.Hello => obj.ToObject<HelloMessage>(Serializer)!,
+                NetMessageTypes.Welcome => obj.ToObject<WelcomeMessage>(Serializer)!,
+                NetMessageTypes.Lobby => obj.ToObject<LobbyMessage>(Serializer)!,
+                NetMessageTypes.Ready => obj.ToObject<ReadyMessage>(Serializer)!,
+                NetMessageTypes.Role => obj.ToObject<RoleMessage>(Serializer)!,
+                NetMessageTypes.Start => obj.ToObject<StartMessage>(Serializer)!,
+                NetMessageTypes.Command => obj.ToObject<CommandMessage>(Serializer)!,
+                NetMessageTypes.Snapshot => obj.ToObject<SnapshotMessage>(Serializer)!,
+                NetMessageTypes.Chat => DecodeChat(obj),
+                NetMessageTypes.Ping => obj.ToObject<PingMessage>(Serializer)!,
+                NetMessageTypes.Pong => obj.ToObject<PongMessage>(Serializer)!,
+                NetMessageTypes.Error => obj.ToObject<ErrorMessage>(Serializer)!,
+                NetMessageTypes.HostClosed => new HostClosedMessage(),
+                NetMessageTypes.Reject => obj.ToObject<RejectMessage>(Serializer)!,
+                NetMessageTypes.RelayRegister => obj.ToObject<RelayRegisterMessage>(Serializer)!,
+                NetMessageTypes.RelayRegistered => obj.ToObject<RelayRegisteredMessage>(Serializer)!,
+                NetMessageTypes.RelayJoin => obj.ToObject<RelayJoinMessage>(Serializer)!,
+                NetMessageTypes.RelayJoined => obj.ToObject<RelayJoinedMessage>(Serializer)!,
+                NetMessageTypes.RelayPeer => obj.ToObject<RelayPeerMessage>(Serializer)!,
+                NetMessageTypes.RelayFromClient => obj.ToObject<RelayFromClientMessage>(Serializer)!,
+                NetMessageTypes.RelayToClient => obj.ToObject<RelayToClientMessage>(Serializer)!,
+                NetMessageTypes.RelayError => obj.ToObject<RelayErrorMessage>(Serializer)!,
+                _ => throw new FormatException($"Неизвестный тип сообщения: {type}."),
+            };
+        }
+        catch (JsonException ex)
+        {
+            throw new FormatException("Некорректное тело сетевого сообщения.", ex);
+        }
+    }
+
+    /// <summary>Пытается разобрать сообщение без исключения.</summary>
+    /// <param name="json">JSON-объект.</param>
+    /// <param name="message">Разобранное сообщение или <see langword="null"/>.</param>
+    /// <returns><see langword="true"/>, если сообщение распознано.</returns>
+    public static bool TryDecode(string json, out NetMessage? message)
+    {
+        try
+        {
+            message = Decode(json);
+            return true;
+        }
+        catch (FormatException)
+        {
+            message = null;
+            return false;
+        }
+    }
+
+    private static NetMessage DecodeChat(JObject obj)
+    {
+        // У широковещательного чата есть поля from/fromName; у клиентского — только text.
+        if (obj.GetValue("from", StringComparison.OrdinalIgnoreCase) is not null
+            || obj.GetValue("fromName", StringComparison.OrdinalIgnoreCase) is not null)
+        {
+            return obj.ToObject<ChatServerMessage>(Serializer)!;
+        }
+
+        return obj.ToObject<ChatClientMessage>(Serializer)!;
+    }
+
+    private static JsonSerializerSettings CreateSettings()
+    {
+        return new JsonSerializerSettings
+        {
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            NullValueHandling = NullValueHandling.Include,
+            MissingMemberHandling = MissingMemberHandling.Ignore,
+            TypeNameHandling = TypeNameHandling.None,
+            Formatting = Formatting.None,
+        };
+    }
+}
