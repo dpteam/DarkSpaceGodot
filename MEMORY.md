@@ -39,6 +39,36 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Колесо эмоций (V) + быстрые победы/кооп-активности/A-Life/Holiday Phase 0 — 2026-12-16
+
+- **Колесо эмоций (`docs/emote-wheel.md`):** `InputAction.EmoteWheel` (`KeyId.V` добавлен в конец enum
+  для совместимости сохранённых биндов), PS1-радиальное меню `EmoteWheelPanel` (640×480, `Control.Draw`,
+  анимация открытия, мышь/стрелки/WASD/цифры 1–8/D-pad/стик, подтверждение отпусканием V/Enter/A/ЛКМ,
+  отмена Esc/B/ПКМ, баннер, звуки `AudioDirector`), каталог `src/Core/Emotes/EmoteWheelMath` (8 эмоций:
+  Привет, Поклон, Танец, Честь, Молитва, Смех, Указать, Фейспалм). В `StationHubView.Emotes.cs` —
+  процедурные позы поверх `PoseRig` в 3D-хабе; в `SystemFlightView` — колесо в полёте, блокировка
+  команд/паузы на время выбора (симуляция в сети идёт), реплика `[ЭМОТА]` в `SendChat`; пауза/сводка/док
+  закрывают колесо, guard 0.18 с после Esc-отмены. Тесты `EmoteCatalogTests`; ROADMAP/README обновлены.
+- **Волна 1 быстрых побед (UI, R1):** рынок x1/x10/max + сортировка/прогноз, доска→рынок/компас/дедлайны,
+  пауза «Завершить смену сейчас» (`AbandonRunCommand`), HUD «Каскадёра»/автонавигации, копирование кода
+  комнаты; `docs/quick-wins-wave1.md`.
+- **Станция (R2):** буфет «здесь или с собой» (`BarOrderCommand`, `BuffetSnapshot`, digest v8
+  `e22b0449…`), предрейсовый кошелёк `GameContext.HubCredits`/перенос в `GameServer` (подключено в
+  `SystemFlightView.StartLocalHost` и доковом хабе), память NPC, исповедь-diff, голосовые блипы, штамп
+  клерка; `docs/quick-wins-station.md`.
+- **Кооп-активности в чате (A4, `docs/chat-activities.md`):** `/games`, `/quiz` (хост; 8 вопросов
+  «Катехизис Архитектора», ответы `/1`–`/4`/цифры/клавиши 1–4, таймеры, счёт), `/score`, `/dice`, `/coin`;
+  ядро `src/Core/Activities/**`, UI `ChatActivityPanel/Controller` в `CrewOverlay`.
+- **A-Life Phase 0 (`src/Core/ALife/**`, `docs/alife-phase0-implementation.md`):** выключенный по
+  умолчанию детерминированный скелет (`LivingUniverse`, экономика/фракции/новости/LOD-клетки, тесты
+  `ALife*Tests`). **Holiday Phase 0 (`src/Core/Holidays/**`):** `HolidayCalendar/HolidayResolver`,
+  `newyear/autumn/horror`, инъекция даты, нейтральный `none` без изменения старых сидов.
+- **Фанат Архитектора (модули, `docs/fan-companion.md`):** `src/Core/Companion/**` (марковская цепь,
+  редкость 1/19 по `worldSeed+systemIndex`, 11 контекстов), `FanCompanionView`/`FanCompanionChat`/
+  `FanCompanionEncounter` — готовы к интеграции в хаб/чат (ещё не подключены).
+- **Мини-игры (`src/Core/Minigames/**`, `src/UI/Gameplay/Minigames/**`):** «Змейка на Archi-16», дартс,
+  карточная игра 21 — отдельные модули (интеграция в хаб/чат позже).
+
 #### Фикс сингл-старта со станции и паузы в хабе — 2026-12-16
 
 - **Одиночное «Продолжить»:** после загрузки сохранения идёт через `ResolveHubPlace` + `StartHub` (3D-хаб
