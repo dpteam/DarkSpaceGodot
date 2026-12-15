@@ -1,4 +1,6 @@
 using System;
+using DarkSpace.Core.UI;
+using DarkSpace.Gameplay;
 using Godot;
 
 namespace DarkSpace.UI.Overlays;
@@ -80,6 +82,11 @@ public partial class WarpOverlay : CanvasLayer
 
     private Vector2 _lastResolution;
 
+    // ---- Лёгкий in-place UI-переход (панели меню, пауза) --------------------
+    private readonly UiPortalTimeline _uiTimeline = new();
+    private Action? _uiOnPeak;
+    private Action? _uiOnComplete;
+
     /// <summary>Переход начался: поглощение стартует (параметры — absorb и release в секундах).</summary>
     public event Action<float, float>? TransitionStarted;
 
@@ -95,17 +102,30 @@ public partial class WarpOverlay : CanvasLayer
     /// <summary>Переход прерван вызовом <see cref="Stop"/> (без завершения и без <c>onComplete</c>).</summary>
     public event Action? TransitionStopped;
 
-    /// <summary>Длительность текущего (или последнего) полного перехода в секундах.</summary>
+    /// <summary>Начался лёгкий in-place UI-переход (<see cref="PlayUi"/>); звуковые события портала сцены не поднимаются.</summary>
+    public event Action? UiTransitionStarted;
+
+    /// <summary>Лёгкий in-place UI-переход полностью завершён (до вызова <c>onComplete</c>).</summary>
+    public event Action? UiTransitionCompleted;
+
+    /// <summary>Лёгкий in-place UI-переход отменён через <see cref="Stop"/>.</summary>
+    public event Action? UiTransitionStopped;
+
+    /// <summary>Длительность текущего (или последнего) полного перехода сцены в секундах.</summary>
     public float Duration { get; private set; } = DefaultDuration;
 
-    /// <summary>Идёт ли переход (любая фаза) прямо сейчас.</summary>
-    public bool IsPlaying => _phase != TransitionPhase.Idle;
+    /// <summary>Идёт ли переход (сцена или in-place UI, любая фаза) прямо сейчас.</summary>
+    public bool IsPlaying => _phase != TransitionPhase.Idle || _uiTimeline.IsActive;
 
     /// <summary>Синоним <see cref="IsPlaying"/> для сцен, блокирующих ввод на время перехода.</summary>
-    public bool IsTransitioning => _phase != TransitionPhase.Idle;
+    public bool IsTransitioning => _phase != TransitionPhase.Idle || _uiTimeline.IsActive;
 
-    /// <summary>Портал сейчас полностью непрозрачен и удерживается (под ним можно менять сцену).</summary>
-    public bool IsOpaque => _phase == TransitionPhase.Holding && _currentAbsorb >= 0.999f;
+    /// <summary>Идёт ли сейчас именно лёгкий in-place UI-переход (<see cref="PlayUi"/>).</summary>
+    public bool IsUiTransitioning => _uiTimeline.IsActive;
+
+    /// <summary>Портал сейчас полностью непрозрачен и удерживается (под ним можно менять сцену/панель).</summary>
+    public bool IsOpaque => (_phase == TransitionPhase.Holding && _currentAbsorb >= 0.999f)
+        || (_uiTimeline.IsActive && _uiTimeline.IsOpaque);
 
     /// <inheritdoc />
     public override void _EnterTree()
@@ -155,13 +175,18 @@ public partial class WarpOverlay : CanvasLayer
         _viewport.SizeChanged += UpdateResolution;
         UpdateResolution();
 
-        // Play() мог быть вызван до попадания в дерево — досоздаём кадр и включаем процесс.
+        // Play()/PlayUi() мог быть вызван до попадания в дерево — досоздаём кадр и включаем процесс.
         if (_phase != TransitionPhase.Idle)
         {
             ApplyTransitionFrame();
         }
+        else if (_uiTimeline.IsActive)
+        {
+            EnsureOverlayShown();
+            ApplyUiTransitionFrame();
+        }
 
-        SetProcess(_phase != TransitionPhase.Idle);
+        SetProcess(_phase != TransitionPhase.Idle || _uiTimeline.IsActive);
     }
 
     /// <inheritdoc />
@@ -183,6 +208,12 @@ public partial class WarpOverlay : CanvasLayer
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        if (_uiTimeline.IsActive)
+        {
+            ProcessUiTransition(delta);
+            return;
+        }
+
         if (_phase == TransitionPhase.Idle)
         {
             return;
@@ -284,10 +315,14 @@ public partial class WarpOverlay : CanvasLayer
         Action? onPeak = null,
         Action? onComplete = null)
     {
-        if (IsTransitioning)
+        if (_phase != TransitionPhase.Idle)
         {
             return;
         }
+
+        // Полноэкранный переход сцены важнее лёгкого UI-перехода: если UI-переход ещё
+        // всасывает кадр, его пик (и, при необходимости, завершение) переносим на пик сцены.
+        CaptureUiTransitionForScene(out Action? uiPeak, out Action? uiComplete);
 
         _absorbDuration = SanitizeDuration(absorbSeconds);
         _releaseDuration = SanitizeDuration(releaseSeconds);
@@ -295,7 +330,100 @@ public partial class WarpOverlay : CanvasLayer
         _holdIndefinitely = false;
         Duration = _absorbDuration + _holdDuration + _releaseDuration;
 
-        StartAbsorbPhase(onPeak, null, onComplete);
+        StartAbsorbPhase(Combine(uiPeak, onPeak), null, Combine(uiComplete, onComplete));
+    }
+
+    /// <summary>
+    /// Лёгкий in-place портальный переход интерфейса: короткое поглощение кадра → пик
+    /// (портал непрозрачен, вызывается <paramref name="onPeak"/> — здесь панель/пауза
+    /// показывается или скрывается) → раскрытие. Не поднимает звуковые события портала
+    /// сцены и не конфликтует с ними.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// В headless-режиме (dummy renderer) переход не анимируется: <paramref name="onPeak"/>
+    /// и <paramref name="onComplete"/> вызываются сразу, метод возвращает <see langword="false"/>.
+    /// Если в этот момент уже идёт полноэкранная смена сцены, состояние UI меняется сразу
+    /// (без визуального перехода), чтобы панели не застревали в промежуточном состоянии.
+    /// </para>
+    /// <para>
+    /// Повторный вызов во время фазы поглощения объединяет callback-и в один переход; во время
+    /// удержания портала <paramref name="onPeak"/> выполняется немедленно под непрозрачным
+    /// порталом; во время раскрытия переход плавно разворачивается обратно из текущего
+    /// absorb/progress. Длительность — <see cref="UiPortalDurations.ForProfile"/>.
+    /// </para>
+    /// </remarks>
+    /// <param name="onPeak">Вызывается один раз при достижении непрозрачного портала.</param>
+    /// <param name="onComplete">Вызывается по завершении раскрытия.</param>
+    /// <returns><see langword="true"/>, если запущен/продолжен визуальный переход.</returns>
+    public bool PlayUi(Action? onPeak = null, Action? onComplete = null)
+    {
+        if (IsHeadlessDisplay())
+        {
+            onPeak?.Invoke();
+            onComplete?.Invoke();
+            return false;
+        }
+
+        if (_phase != TransitionPhase.Idle)
+        {
+            // Полноэкранная смена сцены уже владеет оверлеем — применяем изменение UI сразу.
+            onPeak?.Invoke();
+            onComplete?.Invoke();
+            return false;
+        }
+
+        UiPortalDurations durations = UiPortalDurations.ForProfile(PlatformProfile.LowSpec);
+
+        if (_uiTimeline.IsActive)
+        {
+            switch (_uiTimeline.Phase)
+            {
+                case UiPortalPhase.Absorbing:
+                    _uiOnPeak = Combine(_uiOnPeak, onPeak);
+                    _uiOnComplete = Combine(_uiOnComplete, onComplete);
+                    return true;
+
+                case UiPortalPhase.Holding:
+                    // Портал уже непрозрачен: меняем UI под ним, не перезапуская раскрытие.
+                    if (onPeak != null)
+                    {
+                        Action peak = onPeak;
+                        Action? completeDuringPeak = _uiOnComplete;
+                        _uiOnComplete = null;
+                        peak.Invoke();
+                        _uiOnComplete = Combine(completeDuringPeak, _uiOnComplete);
+                    }
+
+                    _uiOnComplete = Combine(_uiOnComplete, onComplete);
+                    return true;
+
+                case UiPortalPhase.Releasing:
+                {
+                    // Реверс из частично раскрытого состояния: продолжаем с текущих значений.
+                    float startAbsorb = _uiTimeline.Absorb;
+                    float startProgress = _uiTimeline.Progress;
+                    Action? interruptedComplete = _uiOnComplete;
+                    _uiOnPeak = null;
+                    _uiOnComplete = null;
+                    _uiTimeline.Start(durations, startAbsorb, startProgress);
+                    _uiOnPeak = onPeak;
+                    _uiOnComplete = onComplete;
+                    EnsureOverlayShown();
+                    ApplyUiTransitionFrame();
+                    interruptedComplete?.Invoke();
+                    return true;
+                }
+            }
+        }
+
+        _uiTimeline.Start(durations, 0.0f, 0.0f);
+        _uiOnPeak = onPeak;
+        _uiOnComplete = onComplete;
+        EnsureOverlayShown();
+        ApplyUiTransitionFrame();
+        UiTransitionStarted?.Invoke();
+        return true;
     }
 
     /// <summary>
@@ -305,10 +433,12 @@ public partial class WarpOverlay : CanvasLayer
     /// </summary>
     public void BeginAbsorb(float seconds = DefaultAbsorb, Action? onOpaque = null)
     {
-        if (IsTransitioning)
+        if (_phase != TransitionPhase.Idle)
         {
             return;
         }
+
+        CaptureUiTransitionForScene(out Action? uiPeak, out Action? uiComplete);
 
         _absorbDuration = SanitizeDuration(seconds);
         _releaseDuration = DefaultRelease;
@@ -316,7 +446,7 @@ public partial class WarpOverlay : CanvasLayer
         _holdIndefinitely = true;
         Duration = _absorbDuration;
 
-        StartAbsorbPhase(null, onOpaque, null);
+        StartAbsorbPhase(null, Combine(uiPeak, onOpaque), uiComplete);
     }
 
     /// <summary>
@@ -330,7 +460,7 @@ public partial class WarpOverlay : CanvasLayer
         float releaseSeconds = DefaultRelease,
         Action? onComplete = null)
     {
-        if (IsTransitioning || string.IsNullOrEmpty(scenePath))
+        if (_phase != TransitionPhase.Idle || string.IsNullOrEmpty(scenePath))
         {
             return;
         }
@@ -403,6 +533,13 @@ public partial class WarpOverlay : CanvasLayer
     /// </summary>
     public void Stop()
     {
+        if (_uiTimeline.IsActive)
+        {
+            ResetPlayback();
+            UiTransitionStopped?.Invoke();
+            return;
+        }
+
         if (_phase == TransitionPhase.Idle)
         {
             return;
@@ -411,6 +548,101 @@ public partial class WarpOverlay : CanvasLayer
         ResetPlayback();
         TransitionStopped?.Invoke();
     }
+
+    /// <summary>
+    /// Продвигает лёгкий UI-переход: timeline сам вызывает пик ровно один раз и сообщает о
+    /// завершении; под непрозрачным порталом callback успевает подменить панель.
+    /// </summary>
+    private void ProcessUiTransition(double delta)
+    {
+        bool completed = _uiTimeline.Advance((float)delta, HandleUiPeakReached);
+        if (completed)
+        {
+            // Сначала сбрасываем состояние, потом зовём callback: он может сразу запустить новый переход.
+            Action? callback = _uiOnComplete;
+            ResetPlayback();
+            UiTransitionCompleted?.Invoke();
+            callback?.Invoke();
+            return;
+        }
+
+        if (_uiTimeline.IsActive)
+        {
+            ApplyUiTransitionFrame();
+        }
+    }
+
+    private void HandleUiPeakReached()
+    {
+        Action? peak = _uiOnPeak;
+        _uiOnPeak = null;
+        peak?.Invoke();
+    }
+
+    private void ApplyUiTransitionFrame()
+    {
+        if (_material == null)
+        {
+            return;
+        }
+
+        _material.SetShaderParameter("absorb", _uiTimeline.Absorb);
+        _material.SetShaderParameter("progress", Mathf.Clamp(_uiTimeline.Progress, 0.0f, 1.0f));
+        _material.SetShaderParameter("intensity", 1.0f);
+    }
+
+    private void EnsureOverlayShown()
+    {
+        Visible = true;
+        if (_rect != null)
+        {
+            _rect.MouseFilter = Control.MouseFilterEnum.Stop;
+        }
+
+        SetProcess(true);
+    }
+
+    /// <summary>
+    /// Забирает незавершённый UI-переход под полноэкранную смену сцены: его пик и завершение
+    /// будут выполнены в рамках сценного перехода, чтобы панели не остались в старом состоянии.
+    /// </summary>
+    private void CaptureUiTransitionForScene(out Action? uiPeak, out Action? uiComplete)
+    {
+        uiPeak = null;
+        uiComplete = null;
+        if (!_uiTimeline.IsActive)
+        {
+            return;
+        }
+
+        uiPeak = _uiOnPeak;
+        uiComplete = _uiOnComplete;
+        _uiOnPeak = null;
+        _uiOnComplete = null;
+        _uiTimeline.Cancel();
+    }
+
+    private static Action? Combine(Action? first, Action? second)
+    {
+        if (first == null)
+        {
+            return second;
+        }
+
+        if (second == null)
+        {
+            return first;
+        }
+
+        return () =>
+        {
+            first();
+            second();
+        };
+    }
+
+    private static bool IsHeadlessDisplay()
+        => string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase);
 
     private void StartAbsorbPhase(Action? onPeak, Action? onOpaque, Action? onComplete)
     {
@@ -503,6 +735,9 @@ public partial class WarpOverlay : CanvasLayer
         _onPeak = null;
         _onOpaque = null;
         _onComplete = null;
+        _uiTimeline.Cancel();
+        _uiOnPeak = null;
+        _uiOnComplete = null;
         SetProcess(false);
 
         if (_material != null)

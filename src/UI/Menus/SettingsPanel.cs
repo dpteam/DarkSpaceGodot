@@ -77,6 +77,7 @@ public partial class SettingsPanel : PanelContainer
     private Label _footerHint = null!;
     private Ps1Overlay? _ps1Overlay;
     private bool _fullscreenAvailable;
+    private bool _open;
     private bool _syncing;
     private bool _spinEnabled = true;
     private bool _starsEnabled = true;
@@ -137,8 +138,11 @@ public partial class SettingsPanel : PanelContainer
         }
     }
 
-    /// <summary>Открыта ли панель настроек в данный момент.</summary>
-    public bool IsOpen => Visible;
+    /// <summary>
+    /// Открыта ли панель настроек логически (сразу после <c>Open</c>; во время
+    /// портального закрытия <c>Visible</c> ещё может оставаться true до пика).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Индекс активной вкладки (0 — звук, 1 — вид, 2 — управление).</summary>
     public int ActiveTab => _activeTab;
@@ -355,32 +359,61 @@ public partial class SettingsPanel : PanelContainer
     }
 
     /// <summary>Показывает панель, синхронизирует контролы с настройками и ставит фокус на первую вкладку.</summary>
+    /// <remarks>Появление панели происходит на пике короткого портального перехода.</remarks>
     public void Open()
     {
         SyncFromSettings();
         SyncControlsFromSettings();
-        Visible = true;
         SwitchTab(0, focus: false);
-        _masterSlider.CallDeferred(Control.MethodName.GrabFocus);
+        _open = true;
+        QueueRedraw();
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            QueueRedraw();
+            _masterSlider.CallDeferred(Control.MethodName.GrabFocus);
+        });
     }
 
     /// <summary>Скрывает панель без эмиссии <see cref="ClosedEventHandler"/> и сохраняет настройки.</summary>
+    /// <remarks>Скрытие происходит на пике короткого портального перехода; фокус снимается тогда же.</remarks>
     public void Close()
     {
-        bool wasOpen = Visible;
-        Visible = false;
-        if (wasOpen && GetViewport().GuiGetFocusOwner() is Control focused && IsAncestorOf(focused))
+        if (!_open)
         {
-            focused.ReleaseFocus();
+            if (Visible)
+            {
+                Visible = false;
+                UiPortalTransition.ReleaseFocusInside(this);
+            }
+
+            return;
         }
 
+        _open = false;
         SettingsStore.SaveNowIfDirty();
+        UiPortalTransition.ReleaseFocusInside(this);
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            UiPortalTransition.ReleaseFocusInside(this);
+        });
     }
 
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || _syncing)
+        if (!_open || !Visible || _syncing)
         {
             return;
         }
@@ -405,7 +438,7 @@ public partial class SettingsPanel : PanelContainer
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!Visible || !@event.IsActionPressed("ui_cancel"))
+        if (!_open || !Visible || !@event.IsActionPressed("ui_cancel"))
         {
             return;
         }
@@ -725,6 +758,11 @@ public partial class SettingsPanel : PanelContainer
 
     private void Dismiss()
     {
+        if (!_open)
+        {
+            return;
+        }
+
         Close();
         EmitSignal(SignalName.Closed);
     }

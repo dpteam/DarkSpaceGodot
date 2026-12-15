@@ -6,6 +6,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
+using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -149,13 +150,18 @@ public partial class PauseMenuPanel : Control
     private bool _runActive;
     private string _sessionInfo = string.Empty;
     private int _selected;
+    private bool _open;
     private bool _confirming;
+    private bool _confirmPending;
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
     private GuidePanel? _guide;
 
-    /// <summary>Панель сейчас на экране.</summary>
-    public bool IsOpen => Visible;
+    /// <summary>
+    /// Панель открыта логически (сразу после <c>Open</c>; во время портального
+    /// открытия/закрытия <c>Visible</c> может меняться на пике перехода).
+    /// </summary>
+    public bool IsOpen => _open;
 
     /// <summary>Открыт вложенный оверлей («Настройки» или «Путеводитель»).</summary>
     public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false);
@@ -242,35 +248,80 @@ public partial class PauseMenuPanel : Control
         BuildItems();
         _selected = 0;
         _confirming = false;
-        Visible = true;
+        _confirmPending = false;
+        _open = true;
         AudioDirector.PlayUi(UiCue.PanelOpen);
         QueueRedraw();
+        UiPortalTransition.Run(this, () =>
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            Visible = true;
+            QueueRedraw();
+        });
     }
 
     private bool IsStationHub => _context == PauseMenuContext.StationHub;
 
     /// <summary>Скрывает панель и закрывает вложенные оверлеи, снимая их контексты ввода.</summary>
     /// <param name="playSound">Проигрывать ли звук закрытия панели.</param>
-    public void Close(bool playSound = true)
+    /// <param name="animate">
+    /// true — короткий портальный переход (панель скрывается на пике); false — скрыть немедленно
+    /// (выход из игры, очистка при уничтожении сцены).
+    /// </param>
+    public void Close(bool playSound = true, bool animate = true)
     {
-        if (!Visible)
+        if (!_open)
         {
+            if (!animate)
+            {
+                Visible = false;
+                _confirming = false;
+                _confirmPending = false;
+                UiPortalTransition.ReleaseFocusInside(this);
+            }
+
             return;
         }
 
-        CloseSubpanels();
+        _open = false;
+        _confirmPending = false;
         _confirming = false;
-        Visible = false;
+        CloseSubpanels();
+        UiPortalTransition.ReleaseFocusInside(this);
         if (playSound)
         {
             AudioDirector.PlayUi(UiCue.PanelClose);
         }
+
+        if (!animate)
+        {
+            Visible = false;
+            UiPortalTransition.ReleaseFocusInside(this);
+            QueueRedraw();
+            return;
+        }
+
+        UiPortalTransition.Run(this, () =>
+        {
+            if (_open)
+            {
+                return;
+            }
+
+            Visible = false;
+            UiPortalTransition.ReleaseFocusInside(this);
+            QueueRedraw();
+        });
     }
 
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (!Visible)
+        if (!_open || !Visible)
         {
             return;
         }
@@ -289,13 +340,18 @@ public partial class PauseMenuPanel : Control
             return;
         }
 
+        // Идёт портальный переход списка/подтверждения: не принимаем ввод до пика.
+        if (_confirmPending)
+        {
+            QueueRedraw();
+            return;
+        }
+
         if (_confirming)
         {
             if (Controls.PressedOnce(InputAction.UiPause) || Controls.PressedOnce(InputAction.UiBack))
             {
-                _confirming = false;
-                AudioDirector.PlayUi(UiCue.Back);
-                QueueRedraw();
+                CancelConfirm();
                 return;
             }
 
@@ -335,7 +391,7 @@ public partial class PauseMenuPanel : Control
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
     {
-        if (!Visible || SubpanelOpen)
+        if (!_open || !Visible || SubpanelOpen || _confirmPending)
         {
             return;
         }
@@ -378,9 +434,7 @@ public partial class PauseMenuPanel : Control
                     }
                     else if (GetConfirmRect(false).HasPoint(mouseButton.Position))
                     {
-                        _confirming = false;
-                        AudioDirector.PlayUi(UiCue.Back);
-                        QueueRedraw();
+                        CancelConfirm();
                     }
 
                     return;
@@ -519,6 +573,11 @@ public partial class PauseMenuPanel : Control
 
     private void ConfirmPending()
     {
+        if (_confirmPending)
+        {
+            return;
+        }
+
         PauseLeaveKind kind = _confirmKind;
         _confirming = false;
         if (kind == PauseLeaveKind.FinishRun)
@@ -531,6 +590,55 @@ public partial class PauseMenuPanel : Control
 
         AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
         LeaveRequested?.Invoke(kind);
+    }
+
+    /// <summary>Входит в подсостояние подтверждения через короткий портальный переход.</summary>
+    private void BeginConfirm(PauseLeaveKind kind)
+    {
+        if (_confirming || _confirmPending || !_open)
+        {
+            return;
+        }
+
+        _confirmPending = true;
+        AudioDirector.PlayUi(UiCue.Click);
+        UiPortalTransition.Run(this, () =>
+        {
+            _confirmPending = false;
+            if (!_open)
+            {
+                return;
+            }
+
+            _confirming = true;
+            _confirmKind = kind;
+            QueueRedraw();
+        });
+        QueueRedraw();
+    }
+
+    /// <summary>Отменяет подтверждение (Esc/B/«нет») через короткий портальный переход.</summary>
+    private void CancelConfirm()
+    {
+        if (!_confirming || _confirmPending || !_open)
+        {
+            return;
+        }
+
+        _confirmPending = true;
+        AudioDirector.PlayUi(UiCue.Back);
+        UiPortalTransition.Run(this, () =>
+        {
+            _confirmPending = false;
+            if (!_open)
+            {
+                return;
+            }
+
+            _confirming = false;
+            QueueRedraw();
+        });
+        QueueRedraw();
     }
 
     private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
@@ -633,21 +741,15 @@ public partial class PauseMenuPanel : Control
                     break;
                 }
 
-                _confirming = true;
-                _confirmKind = PauseLeaveKind.FinishRun;
-                AudioDirector.PlayUi(UiCue.Click);
+                BeginConfirm(PauseLeaveKind.FinishRun);
                 break;
 
             case PauseItem.Leave:
-                _confirming = true;
-                _confirmKind = PendingLeaveKind;
-                AudioDirector.PlayUi(UiCue.Click);
+                BeginConfirm(PendingLeaveKind);
                 break;
 
             case PauseItem.Quit:
-                _confirming = true;
-                _confirmKind = PauseLeaveKind.Quit;
-                AudioDirector.PlayUi(UiCue.Click);
+                BeginConfirm(PauseLeaveKind.Quit);
                 break;
         }
 
