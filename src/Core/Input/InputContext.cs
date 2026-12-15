@@ -19,6 +19,9 @@ public enum InputContext
     Palette,
     Summary,
     Pause,
+
+    /// <summary>Фоторежим полёта: свободная камера, фильтры, скриншот (мышь захвачена для обзора).</summary>
+    PhotoMode,
 }
 
 /// <summary>Устройство для подсказок/глифов.</summary>
@@ -61,14 +64,15 @@ public static class InputContextRules
     {
         InputContext.MenuModal or InputContext.StationModal or InputContext.FlightModal
             or InputContext.GuideModal or InputContext.Palette or InputContext.Summary
-            or InputContext.Pause => true,
+            or InputContext.Pause or InputContext.PhotoMode => true,
         _ => false,
     };
 
     /// <summary>Требует ли контекст захвата мыши.</summary>
     public static PointerMode PointerModeFor(this InputContext context) => context switch
     {
-        InputContext.StationRoam or InputContext.Flight or InputContext.FlightLanding => PointerMode.Captured,
+        InputContext.StationRoam or InputContext.Flight or InputContext.FlightLanding
+            or InputContext.PhotoMode => PointerMode.Captured,
         _ => PointerMode.Visible,
     };
 
@@ -85,6 +89,7 @@ public static class InputContextRules
         InputContext.Palette => 7,
         InputContext.Summary => 8,
         InputContext.Pause => 9,
+        InputContext.PhotoMode => 10,
         InputContext.MenuModal => 6,
         _ => 0,
     };

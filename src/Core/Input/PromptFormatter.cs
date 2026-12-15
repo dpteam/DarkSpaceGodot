@@ -63,6 +63,7 @@ public static class PromptFormatter
                 InputAction.GuideToggle => "H",
                 InputAction.EmoteWheel => "V",
                 InputAction.FlightPing => "P",
+                InputAction.PhotoMode => "F9",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -150,6 +151,7 @@ public static class PromptFormatter
                     InputAction.EmoteWheel => "—",
                     InputAction.FlightPing => "Guide",
                     InputAction.FlightBoost => "—",
+                    InputAction.PhotoMode => "—",
                     _ => "?",
                 };
             }
@@ -188,6 +190,7 @@ public static class PromptFormatter
                 InputAction.EmoteWheel => "—",
                 InputAction.FlightPing => "Guide",
                 InputAction.FlightBoost => "—",
+                InputAction.PhotoMode => "—",
                 _ => "?",
             };
         }
@@ -227,6 +230,7 @@ public static class PromptFormatter
             InputAction.EmoteWheel => "—",
             InputAction.FlightPing => "Guide",
             InputAction.FlightBoost => "—",
+            InputAction.PhotoMode => "—",
             _ => "?",
         };
     }
@@ -252,6 +256,7 @@ public static class PromptFormatter
         InputAction.GuideToggle => "путеводитель",
         InputAction.EmoteWheel => "колесо эмоций",
         InputAction.FlightPing => "пинг-маяк",
+        InputAction.PhotoMode => "фоторежим",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",
@@ -401,7 +406,7 @@ public static class PromptFormatter
                 ? "{pitch_up} штурвал · {roll_left}/{roll_right} крен · {strafe_right} смещение\n"
                     + "{thrust_forward}/{thrust_back} тяга/тормоз · {target_next} цель · {land}/{dock} · {guide} все клавиши"
                 : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · [←↑↓→] смещение · {thrust_forward}/{thrust_back} тяга/тормоз\n"
-                    + "{target_next} цель · {land}/{dock} · {guide} все клавиши",
+                    + "{target_next} цель · {land}/{dock} · {photo} фото · {guide} все клавиши",
                 device, asciiOnly);
         }
 
@@ -409,7 +414,29 @@ public static class PromptFormatter
             ? "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
                 + "{target_next} цель · {autonav} авто · {land}/{dock} · {guide} все клавиши"
             : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
-                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {guide} все клавиши",
+                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {guide} все клавиши",
+            device,
+            asciiOnly);
+    }
+
+    /// <summary>
+    /// Подсказка фоторежима полёта (две строки): обзор, зум/FOV, фильтр, точка съёмки,
+    /// скриншот и скрытие панели. Строится под текущее устройство ввода.
+    /// </summary>
+    public static string PhotoModeHint(InputDeviceKind device, bool asciiOnly = false)
+    {
+        if (!IsGamepad(device))
+        {
+            return Format(
+                "WASD/стрелки/мышь — обзор · колесо/Q/E — зум · V — вид · F/Tab — фильтр\n"
+                + "{confirm}/ЛКМ/Пробел — скриншот · G — сетка · H — панель · {back}/{photo} — выход",
+                device,
+                asciiOnly);
+        }
+
+        return Format(
+            "{pad_v} — обзор · {page_down}/{page_up} — зум · {supercruise} — вид · {tab_next}/{tab_prev} — фильтр\n"
+            + "{confirm} — скриншот · {cascade} — панель · {back} — выход",
             device,
             asciiOnly);
     }
@@ -623,6 +650,7 @@ public static class PromptFormatter
             ["guide"] = InputAction.GuideToggle,
             ["emote"] = InputAction.EmoteWheel,
             ["ping"] = InputAction.FlightPing,
+            ["photo"] = InputAction.PhotoMode,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

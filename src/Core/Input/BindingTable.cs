@@ -289,6 +289,7 @@ public static class BindingTable
         Add(InputAction.GuideToggle, Binding.Key(KeyId.H), Binding.Key(KeyId.F1));
         Add(InputAction.EmoteWheel, Binding.Key(KeyId.V));
         Add(InputAction.FlightPing, Binding.Key(KeyId.P));
+        Add(InputAction.PhotoMode, Binding.Key(KeyId.F9));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
