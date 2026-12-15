@@ -505,7 +505,16 @@ public partial class StationHubView
         }
 
         // Экстерьер за окнами зала.
-        _windowPlanet.RotateY(dt * 0.035f);
+        if (_windowPlanetView != null)
+        {
+            _windowPlanetView.Advance(dt);
+        }
+        else
+        {
+            _windowPlanet.RotateY(dt * 0.035f);
+        }
+
+        _moonPlanetView?.Advance(dt);
         _ringSilhouette.RotateZ(dt * 0.03f);
         _solarArray.RotateZ(dt * 0.025f);
         _solarArray.Position = new Vector3(-13.2f, 4.0f + (Mathf.Sin(t * 0.25f) * 0.25f), -32.0f);
@@ -755,7 +764,14 @@ public partial class StationHubView
         // Маяк станции и медленное вращение планеты.
         float beacon = Mathf.Sin(t * 3.4f) > 0.2f ? 1.0f : 0.3f;
         _stationBeacon.Scale = Vector3.One * beacon;
-        _launchPlanet.RotateY(dt * 0.012f);
+        if (_launchPlanetView != null)
+        {
+            _launchPlanetView.Advance(dt);
+        }
+        else
+        {
+            _launchPlanet.RotateY(dt * 0.012f);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

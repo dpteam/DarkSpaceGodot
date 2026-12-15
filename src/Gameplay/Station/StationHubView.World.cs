@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Gameplay.Visuals;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -31,6 +32,22 @@ public partial class StationHubView
     private static readonly Vector3 BoothPosition = new(-3.6f, 0.0f, -4.9f);
     private static readonly Vector3 PassengerPosition = new(2.35f, 0.0f, -6.0f);
     private static readonly Vector3 DroneBase = new(1.2f, 1.25f, -3.8f);
+
+    // Планета за панорамным окном зала: центр и радиус (единицы сцены). Диск целиком попадает
+    // в проём окна, поэтому лимб не обрезан, а атмосферный ореол и терминатор читаются.
+    private static readonly Vector3 WindowPlanetPosition = new(10.2f, 0.9f, -63.0f);
+    private const float WindowPlanetRadius = 11.5f;
+    private static readonly Vector3 WindowMoonPosition = new(-13.0f, 9.5f, -56.0f);
+    private const float WindowMoonRadius = 1.6f;
+
+    // Мировое направление НА звезду для планет за окном: свет с правого верхнего борта,
+    // чтобы в кадре был виден и день, и мягкий терминатор.
+    private static readonly Vector3 WindowPlanetSun = new Vector3(0.62f, 0.40f, 0.68f).Normalized();
+
+    // Планета-лимб в сцене старта (далеко внизу слева).
+    private static readonly Vector3 LaunchPlanetPosition = new(-130.0f, -155.0f, -215.0f);
+    private const float LaunchPlanetRadius = 150.0f;
+    private static readonly Vector3 LaunchPlanetSun = new Vector3(-0.20f, 0.50f, 0.84f).Normalized();
 
     // Точки взаимодействия (локальные координаты станции, пол).
     private static readonly Vector3 MissionInteractPoint = new(-10.55f, 0.0f, -1.72f);
@@ -101,7 +118,10 @@ public partial class StationHubView
 
     private DirectionalLight3D _hallSun = null!;
     private DirectionalLight3D _dockSun = null!;
+    private Node3D _concourse = null!;
     private MeshInstance3D _windowPlanet = null!;
+    private ProceduralPlanetView? _windowPlanetView;
+    private ProceduralPlanetView? _moonPlanetView;
     private Node3D _ringSilhouette = null!;
     private Node3D _solarArray = null!;
     private Node3D _dockedShip = null!;
@@ -130,6 +150,7 @@ public partial class StationHubView
     // Сцена старта корабля.
     private DirectionalLight3D _spaceSun = null!;
     private MeshInstance3D _launchPlanet = null!;
+    private ProceduralPlanetView? _launchPlanetView;
     private Node3D _station = null!;
     private Node3D _stationRing = null!;
     private MeshInstance3D _stationBeacon = null!;
@@ -925,6 +946,7 @@ public partial class StationHubView
     {
         var hall = new Node3D { Name = "Concourse" };
         _world.AddChild(hall);
+        _concourse = hall;
 
         const float h = 3.9f;
         Color wall = new(0.075f, 0.12f, 0.255f);
@@ -1039,8 +1061,11 @@ public partial class StationHubView
 
     private void BuildConcourseExterior(Node3D hall)
     {
+        // Планета за окном: шейдерный вид создаётся в ApplyProceduralVisuals (нужен сид),
+        // а низкополигональная сфера остаётся запасным вариантом, если шейдер недоступен.
         _planetMaterial = VertexColorUnshadedMaterial();
-        _windowPlanet = MeshInstance3DForPlanet("WindowPlanet", new Vector3(10.0f, 0.9f, -62.0f), 11.0f);
+        _windowPlanet = MeshInstance3DForPlanet("WindowPlanet", WindowPlanetPosition, WindowPlanetRadius);
+        _windowPlanet.Visible = false;
         hall.AddChild(_windowPlanet);
 
         // Далёкое колесо-станция за окном.
@@ -1612,10 +1637,7 @@ public partial class StationHubView
         _skyMaterial.SetShaderParameter("nebula_strength", 1.0f);
 
         // Процедурная планета (общая для окон и сцены старта).
-        ArrayMesh mesh = BuildPlanetMesh();
-        _planetMesh = mesh;
-        _windowPlanet.Mesh = mesh;
-        _launchPlanet.Mesh = mesh;
+        RebuildPlanetVisuals();
 
         string targetLine = $"ЦЕЛЬ  {BoardPlanetName(_planetType)} {_planetDesignation}";
         _crtDeparture?.ConfigureDeparture(_registryCode, targetLine, _boardJokes);
@@ -1645,6 +1667,119 @@ public partial class StationHubView
                 "ТОПЛИВО ДОРОЖАЕТ НОЧЬЮ. КАК И ВСЁ ОСТАЛЬНОЕ",
                 "ЗАПРАВКА БЕЗ ПАЛАТЫ СГОРАНИЯ — ЭТО ЛОТЕРЕЯ",
             });
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Планета за окнами и в сцене старта: шейдерный вид (ProceduralPlanetView) + запасная
+    // низкополигональная сфера с вершинными цветами, если шейдер поверхности недоступен.
+    // ---------------------------------------------------------------------------------------------
+
+    private void RebuildPlanetVisuals()
+    {
+        if (_windowPlanetView != null)
+        {
+            _windowPlanetView.QueueFree();
+            _windowPlanetView = null;
+        }
+
+        if (_moonPlanetView != null)
+        {
+            _moonPlanetView.QueueFree();
+            _moonPlanetView = null;
+        }
+
+        if (_launchPlanetView != null)
+        {
+            _launchPlanetView.QueueFree();
+            _launchPlanetView = null;
+        }
+
+        _windowPlanet.Visible = false;
+        _launchPlanet.Visible = false;
+
+        // Планета в панорамном окне зала: гладкий силуэт, атмосферный ореол, облака в шейдере,
+        // кольца — только у газовых гигантов (и у ледяных, если сид выбрал кольцо): кольцо
+        // вокруг землеподобного мира читается как артефакт, а не как украшение.
+        bool ringSystem = _planetType == PlanetType.GasGiant
+            || (_planetType == PlanetType.Ice && _look.HasRing);
+        _windowPlanetView = ProceduralPlanetView.Create(
+            _planetType,
+            _worldSeed,
+            WindowPlanetPosition,
+            WindowPlanetRadius,
+            WindowPlanetSun,
+            new PlanetViewOptions(
+                Atmosphere: true,
+                RingSystem: ringSystem,
+                Quality: 1,
+                RadialSegments: 96,
+                LatitudeRings: 48,
+                SpinRadiansPerSecond: 0.035f));
+
+        // Небольшой спутник/соседняя планета — второй силуэт в окне.
+        _moonPlanetView = ProceduralPlanetView.Create(
+            PlanetType.Rocky,
+            _worldSeed ^ 0x4D4F4F4EUL,
+            WindowMoonPosition,
+            WindowMoonRadius,
+            WindowPlanetSun,
+            new PlanetViewOptions(
+                Atmosphere: false,
+                Quality: 0,
+                RadialSegments: 48,
+                LatitudeRings: 24,
+                SpinRadiansPerSecond: 0.05f));
+
+        // Планета-лимб в сцене старта: экономное качество (кадр перекрыт кораблём и вспышками).
+        _launchPlanetView = ProceduralPlanetView.Create(
+            _planetType,
+            _worldSeed,
+            LaunchPlanetPosition,
+            LaunchPlanetRadius,
+            LaunchPlanetSun,
+            new PlanetViewOptions(
+                Atmosphere: true,
+                AtmosphereStrength: 0.55f,
+                Quality: 0,
+                RadialSegments: 96,
+                LatitudeRings: 48,
+                SpinRadiansPerSecond: 0.012f));
+
+        Node3D host = _concourse;
+        if (_windowPlanetView != null)
+        {
+            host.AddChild(_windowPlanetView);
+        }
+
+        if (_moonPlanetView != null)
+        {
+            host.AddChild(_moonPlanetView);
+        }
+
+        if (_launchPlanetView != null)
+        {
+            _launchRoot.AddChild(_launchPlanetView);
+        }
+
+        if (_windowPlanetView != null && _launchPlanetView != null)
+        {
+            return;
+        }
+
+        // Запасной вариант: запечённые вершинные цвета (без внешних текстур).
+        ArrayMesh fallbackMesh = BuildPlanetMesh();
+        _planetMesh = fallbackMesh;
+        if (_windowPlanetView == null)
+        {
+            _windowPlanet.Mesh = fallbackMesh;
+            _windowPlanet.Visible = true;
+        }
+
+        if (_launchPlanetView == null)
+        {
+            _launchPlanet.Mesh = fallbackMesh;
+            _launchPlanet.Visible = true;
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

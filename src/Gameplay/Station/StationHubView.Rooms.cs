@@ -857,8 +857,9 @@ public partial class StationHubView
 
         _spaceSun = AddSun(_launchRoot, "SpaceSun", new Vector3(0.36f, -0.55f, 0.75f), new Color(1.0f, 0.93f, 0.82f), 1.35f);
 
-        // Планета-лимб внизу слева.
-        _launchPlanet = MeshInstance3DForPlanet("LaunchPlanet", new Vector3(-130.0f, -155.0f, -215.0f), 150.0f);
+        // Планета-лимб внизу слева (шейдерный вид создаётся в ApplyProceduralVisuals из сида).
+        _launchPlanet = MeshInstance3DForPlanet("LaunchPlanet", LaunchPlanetPosition, LaunchPlanetRadius);
+        _launchPlanet.Visible = false;
         _launchRoot.AddChild(_launchPlanet);
 
         // Колесо станции.
