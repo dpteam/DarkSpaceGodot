@@ -3,7 +3,9 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
@@ -86,6 +88,7 @@ public partial class NetSession : Node
     private string _reportedMasterStatus = string.Empty;
     private int _reportedMasterPlayers = -1;
     private bool _hubPresenceErrorShown;
+    private bool _arcadeUnsupportedShown;
 
     /// <summary>Экземпляр autoload'а (или <see langword="null"/> вне дерева Godot).</summary>
     public static NetSession? Instance { get; private set; }
@@ -245,6 +248,12 @@ public partial class NetSession : Node
     /// <summary>Игрок покинул хаб станции (главный поток; удаление аватара).</summary>
     public event Action<HubPresenceEvent>? HubPresenceLeft;
 
+    /// <summary>Хост-авторитетное состояние аркадного стола в буфете (главный поток).</summary>
+    public event Action<ArcadeStateMessage>? ArcadeStateReceived;
+
+    /// <summary>Итог завершённого аркадного матча (главный поток).</summary>
+    public event Action<ArcadeResultMessage>? ArcadeResultReceived;
+
     /// <summary>Соединение потеряно/комната закрыта хостом (главный поток, русский текст).</summary>
     public event Action<string>? Disconnected;
 
@@ -329,7 +338,13 @@ public partial class NetSession : Node
                 throw new MasterApiException("Мастер не сообщил адрес relay — проверьте --public-host на сервере.");
             }
 
-            var host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: false, maxPlayers: NetDefaults.MaxPlayers);
+            var host = new RoomHost(
+                seed,
+                runIndex: 0,
+                hostName: name,
+                freeAccess: false,
+                maxPlayers: NetDefaults.MaxPlayers,
+                roomCode: created.Code);
             var connector = new RelayHostConnector(host);
             try
             {
@@ -393,7 +408,13 @@ public partial class NetSession : Node
             DirectHostListener listener = null!;
             await Task.Run(() =>
             {
-                host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: false, maxPlayers: NetDefaults.MaxPlayers);
+                host = new RoomHost(
+                    seed,
+                    runIndex: 0,
+                    hostName: name,
+                    freeAccess: false,
+                    maxPlayers: NetDefaults.MaxPlayers,
+                    roomCode: string.Empty);
                 listener = new DirectHostListener(host, NetDefaults.DirectPort, "0.0.0.0");
                 try
                 {
@@ -680,6 +701,195 @@ public partial class NetSession : Node
         return false;
     }
 
+    /// <summary>
+    /// Создаёт аркадный стол в буфете: хост выполняет действие локально, клиент шлёт
+    /// <c>arcade_create</c> хосту. Хост автоматически занимает место 0; остальные игроки
+    /// подключаются через <see cref="JoinArcadeTable"/>. Только в фазе Playing.
+    /// </summary>
+    /// <param name="kind">Вид игры.</param>
+    /// <param name="maxSeats">Максимум мест (2..4).</param>
+    /// <param name="tableId">Желаемый идентификатор стола (пусто — хост назначит сам).</param>
+    /// <returns><see langword="true"/>, если действие отправлено или выполнено хостом.</returns>
+    public bool CreateArcadeTable(ArcadeGameKind kind, int maxSeats = ArcadeTableRules.MaxSeats, string tableId = "")
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                string? desired = string.IsNullOrWhiteSpace(tableId) ? null : tableId;
+                return _host.CreateArcadeTable(kind, maxSeats, desired).Ok;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendArcadeCreate(kind, maxSeats, tableId ?? string.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"CreateArcadeTable: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>Занимает место (или становится наблюдателем) за аркадным столом.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="observe">Только наблюдать.</param>
+    /// <returns><see langword="true"/>, если действие отправлено или выполнено.</returns>
+    public bool JoinArcadeTable(string tableId, bool observe = false)
+    {
+        if (!IsActive || string.IsNullOrWhiteSpace(tableId))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.JoinArcadeTable(tableId, observe).Ok;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendArcadeJoin(tableId, observe);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"JoinArcadeTable: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>Покидает аркадный стол (во время матча место помечается отключившимся, матч не ломается).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns><see langword="true"/>, если действие отправлено или выполнено.</returns>
+    public bool LeaveArcadeTable(string tableId)
+    {
+        if (!IsActive || string.IsNullOrWhiteSpace(tableId))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.LeaveArcadeTable(tableId).Ok;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendArcadeLeave(tableId);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"LeaveArcadeTable: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>Устанавливает готовность локального игрока в лобби стола.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="ready">Готовность.</param>
+    /// <returns><see langword="true"/>, если действие отправлено или выполнено.</returns>
+    public bool SetArcadeReady(string tableId, bool ready)
+        => SendArcadeInput(tableId, ArcadeInputAction.Ready, ready ? 1.0 : 0.0);
+
+    /// <summary>Запускает матч за аркадным столом (только хост комнаты).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns><see langword="true"/>, если матч запущен хостом.</returns>
+    public bool StartArcadeTable(string tableId)
+    {
+        if (!IsHost || _host is null || string.IsNullOrWhiteSpace(tableId))
+        {
+            return false;
+        }
+
+        try
+        {
+            return _host.StartArcadeTable(tableId).Ok;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"StartArcadeTable: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Отправляет игровой ввод за аркадным столом (хост-авторитетно).</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="action">Действие ввода.</param>
+    /// <param name="value">Первый числовой аргумент.</param>
+    /// <param name="value2">Второй числовой аргумент.</param>
+    /// <returns><see langword="true"/>, если ввод отправлен/принят локальным хостом.</returns>
+    public bool SendArcadeInput(string tableId, ArcadeInputAction action, double value = 0.0, double value2 = 0.0)
+    {
+        if (!IsActive || string.IsNullOrWhiteSpace(tableId))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.SubmitArcadeInput(tableId, action, value, value2).Ok;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendArcadeInput(tableId, action, value, value2);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"SendArcadeInput: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>Голосует за реванш после завершённого матча.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <returns><see langword="true"/>, если голос отправлен/принят.</returns>
+    public bool RequestArcadeRematch(string tableId)
+    {
+        if (!IsActive || string.IsNullOrWhiteSpace(tableId))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.RequestArcadeRematch(tableId).Ok;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendArcadeRematch(tableId);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"RequestArcadeRematch: {ex.Message}");
+        }
+
+        return false;
+    }
+
     /// <summary>Меняет роль удалённого игрока (только хост, фаза лобби).</summary>
     /// <param name="playerId">PlayerId слота (2..4).</param>
     /// <param name="role">Новая роль.</param>
@@ -894,6 +1104,7 @@ public partial class NetSession : Node
         _reportedMasterStatus = string.Empty;
         _reportedMasterPlayers = -1;
         _hubPresenceErrorShown = false;
+        _arcadeUnsupportedShown = false;
         _chatHistory.Clear();
         while (_pendingSnapshots.TryDequeue(out _))
         {
@@ -1020,6 +1231,7 @@ public partial class NetSession : Node
         FreeAccess = host.FreeAccess;
         Mode = NetSessionMode.HostingDirect;
         _gameStarted = false;
+        _arcadeUnsupportedShown = false;
         WireHost(host, null);
         Lobby = host.Lobby;
         StatusMessage = $"Прямой хост запущен на порту {NetDefaults.DirectPort}.";
@@ -1039,6 +1251,7 @@ public partial class NetSession : Node
         Mode = NetSessionMode.Client;
         _gameStarted = false;
         _hubPresenceErrorShown = false;
+        _arcadeUnsupportedShown = false;
         WireClient(client);
         Lobby = client.Lobby;
         FreeAccess = client.FreeAccess;
@@ -1117,6 +1330,20 @@ public partial class NetSession : Node
             if (presence.Left)
             {
                 HubPresenceLeft?.Invoke(presence);
+            }
+        });
+        host.ArcadeStateBroadcast += message => Post(() =>
+        {
+            if (ReferenceEquals(_host, host))
+            {
+                ArcadeStateReceived?.Invoke(message);
+            }
+        });
+        host.ArcadeResultBroadcast += message => Post(() =>
+        {
+            if (ReferenceEquals(_host, host))
+            {
+                ArcadeResultReceived?.Invoke(message);
             }
         });
         host.PeerJoined += (id, name) => Post(() =>
@@ -1234,10 +1461,37 @@ public partial class NetSession : Node
                 HubPresenceLeft?.Invoke(presence);
             }
         });
+        client.ArcadeStateReceived += message => Post(() =>
+        {
+            if (ReferenceEquals(_client, client))
+            {
+                ArcadeStateReceived?.Invoke(message);
+            }
+        });
+        client.ArcadeResultReceived += message => Post(() =>
+        {
+            if (ReferenceEquals(_client, client))
+            {
+                ArcadeResultReceived?.Invoke(message);
+            }
+        });
         client.ErrorReceived += error => Post(() =>
         {
             if (!ReferenceEquals(_client, client))
             {
+                return;
+            }
+
+            if (error.Message.StartsWith("unexpected:arcade_", StringComparison.Ordinal))
+            {
+                if (!_arcadeUnsupportedShown)
+                {
+                    _arcadeUnsupportedShown = true;
+                    const string unsupported = "Хост не поддерживает сетевые столы (старая версия игры).";
+                    AddChat(0, string.Empty, unsupported, isSystem: true);
+                    ErrorOccurred?.Invoke(unsupported);
+                }
+
                 return;
             }
 
@@ -1312,6 +1566,18 @@ public partial class NetSession : Node
             "hub_presence_invalid" => "Хост отклонил присутствие в хабе (некорректные данные).",
             "unexpected:ping_marker" => "Хост не поддерживает пинг-маркеры (старая версия).",
             "unexpected:hub_presence" => "Хост не поддерживает присутствие игроков на станции (старая версия).",
+            "arcade_not_found" => "Стол не найден — возможно, хост его закрыл.",
+            "arcade_full" => "Все места за столом заняты — можно наблюдать.",
+            "arcade_forbidden" => "Это действие за столом недоступно.",
+            "arcade_wrong_phase" => "Действие сейчас недоступно (не та фаза стола).",
+            "arcade_not_ready" => "Не все игроки готовы — старт отложен.",
+            "arcade_not_your_turn" => "Сейчас ход другого игрока.",
+            "arcade_throttled" => "Слишком частый ввод — чуть медленнее.",
+            "arcade_invalid" => "Хост отклонил ввод за столом (некорректные данные).",
+            "arcade_limit" => "Достигнут лимит одновременных столов.",
+            "arcade_busy" => "Вы уже за другим столом — сначала выйдите.",
+            "arcade_not_enough_players" => "Нужно минимум два игрока за столом.",
+            "arcade_exists" => "Стол с таким именем уже есть.",
             _ => string.Empty,
         };
     }

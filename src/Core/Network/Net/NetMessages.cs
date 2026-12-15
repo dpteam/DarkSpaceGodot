@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Simulation;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -42,6 +43,27 @@ public static class NetMessageTypes
 
     /// <summary>Кооп-присутствие игрока в хабе станции (клиент → хост и хост → всем).</summary>
     public const string HubPresence = "hub_presence";
+
+    /// <summary>Клиент → хост: создать аркадный стол в буфете (только хост комнаты).</summary>
+    public const string ArcadeCreate = "arcade_create";
+
+    /// <summary>Клиент → хост: занять место или стать наблюдателем за аркадным столом.</summary>
+    public const string ArcadeJoin = "arcade_join";
+
+    /// <summary>Клиент → хост: покинуть аркадный стол.</summary>
+    public const string ArcadeLeave = "arcade_leave";
+
+    /// <summary>Клиент → хост: игровой ввод/готовность за аркадным столом.</summary>
+    public const string ArcadeInput = "arcade_input";
+
+    /// <summary>Клиент → хост: запрос реванша после завершённого матча.</summary>
+    public const string ArcadeRematch = "arcade_rematch";
+
+    /// <summary>Хост → всем: хост-авторитетное состояние аркадного стола.</summary>
+    public const string ArcadeState = "arcade_state";
+
+    /// <summary>Хост → всем: итог завершённого аркадного матча.</summary>
+    public const string ArcadeResult = "arcade_result";
 
     /// <summary>Запрос RTT.</summary>
     public const string Ping = "ping";
@@ -706,6 +728,213 @@ public sealed class HubPresenceMessage : NetMessage
     public bool Left { get; init; }
 }
 
+/// <summary>Сообщение <c>arcade_create</c>: клиент просит хоста создать аркадный стол в буфете.</summary>
+public sealed class ArcadeCreateClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeCreateClientMessage() : base(NetMessageTypes.ArcadeCreate)
+    {
+    }
+
+    /// <summary>Создаёт запрос на создание стола.</summary>
+    /// <param name="kind">Вид игры: <c>snake</c>, <c>darts</c> или <c>cards</c>.</param>
+    /// <param name="maxSeats">Максимум мест (зажимается хостом в 2..4).</param>
+    /// <param name="tableId">Желаемый идентификатор стола (пусто — хост назначит сам).</param>
+    public ArcadeCreateClientMessage(string kind, int maxSeats = ArcadeTableRules.MaxSeats, string tableId = "")
+        : base(NetMessageTypes.ArcadeCreate)
+    {
+        Kind = kind;
+        MaxSeats = maxSeats;
+        TableId = tableId;
+    }
+
+    /// <summary>Вид игры (<c>snake</c>/<c>darts</c>/<c>cards</c>).</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>Максимум мест.</summary>
+    public int MaxSeats { get; init; } = ArcadeTableRules.MaxSeats;
+
+    /// <summary>Желаемый идентификатор стола (может быть пустым).</summary>
+    public string TableId { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>arcade_join</c>: клиент занимает место (или становится наблюдателем) за столом.</summary>
+public sealed class ArcadeJoinClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeJoinClientMessage() : base(NetMessageTypes.ArcadeJoin)
+    {
+    }
+
+    /// <summary>Создаёт запрос на вход за стол.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="observe">Только наблюдать (не занимать место).</param>
+    public ArcadeJoinClientMessage(string tableId, bool observe = false) : base(NetMessageTypes.ArcadeJoin)
+    {
+        TableId = tableId;
+        Observe = observe;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+
+    /// <summary>Стать наблюдателем.</summary>
+    public bool Observe { get; init; }
+}
+
+/// <summary>Сообщение <c>arcade_leave</c>: клиент покидает аркадный стол.</summary>
+public sealed class ArcadeLeaveClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeLeaveClientMessage() : base(NetMessageTypes.ArcadeLeave)
+    {
+    }
+
+    /// <summary>Создаёт запрос на выход из-за стола.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    public ArcadeLeaveClientMessage(string tableId) : base(NetMessageTypes.ArcadeLeave)
+    {
+        TableId = tableId;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+}
+
+/// <summary>Сообщение <c>arcade_input</c>: игровой ввод или готовность за аркадным столом.</summary>
+public sealed class ArcadeInputClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeInputClientMessage() : base(NetMessageTypes.ArcadeInput)
+    {
+    }
+
+    /// <summary>Создаёт сообщение ввода.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="action">Числовое значение <see cref="ArcadeInputAction"/>.</param>
+    /// <param name="value">Первый числовой аргумент (угол дротика и т. п.).</param>
+    /// <param name="value2">Второй числовой аргумент (сила дротика и т. п.).</param>
+    public ArcadeInputClientMessage(string tableId, int action, double value = 0.0, double value2 = 0.0)
+        : base(NetMessageTypes.ArcadeInput)
+    {
+        TableId = tableId;
+        Action = action;
+        Value = value;
+        Value2 = value2;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+
+    /// <summary>Действие <see cref="ArcadeInputAction"/>.</summary>
+    public int Action { get; init; }
+
+    /// <summary>Первый числовой аргумент.</summary>
+    public double Value { get; init; }
+
+    /// <summary>Второй числовой аргумент.</summary>
+    public double Value2 { get; init; }
+}
+
+/// <summary>Сообщение <c>arcade_rematch</c>: голос игрока за реванш после завершённого матча.</summary>
+public sealed class ArcadeRematchClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeRematchClientMessage() : base(NetMessageTypes.ArcadeRematch)
+    {
+    }
+
+    /// <summary>Создаёт запрос реванша.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    public ArcadeRematchClientMessage(string tableId) : base(NetMessageTypes.ArcadeRematch)
+    {
+        TableId = tableId;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+}
+
+/// <summary>Широковещательное сообщение <c>arcade_state</c>: хост-авторитетное состояние аркадного стола.</summary>
+public sealed class ArcadeStateMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeStateMessage() : base(NetMessageTypes.ArcadeState)
+    {
+    }
+
+    /// <summary>Создаёт сообщение состояния стола.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="kind">Вид игры (<c>snake</c>/<c>darts</c>/<c>cards</c>).</param>
+    /// <param name="phase">Фаза стола <see cref="ArcadeTablePhase"/>.</param>
+    /// <param name="revision">Ревизия состояния.</param>
+    /// <param name="state">Полное состояние стола.</param>
+    public ArcadeStateMessage(string tableId, string kind, int phase, int revision, ArcadeTableView state)
+        : base(NetMessageTypes.ArcadeState)
+    {
+        TableId = tableId;
+        Kind = kind;
+        Phase = phase;
+        Revision = revision;
+        State = state;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+
+    /// <summary>Вид игры.</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>Фаза стола.</summary>
+    public int Phase { get; init; }
+
+    /// <summary>Ревизия состояния.</summary>
+    public int Revision { get; init; }
+
+    /// <summary>Полное хост-авторитетное состояние стола.</summary>
+    public ArcadeTableView State { get; init; } = new();
+}
+
+/// <summary>Широковещательное сообщение <c>arcade_result</c>: итог завершённого матча за столом.</summary>
+public sealed class ArcadeResultMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public ArcadeResultMessage() : base(NetMessageTypes.ArcadeResult)
+    {
+    }
+
+    /// <summary>Создаёт сообщение результата матча.</summary>
+    /// <param name="tableId">Идентификатор стола.</param>
+    /// <param name="kind">Вид игры.</param>
+    /// <param name="matchIndex">Номер завершённого матча.</param>
+    /// <param name="revision">Ревизия состояния.</param>
+    /// <param name="result">Итоговая таблица.</param>
+    public ArcadeResultMessage(string tableId, string kind, int matchIndex, int revision, ArcadeResultView result)
+        : base(NetMessageTypes.ArcadeResult)
+    {
+        TableId = tableId;
+        Kind = kind;
+        MatchIndex = matchIndex;
+        Revision = revision;
+        Result = result;
+    }
+
+    /// <summary>Идентификатор стола.</summary>
+    public string TableId { get; init; } = string.Empty;
+
+    /// <summary>Вид игры.</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>Номер завершённого матча.</summary>
+    public int MatchIndex { get; init; }
+
+    /// <summary>Ревизия состояния.</summary>
+    public int Revision { get; init; }
+
+    /// <summary>Итоговая таблица матча.</summary>
+    public ArcadeResultView Result { get; init; } = new();
+}
+
 /// <summary>Сообщение <c>ping</c> с меткой времени <c>t</c>.</summary>
 public sealed class PingMessage : NetMessage
 {
@@ -1053,6 +1282,13 @@ public static class NetMessageCodec
                 NetMessageTypes.Chat => DecodeChat(obj),
                 NetMessageTypes.PingMarker => DecodePingMarker(obj),
                 NetMessageTypes.HubPresence => DecodeHubPresence(obj),
+                NetMessageTypes.ArcadeCreate => obj.ToObject<ArcadeCreateClientMessage>(Serializer)!,
+                NetMessageTypes.ArcadeJoin => obj.ToObject<ArcadeJoinClientMessage>(Serializer)!,
+                NetMessageTypes.ArcadeLeave => obj.ToObject<ArcadeLeaveClientMessage>(Serializer)!,
+                NetMessageTypes.ArcadeInput => obj.ToObject<ArcadeInputClientMessage>(Serializer)!,
+                NetMessageTypes.ArcadeRematch => obj.ToObject<ArcadeRematchClientMessage>(Serializer)!,
+                NetMessageTypes.ArcadeState => obj.ToObject<ArcadeStateMessage>(Serializer)!,
+                NetMessageTypes.ArcadeResult => obj.ToObject<ArcadeResultMessage>(Serializer)!,
                 NetMessageTypes.Ping => obj.ToObject<PingMessage>(Serializer)!,
                 NetMessageTypes.Pong => obj.ToObject<PongMessage>(Serializer)!,
                 NetMessageTypes.Error => obj.ToObject<ErrorMessage>(Serializer)!,

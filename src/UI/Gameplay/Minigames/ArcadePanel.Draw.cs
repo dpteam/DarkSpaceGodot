@@ -143,7 +143,18 @@ public partial class ArcadePanel
         DrawString(font, new Vector2(28f, 31f), "АРКАДА «АРХИМАНДРИТ-16»", HorizontalAlignment.Left, -1f, 16, ColGreen);
         string seedLabel = "PS1-ТЕРМИНАЛ · СИД 0x" + (_session.RootSeed & 0xFFFFFFFFUL).ToString("X8", CultureInfo.InvariantCulture);
         DrawTextRight(font, 612f, 30f, seedLabel, 10, ColCyan);
+        DrawHeaderMultiplayerButton(font);
         DrawLine(new Vector2(26f, 40f), new Vector2(614f, 40f), ColDimBorder, 1f);
+    }
+
+    private void DrawHeaderMultiplayerButton(Font font)
+    {
+        var rect = new Rect2(326f, 15f, 104f, 18f);
+        int targetIndex = AddClickTarget(rect, ArcadeCommand.Multiplayer);
+        bool hover = targetIndex == _hoverIndex;
+        DrawRect(rect, hover ? ColHighlight : ColChoiceBg);
+        DrawRect(rect, hover ? ColGreen : Alpha(ColCyan, 0.65f), false, 1f);
+        DrawTextCentered(font, rect.Position.X + (rect.Size.X * 0.5f), rect.Position.Y + 13f, "СТОЛ [M]", 9, hover ? ColGreen : ColCyan);
     }
 
     private void DrawTabs(Font font)
@@ -200,29 +211,35 @@ public partial class ArcadePanel
     private (string Line1, string Line2) FooterHints() => (ArcadeGameKind)_activeGame switch
     {
         ArcadeGameKind.Snake => (
-            "↑↓←→/WASD — поворот · Space/Enter — пауза · R — заново · Tab/Q/E — игра · Esc — пауза/выход",
-            "Геймпад: D-pad/стик — поворот · A — пауза/старт · Start/B — меню · LB/RB — игра · мышь: вкладки/кнопки"),
+            "↑↓←→/WASD — поворот · Space/Enter — пауза · R — заново · Tab — игра · M — сетевой стол · Esc — меню",
+            "Геймпад: D-pad/стик — поворот · A — пауза/старт · Start/B — меню · LB/RB — игра · Back — стол · мышь: вкладки/кнопки"),
         ArcadeGameKind.Darts => (
-            "←→/AD — сектор · ↑↓/WS — сила · Space/Enter — бросок · X — выровнять · R — заново · Tab — игра · Esc — меню",
-            "Геймпад: D-pad/стик — прицел и сила · A — бросок · X — выровнять · Y — заново · Start/B — меню · LB/RB — игра"),
+            "←→/AD — сектор · ↑↓/WS — сила · Space/Enter — бросок · X — выровнять · R — заново · M — стол · Esc — меню",
+            "Геймпад: D-pad/стик — прицел и сила · A — бросок · X — выровнять · Y — заново · Start/B — меню · Back — стол · LB/RB — игра"),
         _ => (
-            "Space/Enter — взять · S/↓ — хватит · ←→/AD — ставка · R — сброс · Tab/Q/E — игра · Esc — меню",
-            "Геймпад: D-pad/стик ←→ — ставка · A — взять/далее · X/↓ — хватит · Y — сброс · Start/B — меню · LB/RB — игра"),
+            "Space/Enter — взять · S/↓ — хватит · ←→/AD — ставка · R — сброс · M — сетевой стол · Esc — меню",
+            "Геймпад: D-pad/стик ←→ — ставка · A — взять/далее · X/↓ — хватит · Y — сброс · Back — стол · Start/B — меню · LB/RB — игра"),
     };
 
     private void DrawPauseMenu(Font font)
     {
         DrawRect(new Rect2(PanelX, PanelY, PanelW, PanelH), new Color(0f, 0f, 0f, 0.74f));
-        var box = new Rect2(148f, 146f, 344f, 202f);
+        var box = new Rect2(148f, 128f, 344f, 228f);
         DrawRect(box, ColPanelBg);
         DrawRect(box, ColGreen, false, 2f);
         DrawRect(new Rect2(box.Position + new Vector2(3f, 3f), box.Size - new Vector2(6f, 6f)), Alpha(ColCyan, 0.4f), false, 1f);
-        DrawTextCentered(font, 320f, 184f, "ПАУЗА", 18, ColGreen);
-        DrawTextCentered(font, 320f, 205f, "ИГРА: " + GameTitle((ArcadeGameKind)_activeGame), 10, ColCyan);
+        DrawTextCentered(font, 320f, 162f, "ПАУЗА", 18, ColGreen);
+        DrawTextCentered(font, 320f, 182f, "ИГРА: " + GameTitle((ArcadeGameKind)_activeGame), 10, ColCyan);
 
-        string[] labels = { "ПРОДОЛЖИТЬ  [Enter / A]", "СМЕНИТЬ ИГРУ  [Tab / RB]", "ЗАКРЫТЬ АВТОМАТ  [Esc / B]" };
-        ArcadeCommand[] commands = { ArcadeCommand.Confirm, ArcadeCommand.TabNext, ArcadeCommand.Pause };
-        for (int i = 0; i < 3; i++)
+        string[] labels =
+        {
+            "ПРОДОЛЖИТЬ  [Enter / A]",
+            "СМЕНИТЬ ИГРУ  [Tab / RB]",
+            "СЕТЕВОЙ СТОЛ  [M / Back]",
+            "ЗАКРЫТЬ АВТОМАТ  [Esc / B]",
+        };
+        ArcadeCommand[] commands = { ArcadeCommand.Confirm, ArcadeCommand.TabNext, ArcadeCommand.Multiplayer, ArcadeCommand.Pause };
+        for (int i = 0; i < 4; i++)
         {
             var row = new Rect2(164f, 218f + (i * 28f), 312f, 25f);
             int targetIndex = AddClickTarget(row, commands[i]);
@@ -239,7 +256,7 @@ public partial class ArcadePanel
                 hover ? ColGreen : ColText);
         }
 
-        DrawTextCentered(font, 320f, 330f, "Esc в игре — пауза · Esc в меню — выход", 9, ColDim);
+        DrawTextCentered(font, 320f, 340f, "Esc в игре — пауза · Esc в меню — выход", 9, ColDim);
     }
 
     // ------------------------------------------------------------------ Змейка

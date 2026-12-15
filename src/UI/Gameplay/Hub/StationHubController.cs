@@ -69,9 +69,13 @@ public sealed class StationHubController
     private readonly StationMissionBoardPanel _board;
     private readonly BuffetOrderPanel _buffetPanel;
     private readonly ArcadePanel _arcade;
+    private readonly ArcadeMatchPanel _arcadeMatch;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
+
+    private int _arcadeGameIndex;
+    private ulong _arcadeSeed;
 
     private MissionOffer? _pendingOffer;
     private bool _monkBlessed;
@@ -173,6 +177,10 @@ public sealed class StationHubController
         _uiLayer.AddChild(_arcade);
         _arcade.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _arcadeMatch = new ArcadeMatchPanel { Name = "HubArcadeMatch" };
+        _uiLayer.AddChild(_arcadeMatch);
+        _arcadeMatch.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
@@ -192,6 +200,8 @@ public sealed class StationHubController
         _buffetPanel.Closed += OnBuffetClosed;
 
         _arcade.Closed += OnArcadeClosed;
+        _arcade.MultiplayerRequested += OnArcadeMultiplayerRequested;
+        _arcadeMatch.Closed += OnArcadeMatchClosed;
 
         Refresh(force: true);
         ApplyLivingStationToHub();
@@ -440,6 +450,8 @@ public sealed class StationHubController
         _buffetPanel.OrderRequested -= OnBuffetOrderRequested;
         _buffetPanel.Closed -= OnBuffetClosed;
         _arcade.Closed -= OnArcadeClosed;
+        _arcade.MultiplayerRequested -= OnArcadeMultiplayerRequested;
+        _arcadeMatch.Closed -= OnArcadeMatchClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -463,7 +475,7 @@ public sealed class StationHubController
 
     private void OpenArcade()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
         {
             return;
         }
@@ -475,6 +487,54 @@ public sealed class StationHubController
         ulong seed = SeedHelper.Combine(_worldSeed, "arcade", unchecked((ulong)(uint)_runIndex));
         _arcade.Open(initialGame: 0, seed: seed);
         AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnArcadeMultiplayerRequested()
+    {
+        if (_disposed || !_arcade.IsOpen || _arcadeMatch.IsOpen)
+        {
+            return;
+        }
+
+        _arcadeGameIndex = _arcade.ActiveGameIndex;
+        _arcadeSeed = _arcade.Session.RootSeed;
+        _arcade.Close(); // OnArcadeClosed вернёт хаб в обычное состояние; дальше откроем сетевой стол.
+        OpenArcadeMatch();
+    }
+
+    private void OpenArcadeMatch()
+    {
+        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _arcadeMatch.Open(_arcadeGameIndex);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnArcadeMatchClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        // Возвращаемся к соло-автомату на той же игре и с тем же сидом сессии.
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        ulong seed = _arcadeSeed != 0UL
+            ? _arcadeSeed
+            : SeedHelper.Combine(_worldSeed, "arcade", unchecked((ulong)(uint)_runIndex));
+        _arcade.Open(initialGame: _arcadeGameIndex, seed: seed);
+        AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
     private void OnArcadeClosed()
@@ -497,7 +557,7 @@ public sealed class StationHubController
 
     private void OnNpcInteracted(string npcId, string displayName)
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
         {
             return;
         }
@@ -607,7 +667,7 @@ public sealed class StationHubController
 
     private void OnMissionTerminal()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
         {
             return;
         }
@@ -617,7 +677,7 @@ public sealed class StationHubController
 
     private void OnRefuelKiosk()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
         {
             return;
         }
