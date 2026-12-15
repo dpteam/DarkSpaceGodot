@@ -4,7 +4,10 @@ using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
+using DarkSpace.Gameplay;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -27,6 +30,8 @@ public partial class SettingsPanel : PanelContainer
     private const int VerticalMargin = 10;
     private const float SliderTestVolumeOffsetDb = -6f;
     private const int TabCount = 3;
+    private const float DiagnosticsStatusSeconds = 2.5f;
+    private const int PresetCount = 4;
 
     private static readonly Color PanelBackground = new(0.03f, 0.05f, 0.08f, 0.94f);
     private static readonly Color PanelBorder = new(0.0f, 0.9f, 1.0f, 1.0f);
@@ -63,6 +68,7 @@ public partial class SettingsPanel : PanelContainer
     private readonly List<Control>[] _pageFocusables = { new(), new(), new() };
     private readonly Button[] _tabButtons = new Button[TabCount];
     private readonly Control[] _pages = new Control[TabCount];
+    private readonly Button[] _presetButtons = new Button[PresetCount];
 
     private PanelContainer _frame = null!;
     private HSlider _masterSlider = null!;
@@ -75,6 +81,11 @@ public partial class SettingsPanel : PanelContainer
     private Button _rerollButton = null!;
     private Button _closeButton = null!;
     private Label _footerHint = null!;
+    private Label _soundHint = null!;
+    private Label _videoHint = null!;
+    private Label _presetCaption = null!;
+    private Label _diagnosticsStatus = null!;
+    private Button _copyDiagnosticsButton = null!;
     private Ps1Overlay? _ps1Overlay;
     private bool _fullscreenAvailable;
     private bool _open;
@@ -82,7 +93,10 @@ public partial class SettingsPanel : PanelContainer
     private bool _spinEnabled = true;
     private bool _starsEnabled = true;
     private int _activeTab;
+    private float _diagnosticsStatusLeft;
     private string _lastFooterHint = string.Empty;
+    private string _lastSoundHint = string.Empty;
+    private string _lastVideoHint = string.Empty;
 
     // Вкладка «Управление»
     private Button _flightProfileButton = null!;
@@ -167,12 +181,21 @@ public partial class SettingsPanel : PanelContainer
         _masterSlider = GetNode<HSlider>($"{sound}/MasterRow/MasterSlider");
         _muteToggle = GetNode<CheckButton>($"{sound}/MuteToggle");
         _spacePlasmaToggle = GetNode<CheckButton>($"{sound}/SpacePlasmaToggle");
+        _presetCaption = GetNode<Label>($"{sound}/PresetRow/PresetCaption");
+        _presetButtons[0] = GetNode<Button>($"{sound}/PresetRow/PresetStandard");
+        _presetButtons[1] = GetNode<Button>($"{sound}/PresetRow/PresetQuiet");
+        _presetButtons[2] = GetNode<Button>($"{sound}/PresetRow/PresetHeadphones");
+        _presetButtons[3] = GetNode<Button>($"{sound}/PresetRow/PresetLoud");
+        _copyDiagnosticsButton = GetNode<Button>($"{sound}/DiagnosticsRow/CopyDiagnosticsButton");
+        _diagnosticsStatus = GetNode<Label>($"{sound}/DiagnosticsRow/DiagnosticsStatus");
+        _soundHint = GetNode<Label>($"{sound}/SoundHint");
         const string video = pages + "/VideoPage";
         _spinToggle = GetNode<CheckButton>($"{video}/SpinToggle");
         _starsToggle = GetNode<CheckButton>($"{video}/StarsToggle");
         _ps1Toggle = GetNode<CheckButton>($"{video}/Ps1Toggle");
         _fullscreenToggle = GetNode<CheckButton>($"{video}/FullscreenToggle");
         _rerollButton = GetNode<Button>($"{video}/RerollButton");
+        _videoHint = GetNode<Label>($"{video}/VideoHint");
         _closeButton = GetNode<Button>($"{content}/Footer/CloseButton");
         _footerHint = GetNode<Label>($"{content}/Footer/FooterHint");
 
@@ -231,6 +254,11 @@ public partial class SettingsPanel : PanelContainer
 
     private void SetupPageFocusables()
     {
+        foreach (Button presetButton in _presetButtons)
+        {
+            _pageFocusables[0].Add(presetButton);
+        }
+
         foreach (VolumeRow row in _volumeRows)
         {
             _pageFocusables[0].Add(row.Slider);
@@ -238,6 +266,7 @@ public partial class SettingsPanel : PanelContainer
 
         _pageFocusables[0].Add(_muteToggle);
         _pageFocusables[0].Add(_spacePlasmaToggle);
+        _pageFocusables[0].Add(_copyDiagnosticsButton);
 
         if (_spinToggle.Visible)
         {
@@ -461,6 +490,30 @@ public partial class SettingsPanel : PanelContainer
             _lastFooterHint = hint;
             _footerHint.Text = hint;
         }
+
+        string soundHint = Controls.Format("{left}/{right} — изменить значение · {confirm} — переключить");
+        if (!string.Equals(soundHint, _lastSoundHint, StringComparison.Ordinal))
+        {
+            _lastSoundHint = soundHint;
+            _soundHint.Text = soundHint;
+        }
+
+        string videoHint = Controls.Format("{up}/{down} — выбор · {confirm} — переключить");
+        if (!string.Equals(videoHint, _lastVideoHint, StringComparison.Ordinal))
+        {
+            _lastVideoHint = videoHint;
+            _videoHint.Text = videoHint;
+        }
+
+        if (_diagnosticsStatusLeft > 0f)
+        {
+            _diagnosticsStatusLeft -= (float)delta;
+            if (_diagnosticsStatusLeft <= 0f)
+            {
+                _diagnosticsStatusLeft = 0f;
+                _diagnosticsStatus.Text = string.Empty;
+            }
+        }
     }
 
     private void ApplyPanelStyle()
@@ -550,6 +603,14 @@ public partial class SettingsPanel : PanelContainer
             };
         }
 
+        for (int i = 0; i < _presetButtons.Length; i++)
+        {
+            int captured = i;
+            _presetButtons[i].Pressed += () => OnPresetPressed((MenuAudioPresetId)captured);
+        }
+
+        _copyDiagnosticsButton.Pressed += OnCopyDiagnosticsPressed;
+
         _muteToggle.Toggled += OnMuteToggled;
         _spacePlasmaToggle.Toggled += OnSpacePlasmaToggled;
         _spinToggle.Toggled += OnSpinToggled;
@@ -619,6 +680,7 @@ public partial class SettingsPanel : PanelContainer
                 row.ValueLabel.Text = $"{Mathf.RoundToInt((float)percent)}%";
             }
 
+            UpdatePresetHighlight();
             _muteToggle.SetPressedNoSignal(settings.Muted);
             _spacePlasmaToggle.SetPressedNoSignal(settings.SpacePlasma);
 
@@ -777,7 +839,166 @@ public partial class SettingsPanel : PanelContainer
         float percent = Math.Clamp(value, 0f, 100f);
         row.ValueLabel.Text = $"{Mathf.RoundToInt(percent)}%";
         AudioDirector.SetBusGroupVolume(row.Group, percent / 100f, save: true);
+        UpdatePresetHighlight();
         AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnPresetPressed(MenuAudioPresetId id)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        MenuAudioPresets.Apply(SettingsStore.Current, id);
+        AudioDirector.RefreshFromSettings();
+        SettingsStore.MarkDirty();
+        SyncFromSettings();
+        AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    /// <summary>
+    /// Обновляет подпись активного пресета и подсветку его кнопки по текущим значениям
+    /// слайдеров; ручное изменение громкости показывает «вручную» и снимает подсветку.
+    /// </summary>
+    private void UpdatePresetHighlight()
+    {
+        MenuAudioPreset? active = MenuAudioPresets.Detect(SettingsStore.Current);
+        _presetCaption.Text = active is null ? "Пресет: вручную" : $"Пресет: {active.Title}";
+        for (int i = 0; i < _presetButtons.Length; i++)
+        {
+            var id = (MenuAudioPresetId)i;
+            Button button = _presetButtons[i];
+            bool selected = active is not null && active.Id == id;
+            button.Text = (selected ? "▸ " : "  ") + MenuAudioPresets.Get(id).Title;
+            button.AddThemeColorOverride("font_color", selected ? TabActiveColor : TabInactiveColor);
+            button.AddThemeColorOverride("font_hover_color", selected ? TabActiveColor : Colors.White);
+            button.AddThemeColorOverride("font_pressed_color", selected ? TabActiveColor : Colors.White);
+            button.TooltipText = MenuAudioPresets.Get(id).Hint;
+        }
+    }
+
+    private void OnCopyDiagnosticsPressed()
+    {
+        string text = BuildDiagnosticsText();
+        bool headless = string.Equals(DisplayServer.GetName(), HeadlessDisplayName, StringComparison.OrdinalIgnoreCase)
+            || OS.HasFeature("headless");
+        string status;
+        bool copied = false;
+        if (headless)
+        {
+            status = "Диагностика собрана (headless: буфер недоступен)";
+        }
+        else
+        {
+            try
+            {
+                DisplayServer.ClipboardSet(text);
+                status = "Диагностика скопирована";
+                copied = true;
+            }
+            catch (Exception)
+            {
+                status = "Не удалось скопировать диагностику";
+            }
+        }
+
+        _diagnosticsStatus.Text = status;
+        _diagnosticsStatusLeft = DiagnosticsStatusSeconds;
+        AudioDirector.PlayUi(copied || headless ? UiCue.Confirm : UiCue.Denied);
+    }
+
+    private string BuildDiagnosticsText()
+    {
+        GameSettings settings = SettingsStore.Current;
+        MenuAudioPreset? preset = MenuAudioPresets.Detect(settings);
+        Vector2 logicalSize = GetViewport().GetVisibleRect().Size;
+        int logicalWidth = logicalSize.X > 0f ? Mathf.RoundToInt(logicalSize.X) : 640;
+        int logicalHeight = logicalSize.Y > 0f ? Mathf.RoundToInt(logicalSize.Y) : 480;
+        int windowWidth = 0;
+        int windowHeight = 0;
+        if (!string.Equals(DisplayServer.GetName(), HeadlessDisplayName, StringComparison.OrdinalIgnoreCase))
+        {
+            Vector2I window = DisplayServer.WindowGetSize();
+            windowWidth = window.X;
+            windowHeight = window.Y;
+        }
+
+        string gpu = string.Empty;
+        try
+        {
+            string vendor = RenderingServer.GetVideoAdapterVendor();
+            string adapter = RenderingServer.GetVideoAdapterName();
+            gpu = string.IsNullOrWhiteSpace(vendor) ? adapter : $"{vendor} · {adapter}";
+        }
+        catch (Exception)
+        {
+            gpu = "неизвестно";
+        }
+
+        string godotVersion = string.Empty;
+        try
+        {
+            godotVersion = Engine.GetVersionInfo()["string"].AsString();
+        }
+        catch (Exception)
+        {
+            godotVersion = "неизвестно";
+        }
+
+        string osVersion = string.Empty;
+        try
+        {
+            osVersion = OS.GetVersion();
+        }
+        catch (Exception)
+        {
+            osVersion = string.Empty;
+        }
+
+        string renderer = string.Empty;
+        try
+        {
+            renderer = RenderingServer.GetCurrentRenderingMethod();
+        }
+        catch (Exception)
+        {
+            renderer = string.Empty;
+        }
+
+        var input = new DiagnosticsInput
+        {
+            GameVersion = ReadConfiguredVersion(),
+            OsName = OS.GetName(),
+            OsVersion = osVersion,
+            GodotVersion = godotVersion,
+            DisplayDriver = DisplayServer.GetName(),
+            Renderer = renderer,
+            Gpu = gpu,
+            LogicalWidth = logicalWidth,
+            LogicalHeight = logicalHeight,
+            WindowWidth = windowWidth,
+            WindowHeight = windowHeight,
+            LowSpec = PlatformProfile.LowSpec,
+            NetworkActive = NetSession.Instance is { IsActive: true },
+            Settings = settings,
+            ActivePresetTitle = preset?.Title,
+        };
+
+        return DiagnosticsReport.Build(input);
+    }
+
+    private static string ReadConfiguredVersion()
+    {
+        try
+        {
+            return WhatsNewCatalog.NormalizeVersion(
+                ProjectSettings.GetSetting("application/config/version", WhatsNewCatalog.DefaultVersion).AsString());
+        }
+        catch (Exception)
+        {
+            return WhatsNewCatalog.DefaultVersion;
+        }
     }
 
     private void OnMuteToggled(bool pressed)

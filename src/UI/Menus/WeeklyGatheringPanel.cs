@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Social;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -204,7 +205,7 @@ public partial class WeeklyGatheringPanel : Control
             DrawString(
                 font,
                 new Vector2(panel.Position.X + HeaderPaddingX, contentTop + 16f),
-                "Данные сходки недоступны. Нажмите Esc, чтобы вернуться.",
+                Controls.Format("Данные сходки недоступны. Нажмите {back}, чтобы вернуться."),
                 HorizontalAlignment.Left,
                 -1f,
                 BodyFont,
@@ -451,7 +452,7 @@ public partial class WeeklyGatheringPanel : Control
         DrawString(
             font,
             new Vector2(left, panel.Position.Y + panel.Size.Y - 12f),
-            "Esc / B — назад · мышь: кнопка ЗАКРЫТЬ",
+            Controls.Format("{back} — назад · мышь: кнопка ЗАКРЫТЬ"),
             HorizontalAlignment.Left,
             -1f,
             HintsFont,
