@@ -21,5 +21,7 @@
   <ItemGroup>
     <Compile Remove="src/Core/**/*.cs" />
     <Compile Remove="tests/**/*.cs" />
+    <!-- Отдельные консольные серверы (servers/DarkSpace.Servers) собираются своим csproj и не входят в игру. -->
+    <Compile Remove="servers/**/*.cs" />
   </ItemGroup>
 </Project>

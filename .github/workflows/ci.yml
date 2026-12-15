@@ -170,3 +170,23 @@ jobs:
           path: godot-*.log
           if-no-files-found: ignore
           retention-days: 14
+
+  servers:
+    name: Servers (master + relay) build and selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build servers
+        run: dotnet build servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c Release --nologo
+
+      - name: Servers selftest
+        run: dotnet run --project servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c Release --no-build -- --selftest

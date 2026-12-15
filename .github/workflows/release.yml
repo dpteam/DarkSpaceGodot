@@ -68,6 +68,12 @@ jobs:
       - name: Build C# project
         run: dotnet build DarkSpace.csproj -c Release --nologo
 
+      - name: Build servers
+        run: dotnet build servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c Release --nologo
+
+      - name: Servers selftest
+        run: dotnet run --project servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c Release --no-build -- --selftest
+
       - name: Export Windows x64
         shell: pwsh
         run: |
@@ -82,19 +88,32 @@ jobs:
           Copy-Item 'tools/RELEASE-README.txt' 'build/windows/README.txt' -Force
           Get-ChildItem 'build/windows' -Recurse | Select-Object FullName, Length
 
+      - name: Publish servers win-x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build/servers --nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish servers failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path 'build/servers/DarkSpace.Servers.exe')) { throw 'Publish produced no DarkSpace.Servers.exe' }
+          Copy-Item 'servers/README.md' 'build/servers/README.md' -Force
+          Get-ChildItem 'build/servers' -Recurse | Select-Object FullName, Length
+
       - name: Package zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
           Compress-Archive -Path 'build/windows/*' -DestinationPath 'artifacts/DarkSpace-windows-x64.zip' -Force
-          Get-Item 'artifacts/DarkSpace-windows-x64.zip' | Select-Object Name, Length
+          Compress-Archive -Path 'build/servers/*' -DestinationPath 'artifacts/DarkSpace-servers-win-x64.zip' -Force
+          Get-Item 'artifacts/DarkSpace-windows-x64.zip', 'artifacts/DarkSpace-servers-win-x64.zip' | Select-Object Name, Length
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: darkspace-windows-x64-${{ github.sha }}
-          path: artifacts/DarkSpace-windows-x64.zip
+          path: |
+            artifacts/DarkSpace-windows-x64.zip
+            artifacts/DarkSpace-servers-win-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -115,6 +134,8 @@ jobs:
           Автоматическая сборка Windows x64 из коммита $env:GITHUB_SHA.
 
           Как играть: распакуйте ``DarkSpace-windows-x64.zip`` и запустите ``DarkSpace.exe``.
+
+          Мастер и релей для игры с друзьями: распакуйте ``DarkSpace-servers-win-x64.zip`` и запустите ``DarkSpace.Servers.exe`` (режим ``--mode all``, порты TCP 27500 — мастер, 27501 — релей, 27502 — прямой хост игры; подробности в ``README.md`` внутри архива).
           Сборка сделана GitHub Actions из ветки ``main`` / тега ``$tag``.
           "@
           gh release view $tag *> $null
@@ -125,5 +146,5 @@ jobs:
             gh release edit $tag --title $title --notes $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed: $LASTEXITCODE" }
           }
-          gh release upload $tag artifacts/DarkSpace-windows-x64.zip --clobber
+          gh release upload $tag artifacts/DarkSpace-windows-x64.zip artifacts/DarkSpace-servers-win-x64.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
