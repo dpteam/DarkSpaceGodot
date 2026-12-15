@@ -181,5 +181,5 @@ public sealed class ContextResolver
         or InputAction.FlightTargetPrev or InputAction.FlightLand or InputAction.FlightDock
         or InputAction.FlightContext or InputAction.MapToggle or InputAction.FlightMarket
         or InputAction.FlightBoard or InputAction.FlightRefuel or InputAction.FlightComputer
-        or InputAction.FlightGuide or InputAction.UiInteract;
+        or InputAction.FlightGuide or InputAction.FlightChat or InputAction.UiInteract;
 }

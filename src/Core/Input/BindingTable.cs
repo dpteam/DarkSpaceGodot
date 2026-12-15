@@ -275,6 +275,7 @@ public static class BindingTable
         Add(InputAction.FlightRefuel, Binding.Key(KeyId.R));
         Add(InputAction.FlightComputer, Binding.Key(KeyId.C));
         Add(InputAction.FlightGuide, Binding.Key(KeyId.H), Binding.Key(KeyId.F1));
+        Add(InputAction.FlightChat, Binding.Key(KeyId.Y));
 
         // Станция
         Add(InputAction.MoveForward, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
@@ -362,6 +363,7 @@ public static class BindingTable
         Add(InputAction.FlightTargetPrev, Binding.Joy(JoyButtonId.DpadDown));
         Add(InputAction.MapToggle, Binding.Joy(JoyButtonId.DpadRight));
         Add(InputAction.FlightContext, Binding.Joy(JoyButtonId.A));
+        Add(InputAction.FlightChat, Binding.Joy(JoyButtonId.RightStick));
 
         // Станция
         Add(InputAction.MoveForward, Binding.Axis(JoyAxisId.LeftY, -1, stick));

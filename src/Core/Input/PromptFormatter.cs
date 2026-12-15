@@ -77,6 +77,7 @@ public static class PromptFormatter
                 InputAction.FlightRefuel => "R",
                 InputAction.FlightComputer => "C",
                 InputAction.FlightGuide => "H",
+                InputAction.FlightChat => "Y",
                 InputAction.MoveForward => "W",
                 InputAction.MoveBack => "S",
                 InputAction.MoveLeft => "A",
@@ -132,6 +133,7 @@ public static class PromptFormatter
                         or InputAction.MoveLeft or InputAction.MoveRight => "LS",
                     InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                         or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
+                    InputAction.FlightChat => "R3",
                     InputAction.FlightBoost => "—",
                     _ => "?",
                 };
@@ -167,6 +169,7 @@ public static class PromptFormatter
                     or InputAction.MoveLeft or InputAction.MoveRight => "LS",
                 InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                     or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
+                InputAction.FlightChat => "R3",
                 InputAction.FlightBoost => "—",
                 _ => "?",
             };
@@ -203,6 +206,7 @@ public static class PromptFormatter
                 or InputAction.MoveLeft or InputAction.MoveRight => "LS",
             InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                 or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
+            InputAction.FlightChat => "R3",
             InputAction.FlightBoost => "—",
             _ => "?",
         };
@@ -275,6 +279,7 @@ public static class PromptFormatter
         InputAction.ComputerStop => "стоп",
         InputAction.GuideBackToList => "назад к списку",
         InputAction.MapSetTarget => "назначить цель",
+        InputAction.FlightChat => "сетевой чат",
         _ => action.ToString(),
     };
 

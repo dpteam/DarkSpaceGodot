@@ -50,6 +50,7 @@ public enum InputAction
     FlightRefuel,
     FlightComputer,
     FlightGuide,
+    FlightChat,
 
     // Станция (прогулка)
     MoveForward,
@@ -126,6 +127,7 @@ public static class InputActionNames
         InputAction.FlightRefuel => "flight_refuel",
         InputAction.FlightComputer => "flight_computer",
         InputAction.FlightGuide => "flight_guide",
+        InputAction.FlightChat => "flight_chat",
         InputAction.MoveForward => "move_forward",
         InputAction.MoveBack => "move_back",
         InputAction.MoveLeft => "move_left",

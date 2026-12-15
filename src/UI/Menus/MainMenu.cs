@@ -15,6 +15,8 @@ using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Multiplayer;
+using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -58,7 +60,12 @@ public partial class MainMenu : Control
     private GuidePanel _guidePanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
+    private Button _multiplayerButton = null!;
     private Button _settingsButton = null!;
+    private MultiplayerMenuPanel _multiplayerPanel = null!;
+    private MultiplayerLobbyPanel _lobbyPanel = null!;
+    private NetSession? _netSession;
+    private bool _netGameTransition;
     private StationHubView? _hub;
     private StationHubController? _hubController;
     private ulong _hubSeed;
@@ -87,6 +94,7 @@ public partial class MainMenu : Control
         _title = GetNode<MenuTitle>("Layout/Title");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
+        _multiplayerButton = GetNode<Button>("Layout/Menu/MultiplayerButton");
         _settingsButton = GetNode<Button>("Layout/Menu/SettingsButton");
 
         SettingsStore.EnsureLoaded();
@@ -98,6 +106,21 @@ public partial class MainMenu : Control
         _guidePanel = GD.Load<PackedScene>(GuidePanelScene).Instantiate<GuidePanel>();
         _guidePanel.MouseFilter = MouseFilterEnum.Stop;
         AddChild(_guidePanel);
+
+        _multiplayerPanel = new MultiplayerMenuPanel { Name = "MultiplayerMenu" };
+        AddChild(_multiplayerPanel);
+        _multiplayerPanel.LobbyEntered += OnMultiplayerLobbyEntered;
+        _multiplayerPanel.Closed += OnMultiplayerMenuClosed;
+
+        _lobbyPanel = new MultiplayerLobbyPanel { Name = "MultiplayerLobby" };
+        AddChild(_lobbyPanel);
+        _lobbyPanel.Closed += OnMultiplayerLobbyClosed;
+
+        _netSession = NetSession.Instance;
+        if (_netSession != null)
+        {
+            _netSession.GameStarted += OnNetGameStarted;
+        }
 
         // Постоянный autoload-оверлей перехода (переживает смену сцены под непрозрачным порталом).
         _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
@@ -144,6 +167,7 @@ public partial class MainMenu : Control
     {
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
+        _multiplayerButton.Pressed += OnMultiplayer;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         _settingsButton.Pressed += OnSettings;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += OnQuitPressed;
@@ -168,7 +192,7 @@ public partial class MainMenu : Control
 
     private void OnSettings()
     {
-        if (_warp.IsTransitioning || _hub != null)
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
         {
             return;
         }
@@ -218,7 +242,7 @@ public partial class MainMenu : Control
 
     private void OnGuide()
     {
-        if (_warp.IsTransitioning || _hub != null)
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
         {
             return;
         }
@@ -296,7 +320,8 @@ public partial class MainMenu : Control
             {
                 HandleMenuGuideActions();
             }
-            else if (!_settingsPanel.IsOpen && Controls.PressedOnce(InputAction.GuideToggle))
+            else if (!_settingsPanel.IsOpen && !_multiplayerPanel.IsOpen && !_lobbyPanel.Visible
+                && Controls.PressedOnce(InputAction.GuideToggle))
             {
                 OnGuide();
             }
@@ -361,9 +386,80 @@ public partial class MainMenu : Control
         }
     }
 
+    private void OnMultiplayer()
+    {
+        if (_warp.IsTransitioning || _hub != null || _lobbyPanel.Visible)
+        {
+            return;
+        }
+
+        if (_guidePanel.IsOpen)
+        {
+            _guidePanel.Close();
+            PopMenuModal();
+        }
+
+        if (_settingsPanel.IsOpen)
+        {
+            _settingsPanel.Close();
+            PopMenuModal();
+        }
+
+        if (_multiplayerPanel.IsOpen)
+        {
+            _multiplayerPanel.Close();
+            return;
+        }
+
+        _multiplayerPanel.Open();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnMultiplayerMenuClosed()
+    {
+        PopMenuModal();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _multiplayerButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
+    private void OnMultiplayerLobbyEntered()
+    {
+        _multiplayerPanel.Visible = false;
+        _lobbyPanel.Open();
+        AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    private void OnMultiplayerLobbyClosed(string? error)
+    {
+        _lobbyPanel.Visible = false;
+        Controls.Reset(InputContext.MenuModal);
+        _multiplayerPanel.Open();
+        if (!string.IsNullOrEmpty(error))
+        {
+            _multiplayerPanel.ShowError(error);
+        }
+    }
+
+    private void OnNetGameStarted()
+    {
+        if (_netGameTransition || _warp.IsTransitioning || _netSession is null || !_netSession.IsActive)
+        {
+            return;
+        }
+
+        _netGameTransition = true;
+        _lobbyPanel.Visible = false;
+        _multiplayerPanel.Visible = false;
+        AudioDirector.PlayUi(UiCue.Confirm);
+        Log.Info("MainMenu", $"Старт сетевой игры: {MultiplayerText.ModeLabel(_netSession.Mode)}, сид 0x{_netSession.WorldSeed:X16}.");
+        ChangeSceneWithWarp(GameScene);
+    }
+
     private void OnNewGame()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
         {
             return;
         }
@@ -526,7 +622,8 @@ public partial class MainMenu : Control
 
     private void OnContinue()
     {
-        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null)
+        if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
         {
             return;
         }
@@ -598,6 +695,11 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _ExitTree()
     {
+        if (_netSession != null)
+        {
+            _netSession.GameStarted -= OnNetGameStarted;
+        }
+
         // Плееры живут в autoload'е AudioDirector, поэтому эмбиент меню нужно явно погасить при уходе сцены.
         AudioDirector.SetMenuAmbience(false, 0UL, MenuAmbienceFadeOutSeconds);
         SettingsStore.SaveNowIfDirty();

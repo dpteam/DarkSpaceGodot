@@ -31,6 +31,7 @@ public enum KeyId
     C,
     H,
     X,
+    Y,
     B,
     Z,
     P,

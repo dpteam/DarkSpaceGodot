@@ -159,6 +159,7 @@ public static class InputBindings
         KeyId.C => Godot.Key.C,
         KeyId.H => Godot.Key.H,
         KeyId.X => Godot.Key.X,
+        KeyId.Y => Godot.Key.Y,
         KeyId.B => Godot.Key.B,
         KeyId.Z => Godot.Key.Z,
         KeyId.P => Godot.Key.P,

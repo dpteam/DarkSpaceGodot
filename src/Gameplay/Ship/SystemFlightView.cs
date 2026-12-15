@@ -6,6 +6,7 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network;
+using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
@@ -21,6 +22,7 @@ using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -89,6 +91,16 @@ public partial class SystemFlightView : Node3D
     private GameServer _server = null!;
     private GameClient _client = null!;
     private StarSystemModel _model = null!;
+
+    // Сетевой режим (autoload NetSession): Off — прежний локальный путь, Host — RoomHost, Client — RoomClient.
+    private NetSession? _netSession;
+    private NetSessionMode _netMode = NetSessionMode.Off;
+    private NetworkSnapshotTimeline? _netTimeline;
+    private CrewOverlay? _crewOverlay;
+    private double _netClock;
+    private bool _netSynced;
+    private bool _netDisconnected;
+    private int _galaxyIndex;
 
     private Camera3D _camera = null!;
     private MeshInstance3D _starNode = null!;
@@ -200,20 +212,159 @@ public partial class SystemFlightView : Node3D
         Controls.Reset(InputContext.Flight);
         SetupM0Ui();
 
-        StartLocalHost();
+        _netSession = NetSession.Instance;
+        _netMode = _netSession?.Mode ?? NetSessionMode.Off;
+        if (_netMode == NetSessionMode.Off)
+        {
+            StartLocalHost();
+        }
+        else
+        {
+            StartNetworkSession();
+        }
+
         BuildScene();
         BuildStardust();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
 
-        // Цель по умолчанию — тело 0, но контракт из хаба уже мог выставить свою цель с тика 0.
-        if (_model.BodyCount > 0 && !_hasInitialMission)
+        if (_netMode != NetSessionMode.Off)
         {
-            _client.Send(new SetTargetCommand(1, _commandSequence++, 0));
+            SetupCrewOverlay();
         }
 
-        UpdateFlightAudio(_currSnapshot ?? _client.Latest, 0.0);
-        Log.Info("SystemFlightView", "Полёт (вид от первого лица) запущен.");
+        // Цель по умолчанию — тело 0, но контракт из хаба уже мог выставить свою цель с тика 0.
+        // Клиент не шлёт автоцель: её выставит хост, а команда может быть запрещена ролью.
+        if (_netMode != NetSessionMode.Client && _model.BodyCount > 0 && !_hasInitialMission)
+        {
+            SendCommand(new SetTargetCommand(1, _commandSequence++, 0));
+        }
+
+        UpdateFlightAudio(_currSnapshot ?? LatestSnapshot, 0.0);
+        Log.Info("SystemFlightView", $"Полёт (вид от первого лица) запущен. Режим сети: {_netMode}.");
+    }
+
+    /// <summary>
+    /// Сетевая ветка запуска полёта: хост использует уже стартовавший <c>RoomHost</c>
+    /// (<see cref="NetSession.Host"/>), клиент — <c>RoomClient</c> без локальной симуляции.
+    /// Модель системы строится из сида комнаты (первая система со станцией), как в одиночном старте.
+    /// </summary>
+    private void StartNetworkSession()
+    {
+        NetSession net = _netSession!;
+        ulong worldSeed = net.WorldSeed;
+        if (worldSeed == 0UL)
+        {
+            worldSeed = GameContext.GetOrCreate().WorldSeed;
+        }
+
+        GameContext.StartNew(worldSeed);
+        _worldSeed = worldSeed;
+        _commandSequence = 0;
+        _accumulator = 0.0;
+        _prevSnapshot = null;
+        _currSnapshot = null;
+        _mouseDelta = Vector2.Zero;
+        _mouseRotation = Vector3D.Zero;
+        _thrustLevel = 0.0;
+        _band = FlightRenderBand.Orbit;
+        _bandPlanet = -1;
+        _dustBand = FlightRenderBand.Orbit;
+        _flightInputSuppressed = false;
+        _hasInitialMission = false;
+        _message = string.Empty;
+        _messageTimer = 0.0;
+        _hasLandingAltitudeSample = false;
+        _verticalSpeedKmPerSec = 0.0;
+        _dockCameraBlend = 0.0f;
+        _lastAudioNoticeId = 0;
+        _audioState = AudioState.None;
+        _netClock = 0.0;
+        _netDisconnected = false;
+        _netSynced = false;
+
+        int stationSystem = GameContext.FindFirstStationSystemIndex(worldSeed);
+        _galaxyIndex = 0;
+        _systemIndex = stationSystem;
+        SimulationSnapshot? initial = _netMode == NetSessionMode.Client ? net.Client?.LatestSnapshot : net.Host?.LatestSnapshot;
+        if (initial is not null && initial.SystemIndex == stationSystem && initial.GalaxyIndex == _galaxyIndex)
+        {
+            _currSnapshot = initial;
+            _prevSnapshot = initial;
+            _netSynced = true;
+        }
+
+        if (_netMode == NetSessionMode.Client && initial is not null && !_netSynced)
+        {
+            // Тик-0 мог быть снят до SetCurrentSystem на хосте — ждём первый снимок нужной системы.
+            _currSnapshot = null;
+        }
+
+        _model = StarSystemModel.Create(GameContext.GetOrCreate().GetGalaxy(_galaxyIndex), _systemIndex);
+        _netTimeline = new NetworkSnapshotTimeline();
+        if (_netMode == NetSessionMode.Client && _currSnapshot is not null)
+        {
+            _netTimeline.Add(_currSnapshot, 0.0);
+        }
+
+        if (net is not null)
+        {
+            net.SnapshotReceived += OnNetSnapshot;
+            net.Disconnected += OnNetDisconnected;
+        }
+    }
+
+    private void SetupCrewOverlay()
+    {
+        _crewOverlay = new CrewOverlay { Name = "CrewOverlay" };
+        _crewOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _hudLayer.AddChild(_crewOverlay);
+        _crewOverlay.DisconnectConfirmed += OnNetDisconnectConfirmed;
+    }
+
+    private void OnNetSnapshot(SimulationSnapshot snapshot)
+    {
+        if (_netMode != NetSessionMode.Client || _netTimeline is null || _leaving)
+        {
+            return;
+        }
+
+        if (!_netSynced)
+        {
+            if (snapshot.GalaxyIndex != _galaxyIndex || snapshot.SystemIndex != _systemIndex)
+            {
+                return;
+            }
+
+            _netSynced = true;
+        }
+
+        _netTimeline.Add(snapshot, _netClock);
+        _currSnapshot = snapshot;
+    }
+
+    private void OnNetDisconnected(string message)
+    {
+        if (_netMode == NetSessionMode.Off || _leaving)
+        {
+            return;
+        }
+
+        _netDisconnected = true;
+        _exitHold.Reset();
+        SetHoldVisuals(0f, string.Empty);
+        _crewOverlay?.ShowDisconnected(message);
+        Log.Warning("SystemFlightView", $"Сетевая сессия прервана: {message}");
+    }
+
+    private void OnNetDisconnectConfirmed()
+    {
+        if (_leaving)
+        {
+            return;
+        }
+
+        LeaveToMenu();
     }
 
     /// <summary>
@@ -318,13 +469,13 @@ public partial class SystemFlightView : Node3D
         LoopbackTransport.CreatePair(out LoopbackTransport clientEnd, out LoopbackTransport serverEnd);
         _client = new GameClient(clientEnd);
         _server.AddConnection(1, serverEnd);
-        _prevSnapshot = _client.Latest;
-        _currSnapshot = _client.Latest;
+        _prevSnapshot = LatestSnapshot;
+        _currSnapshot = LatestSnapshot;
 
         if (initialInConstructor)
         {
-            _hasInitialMission = _client.Latest?.Mission is not null || (_client.Latest?.TargetBodyIndex ?? -1) >= 0;
-            if (_client.Latest?.Mission is { } mission)
+            _hasInitialMission = LatestSnapshot?.Mission is not null || (LatestSnapshot?.TargetBodyIndex ?? -1) >= 0;
+            if (LatestSnapshot?.Mission is { } mission)
             {
                 Log.Info(
                     "SystemFlightView",
@@ -337,9 +488,9 @@ public partial class SystemFlightView : Node3D
             // в доке, а initialMissionOfferIndex конструктора действует лишь на доску системы 0.
             // В одном тике: стыкуемся (спавн и так в зоне захвата станции), принимаем контракт и
             // микро-тягой снимаемся с дока — корабль снова в обычном стартовом положении у станции.
-            _client.Send(new DockStationCommand(1, _commandSequence++));
-            _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
-            _client.Send(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
+            SendCommand(new DockStationCommand(1, _commandSequence++));
+            SendCommand(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
+            SendCommand(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
             _hasInitialMission = true;
             Log.Info(
                 "SystemFlightView",
@@ -755,6 +906,8 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        _netClock += delta;
+
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
         if (_dockedHubOpen)
         {
@@ -764,7 +917,7 @@ public partial class SystemFlightView : Node3D
         }
 
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
-        SimulationSnapshot? latestDiscrete = _client.Latest ?? _currSnapshot;
+        SimulationSnapshot? latestDiscrete = LatestSnapshot ?? _currSnapshot;
         if (latestDiscrete is not null)
         {
             if (latestDiscrete.Run.Status != RunStatus.Active)
@@ -820,6 +973,8 @@ public partial class SystemFlightView : Node3D
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
+        // В сетевом режиме клиент не симулирует мир (только сглаживает свой ввод для отправки команд),
+        // хост тикает RoomHost (StepFixed по нашему фиксированному аккумулятору), локальный путь — GameServer.
         _accumulator += delta;
         double maxBacklog = FixedDelta * MaxSimStepsPerFrame;
         if (_accumulator > maxBacklog)
@@ -832,9 +987,9 @@ public partial class SystemFlightView : Node3D
         int steps = 0;
         while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            if (!inputBlocked)
+            if (!inputBlocked && !_netDisconnected)
             {
-                SimulationSnapshot? latest = _client.Latest;
+                SimulationSnapshot? latest = LatestSnapshot;
                 bool flightBlocked = latest is not null
                     && (latest.Landing.Phase != LandingPhase.None || latest.Destroyed);
                 if (flightBlocked)
@@ -854,10 +1009,14 @@ public partial class SystemFlightView : Node3D
                 }
             }
 
-            _server.Step(FixedDelta);
+            if (_netMode != NetSessionMode.Client)
+            {
+                StepSimulation(FixedDelta);
+                CaptureLatestSnapshot();
+            }
+
             _accumulator -= FixedDelta;
             steps++;
-            CaptureLatestSnapshot();
             if (_currSnapshot is { } tickSnapshot && tickSnapshot.Run.Status != RunStatus.Active)
             {
                 // Смена закрылась на этом тике (квота/таймер/гибель): дальше в кадре ввод заблокирован.
@@ -871,7 +1030,15 @@ public partial class SystemFlightView : Node3D
             _accumulator %= FixedDelta;
         }
 
-        SimulationSnapshot? currentSnapshot = _currSnapshot;
+        if (_crewOverlay is not null && _netMode == NetSessionMode.Client && _netTimeline is not null)
+        {
+            // Буфер голодает > 0.5 с — показываем «связь с хостом…» (без экстраполяции сквозь мир).
+            _crewOverlay.LinkWarning = _netTimeline.SnapshotAgeSeconds(_netClock) > 0.5;
+        }
+
+        SimulationSnapshot? currentSnapshot = _netMode == NetSessionMode.Client
+            ? (_netTimeline?.Latest ?? _currSnapshot)
+            : _currSnapshot;
         if (currentSnapshot is null)
         {
             return;
@@ -893,14 +1060,31 @@ public partial class SystemFlightView : Node3D
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
         // с реальным временем кадра независимо от того, сколько тиков выполнилось в кадре.
-        double alpha = FlightPresentationInterpolator.ComputeAlpha(_accumulator, FixedDelta);
-        SimulationSnapshot previousSnapshot = _prevSnapshot ?? currentSnapshot;
-        if (previousSnapshot.Tick != currentSnapshot.Tick - 1
-            || FlightPresentationInterpolator.IsDiscontinuity(previousSnapshot, currentSnapshot, FixedDelta))
+        // Клиент берёт пару из jitter-буфера 20 Гц снимков (задержка ~120 мс).
+        double alpha;
+        SimulationSnapshot previousSnapshot;
+        if (_netMode == NetSessionMode.Client)
         {
-            // Первый снимок, телепорт, смена системы или аномальный скачок — без смешивания.
-            previousSnapshot = currentSnapshot;
-            alpha = 1.0;
+            if (_netTimeline is null
+                || !_netTimeline.TrySample(_netClock, out previousSnapshot, out SimulationSnapshot sampledCurrent, out alpha))
+            {
+                ShowNetSyncing();
+                return;
+            }
+
+            currentSnapshot = sampledCurrent;
+        }
+        else
+        {
+            alpha = FlightPresentationInterpolator.ComputeAlpha(_accumulator, FixedDelta);
+            previousSnapshot = _prevSnapshot ?? currentSnapshot;
+            if (previousSnapshot.Tick != currentSnapshot.Tick - 1
+                || FlightPresentationInterpolator.IsDiscontinuity(previousSnapshot, currentSnapshot, FixedDelta))
+            {
+                // Первый снимок, телепорт, смена системы или аномальный скачок — без смешивания.
+                previousSnapshot = currentSnapshot;
+                alpha = 1.0;
+            }
         }
 
         SimulationSnapshot present = FlightPresentationInterpolator.Interpolate(previousSnapshot, currentSnapshot, alpha);
@@ -938,8 +1122,96 @@ public partial class SystemFlightView : Node3D
         UpdateFlightAudio(currentSnapshot, delta);
     }
 
-    /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра).</summary>
-    private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen;
+    /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
+    private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
+        || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
+
+    /// <summary>
+    /// Последний доступный снимок мира: локальный <c>GameClient</c>, <c>RoomHost.LatestSnapshot</c>
+    /// (хост) или последний снимок от хоста (клиент).
+    /// </summary>
+    private SimulationSnapshot? LatestSnapshot => _netMode switch
+    {
+        NetSessionMode.Client => _currSnapshot,
+        NetSessionMode.HostingRelay or NetSessionMode.HostingDirect => _netSession?.Host?.LatestSnapshot ?? _currSnapshot,
+        _ => _client.Latest,
+    };
+
+    /// <summary>
+    /// Единая точка отправки игровых команд: локальный loopback (<c>GameClient</c>), хост
+    /// (<c>RoomHost.SubmitLocalCommand</c>, PlayerId нормализуется к 1) или клиент
+    /// (<c>RoomClient.SubmitCommand</c>, PlayerId заменяется на LocalPlayerId, Sequence остаётся нашим).
+    /// </summary>
+    private void SendCommand(IGameCommand command)
+    {
+        if (_netDisconnected)
+        {
+            return;
+        }
+
+        try
+        {
+            switch (_netMode)
+            {
+                case NetSessionMode.HostingRelay:
+                case NetSessionMode.HostingDirect:
+                    _netSession?.Host?.SubmitLocalCommand(command);
+                    break;
+
+                case NetSessionMode.Client:
+                    if (_netSession?.Client is { State: RoomClientState.Playing } client)
+                    {
+                        client.SubmitCommand(command);
+                    }
+
+                    break;
+
+                default:
+                    _client.Send(command);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("SystemFlightView", $"Не удалось отправить команду {command.Type}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Шаг симуляции для текущего режима: локальный сервер, <c>RoomHost.StepFixed</c> или ничего у клиента.</summary>
+    private void StepSimulation(double dt)
+    {
+        switch (_netMode)
+        {
+            case NetSessionMode.HostingRelay:
+            case NetSessionMode.HostingDirect:
+                _netSession?.Host?.StepFixed();
+                break;
+
+            case NetSessionMode.Client:
+                break;
+
+            default:
+                _server.Step(dt);
+                break;
+        }
+    }
+
+    /// <summary>Режим полёта (EliteAligned) из локального сервера или хоста комнаты.</summary>
+    private FlightMode CurrentFlightMode => _netMode switch
+    {
+        NetSessionMode.HostingRelay or NetSessionMode.HostingDirect => _netSession?.Host?.FlightMode ?? FlightMode.EliteAligned,
+        NetSessionMode.Client => FlightMode.EliteAligned,
+        _ => _server.FlightMode,
+    };
+
+    /// <summary>Клиент ждёт первый согласованный снимок системы от хоста после смены сцены.</summary>
+    private void ShowNetSyncing()
+    {
+        if (_messageTimer <= 0.0)
+        {
+            ShowMessage("СИНХРОНИЗАЦИЯ С ХОСТОМ…");
+        }
+    }
 
     private bool UpdateExitHold(double delta)
     {
@@ -999,9 +1271,9 @@ public partial class SystemFlightView : Node3D
         }
 
         int steps = 0;
-        while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
+        while (_netMode != NetSessionMode.Client && _accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            _server.Step(FixedDelta);
+            StepSimulation(FixedDelta);
             _accumulator -= FixedDelta;
             steps++;
             CaptureLatestSnapshot();
@@ -1090,21 +1362,21 @@ public partial class SystemFlightView : Node3D
             {
                 if (_dockedHubOpen)
                 {
-                    _client.Send(new AcceptMissionCommand(1, _commandSequence++, offer.OfferIndex));
+                    SendCommand(new AcceptMissionCommand(1, _commandSequence++, offer.OfferIndex));
                 }
             },
             requestRefuel: () =>
             {
                 if (_dockedHubOpen)
                 {
-                    _client.Send(new RefuelCommand(1, _commandSequence++));
+                    SendCommand(new RefuelCommand(1, _commandSequence++));
                 }
             },
             abandonMission: () =>
             {
                 if (_dockedHubOpen)
                 {
-                    _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+                    SendCommand(new AbandonMissionCommand(1, _commandSequence++));
                 }
             });
 
@@ -1287,6 +1559,18 @@ public partial class SystemFlightView : Node3D
     private void LeaveToMenu()
     {
         _leaving = true;
+        if (_netMode != NetSessionMode.Off)
+        {
+            // Хост закрывает комнату (host_closed клиентам, DELETE на мастере), клиент выходит из relay/direct.
+            _crewOverlay?.CloseChat();
+            if (_netSession is not null)
+            {
+                _netSession.SnapshotReceived -= OnNetSnapshot;
+                _netSession.Disconnected -= OnNetDisconnected;
+                _netSession.Leave();
+            }
+        }
+
         _help.Visible = false;
         _status.Visible = false;
         _targetInfo.Visible = false;
@@ -1396,9 +1680,10 @@ public partial class SystemFlightView : Node3D
         Controls.Reset(InputContext.Flight);
 
         // Свежий рейс начинается так же, как первый запуск: цель — тело 0 (станция у планеты-хозяина).
-        if (_model.BodyCount > 0)
+        // Клиент не шлёт команду: новый рейс сбрасывает хост, клиент получает снимки с тика 0.
+        if (_model.BodyCount > 0 && _netMode != NetSessionMode.Client)
         {
-            _client.Send(new SetTargetCommand(1, _commandSequence++, 0));
+            SendCommand(new SetTargetCommand(1, _commandSequence++, 0));
         }
 
         _warp.Play(0.5f);
@@ -1407,7 +1692,12 @@ public partial class SystemFlightView : Node3D
 
     private void CaptureLatestSnapshot()
     {
-        SimulationSnapshot? snapshot = _client.Latest;
+        if (_netMode == NetSessionMode.Client)
+        {
+            return;
+        }
+
+        SimulationSnapshot? snapshot = LatestSnapshot;
         if (snapshot is null)
         {
             return;
@@ -1428,7 +1718,7 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || Controls.Current != InputContext.Flight
+        if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || Controls.Current != InputContext.Flight
             || !Controls.AppFocused)
         {
             return;
@@ -1444,12 +1734,25 @@ public partial class SystemFlightView : Node3D
 
     private void HandleCommands(double delta)
     {
+        if (_netDisconnected || (_crewOverlay is { } crewOverlay && (crewOverlay.ChatOpen || crewOverlay.DisconnectModalVisible)))
+        {
+            return;
+        }
+
         if (_summaryOpen)
         {
             if (!_nextRunRequested && Controls.PressedOnce(InputAction.UiRetryNextRun))
             {
-                _nextRunRequested = true;
-                _client.Send(new NextRunCommand(1, _commandSequence++));
+                if (_netMode == NetSessionMode.Client)
+                {
+                    // NextRun — host-only в сетевом слое: клиент ждёт, пока хост запустит новый рейс.
+                    ShowMessage("ЖДЁМ ХОСТА: НОВЫЙ РЕЙС ЗАПУСКАЕТ ТОЛЬКО ХОСТ");
+                }
+                else
+                {
+                    _nextRunRequested = true;
+                    SendCommand(new NextRunCommand(1, _commandSequence++));
+                }
             }
 
             return;
@@ -1491,10 +1794,19 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        SimulationSnapshot? latest = _client.Latest;
+        SimulationSnapshot? latest = LatestSnapshot;
         LandingPhase phase = latest?.Landing.Phase ?? LandingPhase.None;
         bool destroyed = latest?.Destroyed ?? false;
         bool landingActive = phase != LandingPhase.None;
+
+        if (_netMode != NetSessionMode.Off && _crewOverlay is not null
+            && Controls.PressedOnce(InputAction.FlightChat))
+        {
+            // Чат: отпускаем залипшие оси, открываем поле ввода (контекст FlightModal блокирует полёт).
+            ReleaseFlightControls();
+            _crewOverlay.OpenChat();
+            return;
+        }
 
         if (Controls.PressedOnce(InputAction.PaletteOpen))
         {
@@ -1603,7 +1915,7 @@ public partial class SystemFlightView : Node3D
         // бак полон, не хватает кредитов) — молчаливых отказов нет.
         if (Controls.PressedOnce(InputAction.FlightRefuel))
         {
-            _client.Send(new RefuelCommand(1, _commandSequence++));
+            SendCommand(new RefuelCommand(1, _commandSequence++));
         }
 
         if (Controls.PressedOnce(InputAction.FlightMarket) && (latest?.DockedStation ?? false))
@@ -1652,41 +1964,41 @@ public partial class SystemFlightView : Node3D
 
         if (Controls.RepeatPressed(InputAction.UiUp))
         {
-            int count = _client.Latest?.MissionOffers.Count ?? 0;
+            int count = LatestSnapshot?.MissionOffers.Count ?? 0;
             _missionPanel.Selected = Math.Clamp(_missionPanel.Selected - 1, 0, Math.Max(0, count - 1));
             return;
         }
 
         if (Controls.RepeatPressed(InputAction.UiDown))
         {
-            int count = _client.Latest?.MissionOffers.Count ?? 0;
+            int count = LatestSnapshot?.MissionOffers.Count ?? 0;
             _missionPanel.Selected = Math.Clamp(_missionPanel.Selected + 1, 0, Math.Max(0, count - 1));
             return;
         }
 
         if (Controls.PressedOnce(InputAction.UiConfirm))
         {
-            SimulationSnapshot? board = _client.Latest;
+            SimulationSnapshot? board = LatestSnapshot;
             if (board is not null
                 && _missionPanel.Selected >= 0
                 && _missionPanel.Selected < board.MissionOffers.Count)
             {
                 // В команду передаётся абсолютный OfferIndex с доски, а не индекс слота.
                 int offerIndex = board.MissionOffers[_missionPanel.Selected].OfferIndex;
-                _client.Send(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
+                SendCommand(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
                 AudioDirector.PlayUi(UiCue.Confirm);
             }
 
             return;
         }
 
-        bool hasActive = _client.Latest?.Mission is not null;
+        bool hasActive = LatestSnapshot?.Mission is not null;
         bool abandonPressed = hasActive && Controls.IsPressed(InputAction.MissionAbandon);
         if (Controls.Settings.HoldToConfirm)
         {
             if (_abandonHold.Advance(delta, abandonPressed, InputTuning.HoldSeconds))
             {
-                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+                SendCommand(new AbandonMissionCommand(1, _commandSequence++));
                 _abandonHold.Reset();
                 _missionPanel.AbandonHoldProgress = 0f;
                 Controls.Vibrate(0.4f, 0.3f, 0.15f);
@@ -1705,7 +2017,7 @@ public partial class SystemFlightView : Node3D
             _missionPanel.AbandonHoldProgress = 0f;
             if (hasActive && Controls.PressedOnce(InputAction.MissionAbandon))
             {
-                _client.Send(new AbandonMissionCommand(1, _commandSequence++));
+                SendCommand(new AbandonMissionCommand(1, _commandSequence++));
             }
         }
     }
@@ -1749,16 +2061,16 @@ public partial class SystemFlightView : Node3D
         }
         else if (Controls.RepeatPressed(InputAction.UiDown))
         {
-            int count = _client.Latest?.Market.Count ?? 0;
+            int count = LatestSnapshot?.Market.Count ?? 0;
             _marketPanel.Selected = Math.Min(count - 1, _marketPanel.Selected + 1);
         }
         else if (Controls.PressedOnce(InputAction.MarketBuy))
         {
-            _client.Send(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+            SendCommand(new BuyCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
         }
         else if (Controls.PressedOnce(InputAction.MarketSell))
         {
-            _client.Send(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
+            SendCommand(new SellCommodityCommand(1, _commandSequence++, _marketPanel.Selected, 1));
         }
     }
 
@@ -1814,7 +2126,7 @@ public partial class SystemFlightView : Node3D
         {
             if (_mapOverlay.SelectedBody >= 0 || _mapOverlay.SelectedBody == WorldSimulation.StationTargetIndex)
             {
-                _client.Send(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
+                SendCommand(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
                 AudioDirector.PlayUi(UiCue.Confirm);
             }
         }
@@ -1971,23 +2283,23 @@ public partial class SystemFlightView : Node3D
 
         if (Controls.PressedOnce(InputAction.ComputerRun))
         {
-            _client.Send(new ComputerRunCommand(1, _commandSequence++));
+            SendCommand(new ComputerRunCommand(1, _commandSequence++));
         }
         else if (Controls.PressedOnce(InputAction.ComputerStop))
         {
-            _client.Send(new ComputerStopCommand(1, _commandSequence++));
+            SendCommand(new ComputerStopCommand(1, _commandSequence++));
         }
     }
 
     private void LoadComputerProgram(int index)
     {
         _computerPanel.SelectedProgram = Math.Clamp(index, 0, 3);
-        _client.Send(new ComputerLoadCommand(1, _commandSequence++, _computerPanel.SelectedProgram));
+        SendCommand(new ComputerLoadCommand(1, _commandSequence++, _computerPanel.SelectedProgram));
     }
 
     private void OpenPalette()
     {
-        SimulationSnapshot? latest = _client.Latest;
+        SimulationSnapshot? latest = LatestSnapshot;
         var state = new PaletteState(
             DockedStation: latest?.DockedStation ?? false,
             LandingPhase: latest?.Landing.Phase ?? LandingPhase.None,
@@ -2070,7 +2382,7 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        SimulationSnapshot? latest = _client.Latest;
+        SimulationSnapshot? latest = LatestSnapshot;
         LandingPhase phase = latest?.Landing.Phase ?? LandingPhase.None;
         bool landingActive = phase != LandingPhase.None;
         switch (command)
@@ -2092,7 +2404,7 @@ public partial class SystemFlightView : Node3D
                 break;
 
             case PaletteCommand.Refuel:
-                _client.Send(new RefuelCommand(1, _commandSequence++));
+                SendCommand(new RefuelCommand(1, _commandSequence++));
                 break;
 
             case PaletteCommand.Computer:
@@ -2247,7 +2559,7 @@ public partial class SystemFlightView : Node3D
             }
 
             ReleaseFlightControls();
-            _client.Send(new TakeOffCommand(1, _commandSequence++));
+            SendCommand(new TakeOffCommand(1, _commandSequence++));
             return;
         }
 
@@ -2332,10 +2644,10 @@ public partial class SystemFlightView : Node3D
         ReleaseFlightControls();
         if (candidate != latest.TargetBodyIndex)
         {
-            _client.Send(new SetTargetCommand(1, _commandSequence++, candidate));
+            SendCommand(new SetTargetCommand(1, _commandSequence++, candidate));
         }
 
-        _client.Send(new DockCommand(1, _commandSequence++));
+        SendCommand(new DockCommand(1, _commandSequence++));
     }
 
     /// <summary>Клавиша G: guided capture станции в зоне <see cref="StarSystemModel.StationCaptureRadius"/> (0.05 а.е.).</summary>
@@ -2355,7 +2667,7 @@ public partial class SystemFlightView : Node3D
         }
 
         ReleaseFlightControls();
-        _client.Send(new DockStationCommand(1, _commandSequence++));
+        SendCommand(new DockStationCommand(1, _commandSequence++));
     }
 
     /// <summary>
@@ -2370,7 +2682,7 @@ public partial class SystemFlightView : Node3D
         }
 
         bool engage = !latest.AutoNav.Active;
-        _client.Send(new SetAutoNavigateCommand(1, _commandSequence++, engage));
+        SendCommand(new SetAutoNavigateCommand(1, _commandSequence++, engage));
     }
 
     /// <summary>
@@ -2387,7 +2699,7 @@ public partial class SystemFlightView : Node3D
         CascadeDrivePhase phase = latest.CascadeDrive.Phase;
         if (phase == CascadeDrivePhase.Charging)
         {
-            _client.Send(new SetCascadeDriveCommand(1, _commandSequence++, false));
+            SendCommand(new SetCascadeDriveCommand(1, _commandSequence++, false));
             return;
         }
 
@@ -2397,7 +2709,7 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        _client.Send(new SetCascadeDriveCommand(1, _commandSequence++, true));
+        SendCommand(new SetCascadeDriveCommand(1, _commandSequence++, true));
     }
 
     /// <summary>Клавиша X: включает/выключает суперкруиз с проверкой условий ядра (без спама команд).</summary>
@@ -2419,7 +2731,7 @@ public partial class SystemFlightView : Node3D
         bool engage = !latest.Supercruise;
         if (engage)
         {
-            if (_server.FlightMode != FlightMode.EliteAligned)
+            if (CurrentFlightMode != FlightMode.EliteAligned)
             {
                 ShowMessage("СУПЕРКРУИЗ НЕДОСТУПЕН В ЭТОМ РЕЖИМЕ");
                 return;
@@ -2439,14 +2751,14 @@ public partial class SystemFlightView : Node3D
             }
         }
 
-        _client.Send(new SetSupercruiseCommand(1, _commandSequence++, engage));
+        SendCommand(new SetSupercruiseCommand(1, _commandSequence++, engage));
     }
 
     /// <summary>Сбрасывает «залипшую» тягу/вращение при открытии модальной панели.</summary>
     private void ReleaseFlightControls()
     {
-        _client.Send(new MoveCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
-        _client.Send(new RotateCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
+        SendCommand(new MoveCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
+        SendCommand(new RotateCommand(1, _commandSequence++, 0.0, 0.0, 0.0));
         _lastThrust = Vector3D.Zero;
         _lastRotation = Vector3D.Zero;
         _thrustLevel = 0.0;
@@ -2478,7 +2790,7 @@ public partial class SystemFlightView : Node3D
         Vector3D rotation = ReadRotation();
         if (rotation.X != _lastRotation.X || rotation.Y != _lastRotation.Y || rotation.Z != _lastRotation.Z)
         {
-            _client.Send(new RotateCommand(1, _commandSequence++, rotation.X, rotation.Y, rotation.Z));
+            SendCommand(new RotateCommand(1, _commandSequence++, rotation.X, rotation.Y, rotation.Z));
             _lastRotation = rotation;
         }
 
@@ -2492,7 +2804,7 @@ public partial class SystemFlightView : Node3D
         var thrust = new Vector3D(_thrustLevel, 0.0, 0.0);
         if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
         {
-            _client.Send(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
+            SendCommand(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
             _lastThrust = thrust;
         }
     }
@@ -2524,7 +2836,7 @@ public partial class SystemFlightView : Node3D
         }
 
         int selectable = count + (hasStation ? 1 : 0);
-        int current = _client.Latest?.TargetBodyIndex ?? -1;
+        int current = LatestSnapshot?.TargetBodyIndex ?? -1;
         int next;
         if (current == WorldSimulation.StationTargetIndex && hasStation)
         {
@@ -2549,7 +2861,7 @@ public partial class SystemFlightView : Node3D
             next = nextSlot >= count ? WorldSimulation.StationTargetIndex : nextSlot;
         }
 
-        _client.Send(new SetTargetCommand(1, _commandSequence++, next));
+        SendCommand(new SetTargetCommand(1, _commandSequence++, next));
         AudioDirector.PlayUi(UiCue.Click, -6f);
     }
 
@@ -3102,7 +3414,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _hud.MaxSpeed = ShipPhysicsProfile.Default.MaxSpeed;
-        _hud.SpeedLimit = _server.FlightMode == FlightMode.EliteAligned && !s.Supercruise
+        _hud.SpeedLimit = CurrentFlightMode == FlightMode.EliteAligned && !s.Supercruise
             && s.SpeedMode == FlightSpeedMode.Impulse && !inLanding
             ? _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
             : double.PositiveInfinity;
