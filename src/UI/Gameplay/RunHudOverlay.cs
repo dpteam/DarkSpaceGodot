@@ -418,7 +418,7 @@ public partial class RunHudOverlay : Control
         double deadlineRemaining = Math.Max(0.0, mission.DeadlineSimTime - snapshot.SimTime);
         bool surveyInProgress = offer.Type == MissionType.Survey
             && mission.Status is MissionStatus.Accepted or MissionStatus.InTransit;
-        float h = surveyInProgress ? 86f : 74f;
+        float h = surveyInProgress ? 74f : 62f;
         DrawPanel(new Rect2(x, y, w, h));
 
         DrawString(
@@ -518,59 +518,9 @@ public partial class RunHudOverlay : Control
             TrackerSmallFont,
             RunUiFormat.TextDim);
 
-        // Контекстные подсказки систем V2: посадка/стыковка/автонавигация/«Каскадёр» по близости цели.
-        string hintLine = BuildContextHint(snapshot);
-        DrawString(
-            font,
-            new Vector2(x + 8f, footerBaseline + 11f),
-            RunUiFormat.FitSingleLine(font, hintLine, w - 16f, TrackerSmallFont),
-            HorizontalAlignment.Left,
-            -1f,
-            TrackerSmallFont,
-            RunUiFormat.Cyan);
-
+        // Контекстные подсказки (F/G/N/J) живут в строке цели и короткой подсказке Hud/Help;
+        // трекер остаётся компактным и не дублирует их.
         _feedTop = y + h + TrackerToFeedGap;
-    }
-
-    private string BuildContextHint(SimulationSnapshot snapshot)
-    {
-        if (snapshot.DockedStation)
-        {
-            return Controls.Format("{interact} — сойти на станцию · {thrust_forward} — отход");
-        }
-
-        var parts = new List<string>(3);
-        if (Model is not null)
-        {
-            if (snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < Model.BodyCount)
-            {
-                double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, snapshot.Position, snapshot.SimTime);
-                if (distance <= Model.LandingApproachRadius(snapshot.TargetBodyIndex))
-                {
-                    parts.Add(Model.Body(snapshot.TargetBodyIndex).Planet.Type == PlanetType.GasGiant
-                        ? "посадка невозможна"
-                        : Controls.Format("{land} — посадка"));
-                }
-            }
-
-            if (Model.HasStation && Model.DistanceToStation(snapshot.Position, snapshot.SimTime) <= Model.StationCaptureRadius)
-            {
-                parts.Add(Controls.Format("{dock} — стыковка"));
-            }
-        }
-
-        bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
-        if (hasTarget)
-        {
-            parts.Add(Controls.Format(snapshot.AutoNav.Active ? "{autonav} — отмена автопилота" : "{autonav} — автонавигация"));
-            parts.Add(Controls.Format(snapshot.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "{cascade} — отмена зарядки" : "{cascade} — Каскадёр"));
-        }
-        else
-        {
-            parts.Add(Controls.Format("{target_next} — выбрать цель"));
-        }
-
-        return string.Join(" · ", parts);
     }
 
     private static string BuildObjectiveLine(SimulationSnapshot snapshot, MissionState mission)

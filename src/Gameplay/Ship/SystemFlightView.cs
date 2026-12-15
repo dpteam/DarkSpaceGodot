@@ -56,16 +56,20 @@ public partial class SystemFlightView : Node3D
 {
     private const double FixedDelta = 1.0 / 60.0;
     private const int DustCount = 420;
-    private const float DustStreakMin = 0.5f;
-    private const float DustStreakMax = 4.0f;
-    // Полоса O (орбита, 1 ед. = 1 а.е.): бокс пыли 0.5 а.е., искра 1e-4 × 1e-4 × 0.02 а.е.
+    private const int DustCountLowSpec = 240;
+    private const float DustStreakMin = 0.85f;
+    private const float DustStreakMax = 2.2f;
+    // Полоса O (орбита, 1 ед. = 1 а.е.): бокс пыли 0.5 а.е. Размеры искр задаются угловым
+    // размером от камеры (короткие PS1-штрихи/точки), а не километровыми «лазерными» линиями.
     private const float DustOrbitBoxHalfAu = 0.25f;
-    private const float DustOrbitThicknessAu = 1.0e-4f;
-    private const float DustOrbitLengthAu = 0.02f;
-    // Полоса P (планета, 1 ед. = 1 км): бокс 2 км, искра 0.002 × 0.002 × 0.2 км.
+    private const float DustOrbitNearAu = 0.012f;
+    // Полоса P (планета, 1 ед. = 1 км): бокс 2 км; вблизи камеры пыль скрывается.
     private const float DustPlanetBoxHalfKm = 2.0f;
-    private const float DustPlanetThicknessKm = 0.002f;
-    private const float DustPlanetLengthKm = 0.2f;
+    private const float DustPlanetNearKm = 0.04f;
+    // Угловая толщина/длина штриха (рад): ~1 px толщина и 4–10 px длина на 640×480 — читаемо и без линий.
+    private const float DustAngularThickness = 0.0022f;
+    private const float DustOrbitAngularLength = 0.010f;
+    private const float DustPlanetAngularLength = 0.012f;
     private const float OrbitSunLightRangeAu = 500.0f;
     private const float BaseFov = 78.0f;
     private const float SpeedFovKick = 14.0f;
@@ -243,7 +247,7 @@ public partial class SystemFlightView : Node3D
         }
 
         Controls.SetFlightMode(CurrentFlightMode);
-        _lastHelpText = Controls.FlightHelp();
+        _lastHelpText = Controls.FlightHelpCompact();
         _help.Text = _lastHelpText;
         BuildScene();
         BuildStardust();
@@ -289,6 +293,9 @@ public partial class SystemFlightView : Node3D
         _mouseDelta = Vector2.Zero;
         _mouseRotation = Vector3D.Zero;
         _thrustLevel = 0.0;
+        _strafeLevel = 0.0;
+        _liftLevel = 0.0;
+        _stationDockAssistRequested = false;
         _band = FlightRenderBand.Orbit;
         _bandPlanet = -1;
         _dustBand = FlightRenderBand.Orbit;
@@ -602,22 +609,25 @@ public partial class SystemFlightView : Node3D
         // в звёздной пыли. Подробные клавиши уезжают в три короткие строки внизу, а полный
         // список — в путеводитель (H).
         _status.OffsetTop = 28f;
-        _status.OffsetBottom = 104f;
+        _status.OffsetBottom = 86f;
+        _status.OffsetRight = 216f;
         _status.AddThemeFontSizeOverride("font_size", 12);
         _status.AddThemeColorOverride("font_color", new Color(0.58f, 1.0f, 0.30f));
         _status.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
         _status.AddThemeConstantOverride("outline_size", 2);
         _targetInfo.OffsetLeft = -436f;
         _targetInfo.OffsetTop = 30f;
-        _targetInfo.OffsetBottom = 54f;
-        _targetInfo.AddThemeFontSizeOverride("font_size", 12);
+        _targetInfo.OffsetBottom = 52f;
+        _targetInfo.AddThemeFontSizeOverride("font_size", 11);
         _targetInfo.AddThemeColorOverride("font_color", new Color(0.96f, 0.98f, 1f));
         _targetInfo.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
         _targetInfo.AddThemeConstantOverride("outline_size", 2);
-        _help.OffsetTop = -150f;
-        _help.OffsetBottom = -102f;
+        // Короткая контекстная подсказка (1–2 строки) над приборной панелью и ниже ленты уведомлений;
+        // полный список клавиш живёт в путеводителе (H/F1).
+        _help.OffsetTop = -146f;
+        _help.OffsetBottom = -104f;
         _help.AddThemeFontSizeOverride("font_size", 11);
-        _help.AddThemeColorOverride("font_color", new Color(0.84f, 0.90f, 0.97f));
+        _help.AddThemeColorOverride("font_color", new Color(0.78f, 0.86f, 0.94f));
         _help.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.95f));
         _help.AddThemeConstantOverride("outline_size", 2);
 
@@ -676,6 +686,9 @@ public partial class SystemFlightView : Node3D
         _mouseDelta = Vector2.Zero;
         _mouseRotation = Vector3D.Zero;
         _thrustLevel = 0.0;
+        _strafeLevel = 0.0;
+        _liftLevel = 0.0;
+        _stationDockAssistRequested = false;
         _band = FlightRenderBand.Orbit;
         _bandPlanet = -1;
         _dustBand = FlightRenderBand.Orbit;
@@ -1118,30 +1131,33 @@ public partial class SystemFlightView : Node3D
         AddChild(_stationNode);
     }
 
+    private static int ActiveDustCount => PlatformProfile.LowSpec ? DustCountLowSpec : DustCount;
+
     private void BuildStardust()
     {
-        // Единичный параллелепипед: толщина/длина искры и streak задаются масштабом инстанса
+        // Единичный параллелепипед: толщина/длина искры задаются масштабом инстанса
         // в единицах текущей полосы (AU в O, км в P). Геометрия процедурная, без текстур.
         var shard = new BoxMesh { Size = new Vector3(1.0f, 1.0f, 1.0f) };
         shard.Material = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = new Color(0.85f, 0.93f, 1.0f, 0.65f),
+            AlbedoColor = new Color(0.85f, 0.93f, 1.0f, 0.58f),
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             DisableReceiveShadows = true,
         };
 
+        int dustCount = ActiveDustCount;
         _dust = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             Mesh = shard,
-            InstanceCount = DustCount,
+            InstanceCount = dustCount,
         };
 
         _dustNode = new MultiMeshInstance3D { Name = "Stardust", Multimesh = _dust };
         AddChild(_dustNode);
 
-        _dustPositions = new Vector3[DustCount];
+        _dustPositions = new Vector3[dustCount];
         ResetDustField(FlightRenderBand.Orbit);
     }
 
@@ -1152,7 +1168,7 @@ public partial class SystemFlightView : Node3D
         _dustRandom = new DeterministicRandom(GameContext.GetOrCreate().WorldSeed, 0x5DA57UL);
         float half = band == FlightRenderBand.Orbit ? DustOrbitBoxHalfAu : DustPlanetBoxHalfKm;
         // Floating origin: корабль в начале координат, поэтому пыль строится вокруг нуля.
-        for (int i = 0; i < DustCount; i++)
+        for (int i = 0; i < _dustPositions.Length; i++)
         {
             _dustPositions[i] = RandomInBox(_dustRandom, half);
             _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity, _dustPositions[i]));
@@ -1400,7 +1416,7 @@ public partial class SystemFlightView : Node3D
         _systemsHud.Present = present;
         _systemsHud.Model = _model;
         _systemsHud.Visible = !inputBlocked && !_leaving;
-        string helpText = Controls.FlightHelp();
+        string helpText = Controls.FlightHelpCompact();
         if (!string.Equals(helpText, _lastHelpText, StringComparison.Ordinal))
         {
             _lastHelpText = helpText;
@@ -3139,15 +3155,27 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        // Станция рядом приоритетнее посадки на планету-хозяина: в зоне захвата — стыковка,
+        // в расширенном радиусе ClassicElite — авто-доводка (G), иначе обычная посадка/цель.
+        if (_model.HasStation)
+        {
+            double stationDistance = _model.DistanceToStation(latest.Position, latest.SimTime);
+            if (stationDistance <= _model.StationCaptureRadius)
+            {
+                HandleStationDockKey(latest);
+                return;
+            }
+
+            if (CurrentFlightMode == FlightMode.EliteAligned && stationDistance <= StationDockAssistRadius)
+            {
+                HandleStationDockKey(latest);
+                return;
+            }
+        }
+
         if (HasLandingCandidate(latest))
         {
             HandleLandingKey(latest, phase);
-            return;
-        }
-
-        if (_model.HasStation && _model.DistanceToStation(latest.Position, latest.SimTime) <= _model.StationCaptureRadius)
-        {
-            HandleStationDockKey(latest);
             return;
         }
 
@@ -3325,11 +3353,17 @@ public partial class SystemFlightView : Node3D
         double distance = _model.DistanceToStation(latest.Position, latest.SimTime);
         if (distance > _model.StationCaptureRadius)
         {
+            if (TryHandleStationDockAssistKey(latest))
+            {
+                return;
+            }
+
             ShowMessage(
-                $"СТАНЦИЯ ВНЕ ЗОНЫ СТЫКОВКИ: {FlightScaleBands.FormatDistanceAu(distance)} (≤ {FlightScaleBands.FormatDistanceAu(_model.StationCaptureRadius)})");
+                $"СТАНЦИЯ ВНЕ ЗОНЫ СТЫКОВКИ: {FlightScaleBands.FormatDistanceAu(distance)} (≤ {FlightScaleBands.FormatDistanceAu(_model.StationCaptureRadius)} · авто-доводка до {FlightScaleBands.FormatDistanceAu(StationDockAssistRadius)})");
             return;
         }
 
+        _stationDockAssistRequested = false;
         ReleaseFlightControls();
         SendCommand(new DockStationCommand(1, _commandSequence++));
     }
@@ -3426,6 +3460,8 @@ public partial class SystemFlightView : Node3D
         _lastThrust = Vector3D.Zero;
         _lastRotation = Vector3D.Zero;
         _thrustLevel = 0.0;
+        _strafeLevel = 0.0;
+        _liftLevel = 0.0;
         _mouseRotation = Vector3D.Zero;
         _mouseDelta = Vector2.Zero;
     }
@@ -3437,6 +3473,9 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void ApplyTickInput(double tickSeconds)
     {
+        SimulationSnapshot? snapshot = LatestSnapshot;
+        bool autoNavActive = snapshot?.AutoNav.Active ?? false;
+
         // Мышь работает как короткий импульс угловой скорости: после движения стик
         // возвращается в центр, поэтому корабль не «уезжает» сам по себе.
         double mouseScale = MouseSensitivity * Controls.Settings.MouseSensitivity;
@@ -3452,24 +3491,39 @@ public partial class SystemFlightView : Node3D
         }
 
         Vector3D rotation = ReadRotation();
-        if (rotation.X != _lastRotation.X || rotation.Y != _lastRotation.Y || rotation.Z != _lastRotation.Z)
+        bool hasManualRotation = rotation.X != 0.0 || rotation.Y != 0.0 || rotation.Z != 0.0;
+        if (autoNavActive && !hasManualRotation)
+        {
+            // Затухающий хвост старого ввода не должен слать ненулевой RotateCommand и прерывать
+            // автопилот «без причины»: пока игрок реально не вращает, UI молчит.
+            _mouseRotation = Vector3D.Zero;
+            _lastRotation = Vector3D.Zero;
+        }
+        else if (rotation.X != _lastRotation.X || rotation.Y != _lastRotation.Y || rotation.Z != _lastRotation.Z)
         {
             SendCommand(new RotateCommand(1, _commandSequence++, rotation.X, rotation.Y, rotation.Z));
             _lastRotation = rotation;
         }
 
-        // Аналоговая тяга: клавиши Shift/Space/Ctrl дают цель ±1 (как раньше), триггеры RT/LT — аналог;
-        // уровень тяги плавно к ней подходит.
-        double target = FlightInputMath.ThrustTargetAnalog(
-            Controls.Strength(InputAction.FlightThrustForward),
-            Controls.Strength(InputAction.FlightThrustBack));
-        _thrustLevel = FlightInputMath.SmoothThrust(_thrustLevel, target, ThrustResponse, tickSeconds);
-
         bool sixDof = CurrentFlightMode == FlightMode.Newtonian;
-        var thrust = new Vector3D(
-            _thrustLevel,
-            sixDof ? ReadThrustAxis(InputAction.FlightStrafeLeft, InputAction.FlightStrafeRight) : 0.0,
-            sixDof ? ReadThrustAxis(InputAction.FlightLiftDown, InputAction.FlightLiftUp) : 0.0);
+        double forwardRaw = Controls.Strength(InputAction.FlightThrustForward);
+        double backRaw = Controls.Strength(InputAction.FlightThrustBack);
+        double strafeRaw = sixDof ? ReadThrustAxis(InputAction.FlightStrafeLeft, InputAction.FlightStrafeRight) : 0.0;
+        double liftRaw = sixDof ? ReadThrustAxis(InputAction.FlightLiftDown, InputAction.FlightLiftUp) : 0.0;
+        bool hasManualThrust = Math.Abs(forwardRaw) > 1.0e-4 || Math.Abs(backRaw) > 1.0e-4
+            || Math.Abs(strafeRaw) > 1.0e-4 || Math.Abs(liftRaw) > 1.0e-4;
+        Vector3D thrust;
+        if (autoNavActive && !hasManualThrust)
+        {
+            // Аналогично вращению: не шлём затухающую тягу, пока автопилот ведёт корабль.
+            _thrustLevel = 0.0;
+            _strafeLevel = 0.0;
+            _liftLevel = 0.0;
+            _lastThrust = Vector3D.Zero;
+            return;
+        }
+
+        thrust = ComputeManualThrust(sixDof, snapshot, tickSeconds);
         if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
         {
             SendCommand(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
@@ -3867,18 +3921,18 @@ public partial class SystemFlightView : Node3D
         _dustNode.Visible = true;
 
         float half = orbitBand ? DustOrbitBoxHalfAu : DustPlanetBoxHalfKm;
-        float thickness = orbitBand ? DustOrbitThicknessAu : DustPlanetThicknessKm;
-        float length = orbitBand ? DustOrbitLengthAu : DustPlanetLengthKm;
+        float near = orbitBand ? DustOrbitNearAu : DustPlanetNearKm;
+        float angularLength = orbitBand ? DustOrbitAngularLength : DustPlanetAngularLength;
         float speedFraction = (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
         float streak = orbitBand
             ? Mathf.Lerp(1.0f, DustStreakMax, speedFraction)
             : Mathf.Clamp(1.0f + (stepLength / 0.08f), 1.0f, DustStreakMax);
         streak = Mathf.Clamp(streak, DustStreakMin, DustStreakMax);
 
-        // Streaks вытянуты вдоль экранной проекции скорости. При движении «вперёд» это
-        // радиальные искры от центра — тот самый эффект звёздной пыли из Elite.
-        Vector3 scale = new(thickness, thickness, length * streak);
-        Basis dustBasis = Basis.Identity.Scaled(scale);
+        // Короткие штрихи вытянуты вдоль экранной проекции скорости. При движении «вперёд» это
+        // радиальные искры от центра — тот самый эффект звёздной пыли из Elite, но без длинных
+        // «лазерных» линий: угловой размер каждого штриха ограничен, а вплотную к камере пыль скрыта.
+        Basis dustOrientation = Basis.Identity;
         if (v.LengthSquared() > 1e-16f)
         {
             Vector3 dir = v.Normalized();
@@ -3890,7 +3944,7 @@ public partial class SystemFlightView : Node3D
                 Vector3 x = Vector3.Up.Cross(z);
                 x = x.LengthSquared() > 1e-6f ? x.Normalized() : Vector3.Right;
                 Vector3 y = z.Cross(x);
-                dustBasis = new Basis(x, y, z).Scaled(scale);
+                dustOrientation = new Basis(x, y, z);
             }
         }
 
@@ -3901,7 +3955,19 @@ public partial class SystemFlightView : Node3D
             p.Y = Wrap(p.Y, half);
             p.Z = Wrap(p.Z, half);
             _dustPositions[i] = p;
-            _dust.SetInstanceTransform(i, new Transform3D(dustBasis, p));
+
+            float distance = p.Length();
+            if (distance < near)
+            {
+                // Частица пролетает вплотную к камере: не раздуваем её в полосатый экран.
+                _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(new Vector3(1e-8f, 1e-8f, 1e-8f)), p));
+                continue;
+            }
+
+            float thickness = distance * DustAngularThickness;
+            float length = Mathf.Max(thickness * 2.0f, distance * angularLength * streak);
+            Basis scale = dustOrientation.Scaled(new Vector3(thickness, thickness, length));
+            _dust.SetInstanceTransform(i, new Transform3D(scale, p));
         }
     }
 
@@ -3956,9 +4022,10 @@ public partial class SystemFlightView : Node3D
         if (_model.HasStation)
         {
             Vector3D relAu = _model.StationPosition(s.SimTime) - s.Position;
+            bool stationTarget = s.TargetBodyIndex == WorldSimulation.StationTargetIndex;
             AddSkyMarker(
                 ToGodot(relAu * unitsPerAu),
-                false,
+                stationTarget,
                 true,
                 (float)relAu.Length,
                 clampRect,
@@ -4026,23 +4093,21 @@ public partial class SystemFlightView : Node3D
     {
         bool targetIsStation = s.TargetBodyIndex == WorldSimulation.StationTargetIndex && _model.HasStation;
         bool classic = CurrentFlightMode == FlightMode.EliteAligned;
-        string autoHint = classic
-            ? Controls.Format(s.AutoNav.Active ? " · {autonav}: отмена автопилота" : " · {autonav} — автонавигация")
-            : string.Empty;
-        string cascadeHint = classic
-            ? Controls.Format(s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? " · {cascade}: отмена зарядки" : " · {cascade} — Каскадёр")
-            : string.Empty;
-        string dockHint = Controls.Format("{dock}: стыковка");
+        string dockHint = Controls.Format("{dock} — стыковка");
+        string assistHint = Controls.Format("{dock} — авто-доводка");
 
-        // Подсказка о стыковке со станцией: зона guided capture 0.05 а.е.
+        // Подсказка о стыковке со станцией: зона guided capture 0.05 а.е. и расширенная авто-доводка.
         if (_model.HasStation)
         {
             double stationDistance = _model.DistanceToStation(s.Position, s.SimTime);
             if (stationDistance <= _model.StationCaptureRadius)
             {
-                return targetIsStation
-                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}{autoHint}"
-                    : $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}";
+                return $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}";
+            }
+
+            if (classic && stationDistance <= StationDockAssistRadius)
+            {
+                return $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {assistHint}";
             }
 
             if (stationDistance <= _model.StationCaptureRadius * 2.0 && !targetIsStation)
@@ -4052,7 +4117,7 @@ public partial class SystemFlightView : Node3D
 
             if (targetIsStation)
             {
-                return $"Цель: станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)}{autoHint}{cascadeHint}";
+                return $"Цель: станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)}";
             }
         }
 
@@ -4075,7 +4140,7 @@ public partial class SystemFlightView : Node3D
                 prompt = string.Empty;
             }
 
-            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt}{autoHint}{cascadeHint}";
+            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt}";
         }
 
         return Controls.Format("Цель не выбрана ({target_next})");
@@ -4083,6 +4148,7 @@ public partial class SystemFlightView : Node3D
 
     private void UpdateHud(SimulationSnapshot s, SimulationSnapshot latest, double delta)
     {
+        UpdateStationDockAssist(latest);
         LandingSnapshot landing = s.Landing;
         bool inLanding = landing.Phase != LandingPhase.None;
 
@@ -4138,7 +4204,7 @@ public partial class SystemFlightView : Node3D
             (double forward, double strafe, double lift) local = ShipAxes.WorldToLocal(s.Orientation, rel);
             _hud.Blips.Add(new ShipHud.ScannerBlip(
                 (float)local.strafe, (float)local.forward, (float)local.lift, (float)rel.Length,
-                local.forward > 0, false));
+                local.forward > 0, s.TargetBodyIndex == WorldSimulation.StationTargetIndex));
         }
 
         if (landing.Phase == LandingPhase.Descent || landing.Phase == LandingPhase.Takeoff)
@@ -4150,9 +4216,8 @@ public partial class SystemFlightView : Node3D
             string percent = (landing.Progress * 100.0).ToString("0", CultureInfo.InvariantCulture);
             _status.Text =
                 $"{header} {percent}%\n" +
-                $"Высота {FlightScaleBands.FormatAltitudeKm(landing.AltitudeKm)}\n" +
-                $"Верт. скорость {verticalSpeed} км/с\n" +
-                $"Δv {FlightScaleBands.FormatDeltaVAu(s.RemainingDeltaV)}";
+                $"Высота {FlightScaleBands.FormatAltitudeKm(landing.AltitudeKm)} · {verticalSpeed} км/с\n" +
+                $"Топливо {s.Fuel.ToString("0.0", CultureInfo.InvariantCulture)}";
         }
         else if (landing.Phase == LandingPhase.Landed)
         {
@@ -4162,7 +4227,6 @@ public partial class SystemFlightView : Node3D
             _status.Text =
                 "НА ПОВЕРХНОСТИ\n" +
                 $"g {gravityText} м/с²\n" +
-                $"Δv {FlightScaleBands.FormatDeltaVAu(s.RemainingDeltaV)}\n" +
                 $"Топливо {fuelText}";
         }
         else
@@ -4198,7 +4262,6 @@ public partial class SystemFlightView : Node3D
             _status.Text =
                 thrustLine + "\n" +
                 speedLine + "\n" +
-                $"Δv {FlightScaleBands.FormatDeltaVAu(s.RemainingDeltaV)}\n" +
                 $"Топливо {s.Fuel:0.0}";
         }
 
