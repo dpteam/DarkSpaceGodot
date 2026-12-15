@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Generation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -11,7 +14,9 @@ namespace DarkSpace.Gameplay.Station;
 // NPC-фигуры, интерактивные точки и применение процедурных данных сида.
 public partial class StationHubView
 {
-    private const string SkyShaderPath = "res://assets/shaders/station_intro_sky.gdshader";
+    // То же небо, что в полёте (SystemFlightView): шаг 1 «станция в космосе» — окно хаба показывает
+    // реальный процедурный космос системы, а не отдельную статичную картинку.
+    private const string SkyShaderPath = "res://assets/shaders/space_sky.gdshader";
     private const float WallThickness = 0.30f;
     private const float TileGap = 0.055f;
 
@@ -519,6 +524,7 @@ public partial class StationHubView
         BuildNpcs();
         RegisterInteractables();
         BuildPlayerAndCompanions();
+        BuildRemotePlayers();
         BuildHubCamera();
         BuildLaunchStage();
         BuildHudLayer();
@@ -527,7 +533,12 @@ public partial class StationHubView
     private void BuildEnvironment()
     {
         _skyMaterial = new ShaderMaterial { Shader = GD.Load<Shader>(SkyShaderPath) };
-        var sky = new Sky { SkyMaterial = _skyMaterial };
+        var sky = new Sky
+        {
+            SkyMaterial = _skyMaterial,
+            RadianceSize = Sky.RadianceSizeEnum.Size256,
+            ProcessMode = Sky.ProcessModeEnum.Realtime,
+        };
         var environment = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Sky,
@@ -979,11 +990,12 @@ public partial class StationHubView
         BuildWallZ(hall, "WallWest", -6.0f, -7.0f, 5.0f, h, wall, trim, accent, new WallOpening(-1.1f, 0.9f, 2.5f));
         BuildWallZ(hall, "WallEast", 6.0f, -7.0f, 5.0f, h, wall, trim, accent, new WallOpening(-2.1f, -0.1f, 2.5f));
 
-        // Указатели направлений над проёмами (внутри зала).
-        AddDoorwaySign(hall, "SignMission", new Vector3(-5.78f, 2.98f, -0.1f), 90.0f, "← КОНТРАКТЫ", ColAmber, 1.8f);
-        AddDoorwaySign(hall, "SignGate", new Vector3(5.78f, 2.98f, -1.1f), -90.0f, "ШЛЮЗ 3 →", ColCyanBright, 1.8f);
-        AddDoorwaySign(hall, "SignChapel", new Vector3(-4.3f, 2.98f, 4.82f), 180.0f, "ХРАМ", new Color(0.86f, 0.70f, 1.0f), 1.7f);
-        AddDoorwaySign(hall, "SignBar", new Vector3(4.5f, 2.98f, 4.82f), 180.0f, "БУФЕТ", ColAmber, 1.7f);
+        // Указатели направлений над проёмами (внутри зала, вплотную к стенам: толщина стены 0.30,
+        // плита знака толще 0.05 — центр = плоскость стены ± 0.025).
+        AddDoorwaySign(hall, "SignMission", new Vector3(-5.825f, 2.98f, -0.1f), 90.0f, "← КОНТРАКТЫ", ColAmber, 1.8f);
+        AddDoorwaySign(hall, "SignGate", new Vector3(5.825f, 2.98f, -1.1f), -90.0f, "ШЛЮЗ 3 →", ColCyanBright, 1.8f);
+        AddDoorwaySign(hall, "SignChapel", new Vector3(-4.3f, 2.98f, 4.825f), 180.0f, "ХРАМ", new Color(0.86f, 0.70f, 1.0f), 1.7f);
+        AddDoorwaySign(hall, "SignBar", new Vector3(4.5f, 2.98f, 4.825f), 180.0f, "БУФЕТ", ColAmber, 1.7f);
 
         // Экстерьер за окном.
         BuildConcourseExterior(hall);
@@ -993,8 +1005,8 @@ public partial class StationHubView
 
         // Плакаты и настенный терминал на простенке под окном.
         BuildConcoursePosters(hall, wall);
-        AddPoster(hall, "PosterEast", new Vector3(5.83f, 2.05f, 2.6f), -90.0f, 1.6f, 0.55f, new Color(0.04f, 0.075f, 0.18f), ColSteel, "ТИШИНА —", "ЭТО ТОЖЕ МОЛИТВА", ColCyanBright, ColAmber);
-        AddPoster(hall, "PosterWest", new Vector3(-5.83f, 2.05f, 3.1f), 90.0f, 1.6f, 0.55f, new Color(0.035f, 0.085f, 0.15f), ColSteel, "НЕ ЗАБУДЬТЕ", "ЗАКРЫТЬ ЛЮК", ColAmber, ColCyanBright);
+        AddPoster(hall, "PosterEast", new Vector3(5.825f, 2.05f, 2.6f), -90.0f, 1.6f, 0.55f, new Color(0.04f, 0.075f, 0.18f), ColSteel, "ТИШИНА —", "ЭТО ТОЖЕ МОЛИТВА", ColCyanBright, ColAmber);
+        AddPoster(hall, "PosterWest", new Vector3(-5.825f, 2.05f, 3.1f), 90.0f, 1.6f, 0.55f, new Color(0.035f, 0.085f, 0.15f), ColSteel, "НЕ ЗАБУДЬТЕ", "ЗАКРЫТЬ ЛЮК", ColAmber, ColCyanBright);
 
         // Стойка «ПРИЁМ ГРЕХОВ».
         BuildConfessionBooth(hall);
@@ -1137,11 +1149,16 @@ public partial class StationHubView
         AddBox(boardRoot, "CasingBottom", new Vector3(0.0f, -0.875f, -0.03f), new Vector3(2.94f, 0.04f, 0.18f), Lit(ColSteelDark));
         _crtDeparture = CreateCrt(boardRoot, "DepartureCrt", new Vector3(0.0f, 0.0f, 0.005f), new Vector2(2.64f, 1.485f), 320, 180, out _);
         _boardRecLight = AddBox(boardRoot, "RecLight", new Vector3(1.3f, 0.81f, 0.0f), new Vector3(0.07f, 0.07f, 0.04f), Unshaded(ColRed));
+        // Коллайдер по корпусу подвесного табло (низ на 1.73 м): пешком под ним проходят,
+        // в прыжке головой упираешься в реальный видимый корпус, а не в невидимую стену.
+        AddColliderBox(boardRoot, "BoardCollider", new Vector3(0.0f, 0.0f, -0.06f), new Vector3(2.94f, 1.78f, 0.20f));
     }
 
     private void BuildConcoursePosters(Node3D hall, Color wallDark)
     {
-        const float pz = -7.0f + 0.04f;
+        // Внутренняя плоскость северной стены зала — z = -7.0; плита плаката толщиной 0.05
+        // прижата к стене центром на +0.025.
+        const float pz = -7.0f + 0.025f;
         const float py = 0.42f;
 
         // Плакат 1: «БЭКАП ДУШИ СДЕЛАН» с пиксельным трёхперекладистым крестом.
@@ -1168,8 +1185,11 @@ public partial class StationHubView
         AddBox(hall, "TerminalLedA", new Vector3(2.56f, py - 0.16f, pz + 0.05f), new Vector3(0.10f, 0.05f, 0.02f), Unshaded(new Color(0.49f, 0.99f, 0.0f)));
         AddBox(hall, "TerminalLedB", new Vector3(2.75f, py - 0.16f, pz + 0.05f), new Vector3(0.18f, 0.05f, 0.02f), Unshaded(new Color(0.42f, 0.95f, 0.52f)));
 
-        // Табличка департации на левом простенке.
-        AddLabel(hall, "StationWallPlate", new Vector3(-5.2f, 2.15f, -6.96f), "ДЕПАРТАЦИЯ\nДАЛЬНИХ РЕЙСОВ", 34, 0.003f, new Color(0.55f, 0.72f, 0.92f), HorizontalAlignment.Center);
+        // Табличка департации на левом простенке: плита вплотную к стене + надпись перед плитой.
+        AddBox(hall, "StationWallPlateBack", new Vector3(-5.2f, 2.15f, pz), new Vector3(1.36f, 0.52f, 0.05f), Lit(new Color(0.035f, 0.06f, 0.14f)));
+        AddBox(hall, "StationWallPlateFrameTop", new Vector3(-5.2f, 2.43f, pz + 0.035f), new Vector3(1.40f, 0.035f, 0.03f), Lit(ColSteel));
+        AddBox(hall, "StationWallPlateFrameBottom", new Vector3(-5.2f, 1.87f, pz + 0.035f), new Vector3(1.40f, 0.035f, 0.03f), Lit(ColSteel));
+        AddLabel(hall, "StationWallPlate", new Vector3(-5.2f, 2.15f, pz + 0.04f), "ДЕПАРТАЦИЯ\nДАЛЬНИХ РЕЙСОВ", 34, 0.003f, new Color(0.55f, 0.72f, 0.92f), HorizontalAlignment.Center);
         _ = wallDark;
     }
 
@@ -1298,7 +1318,7 @@ public partial class StationHubView
             new Color(0.07f, 0.11f, 0.23f), ColSteel, new Color(0.16f, 0.72f, 0.86f),
             new Color(0.07f, 0.11f, 0.22f), new Color(0.09f, 0.14f, 0.27f),
             new Color(0.80f, 0.95f, 1.0f), new Color(0.78f, 0.89f, 1.0f), alongX: true, salt: 31);
-        AddPoster(_world.GetNode<Node3D>("CorridorWest"), "CorridorPoster", new Vector3(-7.75f, 1.6f, 0.83f), 180.0f, 1.2f, 0.42f, new Color(0.04f, 0.07f, 0.16f), ColSteel, "КОНТРАКТЫ ЖДУТ", "ВАС. ДАЖЕ НОЧЬЮ.", ColAmber, ColCyanBright);
+        AddPoster(_world.GetNode<Node3D>("CorridorWest"), "CorridorPoster", new Vector3(-7.75f, 1.6f, 0.725f), 180.0f, 1.2f, 0.42f, new Color(0.04f, 0.07f, 0.16f), ColSteel, "КОНТРАКТЫ ЖДУТ", "ВАС. ДАЖЕ НОЧЬЮ.", ColAmber, ColCyanBright);
         AddFloorGuide(_world.GetNode<Node3D>("CorridorWest"), new Vector3(-6.05f, 0.0f, -0.1f), new Vector3(-9.45f, 0.0f, -0.1f), ColAmber, 0.7f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1310,7 +1330,7 @@ public partial class StationHubView
             new Color(0.085f, 0.07f, 0.14f), new Color(0.105f, 0.085f, 0.165f),
             new Color(0.95f, 0.78f, 0.55f), new Color(0.90f, 0.72f, 0.58f), alongX: false, salt: 37);
         Node3D group = _world.GetNode<Node3D>("CorridorChapel");
-        AddPoster(group, "CorridorPoster", new Vector3(-4.57f, 1.55f, 6.7f), -90.0f, 1.25f, 0.44f, new Color(0.07f, 0.04f, 0.12f), new Color(0.42f, 0.30f, 0.22f), "ИСПОВЕДЬ — ЭТО", "УДАЛЕНИЕ ЛОГОВ", new Color(0.86f, 0.70f, 1.0f), ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(-3.475f, 1.55f, 6.7f), -90.0f, 1.25f, 0.44f, new Color(0.07f, 0.04f, 0.12f), new Color(0.42f, 0.30f, 0.22f), "ИСПОВЕДЬ — ЭТО", "УДАЛЕНИЕ ЛОГОВ", new Color(0.86f, 0.70f, 1.0f), ColAmber);
         AddFloorGuide(group, new Vector3(-4.3f, 0.0f, 5.1f), new Vector3(-4.3f, 0.0f, 8.1f), new Color(0.74f, 0.55f, 0.95f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1322,7 +1342,7 @@ public partial class StationHubView
             new Color(0.115f, 0.085f, 0.075f), new Color(0.14f, 0.10f, 0.085f),
             new Color(1.0f, 0.84f, 0.60f), new Color(1.0f, 0.76f, 0.52f), alongX: false, salt: 41);
         Node3D group = _world.GetNode<Node3D>("CorridorBar");
-        AddPoster(group, "CorridorPoster", new Vector3(3.53f, 1.55f, 6.6f), 90.0f, 1.25f, 0.44f, new Color(0.14f, 0.07f, 0.06f), new Color(0.46f, 0.30f, 0.20f), "БОРЩ «ОРБИТА»", "СЕГОДНЯ ЕСТЬ", ColAmber, new Color(0.95f, 0.80f, 0.55f));
+        AddPoster(group, "CorridorPoster", new Vector3(3.575f, 1.55f, 6.6f), 90.0f, 1.25f, 0.44f, new Color(0.14f, 0.07f, 0.06f), new Color(0.46f, 0.30f, 0.20f), "БОРЩ «ОРБИТА»", "СЕГОДНЯ ЕСТЬ", ColAmber, new Color(0.95f, 0.80f, 0.55f));
         AddFloorGuide(group, new Vector3(4.5f, 0.0f, 5.1f), new Vector3(4.5f, 0.0f, 7.9f), new Color(0.95f, 0.55f, 0.25f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1334,7 +1354,7 @@ public partial class StationHubView
             new Color(0.075f, 0.105f, 0.19f), new Color(0.095f, 0.135f, 0.235f),
             new Color(0.78f, 0.95f, 1.0f), new Color(0.76f, 0.88f, 1.0f), alongX: true, salt: 43);
         Node3D group = _world.GetNode<Node3D>("CorridorEast");
-        AddPoster(group, "CorridorPoster", new Vector3(7.5f, 1.65f, -1.97f), 0.0f, 1.4f, 0.42f, new Color(0.035f, 0.065f, 0.14f), ColSteel, "ШЛЮЗ 3 · ПОСАДКА", "ПО РАСПИСАНИЮ", ColCyanBright, ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(7.5f, 1.65f, -1.925f), 0.0f, 1.4f, 0.42f, new Color(0.035f, 0.065f, 0.14f), ColSteel, "ШЛЮЗ 3 · ПОСАДКА", "ПО РАСПИСАНИЮ", ColCyanBright, ColAmber);
         AddFloorGuide(group, new Vector3(6.05f, 0.0f, -1.1f), new Vector3(8.95f, -0.0f, -1.1f), ColOrange, 0.7f, 0.08f, 0.32f, 0.2f, 0.2f);
         AddBox(group, "HazardStripeA", new Vector3(7.5f, 0.013f, -1.95f), new Vector3(2.6f, 0.02f, 0.10f), Unshaded(ColOrange));
         AddBox(group, "HazardStripeB", new Vector3(7.5f, 0.013f, -0.25f), new Vector3(2.6f, 0.02f, 0.10f), Unshaded(ColOrange));
@@ -1348,7 +1368,7 @@ public partial class StationHubView
             new Color(0.07f, 0.105f, 0.115f), new Color(0.085f, 0.125f, 0.135f),
             new Color(0.76f, 0.98f, 0.90f), new Color(0.72f, 0.94f, 0.86f), alongX: false, salt: 47);
         Node3D group = _world.GetNode<Node3D>("CorridorCrew");
-        AddPoster(group, "CorridorPoster", new Vector3(13.83f, 1.55f, 4.1f), -90.0f, 1.25f, 0.44f, new Color(0.035f, 0.085f, 0.085f), new Color(0.22f, 0.42f, 0.44f), "КУБРИК ЭКИПАЖА", "ЗАПРАВКА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(13.825f, 1.55f, 4.1f), -90.0f, 1.25f, 0.44f, new Color(0.035f, 0.085f, 0.085f), new Color(0.22f, 0.42f, 0.44f), "КУБРИК ЭКИПАЖА", "ЗАПРАВКА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), ColAmber);
         AddFloorGuide(group, new Vector3(13.0f, 0.0f, 2.7f), new Vector3(13.0f, 0.0f, 5.5f), new Color(0.35f, 0.85f, 0.62f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1643,11 +1663,45 @@ public partial class StationHubView
     // Применение процедурных данных сида
     // ---------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Достаёт сид планеты-хозяина станции из той же модели системы, что использует полёт
+    /// (<see cref="GalaxyGenerator"/> + <see cref="StarSystemModel"/>), чтобы планета за окном хаба
+    /// совпадала с планетой в полёте. При любой ошибке/отсутствии станции возвращает <paramref name="worldSeed"/>.
+    /// </summary>
+    private static ulong ResolveHostPlanetSeed(ulong worldSeed, int systemIndex)
+    {
+        try
+        {
+            GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
+            if (systemIndex < 0 || systemIndex >= galaxy.StarCount)
+            {
+                return worldSeed;
+            }
+
+            StarSystemModel model = StarSystemModel.Create(galaxy, systemIndex);
+            if (model.HasStation && model.Station is { } station && model.BodyCount > 0)
+            {
+                int host = Math.Clamp(station.HostBodyIndex, 0, model.BodyCount - 1);
+                ulong seed = model.Body(host).Planet.Seed;
+                if (seed != 0UL)
+                {
+                    return seed;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Некорректный сид/индекс не должен ронять хаб — остаёмся на мировом сиде.
+        }
+
+        return worldSeed;
+    }
+
     private void ApplyProceduralVisuals()
     {
-        _skyMaterial.SetShaderParameter("seed", Mathf.PosMod((float)(_worldSeed % 1000UL) * 0.137f, 7.0f));
-        _skyMaterial.SetShaderParameter("star_density", 0.72f);
-        _skyMaterial.SetShaderParameter("nebula_strength", 1.0f);
+        // Те же параметры неба, что в SystemFlightView.BuildScene: одинаковый сид мира и low_spec.
+        _skyMaterial.SetShaderParameter("seed", (float)(_worldSeed % 100000UL));
+        _skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
 
         // Процедурная планета (общая для окон и сцены старта).
         RebuildPlanetVisuals();
@@ -1764,9 +1818,10 @@ public partial class StationHubView
         // вокруг землеподобного мира читается как артефакт, а не как украшение.
         bool ringSystem = _planetType == PlanetType.GasGiant
             || (_planetType == PlanetType.Ice && _look.HasRing);
+        ulong windowSeed = _hostPlanetSeed != 0UL ? _hostPlanetSeed : _worldSeed;
         _windowPlanetView = ProceduralPlanetView.Create(
             _planetType,
-            _worldSeed,
+            windowSeed,
             WindowPlanetPosition,
             WindowPlanetRadius,
             WindowPlanetSun,
@@ -1781,7 +1836,7 @@ public partial class StationHubView
         // Небольшой спутник/соседняя планета — второй силуэт в окне.
         _moonPlanetView = ProceduralPlanetView.Create(
             PlanetType.Rocky,
-            _worldSeed ^ 0x4D4F4F4EUL,
+            windowSeed ^ 0x4D4F4F4EUL,
             WindowMoonPosition,
             WindowMoonRadius,
             WindowPlanetSun,

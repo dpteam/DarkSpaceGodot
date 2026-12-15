@@ -146,8 +146,12 @@ public partial class StationHubView
 
         float u = Mathf.Clamp(_emoteElapsed / _emoteDuration, 0f, 1f);
         float w = Mathf.Min(1f, u * 6f) * Mathf.Min(1f, (1f - u) * 4f);
-        float t = _emoteElapsed;
+        ApplyEmotePoseCore(rig, emote, _emoteElapsed, w);
+    }
 
+    // Общая процедурная поза эмоции: используется локальным игроком и удалёнными игроками (кооп-присутствие).
+    private void ApplyEmotePoseCore(CrewRig rig, EmoteDefinition emote, float t, float w)
+    {
         void SetArmL(Vector3 rot) => rig.ArmL.Rotation = rig.ArmL.Rotation.Lerp(rot, w);
         void SetArmR(Vector3 rot) => rig.ArmR.Rotation = rig.ArmR.Rotation.Lerp(rot, w);
         void SetLegL(Vector3 rot) => rig.LegL.Rotation = rig.LegL.Rotation.Lerp(rot, w);

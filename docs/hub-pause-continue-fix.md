@@ -51,7 +51,7 @@ StationHubView.PauseRequested → MainMenu.OnHubPauseRequested()
 ```
 
 ### Доковый хаб (`SystemFlightView._dockedHub`)
-Подписчика `PauseRequested` нет → `Esc` закрывает станцию и возвращает в полёт; следующий `Esc` в полёте открывает полётную паузу (прежнее документированное поведение).
+Обновлено в [`docs/station-hub-fixes.md`](station-hub-fixes.md): `SystemFlightView` подписан на `PauseRequested` и открывает `PauseMenuPanel` на `CanvasLayer` 30 поверх хаба. `Esc`/`B`/`Start` в доковом хабе теперь открывает паузу (хаб блокируется; в соло смена замирает, в сети продолжается), «Продолжить» возвращает в хаб, а не в полёт; выход в меню/комнату работает по текущему сетевому режиму.
 
 ### Сеть
 `OnNetGameStarted` и сетевое лобби не менялись; `ContinueAsync` при `NetSession.IsActive` идёт прежним путём `SwapSceneAndRelease(GameScene)`. `PauseMenuPanel` в режимах `Host`/`Client` использует контекст `Flight`.

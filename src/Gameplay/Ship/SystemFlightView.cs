@@ -570,6 +570,13 @@ public partial class SystemFlightView : Node3D
         SetHoldVisuals(0f, string.Empty);
         // Пауза уступает модальному окну потери связи: иначе её пункты остались бы кликабельными.
         ClosePauseMenu(playSound: false);
+        CloseDockedHubPause(playSound: false);
+        if (_dockedHubOpen)
+        {
+            // Хаб станции прятал HUD — возвращаем полёт, чтобы существующее окно «СВЯЗЬ ПОТЕРЯНА» было видно.
+            CloseDockedHubCore(fadeToFlight: false);
+        }
+
         _crewOverlay?.ShowDisconnected(message);
         Log.Warning("SystemFlightView", $"Сетевая сессия прервана: {message}");
     }
@@ -1107,6 +1114,7 @@ public partial class SystemFlightView : Node3D
             _stationNode.AddChild(beacon);
         }
 
+        BuildFlightDockedShip();
         AddChild(_stationNode);
     }
 
@@ -1171,6 +1179,7 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        UpdateDockFade(delta);
         UpdateEmoteWheel(delta);
         UpdatePingWheel(delta);
 
@@ -1555,6 +1564,13 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void ProcessDockedHub(double delta)
     {
+        // В одиночной игре пауза поверх докового хаба замораживает и смену, как обычная пауза полёта.
+        // В сети симуляция обязана продолжаться (хост тикает, клиент принимает снимки).
+        if (_hubPauseOpen && _netMode == NetSessionMode.Off)
+        {
+            return;
+        }
+
         _accumulator += delta;
         double maxBacklog = FixedDelta * MaxSimStepsPerFrame;
         if (_accumulator > maxBacklog)
@@ -1619,10 +1635,18 @@ public partial class SystemFlightView : Node3D
         _warpEffects.Visible = false;
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
+        ClearDockFade();
         SetFlightWorldVisible(false);
         if (_flightEnvironment != null && _flightEnvironment.GetParent() == this)
         {
             RemoveChild(_flightEnvironment);
+        }
+
+        ulong? hostPlanetSeed = null;
+        if (_model.HasStation && _model.Station is { } dockStation && _model.BodyCount > 0)
+        {
+            int hostIndex = Math.Clamp(dockStation.HostBodyIndex, 0, _model.BodyCount - 1);
+            hostPlanetSeed = _model.Body(hostIndex).Planet.Seed;
         }
 
         var scene = GD.Load<PackedScene>(HubScenePath);
@@ -1637,8 +1661,10 @@ public partial class SystemFlightView : Node3D
             crewCount: 1,
             onBoardShip: CloseDockedHub,
             onCancel: CloseDockedHub,
-            systemIndex: _systemIndex);
+            systemIndex: _systemIndex,
+            hostPlanetSeed: hostPlanetSeed);
         _dockedHub.BoardingRequested += OnDockedBoardingRequested;
+        _dockedHub.PauseRequested += OnDockedHubPauseRequested;
 
         _hubController = new StationHubController(
             this,
@@ -1704,17 +1730,24 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void CloseDockedHub()
     {
+        CloseDockedHubCore(fadeToFlight: true);
+    }
+
+    private void CloseDockedHubCore(bool fadeToFlight)
+    {
         if (!_dockedHubOpen && _dockedHub is null)
         {
             return;
         }
 
+        CloseDockedHubPause(playSound: false);
         _dockedHubOpen = false;
         StationHubView? hub = _dockedHub;
         _dockedHub = null;
         if (hub != null)
         {
             hub.BoardingRequested -= OnDockedBoardingRequested;
+            hub.PauseRequested -= OnDockedHubPauseRequested;
             _hubController?.Dispose();
             _hubController = null;
             if (hub.GetParent() == this)
@@ -1746,6 +1779,16 @@ public partial class SystemFlightView : Node3D
         // В сети не сбрасываем аккумулятор/таймлайн/часы: иначе при возврате из хаба
         // презентация хоста/клиента делает скачок. Остаток тика сохраняем.
         _audioState = AudioState.None;
+        if (fadeToFlight)
+        {
+            // Мягкое возвращение в полёт: короткий затемняющий кадр в стиле портала, без телепорта.
+            StartDockFade();
+        }
+        else
+        {
+            ClearDockFade();
+        }
+
         Log.Info("SystemFlightView", "Хаб станции закрыт: возврат в полёт.");
     }
 
@@ -1918,6 +1961,13 @@ public partial class SystemFlightView : Node3D
     {
         _leaving = true;
         _pauseOpen = false;
+        CloseDockedHubPause(playSound: false);
+        if (_dockedHubOpen)
+        {
+            CloseDockedHubCore(fadeToFlight: false);
+        }
+
+        ClearDockFade();
         DismissPingWheel();
         _pingOverlay?.ClearMarkers();
         if (_pauseMenu is not null)
@@ -2086,6 +2136,13 @@ public partial class SystemFlightView : Node3D
         _quitting = true;
         _leaving = true;
         _pauseOpen = false;
+        CloseDockedHubPause(playSound: false);
+        if (_dockedHubOpen)
+        {
+            CloseDockedHubCore(fadeToFlight: false);
+        }
+
+        ClearDockFade();
         DismissPingWheel();
         _pauseMenu.Close();
         if (_netMode != NetSessionMode.Off)
@@ -2151,7 +2208,7 @@ public partial class SystemFlightView : Node3D
 
         if (_dockedHubOpen)
         {
-            CloseDockedHub();
+            CloseDockedHubCore(fadeToFlight: false);
         }
 
         if (!_summaryOpen)
@@ -3634,6 +3691,8 @@ public partial class SystemFlightView : Node3D
                 _stationRing.Basis = _stationRingBaseBasis.Rotated(Vector3.Up, (float)(0.35 * time));
             }
         }
+
+        UpdateFlightDockedShip(s, stationVisible);
     }
 
     private void UpdateCamera(SimulationSnapshot s, double delta)
