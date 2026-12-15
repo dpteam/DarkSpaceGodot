@@ -320,9 +320,9 @@ public partial class MultiplayerMenuPanel : Control
     {
         SaveFields();
         string code = MasterApiClient.NormalizeCode(_codeEdit.Text);
-        if (code.Length < 4)
+        if (!DarkSpace.Core.Network.Net.NetRoomCode.IsValid(code))
         {
-            _errorLabel.Text = "Введите код комнаты (6 символов, например ABC123).";
+            _errorLabel.Text = "Введите код комнаты (6 символов, например ABC123). Проверьте раскладку клавиатуры (рус/англ).";
             _codeEdit.CallDeferred(Control.MethodName.GrabFocus);
             return;
         }

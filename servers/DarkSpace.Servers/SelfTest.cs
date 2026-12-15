@@ -108,6 +108,8 @@ public static class SelfTest
         Check("normalize code: case/dashes, rejects invalid",
             RoomRegistry.NormalizeCode("k7m2-q9") == "K7M2Q9" && RoomRegistry.NormalizeCode("ab") == null &&
             RoomRegistry.NormalizeCode("ABC10O") == null && RoomRegistry.NormalizeCode(null) == null);
+        Check("normalize code: russian layout maps to QWERTY",
+            RoomRegistry.NormalizeCode("аусчо7") == "FECXJ7" && RoomRegistry.NormalizeCode("АУСЧО7") == "FECXJ7");
         Check("sanitize: trim/control/whitespace",
             RoomRegistry.SanitizeText("  Bob\u0007  the\tHost \n", 24, "Host") == "Bob the Host");
         Check("sanitize: fallback on empty/control-only",

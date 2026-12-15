@@ -52,6 +52,9 @@ public sealed class RoomHost : IDisposable
     private double _pingTimer;
     private long _nextPingMarkerId;
     private double _hostLastPingMarkerSimTime = double.NegativeInfinity;
+    private long _nextHubPresenceId;
+    private double _hostLastHubPresenceSimTime = double.NegativeInfinity;
+    private bool _hostHubPresent;
 
     /// <summary>
     /// Создаёт комнату-хост.
@@ -247,6 +250,9 @@ public sealed class RoomHost : IDisposable
     /// <summary>Событие широковещательного пинг-маркера (включая пинг хоста).</summary>
     public event Action<PingMarkerMessage>? PingMarkerBroadcast;
 
+    /// <summary>Событие широковещательного присутствия в хабе станции (включая присутствие хоста).</summary>
+    public event Action<HubPresenceMessage>? HubPresenceBroadcast;
+
     /// <summary>Событие закрытия комнаты.</summary>
     public event Action? Closed;
 
@@ -288,18 +294,29 @@ public sealed class RoomHost : IDisposable
         }
     }
 
-    /// <summary>Включает/выключает свободный доступ клиентов к любым командам, кроме host-only.</summary>
+    /// <summary>
+    /// Включает/выключает свободный доступ клиентов к любым командам, кроме host-only.
+    /// Изменение рассылается клиентам в сообщении <c>lobby</c> (поле <c>freeAccess</c>).
+    /// </summary>
     /// <param name="enabled">Новое значение.</param>
     public void SetFreeAccess(bool enabled)
     {
         lock (_sync)
         {
+            if (_closed || _freeAccess == enabled)
+            {
+                return;
+            }
+
             _freeAccess = enabled;
+            BroadcastLobbyLocked();
         }
     }
 
     /// <summary>
     /// Меняет роль удалённого игрока (host-only локальный API для UI лобби).
+    /// Пилот среди удалённых клиентов может быть только один: при назначении нового Пилота
+    /// прежний удалённый Пилот переводится на роль по умолчанию своего слота.
     /// </summary>
     /// <param name="playerId">PlayerId клиента (2..4).</param>
     /// <param name="role">Новая роль.</param>
@@ -313,10 +330,26 @@ public sealed class RoomHost : IDisposable
                 return false;
             }
 
-            session.Role = role;
+            AssignRemoteRoleLocked(session, role);
             BroadcastLobbyLocked();
             return true;
         }
+    }
+
+    private void AssignRemoteRoleLocked(PeerSession target, NetRole role)
+    {
+        if (role == NetRole.Pilot)
+        {
+            foreach (PeerSession other in _players.Values)
+            {
+                if (!ReferenceEquals(other, target) && other.Role == NetRole.Pilot)
+                {
+                    other.Role = DefaultRoleForSlot(other.Slot ?? (other.PlayerId ?? 2) - 1);
+                }
+            }
+        }
+
+        target.Role = role;
     }
 
     /// <summary>
@@ -353,6 +386,15 @@ public sealed class RoomHost : IDisposable
             _phase = RoomPhase.Playing;
             _accumulator = 0;
             _pingTimer = 0;
+            _nextHubPresenceId = 0;
+            _hostLastHubPresenceSimTime = double.NegativeInfinity;
+            _hostHubPresent = false;
+            foreach (PeerSession session in _players.Values)
+            {
+                session.LastHubPresenceSimTime = double.NegativeInfinity;
+                session.HubPresent = false;
+            }
+
             _latestSnapshot = simulation.CaptureSnapshot();
 
             var start = new StartMessage(_worldSeed, _runIndex, effectiveOfferIndex, simulation.FlightMode);
@@ -464,6 +506,86 @@ public sealed class RoomHost : IDisposable
                 simTime,
                 markerId);
             BroadcastPingMarkerLocked(message);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Отправляет присутствие хоста в хабе станции (PlayerId 1, слот 0) всем подключённым игрокам.
+    /// Доступно только в фазе <see cref="RoomPhase.Playing"/> и не чаще 10 Гц (0.1 с модельного
+    /// времени). Координаты клампятся в <see cref="HubPresenceRules.MaxCoordinateMeters"/>.
+    /// </summary>
+    /// <param name="x">Координата X, метры.</param>
+    /// <param name="y">Координата Y, метры.</param>
+    /// <param name="z">Координата Z, метры.</param>
+    /// <param name="yaw">Поворот вокруг вертикальной оси, радианы.</param>
+    /// <param name="anim">Идентификатор анимации/эмоции из белого списка.</param>
+    /// <param name="id">Необязательный номер обновления (≤ 0 — хост назначит свой).</param>
+    /// <returns><see langword="true"/>, если присутствие принято и разослано.</returns>
+    public bool SendHostHubPresence(float x, float y, float z, float yaw, string anim, long id = 0)
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return false;
+            }
+
+            if (!HubPresenceRules.AreFinite(x, y, z, yaw))
+            {
+                return false;
+            }
+
+            double simTime = _simulation.SimTime;
+            if (!HubPresenceRules.IsThrottleElapsed(_hostLastHubPresenceSimTime, simTime))
+            {
+                return false;
+            }
+
+            _hostLastHubPresenceSimTime = simTime;
+            _hostHubPresent = true;
+            long presenceId = id > 0 ? id : ++_nextHubPresenceId;
+            var message = new HubPresenceMessage(
+                NetDefaults.HostPlayerId,
+                NetDefaults.HostSlot,
+                _hostName,
+                HubPresenceRules.ClampCoordinate(x),
+                HubPresenceRules.ClampCoordinate(y),
+                HubPresenceRules.ClampCoordinate(z),
+                HubPresenceRules.NormalizeYaw(yaw),
+                HubPresenceRules.NormalizeAnim(anim),
+                presenceId,
+                left: false);
+            BroadcastHubPresenceLocked(message);
+            return true;
+        }
+    }
+
+    /// <summary>Сообщает клиентам, что хост покинул хаб станции (удаление его аватара).</summary>
+    /// <returns><see langword="true"/>, если сообщение разослано.</returns>
+    public bool SendHostHubPresenceLeft()
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null || !_hostHubPresent)
+            {
+                return false;
+            }
+
+            _hostHubPresent = false;
+            _hostLastHubPresenceSimTime = double.NegativeInfinity;
+            var message = new HubPresenceMessage(
+                NetDefaults.HostPlayerId,
+                NetDefaults.HostSlot,
+                _hostName,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                string.Empty,
+                ++_nextHubPresenceId,
+                left: true);
+            BroadcastHubPresenceLocked(message);
             return true;
         }
     }
@@ -713,7 +835,7 @@ public sealed class RoomHost : IDisposable
                 }
                 else
                 {
-                    session.Role = parsed;
+                    AssignRemoteRoleLocked(session, parsed);
                     BroadcastLobbyLocked();
                 }
 
@@ -729,6 +851,10 @@ public sealed class RoomHost : IDisposable
 
             case PingMarkerClientMessage marker:
                 HandleClientPingMarkerLocked(session, marker);
+                break;
+
+            case HubPresenceClientMessage presence:
+                HandleClientHubPresenceLocked(session, presence);
                 break;
 
             case PingMessage ping:
@@ -921,6 +1047,84 @@ public sealed class RoomHost : IDisposable
         PingMarkerBroadcast?.Invoke(message);
     }
 
+    private void HandleClientHubPresenceLocked(PeerSession session, HubPresenceClientMessage presence)
+    {
+        if (_phase != RoomPhase.Playing || _simulation is null)
+        {
+            SendErrorLocked(session, "not_started");
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        int slot = session.Slot ?? (playerId - 1);
+        if (presence.Left)
+        {
+            if (!session.HubPresent)
+            {
+                return;
+            }
+
+            session.HubPresent = false;
+            session.LastHubPresenceSimTime = double.NegativeInfinity;
+            long leftId = presence.Id > 0 ? presence.Id : ++_nextHubPresenceId;
+            var left = new HubPresenceMessage(
+                playerId,
+                slot,
+                session.Name,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                string.Empty,
+                leftId,
+                left: true);
+            BroadcastHubPresenceLocked(left);
+            return;
+        }
+
+        if (!HubPresenceRules.AreFinite(presence.X, presence.Y, presence.Z, presence.Yaw))
+        {
+            SendErrorLocked(session, "hub_presence_invalid");
+            return;
+        }
+
+        double simTime = _simulation.SimTime;
+        if (!HubPresenceRules.IsThrottleElapsed(session.LastHubPresenceSimTime, simTime))
+        {
+            // Троттлинг 10 Гц: лишние обновления тихо отбрасываются, чтобы не заливать чат ошибками.
+            return;
+        }
+
+        session.LastHubPresenceSimTime = simTime;
+        session.HubPresent = true;
+        long presenceId = presence.Id > 0 ? presence.Id : ++_nextHubPresenceId;
+        var message = new HubPresenceMessage(
+            playerId,
+            slot,
+            session.Name,
+            HubPresenceRules.ClampCoordinate(presence.X),
+            HubPresenceRules.ClampCoordinate(presence.Y),
+            HubPresenceRules.ClampCoordinate(presence.Z),
+            HubPresenceRules.NormalizeYaw(presence.Yaw),
+            HubPresenceRules.NormalizeAnim(presence.Anim),
+            presenceId,
+            left: false);
+        BroadcastHubPresenceLocked(message);
+    }
+
+    private void BroadcastHubPresenceLocked(HubPresenceMessage message)
+    {
+        string json = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(json);
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], json, frame);
+        }
+
+        HubPresenceBroadcast?.Invoke(message);
+    }
+
     private void HandlePongLocked(PeerSession session, PongMessage pong)
     {
         if (session.PendingPingT is not long sentT || sentT != pong.T)
@@ -974,12 +1178,32 @@ public sealed class RoomHost : IDisposable
                 return;
             }
 
+            bool wasInHub = session.HubPresent;
+            int slot = session.Slot ?? (playerId - 1);
+            session.HubPresent = false;
             _players.Remove(playerId);
             leftPlayerId = playerId;
             leftName = session.Name;
             if (_closed)
             {
                 return;
+            }
+
+            if (wasInHub && _phase == RoomPhase.Playing)
+            {
+                // Дисконнект в хабе: убираем аватар игрока у остальных.
+                var leftPresence = new HubPresenceMessage(
+                    playerId,
+                    slot,
+                    leftName,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    string.Empty,
+                    ++_nextHubPresenceId,
+                    left: true);
+                BroadcastHubPresenceLocked(leftPresence);
             }
 
             if (_phase == RoomPhase.Playing && _simulation is not null && (session.Role == NetRole.Pilot || _freeAccess))
@@ -1090,7 +1314,7 @@ public sealed class RoomHost : IDisposable
             });
         }
 
-        return new LobbyState(_worldSeed, _runIndex, _phase, players, _maxPlayers);
+        return new LobbyState(_worldSeed, _runIndex, _phase, players, _maxPlayers, _freeAccess);
     }
 
     private List<PeerSession> JoinedSessionsLocked()
@@ -1177,5 +1401,9 @@ public sealed class RoomHost : IDisposable
         public long PendingPingTimestamp { get; set; }
 
         public double LastPingMarkerSimTime { get; set; } = double.NegativeInfinity;
+
+        public double LastHubPresenceSimTime { get; set; } = double.NegativeInfinity;
+
+        public bool HubPresent { get; set; }
     }
 }

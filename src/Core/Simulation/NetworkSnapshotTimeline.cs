@@ -14,16 +14,16 @@ namespace DarkSpace.Core.Simulation;
 /// выбор <c>prev/curr</c> и <c>alpha</c> по серверному времени.
 /// </para>
 /// <para>
-/// Оценка серверного времени: <c>latest.SimTime + (now − latest.Arrival)</c>. Время рендера
-/// отстаёт на <see cref="InterpolationDelaySeconds"/> (по умолчанию 120 мс — 2–3 интервала
-/// 20 Гц), чтобы перекрывать джиттер сети. При недостатке данных сэмпл прижимается к последнему
-/// снимку (без визуальной экстраполяции «сквозь планету»), но не дальше
-/// <see cref="MaxExtrapolationSeconds"/>.
+/// Оценка серверного времени ведётся через сглаженное смещение <c>SimTime − Arrival</c>, а не
+/// через жёсткий пересчёт от последнего снимка: при сетевом джиттеле (пакеты пришли пачкой или
+/// с опозданием) время рендера не прыгает назад/вперёд, а плавно догоняет оценку. Время рендера
+/// монотонно не убывает внутри эпохи, поэтому движение и камера не дёргаются на каждом снимке.
 /// </para>
 /// <para>
-/// Разрывом считаются смена мира/системы/смены (NextRun), регресс тика и слишком большой скачок
-/// времени: буфер сбрасывается, следующий снимок применяется мгновенно. Разница тиков
-/// <c>&gt; 1</c> (20 Гц = 3 тика) разрывом не является.
+/// Разрывом считаются смена мира/системы/смены (NextRun), телепорт при стыковке (переход
+/// <c>DockedStation false → true</c> или аномальный скачок позиции), регресс тика и слишком
+/// большой скачок времени: буфер сбрасывается, следующий снимок применяется мгновенно.
+/// Разница тиков <c>&gt; 1</c> (20 Гц = 3 тика) и обычная отстыковка разрывом не являются.
 /// </para>
 /// </remarks>
 public sealed class NetworkSnapshotTimeline
@@ -37,8 +37,26 @@ public sealed class NetworkSnapshotTimeline
     /// <summary>Максимальное отставание при опустошении буфера, секунды.</summary>
     public const double MaxExtrapolationSeconds = 0.25;
 
+    /// <summary>Допуск на скачок позиции при поиске телепорта (без учёта скорости), единицы позиции.</summary>
+    public const double TeleportPositionAllowance = 5.0;
+
+    /// <summary>Множитель скорости при допуске на скачок позиции.</summary>
+    public const double TeleportVelocityFactor = 2.0;
+
+    /// <summary>Скорость плавной подстройки смещения часов, 1/с.</summary>
+    public const double ClockResyncRate = 4.0;
+
+    /// <summary>Порог, после которого смещение часов перебрасывается мгновенно, секунды.</summary>
+    public const double ClockResyncThresholdSeconds = 0.5;
+
     private readonly List<Entry> _buffer;
     private readonly int _capacity;
+    private bool _hasClockOffset;
+    private double _clockOffsetSeconds;
+    private bool _hasLastSample;
+    private double _lastSampleNowSeconds;
+    private bool _hasLastRenderTime;
+    private double _lastRenderTimeSeconds;
 
     /// <summary>
     /// Создаёт буфер.
@@ -75,8 +93,12 @@ public sealed class NetworkSnapshotTimeline
     /// <summary>Локальное время получения последнего снимка (секунды монотонного таймера).</summary>
     public double LatestArrivalSeconds => _buffer.Count > 0 ? _buffer[^1].ArrivalSeconds : 0.0;
 
-    /// <summary>Очищает буфер (смена сцены/мира, разрыв соединения).</summary>
-    public void Reset() => _buffer.Clear();
+    /// <summary>Очищает буфер (смена сцены/мир, разрыв соединения).</summary>
+    public void Reset()
+    {
+        _buffer.Clear();
+        ResetClockState();
+    }
 
     /// <summary>
     /// Добавляет снимок с локальным временем получения.
@@ -98,6 +120,7 @@ public sealed class NetworkSnapshotTimeline
             if (IsNewEpoch(last.Snapshot, snapshot))
             {
                 _buffer.Clear();
+                ResetClockState();
             }
             else if (snapshot.Tick <= last.Snapshot.Tick
                 || snapshot.SimTime <= last.Snapshot.SimTime
@@ -106,6 +129,12 @@ public sealed class NetworkSnapshotTimeline
                 // Устаревший/дублированный кадр или слишком длинный провал связи — буфер не трогаем.
                 return;
             }
+            else if (IsTeleport(last.Snapshot, snapshot))
+            {
+                // Стыковка/телепорт: не интерполируем сквозь разрыв — начинаем новую эпоху с нового снимка.
+                _buffer.Clear();
+                ResetClockState();
+            }
         }
 
         _buffer.Add(new Entry(snapshot, receivedAtSeconds));
@@ -113,6 +142,37 @@ public sealed class NetworkSnapshotTimeline
         {
             _buffer.RemoveAt(0);
         }
+    }
+
+    /// <summary>
+    /// Определяет, является ли переход между соседними снимками телепортом (стыковка или
+    /// аномальный скачок позиции). Обычная отстыковка телепортом не считается.
+    /// </summary>
+    /// <param name="previous">Предыдущий снимок.</param>
+    /// <param name="current">Следующий снимок.</param>
+    /// <returns><see langword="true"/>, если интерполировать переход нельзя.</returns>
+    public static bool IsTeleport(SimulationSnapshot previous, SimulationSnapshot current)
+    {
+        if (IsNewEpoch(previous, current))
+        {
+            return true;
+        }
+
+        if (!previous.DockedStation && current.DockedStation)
+        {
+            return true;
+        }
+
+        double dt = current.SimTime - previous.SimTime;
+        if (!double.IsFinite(dt) || dt <= 0.0)
+        {
+            return false;
+        }
+
+        double jump = (current.Position - previous.Position).Length;
+        double speed = Math.Max(previous.Velocity.Length, current.Velocity.Length);
+        double maxStep = TeleportPositionAllowance + (TeleportVelocityFactor * speed * dt);
+        return jump > maxStep;
     }
 
     /// <summary>
@@ -144,8 +204,44 @@ public sealed class NetworkSnapshotTimeline
             nowSeconds = last.ArrivalSeconds;
         }
 
-        double elapsed = Math.Clamp(nowSeconds - last.ArrivalSeconds, 0.0, MaxExtrapolationSeconds);
-        double renderTime = last.Snapshot.SimTime + elapsed - Math.Max(0.0, InterpolationDelaySeconds);
+        double targetOffset = last.Snapshot.SimTime - last.ArrivalSeconds;
+        if (!_hasClockOffset)
+        {
+            _clockOffsetSeconds = targetOffset;
+            _hasClockOffset = true;
+            _lastSampleNowSeconds = nowSeconds;
+            _hasLastSample = true;
+            _hasLastRenderTime = false;
+        }
+        else
+        {
+            double elapsedSample = _hasLastSample ? Math.Max(0.0, nowSeconds - _lastSampleNowSeconds) : 0.0;
+            _lastSampleNowSeconds = nowSeconds;
+            _hasLastSample = true;
+            double error = targetOffset - _clockOffsetSeconds;
+            if (!double.IsFinite(error) || Math.Abs(error) > ClockResyncThresholdSeconds)
+            {
+                // Долгий простой/смена задержки сети: перебрасываем часы без плавного догона.
+                _clockOffsetSeconds = targetOffset;
+                _hasLastRenderTime = false;
+            }
+            else if (elapsedSample > 0.0)
+            {
+                _clockOffsetSeconds += error * (1.0 - Math.Exp(-ClockResyncRate * elapsedSample));
+            }
+        }
+
+        double delay = Math.Max(0.0, InterpolationDelaySeconds);
+        double renderTime = nowSeconds + _clockOffsetSeconds - delay;
+        renderTime = Math.Min(renderTime, last.Snapshot.SimTime + MaxExtrapolationSeconds);
+        if (_hasLastRenderTime && renderTime < _lastRenderTimeSeconds)
+        {
+            // Джиттер прихода не должен откатывать время рендера назад.
+            renderTime = _lastRenderTimeSeconds;
+        }
+
+        _lastRenderTimeSeconds = renderTime;
+        _hasLastRenderTime = true;
 
         if (renderTime <= first.Snapshot.SimTime || _buffer.Count == 1)
         {
@@ -198,6 +294,16 @@ public sealed class NetworkSnapshotTimeline
         }
 
         return Math.Max(0.0, nowSeconds - _buffer[^1].ArrivalSeconds);
+    }
+
+    private void ResetClockState()
+    {
+        _hasClockOffset = false;
+        _clockOffsetSeconds = 0.0;
+        _hasLastSample = false;
+        _lastSampleNowSeconds = 0.0;
+        _hasLastRenderTime = false;
+        _lastRenderTimeSeconds = 0.0;
     }
 
     private static bool IsNewEpoch(SimulationSnapshot previous, SimulationSnapshot current)

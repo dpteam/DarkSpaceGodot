@@ -154,7 +154,10 @@ public sealed class RoomRegistry : IDisposable
         }
     }
 
-    /// <summary>Нормализует код комнаты: верхний регистр, без дефисов/пробелов, строго 6 символов алфавита.</summary>
+    /// <summary>
+    /// Нормализует код комнаты: верхний регистр, без дефисов/пробелов, строго 6 символов алфавита.
+    /// Русская раскладка ЙЦУКЕН переводится в физические клавиши QWERTY (например, «АУСЧО7» → FECXJ7).
+    /// </summary>
     /// <param name="raw">Введённый код (например, "k7m2-q9").</param>
     /// <returns>Нормализованный код или null, если код некорректен.</returns>
     public static string? NormalizeCode(string? raw)
@@ -173,7 +176,8 @@ public sealed class RoomRegistry : IDisposable
                 continue;
             }
 
-            var upper = char.ToUpperInvariant(ch);
+            var mapped = MapRussianLayout(char.ToUpperInvariant(ch));
+            var upper = char.ToUpperInvariant(mapped);
             if (CodeAlphabet.IndexOf(upper) < 0 || length >= CodeLength)
             {
                 return null;
@@ -184,6 +188,37 @@ public sealed class RoomRegistry : IDisposable
 
         return length == CodeLength ? new string(buffer) : null;
     }
+
+    private static char MapRussianLayout(char upper) => upper switch
+    {
+        'Й' => 'Q',
+        'Ц' => 'W',
+        'У' => 'E',
+        'К' => 'R',
+        'Е' => 'T',
+        'Н' => 'Y',
+        'Г' => 'U',
+        'Ш' => 'I',
+        'Щ' => 'O',
+        'З' => 'P',
+        'Ф' => 'A',
+        'Ы' => 'S',
+        'В' => 'D',
+        'А' => 'F',
+        'П' => 'G',
+        'Р' => 'H',
+        'О' => 'J',
+        'Л' => 'K',
+        'Д' => 'L',
+        'Я' => 'Z',
+        'Ч' => 'X',
+        'С' => 'C',
+        'М' => 'V',
+        'И' => 'B',
+        'Т' => 'N',
+        'Ь' => 'M',
+        _ => upper,
+    };
 
     /// <summary>
     /// Санитизирует пользовательскую строку: убирает управляющие символы и одиночные суррогаты,

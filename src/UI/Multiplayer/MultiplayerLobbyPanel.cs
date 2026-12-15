@@ -274,7 +274,7 @@ public partial class MultiplayerLobbyPanel : Control
 
         _freeAccessToggle = new CheckButton
         {
-            Text = "Свободный доступ: всем можно летать, торговать и брать контракты",
+            Text = "Свободный доступ (общее управление): всем можно летать, торговать и брать контракты",
             FocusMode = FocusModeEnum.All,
         };
         _freeAccessToggle.AddThemeFontSizeOverride("font_size", 11);
@@ -490,8 +490,8 @@ public partial class MultiplayerLobbyPanel : Control
             _freeAccessToggle.ButtonPressed = session.FreeAccess;
             _updating = false;
             _statusLabel.Text = session.FreeAccess
-                ? "Свободный доступ ВКЛ: клиенты могут управлять кораблём, торговать и брать контракты (NextRun — только хост)."
-                : "Свободный доступ ВЫКЛ: клиенты действуют только в рамках своих ролей.";
+                ? "Свободный доступ ВКЛ: общее управление кораблём и все команды клиентов (NextRun — только хост)."
+                : "Свободный доступ ВЫКЛ: раздельное управление по ролям — Пилот ведёт корабль, Штурман строит курс, Квартирмейстер торгует. Хост — Пилот.";
             if (!_lastError.Contains("Выйти", StringComparison.Ordinal))
             {
                 _startButton.Disabled = false;
@@ -505,11 +505,10 @@ public partial class MultiplayerLobbyPanel : Control
             _waitHostLabel.Text = ready
                 ? "Вы готовы. Ждём хоста…"
                 : "Ждём хоста… Отметьте готовность и дождитесь старта.";
-            _statusLabel.Text = "Роль меняется в полёте по возможностям слота; хост может включить свободный доступ.";
-            if (lobby is null)
-            {
-                _statusLabel.Text = "Ожидание списка игроков от хоста…";
-            }
+            string roleLabel = MultiplayerText.RoleLabel(me?.Role);
+            _statusLabel.Text = lobby is null
+                ? "Ожидание списка игроков от хоста…"
+                : $"Ваша роль: {roleLabel} · Свободный доступ: {(session.FreeAccess ? "ВКЛ" : "ВЫКЛ")}. Роль назначает хост в лобби; штурвал — у Пилота.";
         }
     }
 

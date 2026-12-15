@@ -109,6 +109,28 @@ public sealed class NetRolePolicyTests
     }
 
     [Fact]
+    public void SeparateControl_DefaultsToRolePolicy_AndFreeAccessAllowsSharedFlight()
+    {
+        // Без свободного доступа штурвал только у Пилота; Штурман управляет курсом, но не тягой/вращением.
+        Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.Rotate, freeAccess: false, isHost: false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.SetSupercruise, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.SetTarget, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.SetAutoNavigate, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.SetCascadeDrive, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.Move, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.Rotate, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.Move, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Crew, CommandType.Rotate, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.BuyItem, false, false));
+
+        // Явно включённый хостом свободный доступ разрешает общее управление, но NextRun/AbandonRun остаются хосту.
+        Assert.True(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.Move, freeAccess: true, isHost: false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Crew, CommandType.Rotate, true, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.NextRun, true, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.AbandonRun, true, false));
+    }
+
+    [Fact]
     public void Sanitizer_CleansNamesAndChat()
     {
         Assert.Equal("Bob", NetTextSanitizer.SanitizeName("  Bob  "));

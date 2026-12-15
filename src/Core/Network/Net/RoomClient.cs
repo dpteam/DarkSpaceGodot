@@ -80,6 +80,8 @@ public sealed class RoomClient : IDisposable
     private string? _rejectReason;
     private CancellationTokenSource? _autoPingCts;
     private bool _autoPingStarted;
+    private bool _hubPresenceUnsupported;
+    private long _lastHubPresenceSentTicks;
 
     /// <summary>Создаёт клиент комнаты в состоянии <see cref="RoomClientState.Idle"/>.</summary>
     public RoomClient()
@@ -193,6 +195,33 @@ public sealed class RoomClient : IDisposable
             lock (_sync)
             {
                 return _lobby;
+            }
+        }
+    }
+
+    /// <summary>Включён ли «Свободный доступ» хоста (из последнего <c>lobby</c>; у старых хостов — <see langword="false"/>).</summary>
+    public bool FreeAccess
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lobby?.FreeAccess ?? false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Отверг ли хост сообщения <c>hub_presence</c> как неизвестные (старая версия хоста).
+    /// После этого клиент перестаёт слать присутствие в хабе до нового подключения.
+    /// </summary>
+    public bool HubPresenceUnsupported
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _hubPresenceUnsupported;
             }
         }
     }
@@ -325,6 +354,12 @@ public sealed class RoomClient : IDisposable
 
     /// <summary>Событие широковещательного пинг-маркера от хоста (проверенный пинг любого игрока, включая локального).</summary>
     public event Action<PingMarkerMessage>? PingMarkerReceived;
+
+    /// <summary>Событие проверенного присутствия игрока в хабе станции (включая <c>Left=true</c>).</summary>
+    public event Action<HubPresenceEvent>? HubPresenceReceived;
+
+    /// <summary>Событие выхода игрока из хаба станции (удаление его аватара).</summary>
+    public event Action<HubPresenceEvent>? HubPresenceLeft;
 
     /// <summary>Событие закрытия/отказа/потери соединения (причина).</summary>
     public event Action<string>? Disconnected;
@@ -501,6 +536,50 @@ public sealed class RoomClient : IDisposable
             id));
     }
 
+    /// <summary>
+    /// Отправляет присутствие локального игрока в хабе станции (host-authoritative: хост
+    /// проверит поля, троттлинг 10 Гц и разошлёт всем). Отправляется только в фазе
+    /// <see cref="RoomClientState.Playing"/>.
+    /// </summary>
+    /// <param name="x">Координата X в метрах локального пространства хаба.</param>
+    /// <param name="y">Координата Y в метрах.</param>
+    /// <param name="z">Координата Z в метрах.</param>
+    /// <param name="yaw">Поворот вокруг вертикальной оси, радианы.</param>
+    /// <param name="anim">Идентификатор анимации/эмоции из белого списка.</param>
+    /// <param name="id">Необязательный номер обновления (0 — хост назначит свой).</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendHubPresence(float x, float y, float z, float yaw, string anim, long id = 0)
+        => SendHubPresenceCore(x, y, z, yaw, anim, id, left: false);
+
+    /// <summary>
+    /// Сообщает хосту, что локальный игрок покинул хаб станции (удаление аватара у остальных).
+    /// </summary>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendHubPresenceLeft() => SendHubPresenceCore(0.0, 0.0, 0.0, 0.0, string.Empty, 0, left: true);
+
+    private bool SendHubPresenceCore(double x, double y, double z, double yaw, string anim, long id, bool left)
+    {
+        lock (_sync)
+        {
+            if (_state != RoomClientState.Playing || _hubPresenceUnsupported)
+            {
+                return false;
+            }
+
+            _lastHubPresenceSentTicks = Stopwatch.GetTimestamp();
+        }
+
+        try
+        {
+            SendRaw(new HubPresenceClientMessage(x, y, z, yaw, anim ?? string.Empty, id, left));
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Отправляет <c>ping</c> и запоминает метку для расчёта RTT.</summary>
     /// <returns>Метка <c>t</c>, которая вернётся в <c>pong</c>.</returns>
     public long SendPing()
@@ -647,6 +726,8 @@ public sealed class RoomClient : IDisposable
         _lastError = null;
         _rejectReason = null;
         _autoPingStarted = false;
+        _hubPresenceUnsupported = false;
+        _lastHubPresenceSentTicks = 0;
         _pendingPings.Clear();
         _chatHistory.Clear();
         CancellationTokenSource? oldAutoPing = _autoPingCts;
@@ -748,6 +829,11 @@ public sealed class RoomClient : IDisposable
                 HandlePingMarker(marker);
                 break;
             case PingMarkerClientMessage:
+                break;
+            case HubPresenceMessage presence:
+                HandleHubPresence(presence);
+                break;
+            case HubPresenceClientMessage:
                 break;
             case PingMessage ping:
                 TrySendReply(new PongMessage(ping.T));
@@ -889,6 +975,37 @@ public sealed class RoomClient : IDisposable
         PingMarkerReceived?.Invoke(marker);
     }
 
+    private void HandleHubPresence(HubPresenceMessage message)
+    {
+        if (message.PlayerId <= 0 || string.IsNullOrWhiteSpace(message.Name))
+        {
+            return;
+        }
+
+        if (!message.Left
+            && !HubPresenceRules.AreFinite(message.X, message.Y, message.Z, message.Yaw))
+        {
+            return;
+        }
+
+        var presence = new HubPresenceEvent(
+            message.PlayerId,
+            message.Slot,
+            message.Name,
+            message.Left ? 0.0 : HubPresenceRules.ClampCoordinate(message.X),
+            message.Left ? 0.0 : HubPresenceRules.ClampCoordinate(message.Y),
+            message.Left ? 0.0 : HubPresenceRules.ClampCoordinate(message.Z),
+            message.Left ? 0.0 : HubPresenceRules.NormalizeYaw(message.Yaw),
+            message.Left ? string.Empty : HubPresenceRules.NormalizeAnim(message.Anim),
+            message.Id,
+            message.Left);
+        HubPresenceReceived?.Invoke(presence);
+        if (presence.Left)
+        {
+            HubPresenceLeft?.Invoke(presence);
+        }
+    }
+
     private void HandlePong(PongMessage pong)
     {
         long receivedAt = Stopwatch.GetTimestamp();
@@ -916,6 +1033,16 @@ public sealed class RoomClient : IDisposable
         lock (_sync)
         {
             _lastError = error.Message;
+            if (error.Message == "malformed" && _lastHubPresenceSentTicks != 0)
+            {
+                // Старый хост не знает тип hub_presence и отвечает error:"malformed" на каждый кадр.
+                // Помечаем присутствие неподдерживаемым, чтобы не заливать сеть и чат повторами.
+                double elapsedSeconds = (Stopwatch.GetTimestamp() - _lastHubPresenceSentTicks) / (double)Stopwatch.Frequency;
+                if (elapsedSeconds >= 0.0 && elapsedSeconds < 2.0)
+                {
+                    _hubPresenceUnsupported = true;
+                }
+            }
         }
 
         ErrorReceived?.Invoke(error);

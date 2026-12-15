@@ -19,12 +19,14 @@ public enum RoomPhase
 /// <param name="Status">Фаза комнаты.</param>
 /// <param name="Players">Игроки (хост первым, затем по слоту).</param>
 /// <param name="MaxPlayers">Максимум игроков.</param>
+/// <param name="FreeAccess">Включён ли «Свободный доступ» хоста (по умолчанию выключен).</param>
 public sealed record LobbyState(
     ulong WorldSeed,
     int RunIndex,
     RoomPhase Status,
     IReadOnlyList<LobbyPlayerDto> Players,
-    int MaxPlayers)
+    int MaxPlayers,
+    bool FreeAccess = false)
 {
     /// <summary>Идёт ли игра.</summary>
     public bool IsPlaying => Status == RoomPhase.Playing;
@@ -76,7 +78,7 @@ public sealed record LobbyState(
             });
         }
 
-        return new LobbyMessage(WorldSeed, RunIndex, StatusToWire(Status), players, MaxPlayers);
+        return new LobbyMessage(WorldSeed, RunIndex, StatusToWire(Status), players, MaxPlayers, FreeAccess);
     }
 
     /// <summary>Преобразует входящее сообщение <c>lobby</c> в <see cref="LobbyState"/>.</summary>
@@ -106,6 +108,7 @@ public sealed record LobbyState(
             message.RunIndex,
             ParseStatus(message.Status),
             players,
-            message.MaxPlayers);
+            message.MaxPlayers,
+            message.FreeAccess);
     }
 }
