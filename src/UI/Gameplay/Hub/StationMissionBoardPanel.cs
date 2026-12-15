@@ -624,7 +624,8 @@ public partial class StationMissionBoardPanel : Control
 
         MissionOffer offer = mission.Offer;
         double deadlineRemaining = Math.Max(0.0, mission.DeadlineSimTime - _simTime);
-        string line1 = $"АКТИВЕН · {StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
+        string rarePrefix = RareContractWrappers.IsRare(offer) ? RareContractWrappers.ShortBadge + " · " : string.Empty;
+        string line1 = $"АКТИВЕН · {rarePrefix}{StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 16f),
@@ -670,7 +671,8 @@ public partial class StationMissionBoardPanel : Control
         DrawRect(box, StationHubUiTheme.Green, false, 1f);
         DrawRect(new Rect2(box.Position.X, box.Position.Y, 3f, box.Size.Y), StationHubUiTheme.Green);
 
-        string line1 = $"ПРИНЯТО К ОФОРМЛЕНИЮ · {StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
+        string rarePrefix = RareContractWrappers.IsRare(offer) ? RareContractWrappers.ShortBadge + " · " : string.Empty;
+        string line1 = $"ПРИНЯТО К ОФОРМЛЕНИЮ · {rarePrefix}{StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 16f),
@@ -766,11 +768,17 @@ public partial class StationMissionBoardPanel : Control
             float baseline2 = baseline1 + (cardHeight >= 70f ? 15f : 14f);
             float baseline3 = baseline2 + (cardHeight >= 70f ? 15f : 13f);
             float baseline4 = baseline3 + (cardHeight >= 70f ? 15f : 13f);
-            Color titleColor = isSelected ? StationHubUiTheme.Green : StationHubUiTheme.TextMain;
+            RareContractKind rareKind = RareContractWrappers.Classify(offer);
+            bool isRare = rareKind != RareContractKind.None;
+            Color titleColor = isSelected
+                ? StationHubUiTheme.Green
+                : isRare ? StationHubUiTheme.Yellow : StationHubUiTheme.TextMain;
             Color detailColor = isSelected ? StationHubUiTheme.TextMain : StationHubUiTheme.TextDim;
 
             string marker = isSelected ? "▸" : " ";
-            string titleLeft = $"{marker} {StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
+            string titleLeft = isRare
+                ? $"{marker} {RareContractWrappers.ShortBadge} · {StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}"
+                : $"{marker} {StationHubUiTheme.TypeTitle(offer.Type)} · {StationHubUiTheme.OfferShortTitle(offer)}";
             DrawString(
                 font,
                 new Vector2(rect.Position.X + 9f, baseline1),
@@ -871,14 +879,18 @@ public partial class StationMissionBoardPanel : Control
             return;
         }
 
+        bool briefRare = RareContractWrappers.IsRare(offer);
+        string briefTitle = briefRare
+            ? $"БРИФИНГ · {RareContractWrappers.ShortBadge} · {StationHubUiTheme.OfferShortTitle(offer)}"
+            : $"БРИФИНГ · {offer.Title}";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 15f),
-            StationHubUiTheme.FitSingleLine(font, $"БРИФИНГ · {offer.Title}", box.Size.X - 20f, CardSmallFont),
+            StationHubUiTheme.FitSingleLine(font, briefTitle, box.Size.X - 20f, CardSmallFont),
             HorizontalAlignment.Left,
             -1f,
             CardSmallFont,
-            StationHubUiTheme.Cyan);
+            briefRare ? StationHubUiTheme.Yellow : StationHubUiTheme.Cyan);
 
         // DrawMultilineString трактует Y как базовую линию первой строки: 32 даёт зазор под заголовком брифинга.
         float summaryTop = box.Position.Y + 32f;

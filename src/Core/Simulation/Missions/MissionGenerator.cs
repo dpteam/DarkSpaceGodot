@@ -198,6 +198,7 @@ public static class MissionGenerator
         string gravity = planet.Gravity.ToString("0.0", CultureInfo.InvariantCulture);
         double orbitRadius = Math.Max(0.0, body.Orbit.SemiMajorAxis);
 
+        MissionOffer offer;
         switch (type)
         {
             case MissionType.Delivery:
@@ -222,7 +223,7 @@ public static class MissionGenerator
                     planet.Name,
                     planetType,
                     gravity);
-                return new MissionOffer(
+                offer = new MissionOffer(
                     offerIndex,
                     MissionType.Delivery,
                     "Доставка: «" + commodity.Name + "» → " + planet.Name,
@@ -236,6 +237,7 @@ public static class MissionGenerator
                     deadline,
                     0.0,
                     faction);
+                break;
             }
 
             case MissionType.Survey:
@@ -257,7 +259,7 @@ public static class MissionGenerator
                     planetType,
                     gravity,
                     InvariantText.Number(hold));
-                return new MissionOffer(
+                offer = new MissionOffer(
                     offerIndex,
                     MissionType.Survey,
                     "Разведка: " + planet.Name,
@@ -271,6 +273,7 @@ public static class MissionGenerator
                     deadline,
                     hold,
                     faction);
+                break;
             }
 
             default:
@@ -294,7 +297,7 @@ public static class MissionGenerator
                     planet.Name,
                     planetType,
                     gravity);
-                return new MissionOffer(
+                offer = new MissionOffer(
                     offerIndex,
                     MissionType.Supply,
                     "Снабжение: «" + commodity.Name + "» → " + planet.Name,
@@ -308,8 +311,66 @@ public static class MissionGenerator
                     deadline,
                     0.0,
                     faction);
+                break;
             }
         }
+
+        return ApplyRareWrapper(
+            worldSeed,
+            galaxyIndex,
+            systemIndex,
+            runIndex,
+            offer,
+            planet,
+            planetType,
+            gravity);
+    }
+
+    private static MissionOffer ApplyRareWrapper(
+        ulong worldSeed,
+        int galaxyIndex,
+        int systemIndex,
+        int runIndex,
+        MissionOffer offer,
+        PlanetData planet,
+        string planetType,
+        string gravity)
+    {
+        // Решение принимается отдельным производным сидом и не трогает базовый поток random:
+        // обычные предложения остаются прежними, в том числе в golden-снимке.
+        RareContractKind kind = RareContractWrappers.ChooseKind(
+            worldSeed,
+            galaxyIndex,
+            systemIndex,
+            runIndex,
+            offer.OfferIndex,
+            offer.Type);
+        if (kind == RareContractKind.None)
+        {
+            return offer;
+        }
+
+        string commodityName = offer.CommodityId >= 0 && offer.CommodityId < CommodityCatalog.Count
+            ? CommodityCatalog.GetById(offer.CommodityId).Name
+            : string.Empty;
+        string title = RareContractWrappers.ComposeTitle(kind, offer.Type, offer.TargetPlanetName);
+        string summary = RareContractWrappers.ComposeSummary(
+            kind,
+            planet.Name,
+            planetType,
+            gravity,
+            commodityName,
+            offer.Quantity,
+            planet.Description);
+        double deadline = kind == RareContractKind.SpecialCake
+            ? RareContractWrappers.ApplyCakeDeadline(offer.DeadlineSeconds, DeliveryDeadlineMin, DeliveryDeadlineMax)
+            : offer.DeadlineSeconds;
+        return offer with
+        {
+            Title = title,
+            Summary = summary,
+            DeadlineSeconds = deadline,
+        };
     }
 
     private static void ValidateIndex(int value, string name)
