@@ -288,6 +288,7 @@ public static class BindingTable
         Add(InputAction.PaletteOpen, Binding.Key(KeyId.QuoteLeft));
         Add(InputAction.GuideToggle, Binding.Key(KeyId.H), Binding.Key(KeyId.F1));
         Add(InputAction.EmoteWheel, Binding.Key(KeyId.V));
+        Add(InputAction.FlightPing, Binding.Key(KeyId.P));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
@@ -379,6 +380,7 @@ public static class BindingTable
         Add(InputAction.UiRecaptureMouse, Binding.Joy(JoyButtonId.A));
         Add(InputAction.PaletteOpen, Binding.Joy(JoyButtonId.Back));
         Add(InputAction.GuideToggle, Binding.Joy(JoyButtonId.Y));
+        Add(InputAction.FlightPing, Binding.Joy(JoyButtonId.Guide));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Axis(JoyAxisId.LeftY, -1, stick));

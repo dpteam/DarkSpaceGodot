@@ -50,6 +50,8 @@ public sealed class RoomHost : IDisposable
     private FlightMode _flightMode = FlightMode.EliteAligned;
     private double _accumulator;
     private double _pingTimer;
+    private long _nextPingMarkerId;
+    private double _hostLastPingMarkerSimTime = double.NegativeInfinity;
 
     /// <summary>
     /// Создаёт комнату-хост.
@@ -242,6 +244,9 @@ public sealed class RoomHost : IDisposable
     /// <summary>Событие широковещательного чата (включая сообщения хоста).</summary>
     public event Action<ChatServerMessage>? ChatBroadcast;
 
+    /// <summary>Событие широковещательного пинг-маркера (включая пинг хоста).</summary>
+    public event Action<PingMarkerMessage>? PingMarkerBroadcast;
+
     /// <summary>Событие закрытия комнаты.</summary>
     public event Action? Closed;
 
@@ -412,6 +417,54 @@ public sealed class RoomHost : IDisposable
             }
 
             BroadcastChatLocked(new ChatServerMessage(NetDefaults.HostPlayerId, _hostName, clean));
+        }
+    }
+
+    /// <summary>
+    /// Отправляет пинг-маркер от имени хоста (PlayerId 1) всем подключённым игрокам.
+    /// Доступно только в фазе <see cref="RoomPhase.Playing"/> и не чаще
+    /// <see cref="PingMarkerRules.CooldownSeconds"/> по модельному времени.
+    /// </summary>
+    /// <param name="kind">Тип пинга.</param>
+    /// <param name="position">Позиция в AU (должна быть конечной и в пределах лимита).</param>
+    /// <param name="targetBodyIndex">Индекс цели-тела (<c>-2</c> — станция, <c>-1</c> — нет).</param>
+    /// <param name="id">Необязательный номер пинга (если ≤ 0, хост назначит свой).</param>
+    /// <returns><see langword="true"/>, если пинг принят и разослан.</returns>
+    public bool SendHostPingMarker(PingMarkerKind kind, Vector3D position, int targetBodyIndex = -1, long id = 0)
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return false;
+            }
+
+            if (!PingMarkerRules.IsValidPosition(position))
+            {
+                return false;
+            }
+
+            double simTime = _simulation.SimTime;
+            if (!PingMarkerRules.IsCooldownElapsed(_hostLastPingMarkerSimTime, simTime))
+            {
+                return false;
+            }
+
+            _hostLastPingMarkerSimTime = simTime;
+            long markerId = id > 0 ? id : ++_nextPingMarkerId;
+            var message = new PingMarkerMessage(
+                NetDefaults.HostPlayerId,
+                NetDefaults.HostSlot,
+                _hostName,
+                PingMarkerCatalog.ToWire(kind),
+                position.X,
+                position.Y,
+                position.Z,
+                PingMarkerRules.NormalizeTargetIndex(targetBodyIndex),
+                simTime,
+                markerId);
+            BroadcastPingMarkerLocked(message);
+            return true;
         }
     }
 
@@ -674,6 +727,10 @@ public sealed class RoomHost : IDisposable
                 HandleClientChatLocked(session, chat.Text);
                 break;
 
+            case PingMarkerClientMessage marker:
+                HandleClientPingMarkerLocked(session, marker);
+                break;
+
             case PingMessage ping:
                 SendRawLocked(session, NetMessageCodec.Encode(new PongMessage(ping.T)));
                 break;
@@ -810,6 +867,58 @@ public sealed class RoomHost : IDisposable
         }
 
         ChatBroadcast?.Invoke(message);
+    }
+
+    private void HandleClientPingMarkerLocked(PeerSession session, PingMarkerClientMessage marker)
+    {
+        if (_phase != RoomPhase.Playing || _simulation is null)
+        {
+            SendErrorLocked(session, "not_started");
+            return;
+        }
+
+        if (!PingMarkerCatalog.TryParseWire(marker.Kind, out PingMarkerKind kind)
+            || !PingMarkerRules.IsValidPosition(marker.X, marker.Y, marker.Z))
+        {
+            SendErrorLocked(session, "ping_invalid");
+            return;
+        }
+
+        double simTime = _simulation.SimTime;
+        if (!PingMarkerRules.IsCooldownElapsed(session.LastPingMarkerSimTime, simTime))
+        {
+            SendErrorLocked(session, "ping_throttled");
+            return;
+        }
+
+        session.LastPingMarkerSimTime = simTime;
+        int playerId = session.PlayerId!.Value;
+        long markerId = marker.Id > 0 ? marker.Id : ++_nextPingMarkerId;
+        var message = new PingMarkerMessage(
+            playerId,
+            session.Slot ?? (playerId - 1),
+            session.Name,
+            PingMarkerCatalog.ToWire(kind),
+            marker.X,
+            marker.Y,
+            marker.Z,
+            PingMarkerRules.NormalizeTargetIndex(marker.TargetBodyIndex),
+            simTime,
+            markerId);
+        BroadcastPingMarkerLocked(message);
+    }
+
+    private void BroadcastPingMarkerLocked(PingMarkerMessage message)
+    {
+        string json = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(json);
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], json, frame);
+        }
+
+        PingMarkerBroadcast?.Invoke(message);
     }
 
     private void HandlePongLocked(PeerSession session, PongMessage pong)
@@ -1066,5 +1175,7 @@ public sealed class RoomHost : IDisposable
         public long? PendingPingT { get; set; }
 
         public long PendingPingTimestamp { get; set; }
+
+        public double LastPingMarkerSimTime { get; set; } = double.NegativeInfinity;
     }
 }

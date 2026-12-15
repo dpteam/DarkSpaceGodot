@@ -37,6 +37,9 @@ public static class NetMessageTypes
     /// <summary>Чат (клиент → хост и хост → клиенты).</summary>
     public const string Chat = "chat";
 
+    /// <summary>Пинг-маркер экипажа (клиент → хост и хост → клиенты).</summary>
+    public const string PingMarker = "ping_marker";
+
     /// <summary>Запрос RTT.</summary>
     public const string Ping = "ping";
 
@@ -418,6 +421,142 @@ public sealed class ChatServerMessage : NetMessage
     public string Text { get; init; } = string.Empty;
 }
 
+/// <summary>
+/// Сообщение <c>ping_marker</c> от клиента к хосту: выбранный тип пинга и координаты в AU.
+/// Хост проверяет поля, подставляет отправителя и рассылает <see cref="PingMarkerMessage"/>.
+/// </summary>
+public sealed class PingMarkerClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public PingMarkerClientMessage() : base(NetMessageTypes.PingMarker)
+    {
+    }
+
+    /// <summary>Создаёт клиентское сообщение пинг-маркера.</summary>
+    /// <param name="kind">Тип пинга (wire-имя: <c>here</c>, <c>target</c>, <c>danger</c>, <c>help</c>, <c>thanks</c>, <c>ack</c>).</param>
+    /// <param name="x">Позиция корабля/точки по X в AU.</param>
+    /// <param name="y">Позиция по Y в AU.</param>
+    /// <param name="z">Позиция по Z в AU.</param>
+    /// <param name="targetBodyIndex">Индекс цели-тела, <c>-2</c> — станция, <c>-1</c> — нет цели.</param>
+    /// <param name="simTime">Модельное время снимка отправителя, секунды.</param>
+    /// <param name="id">Клиентский номер пинга (хост может заменить своим).</param>
+    public PingMarkerClientMessage(
+        string kind,
+        double x,
+        double y,
+        double z,
+        int targetBodyIndex,
+        double simTime,
+        long id) : base(NetMessageTypes.PingMarker)
+    {
+        Kind = kind;
+        X = x;
+        Y = y;
+        Z = z;
+        TargetBodyIndex = targetBodyIndex;
+        SimTime = simTime;
+        Id = id;
+    }
+
+    /// <summary>Тип пинга (wire-имя).</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>Координата X позиции пинга в AU.</summary>
+    public double X { get; init; }
+
+    /// <summary>Координата Y позиции пинга в AU.</summary>
+    public double Y { get; init; }
+
+    /// <summary>Координата Z позиции пинга в AU.</summary>
+    public double Z { get; init; }
+
+    /// <summary>Индекс выбранной цели-тела (<c>-2</c> — станция, <c>-1</c> — нет цели).</summary>
+    public int TargetBodyIndex { get; init; } = -1;
+
+    /// <summary>Модельное время отправителя в секундах.</summary>
+    public double SimTime { get; init; }
+
+    /// <summary>Номер пинга отправителя.</summary>
+    public long Id { get; init; }
+}
+
+/// <summary>
+/// Широковещательное сообщение <c>ping_marker</c> от хоста всем игрокам (включая отправителя):
+/// проверенный пинг с авторитетными PlayerId/слотом/именем и модельным временем хоста.
+/// </summary>
+public sealed class PingMarkerMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public PingMarkerMessage() : base(NetMessageTypes.PingMarker)
+    {
+    }
+
+    /// <summary>Создаёт широковещательный пинг-маркер.</summary>
+    /// <param name="playerId">PlayerId отправителя.</param>
+    /// <param name="slot">Слот отправителя (0 — хост).</param>
+    /// <param name="playerName">Имя отправителя.</param>
+    /// <param name="kind">Тип пинга (wire-имя).</param>
+    /// <param name="x">Позиция по X в AU.</param>
+    /// <param name="y">Позиция по Y в AU.</param>
+    /// <param name="z">Позиция по Z в AU.</param>
+    /// <param name="targetBodyIndex">Индекс цели-тела, <c>-2</c> — станция, <c>-1</c> — нет цели.</param>
+    /// <param name="simTime">Модельное время хоста в секундах.</param>
+    /// <param name="id">Номер пинга.</param>
+    public PingMarkerMessage(
+        int playerId,
+        int slot,
+        string playerName,
+        string kind,
+        double x,
+        double y,
+        double z,
+        int targetBodyIndex,
+        double simTime,
+        long id) : base(NetMessageTypes.PingMarker)
+    {
+        PlayerId = playerId;
+        Slot = slot;
+        PlayerName = playerName;
+        Kind = kind;
+        X = x;
+        Y = y;
+        Z = z;
+        TargetBodyIndex = targetBodyIndex;
+        SimTime = simTime;
+        Id = id;
+    }
+
+    /// <summary>PlayerId отправителя (1 — хост, 2..4 — клиенты).</summary>
+    public int PlayerId { get; init; }
+
+    /// <summary>Слот отправителя (0 — хост, 1..3 — клиенты).</summary>
+    public int Slot { get; init; }
+
+    /// <summary>Имя отправителя.</summary>
+    public string PlayerName { get; init; } = string.Empty;
+
+    /// <summary>Тип пинга (wire-имя).</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>Координата X позиции пинга в AU.</summary>
+    public double X { get; init; }
+
+    /// <summary>Координата Y позиции пинга в AU.</summary>
+    public double Y { get; init; }
+
+    /// <summary>Координата Z позиции пинга в AU.</summary>
+    public double Z { get; init; }
+
+    /// <summary>Индекс выбранной цели-тела (<c>-2</c> — станция, <c>-1</c> — нет цели).</summary>
+    public int TargetBodyIndex { get; init; } = -1;
+
+    /// <summary>Модельное время хоста в секундах.</summary>
+    public double SimTime { get; init; }
+
+    /// <summary>Номер пинга.</summary>
+    public long Id { get; init; }
+}
+
 /// <summary>Сообщение <c>ping</c> с меткой времени <c>t</c>.</summary>
 public sealed class PingMessage : NetMessage
 {
@@ -763,6 +902,7 @@ public static class NetMessageCodec
                 NetMessageTypes.Command => obj.ToObject<CommandMessage>(Serializer)!,
                 NetMessageTypes.Snapshot => obj.ToObject<SnapshotMessage>(Serializer)!,
                 NetMessageTypes.Chat => DecodeChat(obj),
+                NetMessageTypes.PingMarker => DecodePingMarker(obj),
                 NetMessageTypes.Ping => obj.ToObject<PingMessage>(Serializer)!,
                 NetMessageTypes.Pong => obj.ToObject<PongMessage>(Serializer)!,
                 NetMessageTypes.Error => obj.ToObject<ErrorMessage>(Serializer)!,
@@ -813,6 +953,19 @@ public static class NetMessageCodec
         }
 
         return obj.ToObject<ChatClientMessage>(Serializer)!;
+    }
+
+    private static NetMessage DecodePingMarker(JObject obj)
+    {
+        // У широковещательного пинга есть playerId/playerName/slot; у клиентского — только kind/координаты/id.
+        if (obj.GetValue("playerId", StringComparison.OrdinalIgnoreCase) is not null
+            || obj.GetValue("playerName", StringComparison.OrdinalIgnoreCase) is not null
+            || obj.GetValue("slot", StringComparison.OrdinalIgnoreCase) is not null)
+        {
+            return obj.ToObject<PingMarkerMessage>(Serializer)!;
+        }
+
+        return obj.ToObject<PingMarkerClientMessage>(Serializer)!;
     }
 
     private static JsonSerializerSettings CreateSettings()

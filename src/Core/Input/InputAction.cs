@@ -89,6 +89,9 @@ public enum InputAction
     ComputerStop,
     GuideBackToList,
     MapSetTarget,
+
+    /// <summary>Быстрый пинг-маркер экипажа в сетевом полёте (открыть колесо пингов).</summary>
+    FlightPing,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -167,6 +170,7 @@ public static class InputActionNames
         InputAction.ComputerStop => "computer_stop",
         InputAction.GuideBackToList => "guide_back_to_list",
         InputAction.MapSetTarget => "map_set_target",
+        InputAction.FlightPing => "flight_ping",
         _ => action.ToString().ToLowerInvariant(),
     };
 

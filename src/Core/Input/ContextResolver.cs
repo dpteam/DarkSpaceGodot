@@ -122,7 +122,8 @@ public sealed class ContextResolver
             case InputContext.Flight:
                 return IsFlightAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
-                        or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel;
+                        or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
+                        or InputAction.FlightPing;
 
             case InputContext.FlightLanding:
                 return action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen

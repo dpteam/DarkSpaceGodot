@@ -107,6 +107,11 @@ public partial class SystemFlightView : Node3D
     private EmoteWheelPanel? _emoteWheel;
     private bool _emoteWheelWasOpen;
     private float _emoteGuardTimer;
+    private PingWheelPanel? _pingWheel;
+    private PingMarkersOverlay? _pingOverlay;
+    private bool _pingWheelWasOpen;
+    private float _pingGuardTimer;
+    private long _pingMarkerSequence;
     private double _netClock;
     private bool _netSynced;
     private bool _netDisconnected;
@@ -357,6 +362,12 @@ public partial class SystemFlightView : Node3D
 
     private bool EmoteWheelOpen => _emoteWheel is { IsOpen: true };
 
+    private bool PingWheelOpen => _pingWheel is { IsOpen: true };
+
+    private bool WheelOpen => EmoteWheelOpen || PingWheelOpen;
+
+    private float WheelGuardTimer => MathF.Max(_emoteGuardTimer, _pingGuardTimer);
+
     private void UpdateEmoteWheel(double delta)
     {
         if (_emoteGuardTimer > 0f)
@@ -415,6 +426,115 @@ public partial class SystemFlightView : Node3D
         _emoteGuardTimer = 0f;
     }
 
+    private void SetupPingUi()
+    {
+        _pingOverlay = new PingMarkersOverlay { Name = "PingMarkers" };
+        _pingOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _hudLayer.AddChild(_pingOverlay);
+
+        var wheel = new PingWheelPanel { Name = "PingWheel" };
+        _hudLayer.AddChild(wheel);
+        wheel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        wheel.PingChosen += OnFlightPingChosen;
+        _pingWheel = wheel;
+    }
+
+    private void UpdatePingWheel(double delta)
+    {
+        if (_pingGuardTimer > 0f)
+        {
+            _pingGuardTimer = MathF.Max(0f, _pingGuardTimer - (float)delta);
+        }
+
+        if (_pingWheel is not { } wheel)
+        {
+            return;
+        }
+
+        bool open = wheel.IsOpen;
+        if (_pingWheelWasOpen && !open)
+        {
+            _pingGuardTimer = 0.18f;
+        }
+
+        if (!open && _pingGuardTimer <= 0f && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
+            && !_leaving && !_warp.IsTransitioning && !_netDisconnected && !AnyModalOpen()
+            && Controls.AppFocused && Controls.Current == InputContext.Flight
+            && Controls.PressedOnce(InputAction.FlightPing))
+        {
+            if (_netMode == NetSessionMode.Off || _netSession is not { IsActive: true })
+            {
+                ShowMessage("ПИНГ-МАЯКИ ДОСТУПНЫ В СЕТЕВОЙ ИГРЕ");
+            }
+            else
+            {
+                ReleaseFlightControls();
+                wheel.Open();
+                _hudLayer.MoveChild(wheel, _hudLayer.GetChildCount() - 1);
+                AudioDirector.PlayUi(UiCue.PanelOpen, -6f);
+            }
+        }
+
+        _pingWheelWasOpen = wheel.IsOpen;
+    }
+
+    private void OnFlightPingChosen(PingMarkerKind kind)
+    {
+        if (_netMode == NetSessionMode.Off || _netSession is not { IsActive: true } session)
+        {
+            ShowMessage("ПИНГ-МАЯКИ ДОСТУПНЫ В СЕТЕВОЙ ИГРЕ");
+            return;
+        }
+
+        SimulationSnapshot? snapshot = LatestSnapshot ?? _currSnapshot;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        long id = ++_pingMarkerSequence;
+        bool sent = session.SendPingMarker(kind, snapshot.Position, snapshot.TargetBodyIndex, snapshot.SimTime, id);
+        if (!sent)
+        {
+            ShowMessage("ПИНГ НЕ ОТПРАВЛЕН: ПОДОЖДИТЕ ПОЛСЕКУНДЫ");
+        }
+    }
+
+    private void DismissPingWheel()
+    {
+        if (_pingWheel is { IsOpen: true } wheel)
+        {
+            wheel.Dismiss();
+        }
+
+        _pingWheelWasOpen = false;
+        _pingGuardTimer = 0f;
+    }
+
+    private void UpdatePingMarkers(SimulationSnapshot present)
+    {
+        if (_pingOverlay is null)
+        {
+            return;
+        }
+
+        bool visible = !_leaving && !_summaryOpen && !_dockedHubOpen && !_pauseOpen
+            && present.Landing.Phase == LandingPhase.None;
+        _pingOverlay.Visible = visible;
+        if (!visible)
+        {
+            return;
+        }
+
+        Vector2 viewport = GetViewport().GetVisibleRect().Size;
+        if (viewport.X < 1.0f || viewport.Y < 1.0f)
+        {
+            viewport = new Vector2(640.0f, 480.0f);
+        }
+
+        _pingOverlay.Present(present, _model, _camera, _currentBand, viewport);
+    }
+
     private void OnNetSnapshot(SimulationSnapshot snapshot)
     {
         if (_netMode != NetSessionMode.Client || _netTimeline is null || _leaving)
@@ -444,6 +564,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _netDisconnected = true;
+        DismissPingWheel();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
         // Пауза уступает модальному окну потери связи: иначе её пункты остались бы кликабельными.
@@ -507,6 +628,8 @@ public partial class SystemFlightView : Node3D
         _runHud = new RunHudOverlay { Name = "RunHud" };
         _runHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _hudLayer.AddChild(_runHud);
+
+        SetupPingUi();
 
         _missionPanel = new MissionPanel { Name = "Mission", Visible = false };
         _missionPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
@@ -1041,11 +1164,13 @@ public partial class SystemFlightView : Node3D
         {
             _exitHold.Reset();
             DismissEmoteWheel();
+            DismissPingWheel();
             ProcessDockedHub(delta);
             return;
         }
 
         UpdateEmoteWheel(delta);
+        UpdatePingWheel(delta);
 
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
         SimulationSnapshot? latestDiscrete = LatestSnapshot ?? _currSnapshot;
@@ -1092,7 +1217,7 @@ public partial class SystemFlightView : Node3D
                     return;
                 }
             }
-            else if (!rootModalOpen && Controls.In(InputContext.Flight) && !EmoteWheelOpen && _emoteGuardTimer <= 0f)
+            else if (!rootModalOpen && Controls.In(InputContext.Flight) && !WheelOpen && WheelGuardTimer <= 0f)
             {
                 _exitHold.Reset();
                 SetHoldVisuals(0f, string.Empty);
@@ -1119,7 +1244,7 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!_pauseOpen && !EmoteWheelOpen && _emoteGuardTimer <= 0f)
+        if (!_pauseOpen && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
         }
@@ -1130,7 +1255,7 @@ public partial class SystemFlightView : Node3D
         }
 
         bool modalOpen = AnyModalOpen();
-        bool inputBlocked = modalOpen || _summaryOpen || EmoteWheelOpen || _emoteGuardTimer > 0f;
+        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -1216,7 +1341,7 @@ public partial class SystemFlightView : Node3D
         }
 
         modalOpen = AnyModalOpen();
-        inputBlocked = modalOpen || _summaryOpen || EmoteWheelOpen || _emoteGuardTimer > 0f;
+        inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f;
 
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
@@ -1278,6 +1403,7 @@ public partial class SystemFlightView : Node3D
         UpdateCamera(present, delta);
         UpdateStardust(present, delta);
         UpdateSkyMarkers(present);
+        UpdatePingMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
@@ -1285,7 +1411,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
-        || EmoteWheelOpen
+        || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
     /// <summary>
@@ -1787,6 +1913,8 @@ public partial class SystemFlightView : Node3D
     {
         _leaving = true;
         _pauseOpen = false;
+        DismissPingWheel();
+        _pingOverlay?.ClearMarkers();
         if (_pauseMenu is not null)
         {
             _pauseMenu.Close();
@@ -1842,6 +1970,7 @@ public partial class SystemFlightView : Node3D
         }
 
         DismissEmoteWheel();
+        DismissPingWheel();
 
         _pauseOpen = true;
         _flightInputSuppressed = false;
@@ -1952,6 +2081,7 @@ public partial class SystemFlightView : Node3D
         _quitting = true;
         _leaving = true;
         _pauseOpen = false;
+        DismissPingWheel();
         _pauseMenu.Close();
         if (_netMode != NetSessionMode.Off)
         {
@@ -2007,6 +2137,7 @@ public partial class SystemFlightView : Node3D
     private void EnterSummary(SimulationSnapshot snapshot)
     {
         DismissEmoteWheel();
+        DismissPingWheel();
         if (_pauseOpen)
         {
             // Смена закрылась под паузой (возможно в сети): сводка важнее, пауза уступает.
@@ -2089,6 +2220,7 @@ public partial class SystemFlightView : Node3D
         _exitHold.Reset();
         ReleaseFlightControls();
         Controls.Reset(InputContext.Flight);
+        _pingOverlay?.ClearMarkers();
 
         // Свежий рейс начинается так же, как первый запуск: цель — тело 0 (станция у планеты-хозяина).
         // Клиент не шлёт команду: новый рейс сбрасывает хост, клиент получает снимки с тика 0.
