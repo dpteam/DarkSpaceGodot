@@ -73,6 +73,7 @@ public partial class NetSession : Node
     private RoomClient? _client;
     private DirectHostListener? _listener;
     private RelayHostConnector? _relayConnector;
+    private CelebrationLoopbackServer? _celebrationServer;
     private string _hostToken = string.Empty;
     private string _masterUrl = MultiplayerSettings.DefaultMasterUrl;
     private double _heartbeatTimer;
@@ -83,6 +84,9 @@ public partial class NetSession : Node
 
     /// <summary>Экземпляр autoload'а (или <see langword="null"/> вне дерева Godot).</summary>
     public static NetSession? Instance { get; private set; }
+
+    /// <summary>Источник локального времени для праздничной проверки (может переопределяться в тестах).</summary>
+    internal static Func<DateTime> CelebrationClock { get; set; } = static () => DateTime.Now;
 
     /// <summary>Текущий режим сессии.</summary>
     public NetSessionMode Mode { get; private set; } = NetSessionMode.Off;
@@ -641,6 +645,7 @@ public partial class NetSession : Node
     /// </summary>
     public void Leave()
     {
+        StopCelebrationServer();
         if (Mode == NetSessionMode.Off && _host is null && _client is null && _listener is null && _relayConnector is null)
         {
             return;
@@ -805,6 +810,7 @@ public partial class NetSession : Node
         StatusMessage = "Комната создана.";
         Log.Info("NetSession", $"Хост через relay: код {created.Code}, relay {created.RelayHost}:{created.RelayPort}, сид 0x{host.WorldSeed:X16}.");
         LobbyChanged?.Invoke();
+        StartCelebrationServer();
     }
 
     private void ApplyDirectHost(RoomHost host, DirectHostListener listener, string name, string master)
@@ -826,6 +832,7 @@ public partial class NetSession : Node
         StatusMessage = $"Прямой хост запущен на порту {NetDefaults.DirectPort}.";
         Log.Info("NetSession", $"Прямой хост: порт {listener.Port}, сид 0x{host.WorldSeed:X16}.");
         LobbyChanged?.Invoke();
+        StartCelebrationServer();
     }
 
     private void ApplyClient(RoomClient client, string relayHost, int relayPort, string master, string roomCode)
@@ -1059,6 +1066,7 @@ public partial class NetSession : Node
             return;
         }
 
+        StopCelebrationServer();
         Mode = NetSessionMode.Off;
         StatusMessage = message;
         AddChat(0, string.Empty, message, isSystem: true);
@@ -1140,6 +1148,63 @@ public partial class NetSession : Node
         catch (Exception ex)
         {
             Log.Warning("NetSession", $"Не удалось удалить комнату на мастере: {ex.Message}");
+        }
+    }
+
+    private void StartCelebrationServer()
+    {
+        StopCelebrationServer();
+        DateTime now = CelebrationClock();
+        if (!CelebrationLoopbackServer.IsCelebrationDay(now))
+        {
+            return;
+        }
+
+        RoomHost? host = _host;
+        if (host is null || !IsHost)
+        {
+            return;
+        }
+
+        string roomCode = RoomCode;
+        var server = new CelebrationLoopbackServer(CelebrationLoopbackServer.DefaultPort, CelebrationClock);
+        bool started = server.Start(() =>
+        {
+            return CelebrationStatsFactory.Build(
+                host.HostName,
+                roomCode,
+                host.Lobby,
+                host.LatestSnapshot,
+                host.WorldSeed,
+                host.RunIndex,
+                now,
+                CelebrationClock());
+        });
+        if (!started)
+        {
+            server.Dispose();
+            return;
+        }
+
+        _celebrationServer = server;
+    }
+
+    private void StopCelebrationServer()
+    {
+        CelebrationLoopbackServer? server = _celebrationServer;
+        _celebrationServer = null;
+        if (server is null)
+        {
+            return;
+        }
+
+        try
+        {
+            server.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("NetSession", $"Остановка локального сервера: {ex.Message}");
         }
     }
 
