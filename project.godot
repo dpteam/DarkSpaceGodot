@@ -17,6 +17,7 @@ run/main_scene="res://src/UI/Menus/MainMenu.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 boot_splash/show_image=false
 config/icon="res://icon.svg"
+config/windows_native_icon="res://icon.ico"
 
 [display]
 
