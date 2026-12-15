@@ -40,6 +40,9 @@ public static class NetMessageTypes
     /// <summary>Пинг-маркер экипажа (клиент → хост и хост → клиенты).</summary>
     public const string PingMarker = "ping_marker";
 
+    /// <summary>Кооп-присутствие игрока в хабе станции (клиент → хост и хост → всем).</summary>
+    public const string HubPresence = "hub_presence";
+
     /// <summary>Запрос RTT.</summary>
     public const string Ping = "ping";
 
@@ -214,18 +217,21 @@ public sealed class LobbyMessage : NetMessage
     /// <param name="status">Фаза: <c>lobby</c> или <c>playing</c>.</param>
     /// <param name="players">Список игроков (хост первым).</param>
     /// <param name="maxPlayers">Максимум игроков.</param>
+    /// <param name="freeAccess">Включён ли свободный доступ клиентов к командам корабля.</param>
     public LobbyMessage(
         ulong worldSeed,
         int runIndex,
         string status,
         List<LobbyPlayerDto> players,
-        int maxPlayers) : base(NetMessageTypes.Lobby)
+        int maxPlayers,
+        bool freeAccess = false) : base(NetMessageTypes.Lobby)
     {
         WorldSeed = worldSeed;
         RunIndex = runIndex;
         Status = status;
         Players = players;
         MaxPlayers = maxPlayers;
+        FreeAccess = freeAccess;
     }
 
     /// <summary>Мировой сид.</summary>
@@ -242,6 +248,12 @@ public sealed class LobbyMessage : NetMessage
 
     /// <summary>Максимум игроков.</summary>
     public int MaxPlayers { get; init; }
+
+    /// <summary>
+    /// Включён ли «Свободный доступ» хоста (любые команды клиентов, кроме host-only).
+    /// Отсутствует в сообщениях старых хостов — тогда <see langword="false"/>.
+    /// </summary>
+    public bool FreeAccess { get; init; }
 }
 
 /// <summary>Сообщение <c>ready</c>: клиент меняет готовность в лобби.</summary>
@@ -555,6 +567,143 @@ public sealed class PingMarkerMessage : NetMessage
 
     /// <summary>Номер пинга.</summary>
     public long Id { get; init; }
+}
+
+/// <summary>
+/// Сообщение <c>hub_presence</c> от клиента к хосту: позиция/поворот/анимация в локальном
+/// пространстве 3D-хаба станции (метры). Хост проверяет поля, подставляет авторитетные
+/// PlayerId/слот/имя и рассылает <see cref="HubPresenceMessage"/> всем участникам.
+/// </summary>
+public sealed class HubPresenceClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public HubPresenceClientMessage() : base(NetMessageTypes.HubPresence)
+    {
+    }
+
+    /// <summary>Создаёт клиентское обновление присутствия.</summary>
+    /// <param name="x">Координата X, метры.</param>
+    /// <param name="y">Координата Y, метры.</param>
+    /// <param name="z">Координата Z, метры.</param>
+    /// <param name="yaw">Поворот вокруг вертикальной оси, радианы.</param>
+    /// <param name="anim">Идентификатор анимации/эмоции.</param>
+    /// <param name="id">Номер обновления (0 — хост назначит свой).</param>
+    /// <param name="left">Игрок покинул хаб.</param>
+    public HubPresenceClientMessage(
+        double x,
+        double y,
+        double z,
+        double yaw,
+        string anim,
+        long id = 0,
+        bool left = false) : base(NetMessageTypes.HubPresence)
+    {
+        X = x;
+        Y = y;
+        Z = z;
+        Yaw = yaw;
+        Anim = anim;
+        Id = id;
+        Left = left;
+    }
+
+    /// <summary>Координата X в метрах локального пространства хаба.</summary>
+    public double X { get; init; }
+
+    /// <summary>Координата Y в метрах.</summary>
+    public double Y { get; init; }
+
+    /// <summary>Координата Z в метрах.</summary>
+    public double Z { get; init; }
+
+    /// <summary>Поворот вокруг вертикальной оси, радианы.</summary>
+    public double Yaw { get; init; }
+
+    /// <summary>Идентификатор анимации/эмоции.</summary>
+    public string Anim { get; init; } = string.Empty;
+
+    /// <summary>Номер обновления отправителя.</summary>
+    public long Id { get; init; }
+
+    /// <summary>Признак выхода игрока из хаба.</summary>
+    public bool Left { get; init; }
+}
+
+/// <summary>
+/// Широковещательное сообщение <c>hub_presence</c> от хоста всем игрокам (включая отправителя):
+/// проверенное присутствие с авторитетными PlayerId/слотом/именем.
+/// </summary>
+public sealed class HubPresenceMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public HubPresenceMessage() : base(NetMessageTypes.HubPresence)
+    {
+    }
+
+    /// <summary>Создаёт широковещательное обновление присутствия.</summary>
+    /// <param name="playerId">PlayerId игрока (1 — хост, 2..4 — клиенты).</param>
+    /// <param name="slot">Слот игрока (0 — хост, 1..3 — клиенты).</param>
+    /// <param name="name">Имя игрока.</param>
+    /// <param name="x">Координата X, метры.</param>
+    /// <param name="y">Координата Y, метры.</param>
+    /// <param name="z">Координата Z, метры.</param>
+    /// <param name="yaw">Поворот вокруг вертикальной оси, радианы.</param>
+    /// <param name="anim">Идентификатор анимации/эмоции.</param>
+    /// <param name="id">Номер обновления.</param>
+    /// <param name="left">Игрок покинул хаб.</param>
+    public HubPresenceMessage(
+        int playerId,
+        int slot,
+        string name,
+        double x,
+        double y,
+        double z,
+        double yaw,
+        string anim,
+        long id,
+        bool left = false) : base(NetMessageTypes.HubPresence)
+    {
+        PlayerId = playerId;
+        Slot = slot;
+        Name = name;
+        X = x;
+        Y = y;
+        Z = z;
+        Yaw = yaw;
+        Anim = anim;
+        Id = id;
+        Left = left;
+    }
+
+    /// <summary>PlayerId игрока (1 — хост, 2..4 — клиенты).</summary>
+    public int PlayerId { get; init; }
+
+    /// <summary>Слот игрока (0 — хост, 1..3 — клиенты).</summary>
+    public int Slot { get; init; }
+
+    /// <summary>Имя игрока.</summary>
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>Координата X в метрах локального пространства хаба.</summary>
+    public double X { get; init; }
+
+    /// <summary>Координата Y в метрах.</summary>
+    public double Y { get; init; }
+
+    /// <summary>Координата Z в метрах.</summary>
+    public double Z { get; init; }
+
+    /// <summary>Поворот вокруг вертикальной оси, радианы.</summary>
+    public double Yaw { get; init; }
+
+    /// <summary>Идентификатор анимации/эмоции.</summary>
+    public string Anim { get; init; } = string.Empty;
+
+    /// <summary>Номер обновления.</summary>
+    public long Id { get; init; }
+
+    /// <summary>Игрок покинул хаб (запись нужно удалить).</summary>
+    public bool Left { get; init; }
 }
 
 /// <summary>Сообщение <c>ping</c> с меткой времени <c>t</c>.</summary>
@@ -903,6 +1052,7 @@ public static class NetMessageCodec
                 NetMessageTypes.Snapshot => obj.ToObject<SnapshotMessage>(Serializer)!,
                 NetMessageTypes.Chat => DecodeChat(obj),
                 NetMessageTypes.PingMarker => DecodePingMarker(obj),
+                NetMessageTypes.HubPresence => DecodeHubPresence(obj),
                 NetMessageTypes.Ping => obj.ToObject<PingMessage>(Serializer)!,
                 NetMessageTypes.Pong => obj.ToObject<PongMessage>(Serializer)!,
                 NetMessageTypes.Error => obj.ToObject<ErrorMessage>(Serializer)!,
@@ -966,6 +1116,19 @@ public static class NetMessageCodec
         }
 
         return obj.ToObject<PingMarkerClientMessage>(Serializer)!;
+    }
+
+    private static NetMessage DecodeHubPresence(JObject obj)
+    {
+        // У широковещательного присутствия есть playerId/name/slot; у клиентского — только координаты/анимация/id/left.
+        if (obj.GetValue("playerId", StringComparison.OrdinalIgnoreCase) is not null
+            || obj.GetValue("name", StringComparison.OrdinalIgnoreCase) is not null
+            || obj.GetValue("slot", StringComparison.OrdinalIgnoreCase) is not null)
+        {
+            return obj.ToObject<HubPresenceMessage>(Serializer)!;
+        }
+
+        return obj.ToObject<HubPresenceClientMessage>(Serializer)!;
     }
 
     private static JsonSerializerSettings CreateSettings()

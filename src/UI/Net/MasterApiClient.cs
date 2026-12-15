@@ -235,26 +235,12 @@ public static class MasterApiClient
         CancellationToken cancellationToken = default)
         => SendNoContentAsync(masterUrl, HttpMethod.Delete, $"/v1/rooms/{Uri.EscapeDataString(NormalizeCode(code))}", body: null, hostToken, cancellationToken);
 
-    /// <summary>Нормализует код комнаты: верхний регистр, только буквы/цифры (дефисы убираются).</summary>
+    /// <summary>
+    /// Нормализует код комнаты: переводит русскую раскладку ЙЦУКЕН в QWERTY (частая причина
+    /// «комната не найдена»), верхний регистр, только символы алфавита кода (дефисы/пробелы убираются).
+    /// </summary>
     /// <param name="code">Сырой код.</param>
-    public static string NormalizeCode(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code))
-        {
-            return string.Empty;
-        }
-
-        var builder = new StringBuilder(8);
-        foreach (char c in code.Trim().ToUpperInvariant())
-        {
-            if (char.IsLetterOrDigit(c))
-            {
-                builder.Append(c);
-            }
-        }
-
-        return builder.ToString();
-    }
+    public static string NormalizeCode(string? code) => NetRoomCode.Normalize(code);
 
     private static async Task<JsonDocument> SendAsync(
         string masterUrl,

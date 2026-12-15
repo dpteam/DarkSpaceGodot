@@ -83,6 +83,9 @@ public partial class NetSession : Node
     private bool _gameStarted;
     private bool _wiredHost;
     private bool _wiredClient;
+    private string _reportedMasterStatus = string.Empty;
+    private int _reportedMasterPlayers = -1;
+    private bool _hubPresenceErrorShown;
 
     /// <summary>Экземпляр autoload'а (или <see langword="null"/> вне дерева Godot).</summary>
     public static NetSession? Instance { get; private set; }
@@ -138,11 +141,64 @@ public partial class NetSession : Node
     /// <summary>Порт relay.</summary>
     public int RelayPort { get; private set; } = NetDefaults.RelayPort;
 
-    /// <summary>Включён ли «Свободный доступ» (переключатель хоста).</summary>
-    public bool FreeAccess { get; private set; } = true;
+    /// <summary>
+    /// Включён ли «Свободный доступ» (переключатель хоста; у клиента приходит в <c>lobby</c>).
+    /// По умолчанию выключен: управление разделено по ролям.
+    /// </summary>
+    public bool FreeAccess { get; private set; }
 
     /// <summary>PlayerId локального игрока (1 у хоста, 2..4 у клиента).</summary>
     public int LocalPlayerId => IsHost ? NetDefaults.HostPlayerId : _client?.LocalPlayerId ?? 0;
+
+    /// <summary>Роль локального игрока (хост всегда Пилот; клиент — из ростера лобби).</summary>
+    public NetRole LocalRole
+    {
+        get
+        {
+            if (IsHost)
+            {
+                return NetRole.Pilot;
+            }
+
+            LobbyState? lobby = Lobby;
+            int playerId = LocalPlayerId;
+            if (lobby is not null && playerId > 0)
+            {
+                LobbyPlayerDto? player = lobby.FindPlayer(playerId);
+                if (player is not null && NetRoleParser.TryParse(player.Role, out NetRole parsed))
+                {
+                    return parsed;
+                }
+            }
+
+            return NetRole.Crew;
+        }
+    }
+
+    /// <summary>Является ли локальный игрок Пилотом (или хостом/соло — там штурвал у него).</summary>
+    public bool IsLocalPlayerPilot => !IsActive || LocalRole == NetRole.Pilot;
+
+    /// <summary>
+    /// Может ли локальный игрок управлять штурвалом корабля сам: хост/соло, Пилот или
+    /// явно включённый хостом «Свободный доступ».
+    /// </summary>
+    public bool IsLocalPlayerPilotOrFreeAccess
+        => !IsActive || IsHost || FreeAccess || LocalRole == NetRole.Pilot;
+
+    /// <summary>
+    /// Проверяет, разрешена ли локальному игроку команда <paramref name="type"/> по ролям
+    /// (хост и соло могут всё; клиент — по <see cref="RolePolicy"/> с учётом <see cref="FreeAccess"/>).
+    /// </summary>
+    /// <param name="type">Тип команды.</param>
+    public bool CanLocalPlayerUse(CommandType type)
+    {
+        if (!IsActive || IsHost)
+        {
+            return true;
+        }
+
+        return RolePolicy.IsAllowed(LocalRole, type, FreeAccess, isHost: false);
+    }
 
     /// <summary>Пинг клиента до хоста в мс (0 у хоста/до первого pong).</summary>
     public int PingMs => _client?.PingMs ?? 0;
@@ -182,6 +238,12 @@ public partial class NetSession : Node
 
     /// <summary>Пинг-маркер экипажа от хоста (главный поток; включая собственный пинг).</summary>
     public event Action<PingMarkerMessage>? PingMarkerReceived;
+
+    /// <summary>Присутствие игрока в хабе станции от хоста (главный поток; включая <c>Left=true</c>).</summary>
+    public event Action<HubPresenceEvent>? HubPresenceReceived;
+
+    /// <summary>Игрок покинул хаб станции (главный поток; удаление аватара).</summary>
+    public event Action<HubPresenceEvent>? HubPresenceLeft;
 
     /// <summary>Соединение потеряно/комната закрыта хостом (главный поток, русский текст).</summary>
     public event Action<string>? Disconnected;
@@ -267,7 +329,7 @@ public partial class NetSession : Node
                 throw new MasterApiException("Мастер не сообщил адрес relay — проверьте --public-host на сервере.");
             }
 
-            var host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: true, maxPlayers: NetDefaults.MaxPlayers);
+            var host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: false, maxPlayers: NetDefaults.MaxPlayers);
             var connector = new RelayHostConnector(host);
             try
             {
@@ -331,7 +393,7 @@ public partial class NetSession : Node
             DirectHostListener listener = null!;
             await Task.Run(() =>
             {
-                host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: true, maxPlayers: NetDefaults.MaxPlayers);
+                host = new RoomHost(seed, runIndex: 0, hostName: name, freeAccess: false, maxPlayers: NetDefaults.MaxPlayers);
                 listener = new DirectHostListener(host, NetDefaults.DirectPort, "0.0.0.0");
                 try
                 {
@@ -370,9 +432,9 @@ public partial class NetSession : Node
         }
 
         string clean = MasterApiClient.NormalizeCode(code);
-        if (clean.Length < 4)
+        if (!NetRoomCode.IsValid(clean))
         {
-            return Task.FromException(new MasterApiException("Введите код комнаты (6 символов, например ABC123)."));
+            return FailStartTask("Введите код комнаты (6 символов, например ABC123). Проверьте раскладку клавиатуры.");
         }
 
         string name = MultiplayerSettings.NormalizeName(MultiplayerSettings.PlayerName);
@@ -440,7 +502,7 @@ public partial class NetSession : Node
 
         if (!MultiplayerSettings.TryParseDirectAddress(address, out string hostName, out int port))
         {
-            return Task.FromException(new MasterApiException("Некорректный адрес. Формат: IP:порт, например 127.0.0.1:27502."));
+            return FailStartTask("Некорректный адрес. Формат: IP:порт, например 127.0.0.1:27502.");
         }
 
         string name = MultiplayerSettings.NormalizeName(MultiplayerSettings.PlayerName);
@@ -520,9 +582,16 @@ public partial class NetSession : Node
 
         RunIndex = _host.RunIndex;
         Lobby = _host.Lobby;
+        FreeAccess = _host.FreeAccess;
         GameContext.StartNew(WorldSeed);
         _gameStarted = true;
         StatusMessage = "Игра запущена.";
+        // Сразу сообщаем мастеру статус playing, чтобы список комнат не показывал устаревшее «лобби».
+        if (Mode == NetSessionMode.HostingRelay)
+        {
+            ScheduleHeartbeat();
+        }
+
         GameStarted?.Invoke();
         LobbyChanged?.Invoke();
         return true;
@@ -541,6 +610,74 @@ public partial class NetSession : Node
         FreeAccess = _host.FreeAccess;
         Lobby = _host.Lobby;
         LobbyChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Отправляет присутствие локального игрока в хабе станции (host-authoritative: хост
+    /// проверяет поля и троттлинг 10 Гц, затем рассылает всем). Только в фазе Playing.
+    /// </summary>
+    /// <param name="x">Координата X в метрах локального пространства хаба.</param>
+    /// <param name="y">Координата Y в метрах.</param>
+    /// <param name="z">Координата Z в метрах.</param>
+    /// <param name="yaw">Поворот вокруг вертикальной оси, радианы.</param>
+    /// <param name="anim">Идентификатор анимации/эмоции из белого списка.</param>
+    /// <returns><see langword="true"/>, если обновление отправлено/принято.</returns>
+    public bool SendHubPresence(float x, float y, float z, float yaw, string anim)
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.SendHostHubPresence(x, y, z, yaw, anim);
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendHubPresence(x, y, z, yaw, anim);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"SendHubPresence: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Сообщает, что локальный игрок покинул хаб станции (хост разошлёт удаление аватара).
+    /// </summary>
+    /// <returns><see langword="true"/>, если сообщение отправлено/принято.</returns>
+    public bool SendHubPresenceLeft()
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.SendHostHubPresenceLeft();
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendHubPresenceLeft();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"SendHubPresenceLeft: {ex.Message}");
+        }
+
+        return false;
     }
 
     /// <summary>Меняет роль удалённого игрока (только хост, фаза лобби).</summary>
@@ -753,7 +890,10 @@ public partial class NetSession : Node
         RelayPort = NetDefaults.RelayPort;
         WorldSeed = 0UL;
         RunIndex = 0;
-        FreeAccess = true;
+        FreeAccess = false;
+        _reportedMasterStatus = string.Empty;
+        _reportedMasterPlayers = -1;
+        _hubPresenceErrorShown = false;
         _chatHistory.Clear();
         while (_pendingSnapshots.TryDequeue(out _))
         {
@@ -785,11 +925,18 @@ public partial class NetSession : Node
         busy = null;
         if (IsActive)
         {
-            busy = Task.FromException(new MasterApiException("Сетевая сессия уже активна. Сначала выйдите из комнаты."));
+            busy = FailStartTask("Сетевая сессия уже активна. Сначала выйдите из комнаты.");
             return false;
         }
 
         return true;
+    }
+
+    private Task FailStartTask(string message)
+    {
+        var exception = new MasterApiException(message);
+        Post(() => FailStart(exception));
+        return Task.FromException(exception);
     }
 
     private Task RunStartAsync(Func<Task<Action>> work)
@@ -851,6 +998,8 @@ public partial class NetSession : Node
         _heartbeatTimer = 0.0;
         WireHost(host, connector);
         Lobby = host.Lobby;
+        _reportedMasterStatus = "lobby";
+        _reportedMasterPlayers = Lobby?.Players.Count ?? 1;
         StatusMessage = "Комната создана.";
         Log.Info("NetSession", $"Хост через relay: код {created.Code}, relay {created.RelayHost}:{created.RelayPort}, сид 0x{host.WorldSeed:X16}.");
         LobbyChanged?.Invoke();
@@ -889,9 +1038,10 @@ public partial class NetSession : Node
         RunIndex = client.RunIndex;
         Mode = NetSessionMode.Client;
         _gameStarted = false;
-        FreeAccess = true;
+        _hubPresenceErrorShown = false;
         WireClient(client);
         Lobby = client.Lobby;
+        FreeAccess = client.FreeAccess;
         if (relayHost.Length == 0)
         {
             StatusMessage = "Подключено напрямую.";
@@ -925,6 +1075,8 @@ public partial class NetSession : Node
             }
 
             Lobby = state;
+            FreeAccess = state.FreeAccess;
+            ReportMasterLobbyChangeIfNeeded();
             LobbyChanged?.Invoke();
         });
         host.GameStarted += start => Post(() =>
@@ -935,6 +1087,8 @@ public partial class NetSession : Node
             }
 
             Lobby = host.Lobby;
+            FreeAccess = host.FreeAccess;
+            ReportMasterLobbyChangeIfNeeded();
             LobbyChanged?.Invoke();
         });
         host.ChatBroadcast += chat => Post(() =>
@@ -949,6 +1103,20 @@ public partial class NetSession : Node
             if (ReferenceEquals(_host, host))
             {
                 PingMarkerReceived?.Invoke(marker);
+            }
+        });
+        host.HubPresenceBroadcast += message => Post(() =>
+        {
+            if (!ReferenceEquals(_host, host))
+            {
+                return;
+            }
+
+            HubPresenceEvent presence = ToHubPresenceEvent(message);
+            HubPresenceReceived?.Invoke(presence);
+            if (presence.Left)
+            {
+                HubPresenceLeft?.Invoke(presence);
             }
         });
         host.PeerJoined += (id, name) => Post(() =>
@@ -1019,6 +1187,7 @@ public partial class NetSession : Node
             }
 
             Lobby = state;
+            FreeAccess = state.FreeAccess;
             LobbyChanged?.Invoke();
         });
         client.GameStarted += start => Post(() =>
@@ -1031,6 +1200,7 @@ public partial class NetSession : Node
             WorldSeed = start.WorldSeed;
             RunIndex = start.RunIndex;
             Lobby = client.Lobby;
+            FreeAccess = client.FreeAccess;
             GameContext.StartNew(WorldSeed);
             _gameStarted = true;
             StatusMessage = "Игра запущена хостом.";
@@ -1051,6 +1221,19 @@ public partial class NetSession : Node
                 PingMarkerReceived?.Invoke(marker);
             }
         });
+        client.HubPresenceReceived += presence => Post(() =>
+        {
+            if (!ReferenceEquals(_client, client))
+            {
+                return;
+            }
+
+            HubPresenceReceived?.Invoke(presence);
+            if (presence.Left)
+            {
+                HubPresenceLeft?.Invoke(presence);
+            }
+        });
         client.ErrorReceived += error => Post(() =>
         {
             if (!ReferenceEquals(_client, client))
@@ -1059,6 +1242,17 @@ public partial class NetSession : Node
             }
 
             string text = DescribeClientError(error.Message);
+            if (error.Message == "malformed" && client.HubPresenceUnsupported)
+            {
+                if (_hubPresenceErrorShown)
+                {
+                    return;
+                }
+
+                _hubPresenceErrorShown = true;
+                text = "Хост не поддерживает присутствие игроков на станции (старая версия игры).";
+            }
+
             if (text.Length > 0)
             {
                 AddChat(0, string.Empty, text, isSystem: true);
@@ -1115,7 +1309,9 @@ public partial class NetSession : Node
             "not_started" => "Игра ещё не начата.",
             "ping_throttled" => "Пинг слишком частый: подождите полсекунды.",
             "ping_invalid" => "Хост отклонил пинг-маркер (некорректные данные).",
+            "hub_presence_invalid" => "Хост отклонил присутствие в хабе (некорректные данные).",
             "unexpected:ping_marker" => "Хост не поддерживает пинг-маркеры (старая версия).",
+            "unexpected:hub_presence" => "Хост не поддерживает присутствие игроков на станции (старая версия).",
             _ => string.Empty,
         };
     }
@@ -1173,6 +1369,34 @@ public partial class NetSession : Node
         ChatReceived?.Invoke(entry);
     }
 
+    private void ReportMasterLobbyChangeIfNeeded()
+    {
+        if (Mode != NetSessionMode.HostingRelay || _host is null || _hostToken.Length == 0)
+        {
+            return;
+        }
+
+        string status = _host.Status == RoomPhase.Playing ? "playing" : "lobby";
+        int players = Lobby?.Players.Count ?? 1;
+        if (status != _reportedMasterStatus || players != _reportedMasterPlayers)
+        {
+            ScheduleHeartbeat();
+        }
+    }
+
+    private static HubPresenceEvent ToHubPresenceEvent(HubPresenceMessage message)
+        => new(
+            message.PlayerId,
+            message.Slot,
+            message.Name,
+            message.X,
+            message.Y,
+            message.Z,
+            message.Yaw,
+            message.Anim,
+            message.Id,
+            message.Left);
+
     private void ScheduleHeartbeat()
     {
         string master = _masterUrl;
@@ -1180,6 +1404,14 @@ public partial class NetSession : Node
         string token = _hostToken;
         int players = Lobby?.Players.Count ?? 1;
         string status = _host is not null && _host.Status == RoomPhase.Playing ? "playing" : "lobby";
+        _reportedMasterStatus = status;
+        _reportedMasterPlayers = players;
+        _heartbeatTimer = 0.0;
+        if (code.Length == 0 || token.Length == 0)
+        {
+            return;
+        }
+
         _ = Task.Run(async () =>
         {
             try

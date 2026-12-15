@@ -307,6 +307,7 @@ public partial class SystemFlightView : Node3D
         _netClock = 0.0;
         _netDisconnected = false;
         _netSynced = false;
+        ResetNetworkPresentationState();
 
         int stationSystem = GameContext.FindFirstStationSystemIndex(worldSeed);
         _galaxyIndex = 0;
@@ -683,6 +684,7 @@ public partial class SystemFlightView : Node3D
         _scannerContactMask = 0u;
         _scannerModel = null;
         _audioState = AudioState.None;
+        ResetNetworkPresentationState();
 
         // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
         GalaxyData galaxy = GameContext.GetOrCreate().GetGalaxy(0);
@@ -1374,6 +1376,8 @@ public partial class SystemFlightView : Node3D
         }
 
         SimulationSnapshot present = FlightPresentationInterpolator.Interpolate(previousSnapshot, currentSnapshot, alpha);
+        present = SmoothDockTeleport(present, delta);
+        UpdateRoleControlHint();
 
         // ПК и M0-панели — дискретное состояние без интерполяции; мир, камера, пыль и HUD — от present.
         _computerPanel.Snapshot = currentSnapshot;
@@ -1432,7 +1436,7 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void SendCommand(IGameCommand command)
     {
-        if (_netDisconnected)
+        if (_netDisconnected || !AllowNetworkCommand(command))
         {
             return;
         }
@@ -1739,7 +1743,8 @@ public partial class SystemFlightView : Node3D
         Controls.Reset(InputContext.Flight);
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
-        _accumulator = 0.0;
+        // В сети не сбрасываем аккумулятор/таймлайн/часы: иначе при возврате из хаба
+        // презентация хоста/клиента делает скачок. Остаток тика сохраняем.
         _audioState = AudioState.None;
         Log.Info("SystemFlightView", "Хаб станции закрыт: возврат в полёт.");
     }
@@ -3633,27 +3638,38 @@ public partial class SystemFlightView : Node3D
 
     private void UpdateCamera(SimulationSnapshot s, double delta)
     {
-        Vector3 forward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
+        Vector3 shipForward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
         Vector3 up = ToGodot(s.Orientation.Rotate(ShipAxes.Up));
         bool landing = s.Landing.Phase != LandingPhase.None;
 
         // На стыковке камера смотрит на станцию (2.25 км от центра) и отходит назад на 12 км:
         // иначе после guided capture корабль мог остаться развёрнутым в сторону, а станция
-        // радиусом 2 км упиралась бы в ближнюю плоскость.
+        // радиусом 2 км упиралась бы в ближнюю плоскость. Направление взгляда и отход
+        // сглаживаются общим _dockCameraBlend — отстыковка не даёт мгновенного разворота на 180°.
         bool dockedView = s.DockedStation && _model.HasStation;
-        if (dockedView)
+        Vector3 stationDirection = Vector3.Zero;
+        bool hasStationDirection = false;
+        if (_model.HasStation)
         {
             Vector3D toStation = _model.StationPosition(s.SimTime) - s.Position;
             if (toStation.Length > 1e-12)
             {
-                forward = ToGodot(toStation.Normalized());
+                stationDirection = ToGodot(toStation.Normalized());
+                hasStationDirection = true;
             }
         }
 
         _dockCameraBlend = Mathf.MoveToward(
             _dockCameraBlend,
-            dockedView ? 1.0f : 0.0f,
+            dockedView && hasStationDirection ? 1.0f : 0.0f,
             (float)(delta / DockCameraBlendSeconds));
+
+        Vector3 forward = shipForward;
+        if (_dockCameraBlend > 0.0001f && hasStationDirection)
+        {
+            float blend = _dockCameraBlend * _dockCameraBlend * (3.0f - (2.0f * _dockCameraBlend));
+            forward = SlerpDirection(shipForward, stationDirection, blend);
+        }
 
         // FOV-kick: на обычной скорости мир «расширяется»; в суперкруизе, «Каскадёре» и посадке FOV фиксирован.
         float speedFraction = s.Supercruise || s.SpeedMode == FlightSpeedMode.Cascade || landing

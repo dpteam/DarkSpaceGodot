@@ -564,6 +564,228 @@ public sealed class NetDirectIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task Direct_DefaultRoles_NonPilotCannotMoveOrRotate_AndFreeAccessIsExplicit()
+    {
+        var host = new RoomHost(WorldSeed, hostName: "Host");
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+        var rejected = new ConcurrentQueue<(int PlayerId, CommandType Type, string Reason)>();
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+        host.CommandRejected += (pid, type, reason) => rejected.Enqueue((pid, type, reason));
+        host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(
+                () => bob.Lobby is { Players.Count: 3 } && ann.Lobby is { Players.Count: 3 },
+                "оба клиента в лобби");
+
+            Assert.Equal("navigator", bob.Lobby!.FindPlayer(2)!.Role);
+            Assert.Equal("quartermaster", ann.Lobby!.FindPlayer(3)!.Role);
+            Assert.False(bob.Lobby.FreeAccess);
+            Assert.False(ann.Lobby!.FreeAccess);
+            Assert.False(host.FreeAccess);
+
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => bob.State == RoomClientState.Playing && ann.State == RoomClientState.Playing
+                    && bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 },
+                "старт игры");
+
+            bob.SubmitCommand(new MoveCommand(1, bob.NextSequence(), 1.0, 0.0, 0.0));
+            bob.SubmitCommand(new RotateCommand(1, bob.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(
+                () => bob.LastError == "command_denied:role:Rotate"
+                    && rejected.Any(r => r.PlayerId == 2 && r.Type == CommandType.Move && r.Reason == "role")
+                    && rejected.Any(r => r.PlayerId == 2 && r.Type == CommandType.Rotate && r.Reason == "role"),
+                "Navigator не может Move/Rotate без freeAccess");
+            ann.SubmitCommand(new MoveCommand(1, ann.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(() => ann.LastError == "command_denied:role:Move", "Quartermaster не может Move");
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => bob.LatestSnapshot?.Tick == 3 && ann.LatestSnapshot?.Tick == 3, "снимок tick 3");
+            Assert.Equal(0.0, host.LatestSnapshot!.Thrust.Length);
+            Assert.Equal(0.0, host.LatestSnapshot.Rotation.Length);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(bob.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(ann.LatestSnapshot!));
+
+            // Свободный доступ включается только явно и приходит клиентам в lobby.
+            host.SetFreeAccess(true);
+            await WaitUntilAsync(
+                () => bob.Lobby?.FreeAccess == true && ann.Lobby?.FreeAccess == true,
+                "freeAccess доставлен клиентам");
+
+            int acceptedBefore = accepted.Count;
+            bob.SubmitCommand(new MoveCommand(1, bob.NextSequence(), 0.6, 0.0, 0.0));
+            await WaitUntilAsync(() => accepted.Count > acceptedBefore, "freeAccess: Move принят");
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => bob.LatestSnapshot?.Tick == 6 && ann.LatestSnapshot?.Tick == 6, "снимок tick 6");
+            Assert.True(host.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(bob.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(ann.LatestSnapshot!));
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_PilotControlsShip_NonPilotDenied_SnapshotsStayInSync()
+    {
+        var host = new RoomHost(WorldSeed, hostName: "Host");
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && bob.Lobby is { Players.Count: 3 }, "лобби");
+            bob.SendRole(NetRole.Pilot);
+            ann.SendRole(NetRole.Quartermaster);
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2)?.Role == "pilot" && host.Lobby.FindPlayer(3)?.Role == "quartermaster",
+                "роли в лобби");
+            host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 },
+                "старт игры");
+
+            int before = accepted.Count;
+            bob.SubmitCommand(new MoveCommand(1, bob.NextSequence(), 0.7, 0.0, 0.0));
+            bob.SubmitCommand(new RotateCommand(1, bob.NextSequence(), 0.0, 0.4, 0.0));
+            await WaitUntilAsync(() => accepted.Count >= before + 2, "Пилот: Move/Rotate приняты");
+            Assert.Contains((2, CommandType.Move), accepted);
+            Assert.Contains((2, CommandType.Rotate), accepted);
+
+            ann.SubmitCommand(new MoveCommand(1, ann.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(() => ann.LastError == "command_denied:role:Move", "не-Пилот отклонён");
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => bob.LatestSnapshot?.Tick == 3 && ann.LatestSnapshot?.Tick == 3, "снимок tick 3");
+            Assert.True(host.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.True(host.LatestSnapshot.Rotation.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(bob.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(ann.LatestSnapshot!));
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_HubPresence_BroadcastsThrottlesAndClearsOnLeaveAndDisconnect()
+    {
+        var host = new RoomHost(WorldSeed, hostName: "Host");
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+        var hostEvents = new ConcurrentQueue<HubPresenceMessage>();
+        var bobEvents = new ConcurrentQueue<HubPresenceEvent>();
+        var annEvents = new ConcurrentQueue<HubPresenceEvent>();
+        var annLeft = new ConcurrentQueue<HubPresenceEvent>();
+        host.HubPresenceBroadcast += message => hostEvents.Enqueue(message);
+        bob.HubPresenceReceived += presence => bobEvents.Enqueue(presence);
+        ann.HubPresenceReceived += presence => annEvents.Enqueue(presence);
+        ann.HubPresenceLeft += presence => annLeft.Enqueue(presence);
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && bob.Lobby is { Players.Count: 3 }, "лобби");
+            Assert.False(bob.SendHubPresence(1, 2, 3, 0, "idle"));
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => bob.State == RoomClientState.Playing && ann.State == RoomClientState.Playing
+                    && bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 },
+                "старт игры");
+
+            Assert.True(bob.SendHubPresence(100, -100, 5, 10, "emote:wave", 21));
+            await WaitUntilAsync(
+                () => bobEvents.Any(e => e.PlayerId == 2 && e.Id == 21)
+                    && annEvents.Any(e => e.PlayerId == 2 && e.Id == 21)
+                    && hostEvents.Any(e => e.PlayerId == 2 && e.Id == 21),
+                "присутствие Bob доставлено всем");
+            HubPresenceEvent pres = annEvents.First(e => e.PlayerId == 2 && e.Id == 21);
+            Assert.Equal(1, pres.Slot);
+            Assert.Equal("Bob", pres.Name);
+            Assert.Equal(50.0, pres.X);
+            Assert.Equal(-50.0, pres.Y);
+            Assert.Equal(5.0, pres.Z);
+            Assert.InRange(pres.Yaw, -Math.PI, Math.PI);
+            Assert.Equal("emote:wave", pres.Anim);
+
+            // Троттлинг 10 Гц: без продвижения модельного времени второе обновление отбрасывается.
+            Assert.True(bob.SendHubPresence(1, 1, 1, 0, "walk", 22));
+            await Task.Delay(120);
+            Assert.Single(annEvents, e => e.PlayerId == 2 && !e.Left);
+
+            for (int i = 0; i < 6; i++)
+            {
+                host.StepFixed();
+            }
+
+            Assert.True(bob.SendHubPresence(2, 2, 2, 0, "walk", 23));
+            await WaitUntilAsync(() => annEvents.Any(e => e.PlayerId == 2 && e.Id == 23), "обновление после 0.1 с");
+
+            // Присутствие хоста тоже широковещательное.
+            Assert.True(host.SendHostHubPresence(1, 2, 3, 0, "idle", 31));
+            await WaitUntilAsync(
+                () => bobEvents.Any(e => e.PlayerId == 1 && e.Id == 31 && e.Slot == 0 && e.Name == "Host")
+                    && annEvents.Any(e => e.PlayerId == 1 && e.Id == 31),
+                "присутствие хоста доставлено");
+
+            // Явный выход из хаба.
+            Assert.True(bob.SendHubPresenceLeft());
+            await WaitUntilAsync(
+                () => annLeft.Any(e => e.PlayerId == 2 && e.Left) && hostEvents.Any(e => e.PlayerId == 2 && e.Left),
+                "Bob покинул хаб");
+
+            // Дисконнект игрока, который был в хабе, тоже рассылает left=true.
+            Assert.True(bob.SendHubPresence(4, 5, 6, 0, "idle", 24));
+            await WaitUntilAsync(() => annEvents.Any(e => e.PlayerId == 2 && e.Id == 24), "Bob снова в хабе");
+            int leftCountBefore = annLeft.Count;
+            bob.Close();
+            await WaitUntilAsync(
+                () => annLeft.Count > leftCountBefore && annLeft.Any(e => e.PlayerId == 2 && e.Left),
+                "дисконнект Bob в хабе убирает аватар");
+            await WaitUntilAsync(() => host.Lobby.FindPlayer(2) is null, "Bob удалён из ростера");
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
+        }
+    }
+
     internal static int FindOfferIndex(ulong worldSeed, int runIndex)
     {
         StarSystemModel model = StarSystemModel.Create(GalaxyGenerator.GenerateGalaxy(worldSeed, 0), 0);

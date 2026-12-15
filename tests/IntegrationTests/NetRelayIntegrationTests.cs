@@ -263,6 +263,137 @@ public sealed class NetRelayIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task Relay_SeparateControl_PilotOnly_AndExplicitFreeAccess()
+    {
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
+        using var connector = new RelayHostConnector(host);
+        await connector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+        var accepted = new ConcurrentQueue<(int PlayerId, CommandType Type)>();
+
+        try
+        {
+            await c1.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Bob");
+            await c2.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && c1.Lobby is { Players.Count: 3 }, "relay: лобби");
+            Assert.False(c1.Lobby!.FreeAccess);
+            Assert.Equal("navigator", c1.Lobby.FindPlayer(2)!.Role);
+
+            c1.SendRole(NetRole.Pilot);
+            c2.SendRole(NetRole.Quartermaster);
+            await WaitUntilAsync(
+                () => host.Lobby.FindPlayer(2)?.Role == "pilot" && host.Lobby.FindPlayer(3)?.Role == "quartermaster",
+                "relay: роли применены");
+            host.CommandAccepted += (pid, type) => accepted.Enqueue((pid, type));
+
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "relay: старт игры");
+
+            // Без freeAccess не-Пилот не может управлять кораблём, Пилот может.
+            c2.SubmitCommand(new MoveCommand(1, c2.NextSequence(), 1.0, 0.0, 0.0));
+            c2.SubmitCommand(new RotateCommand(1, c2.NextSequence(), 1.0, 0.0, 0.0));
+            await WaitUntilAsync(
+                () => c2.LastError == "command_denied:role:Rotate",
+                "relay: Quartermaster не может Move/Rotate");
+            int before = accepted.Count;
+            c1.SubmitCommand(new MoveCommand(1, c1.NextSequence(), 0.7, 0.0, 0.0));
+            c1.SubmitCommand(new RotateCommand(1, c1.NextSequence(), 0.0, 0.4, 0.0));
+            await WaitUntilAsync(() => accepted.Count >= before + 2, "relay: Пилот принят");
+            Assert.Contains((2, CommandType.Move), accepted);
+            Assert.Contains((2, CommandType.Rotate), accepted);
+
+            for (int i = 0; i < 3; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 3 && c2.LatestSnapshot?.Tick == 3, "relay: tick 3");
+            Assert.True(c1.LatestSnapshot!.Thrust.Length > 0.0);
+            Assert.True(c2.LatestSnapshot!.Rotation.Length > 0.0);
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c2.LatestSnapshot!));
+
+            host.SetFreeAccess(true);
+            await WaitUntilAsync(() => c1.Lobby?.FreeAccess == true && c2.Lobby?.FreeAccess == true, "relay: freeAccess");
+            int beforeFree = accepted.Count;
+            c2.SubmitCommand(new RotateCommand(1, c2.NextSequence(), 0.0, 0.5, 0.0));
+            await WaitUntilAsync(() => accepted.Count > beforeFree, "relay: freeAccess принят");
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+            connector.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Relay_HubPresence_BroadcastThroughRelay_AndClearedOnDisconnect()
+    {
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
+        using var connector = new RelayHostConnector(host);
+        await connector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+        var hostEvents = new ConcurrentQueue<HubPresenceMessage>();
+        var c1Events = new ConcurrentQueue<HubPresenceEvent>();
+        var c2Events = new ConcurrentQueue<HubPresenceEvent>();
+        var c2Left = new ConcurrentQueue<HubPresenceEvent>();
+        host.HubPresenceBroadcast += message => hostEvents.Enqueue(message);
+        c1.HubPresenceReceived += presence => c1Events.Enqueue(presence);
+        c2.HubPresenceReceived += presence => c2Events.Enqueue(presence);
+        c2.HubPresenceLeft += presence => c2Left.Enqueue(presence);
+
+        try
+        {
+            await c1.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Bob");
+            await c2.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3 && c1.Lobby is { Players.Count: 3 }, "relay: лобби");
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing
+                    && c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "relay: старт игры");
+
+            c1.SendHubPresence(5, 6, 7, 0.25f, "walk", 31);
+            await WaitUntilAsync(
+                () => c1Events.Any(e => e.PlayerId == 2 && e.Id == 31)
+                    && c2Events.Any(e => e.PlayerId == 2 && e.Id == 31)
+                    && hostEvents.Any(e => e.PlayerId == 2 && e.Id == 31),
+                "relay: присутствие Bob доставлено");
+            HubPresenceEvent pres = c2Events.First(e => e.PlayerId == 2 && e.Id == 31);
+            Assert.Equal("Bob", pres.Name);
+            Assert.Equal(1, pres.Slot);
+            Assert.Equal(5.0, pres.X);
+            Assert.Equal(6.0, pres.Y);
+            Assert.Equal(7.0, pres.Z);
+            Assert.Equal("walk", pres.Anim);
+
+            Assert.True(host.SendHostHubPresence(1, 2, 3, 0, "idle", 32));
+            await WaitUntilAsync(
+                () => c1Events.Any(e => e.PlayerId == 1 && e.Id == 32) && c2Events.Any(e => e.PlayerId == 1 && e.Id == 32),
+                "relay: присутствие хоста доставлено");
+
+            int leftBefore = c2Left.Count;
+            c1.Close();
+            await WaitUntilAsync(
+                () => c2Left.Count > leftBefore && c2Left.Any(e => e.PlayerId == 2 && e.Left),
+                "relay: дисконнект Bob убирает аватар");
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+            connector.Close();
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, string description, int timeoutMs = 5000)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();

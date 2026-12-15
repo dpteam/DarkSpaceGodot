@@ -426,6 +426,69 @@ public sealed class NetRoomHostTests
     }
 
     [Fact]
+    public void Roles_DefaultFreeAccessOff_SingleRemotePilot_AndFreeAccessBroadcast()
+    {
+        var host = new RoomHost(Seed, hostName: "Host");
+        Assert.False(host.FreeAccess);
+        FakePeerLink bob = JoinClient(host, 1, "Bob");
+        FakePeerLink ann = JoinClient(host, 2, "Ann");
+        var lobbies = new List<LobbyState>();
+        host.LobbyChanged += state => lobbies.Add(state);
+
+        // Клиент по умолчанию — Штурман: Move/Rotate отклоняются, SetTarget разрешён.
+        host.StartGame();
+        bob.DeliverMessage(new CommandMessage(EncodeCommand(new MoveCommand(2, 0, 1, 0, 0))));
+        Assert.Equal("command_denied:role:Move", LastOf<ErrorMessage>(bob).Message);
+        bob.DeliverMessage(new CommandMessage(EncodeCommand(new RotateCommand(2, 1, 1, 0, 0))));
+        Assert.Equal("command_denied:role:Rotate", LastOf<ErrorMessage>(bob).Message);
+        bob.DeliverMessage(new CommandMessage(EncodeCommand(new SetTargetCommand(2, 2, 1))));
+        host.StepFixed();
+        Assert.Equal(1, host.LatestSnapshot!.TargetBodyIndex);
+        Assert.Equal(0.0, host.LatestSnapshot.Rotation.Length);
+
+        // Включение свободного доступа рассылает lobby с freeAccess=true.
+        int lobbiesBefore = lobbies.Count;
+        host.SetFreeAccess(true);
+        Assert.True(host.FreeAccess);
+        Assert.True(lobbies.Count > lobbiesBefore);
+        Assert.True(LastOf<LobbyMessage>(bob).FreeAccess);
+        Assert.True(LastOf<LobbyMessage>(ann).FreeAccess);
+        bob.DeliverMessage(new CommandMessage(EncodeCommand(new MoveCommand(2, 3, 0.5, 0, 0))));
+        host.StepFixed();
+        Assert.True(host.LatestSnapshot.Thrust.Length > 0.0);
+        host.SetFreeAccess(false);
+        Assert.False(LastOf<LobbyMessage>(bob).FreeAccess);
+    }
+
+    [Fact]
+    public void Lobby_SingleRemotePilot_PromotingSecondDemotesFirst()
+    {
+        var host = new RoomHost(Seed, hostName: "Host");
+        FakePeerLink bob = JoinClient(host, 1, "Bob");
+        FakePeerLink ann = JoinClient(host, 2, "Ann");
+
+        Assert.True(host.SetPlayerRole(2, NetRole.Pilot));
+        Assert.Equal("pilot", host.Lobby.FindPlayer(2)!.Role);
+        Assert.Equal("quartermaster", host.Lobby.FindPlayer(3)!.Role);
+
+        // Клиент тоже может выбрать Пилота в лобби, но двоих удалённых Пилотов не бывает.
+        ann.DeliverMessage(new RoleMessage("pilot"));
+        Assert.Equal("pilot", host.Lobby.FindPlayer(3)!.Role);
+        Assert.Equal("navigator", host.Lobby.FindPlayer(2)!.Role);
+        Assert.Equal("pilot", LastOf<LobbyMessage>(bob).Players.Single(p => p.PlayerId == 3).Role);
+
+        // Хост может вернуть Пилота другому слоту.
+        Assert.True(host.SetPlayerRole(2, NetRole.Pilot));
+        Assert.Equal("pilot", host.Lobby.FindPlayer(2)!.Role);
+        Assert.NotEqual("pilot", host.Lobby.FindPlayer(3)!.Role);
+
+        // После старта роли заперты.
+        host.StartGame();
+        Assert.False(host.SetPlayerRole(3, NetRole.Pilot));
+        Assert.NotEqual("pilot", host.Lobby.FindPlayer(3)!.Role);
+    }
+
+    [Fact]
     public void Determinism_RoomHostRunMatchesGameServerRun()
     {
         const ulong worldSeed = 0x4E455432303236UL;
