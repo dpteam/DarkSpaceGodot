@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.Sockets;
 using System.Threading.Tasks;
+using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
@@ -415,6 +416,91 @@ public sealed class NetDirectIntegrationTests
         finally
         {
             bob.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Direct_PingMarkers_BroadcastFromClientsAndHost_WithThrottle()
+    {
+        var host = new RoomHost(WorldSeed, hostName: "Host");
+        using var listener = new DirectHostListener(host, port: 0, bindAddress: "127.0.0.1");
+        listener.Start();
+        using var bob = new RoomClient { AutoPingIntervalMs = 0 };
+        using var ann = new RoomClient { AutoPingIntervalMs = 0 };
+        var hostPings = new ConcurrentQueue<PingMarkerMessage>();
+        var bobPings = new ConcurrentQueue<PingMarkerMessage>();
+        var annPings = new ConcurrentQueue<PingMarkerMessage>();
+        host.PingMarkerBroadcast += marker => hostPings.Enqueue(marker);
+        bob.PingMarkerReceived += marker => bobPings.Enqueue(marker);
+        ann.PingMarkerReceived += marker => annPings.Enqueue(marker);
+
+        try
+        {
+            await bob.ConnectDirect("127.0.0.1", listener.Port, "Bob");
+            await ann.ConnectDirect("127.0.0.1", listener.Port, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3, "два клиента в лобби");
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => bob.State == RoomClientState.Playing && ann.State == RoomClientState.Playing
+                    && bob.LatestSnapshot is { Tick: 0 } && ann.LatestSnapshot is { Tick: 0 },
+                "клиенты в Playing");
+
+            bob.SendPingMarker(PingMarkerKind.Help, new Vector3D(1.25, -2.5, 3.75), -2, 0.0, 10);
+            await WaitUntilAsync(
+                () => bobPings.Any(m => m.PlayerId == 2 && m.Id == 10)
+                    && annPings.Any(m => m.PlayerId == 2 && m.Id == 10)
+                    && hostPings.Any(m => m.PlayerId == 2 && m.Id == 10),
+                "пинг Bob доставлен всем через хост");
+
+            PingMarkerMessage marker = annPings.First(m => m.PlayerId == 2 && m.Id == 10);
+            Assert.Equal(1, marker.Slot);
+            Assert.Equal("Bob", marker.PlayerName);
+            Assert.Equal("help", marker.Kind);
+            Assert.Equal(1.25, marker.X);
+            Assert.Equal(-2.5, marker.Y);
+            Assert.Equal(3.75, marker.Z);
+            Assert.Equal(-2, marker.TargetBodyIndex);
+            Assert.Equal(host.LatestSnapshot!.SimTime, marker.SimTime, 6);
+
+            // Повторный пинг того же игрока в том же модельном времени — отказ без рассылки.
+            bob.SendPingMarker(PingMarkerKind.Danger, new Vector3D(0, 0, 0), -1, 0.0, 11);
+            await WaitUntilAsync(() => bob.LastError == "ping_throttled", "троттлинг пинга Bob");
+            await Task.Delay(50);
+            Assert.Equal(1, bobPings.Count(m => m.PlayerId == 2));
+
+            // Собственный пинг хоста использует свой кулдаун и тоже виден всем.
+            Assert.True(host.SendHostPingMarker(PingMarkerKind.Here, new Vector3D(4, 5, 6), -1, 12));
+            await WaitUntilAsync(
+                () => bobPings.Any(m => m.PlayerId == 1 && m.Kind == "here" && m.Id == 12)
+                    && annPings.Any(m => m.PlayerId == 1 && m.Kind == "here" && m.Id == 12),
+                "пинг хоста доставлен клиентам");
+
+            for (int i = 0; i < 30; i++)
+            {
+                host.StepFixed();
+            }
+
+            await WaitUntilAsync(
+                () => bob.LatestSnapshot?.Tick == 30 && ann.LatestSnapshot?.Tick == 30,
+                "снимок tick 30");
+            ann.SendPingMarker(PingMarkerKind.Ack, new Vector3D(0, 1, 0), -1, 0.5, 13);
+            await WaitUntilAsync(
+                () => bobPings.Any(m => m.PlayerId == 3 && m.Kind == "ack" && m.PlayerName == "Ann")
+                    && hostPings.Any(m => m.PlayerId == 3 && m.Id == 13),
+                "пинг Ann доставлен");
+            Assert.True(host.SendHostPingMarker(PingMarkerKind.Thanks, new Vector3D(0, 0, 0), -1, 14));
+            await WaitUntilAsync(
+                () => annPings.Any(m => m.PlayerId == 1 && m.Kind == "thanks" && m.Id == 14),
+                "второй пинг хоста после кулдауна");
+
+            // Пинг-маркеры не меняют снимок и его золотой хеш.
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(bob.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(ann.LatestSnapshot!));
+        }
+        finally
+        {
+            bob.Close();
+            ann.Close();
         }
     }
 

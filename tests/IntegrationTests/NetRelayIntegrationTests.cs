@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using DarkSpace.Core.Data;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using Xunit;
@@ -194,6 +195,72 @@ public sealed class NetRelayIntegrationTests
         Assert.Contains("room", noRoom.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(RoomClientState.Idle, client.State);
         goodConnector.Close();
+    }
+
+    [Fact]
+    public async Task Relay_PingMarkers_AreBroadcastThroughRelay_WithThrottle()
+    {
+        using var relay = new FakeRelayServer(RelayToken);
+        var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
+        using var connector = new RelayHostConnector(host);
+        await connector.ConnectAsync("127.0.0.1", relay.Port, RoomCode, RelayToken);
+
+        using var c1 = new RoomClient { AutoPingIntervalMs = 0 };
+        using var c2 = new RoomClient { AutoPingIntervalMs = 0 };
+        var hostPings = new ConcurrentQueue<PingMarkerMessage>();
+        var c1Pings = new ConcurrentQueue<PingMarkerMessage>();
+        var c2Pings = new ConcurrentQueue<PingMarkerMessage>();
+        host.PingMarkerBroadcast += marker => hostPings.Enqueue(marker);
+        c1.PingMarkerReceived += marker => c1Pings.Enqueue(marker);
+        c2.PingMarkerReceived += marker => c2Pings.Enqueue(marker);
+
+        try
+        {
+            await c1.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Bob");
+            await c2.ConnectRelay("127.0.0.1", relay.Port, RoomCode, "Ann");
+            await WaitUntilAsync(() => host.Players.Count == 3, "relay: лобби из трёх игроков");
+            Assert.True(host.StartGame());
+            await WaitUntilAsync(
+                () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing
+                    && c1.LatestSnapshot is { Tick: 0 } && c2.LatestSnapshot is { Tick: 0 },
+                "relay: клиенты в Playing");
+
+            c1.SendPingMarker(PingMarkerKind.Target, new Vector3D(1.5, -0.5, 2.5), -2, 0.0, 21);
+            await WaitUntilAsync(
+                () => c1Pings.Any(m => m.PlayerId == 2 && m.Id == 21)
+                    && c2Pings.Any(m => m.PlayerId == 2 && m.Id == 21)
+                    && hostPings.Any(m => m.PlayerId == 2 && m.Id == 21),
+                "relay: пинг клиента доставлен всем");
+
+            PingMarkerMessage marker = c2Pings.First(m => m.PlayerId == 2 && m.Id == 21);
+            Assert.Equal(1, marker.Slot);
+            Assert.Equal("Bob", marker.PlayerName);
+            Assert.Equal("target", marker.Kind);
+            Assert.Equal(1.5, marker.X);
+            Assert.Equal(-0.5, marker.Y);
+            Assert.Equal(2.5, marker.Z);
+            Assert.Equal(-2, marker.TargetBodyIndex);
+
+            c1.SendPingMarker(PingMarkerKind.Danger, new Vector3D(0, 0, 0), -1, 0.0, 22);
+            await WaitUntilAsync(() => c1.LastError == "ping_throttled", "relay: троттлинг пинга");
+            await Task.Delay(50);
+            Assert.Equal(1, c1Pings.Count(m => m.PlayerId == 2));
+
+            Assert.True(host.SendHostPingMarker(PingMarkerKind.Here, new Vector3D(0.25, 0.5, 0.75), -1, 23));
+            await WaitUntilAsync(
+                () => c1Pings.Any(m => m.PlayerId == 1 && m.Kind == "here" && m.Id == 23)
+                    && c2Pings.Any(m => m.PlayerId == 1 && m.Kind == "here" && m.Id == 23),
+                "relay: пинг хоста доставлен клиентам");
+
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot!));
+            Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c2.LatestSnapshot!));
+        }
+        finally
+        {
+            c1.Close();
+            c2.Close();
+            connector.Close();
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, string description, int timeoutMs = 5000)

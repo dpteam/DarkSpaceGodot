@@ -62,6 +62,7 @@ public static class PromptFormatter
                 InputAction.PaletteOpen => "`",
                 InputAction.GuideToggle => "H",
                 InputAction.EmoteWheel => "V",
+                InputAction.FlightPing => "P",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -147,6 +148,7 @@ public static class PromptFormatter
                         or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
                     InputAction.FlightChat => "R3",
                     InputAction.EmoteWheel => "—",
+                    InputAction.FlightPing => "Guide",
                     InputAction.FlightBoost => "—",
                     _ => "?",
                 };
@@ -184,6 +186,7 @@ public static class PromptFormatter
                     or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
                 InputAction.FlightChat => "R3",
                 InputAction.EmoteWheel => "—",
+                InputAction.FlightPing => "Guide",
                 InputAction.FlightBoost => "—",
                 _ => "?",
             };
@@ -222,6 +225,7 @@ public static class PromptFormatter
                 or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
             InputAction.FlightChat => "R3",
             InputAction.EmoteWheel => "—",
+            InputAction.FlightPing => "Guide",
             InputAction.FlightBoost => "—",
             _ => "?",
         };
@@ -247,6 +251,7 @@ public static class PromptFormatter
         InputAction.PaletteOpen => "команды",
         InputAction.GuideToggle => "путеводитель",
         InputAction.EmoteWheel => "колесо эмоций",
+        InputAction.FlightPing => "пинг-маяк",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",
@@ -591,6 +596,7 @@ public static class PromptFormatter
             ["palette"] = InputAction.PaletteOpen,
             ["guide"] = InputAction.GuideToggle,
             ["emote"] = InputAction.EmoteWheel,
+            ["ping"] = InputAction.FlightPing,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

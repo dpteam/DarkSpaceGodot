@@ -180,6 +180,9 @@ public partial class NetSession : Node
     /// <summary>Новое сообщение чата или системное сообщение (главный поток).</summary>
     public event Action<NetChatEntry>? ChatReceived;
 
+    /// <summary>Пинг-маркер экипажа от хоста (главный поток; включая собственный пинг).</summary>
+    public event Action<PingMarkerMessage>? PingMarkerReceived;
+
     /// <summary>Соединение потеряно/комната закрыта хостом (главный поток, русский текст).</summary>
     public event Action<string>? Disconnected;
 
@@ -643,6 +646,44 @@ public partial class NetSession : Node
     }
 
     /// <summary>
+    /// Отправляет пинг-маркер экипажа через host-authoritative слой: хост валидирует и
+    /// рассылает его всем участникам (клиент шлёт запрос хосту, хост — сразу broadcast).
+    /// </summary>
+    /// <param name="kind">Тип пинга.</param>
+    /// <param name="position">Позиция корабля/точки в AU из текущего снимка.</param>
+    /// <param name="targetBodyIndex">Индекс текущей цели-тела (<c>-2</c> — станция, <c>-1</c> — нет).</param>
+    /// <param name="simTime">Модельное время снимка отправителя, секунды.</param>
+    /// <param name="id">Необязательный номер пинга.</param>
+    /// <returns><see langword="true"/>, если запрос отправлен/принят локальным хостом.</returns>
+    public bool SendPingMarker(PingMarkerKind kind, Vector3D position, int targetBodyIndex, double simTime, long id = 0)
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.SendHostPingMarker(kind, position, targetBodyIndex, id);
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                _client.SendPingMarker(kind, position, targetBodyIndex, simTime, id);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"SendPingMarker: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Завершает сетевую сессию: закрывает комнату/соединение, останавливает heartbeat,
     /// удаляет relay-комнату на мастере (best-effort) и сбрасывает состояние в <see cref="NetSessionMode.Off"/>.
     /// </summary>
@@ -903,6 +944,13 @@ public partial class NetSession : Node
                 AddChat(chat.From, chat.FromName, chat.Text, isSystem: false);
             }
         });
+        host.PingMarkerBroadcast += marker => Post(() =>
+        {
+            if (ReferenceEquals(_host, host))
+            {
+                PingMarkerReceived?.Invoke(marker);
+            }
+        });
         host.PeerJoined += (id, name) => Post(() =>
         {
             if (ReferenceEquals(_host, host))
@@ -996,6 +1044,13 @@ public partial class NetSession : Node
                 AddChat(chat.From, chat.FromName, chat.Text, isSystem: false);
             }
         });
+        client.PingMarkerReceived += marker => Post(() =>
+        {
+            if (ReferenceEquals(_client, client))
+            {
+                PingMarkerReceived?.Invoke(marker);
+            }
+        });
         client.ErrorReceived += error => Post(() =>
         {
             if (!ReferenceEquals(_client, client))
@@ -1058,6 +1113,9 @@ public partial class NetSession : Node
             "command_invalid" => "Хост отклонил команду (некорректные параметры).",
             "invalid_role" => "Хост отклонил роль.",
             "not_started" => "Игра ещё не начата.",
+            "ping_throttled" => "Пинг слишком частый: подождите полсекунды.",
+            "ping_invalid" => "Хост отклонил пинг-маркер (некорректные данные).",
+            "unexpected:ping_marker" => "Хост не поддерживает пинг-маркеры (старая версия).",
             _ => string.Empty,
         };
     }

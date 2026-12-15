@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 
 namespace DarkSpace.Core.Network.Net;
@@ -322,6 +323,9 @@ public sealed class RoomClient : IDisposable
     /// <summary>Событие широковещательного чата от хоста.</summary>
     public event Action<ChatServerMessage>? ChatReceived;
 
+    /// <summary>Событие широковещательного пинг-маркера от хоста (проверенный пинг любого игрока, включая локального).</summary>
+    public event Action<PingMarkerMessage>? PingMarkerReceived;
+
     /// <summary>Событие закрытия/отказа/потери соединения (причина).</summary>
     public event Action<string>? Disconnected;
 
@@ -475,6 +479,27 @@ public sealed class RoomClient : IDisposable
     /// <summary>Отправляет сообщение чата хосту.</summary>
     /// <param name="text">Текст сообщения.</param>
     public void SendChat(string text) => SendRaw(new ChatClientMessage(text ?? string.Empty));
+
+    /// <summary>
+    /// Отправляет пинг-маркер хосту (host-authoritative: хост проверит поля, троттлинг и
+    /// разошлёт <see cref="PingMarkerMessage"/> всем, включая отправителя).
+    /// </summary>
+    /// <param name="kind">Тип пинга.</param>
+    /// <param name="position">Позиция в AU (обычно позиция корабля из снимка).</param>
+    /// <param name="targetBodyIndex">Индекс цели-тела (<c>-2</c> — станция, <c>-1</c> — нет).</param>
+    /// <param name="simTime">Модельное время снимка отправителя, секунды.</param>
+    /// <param name="id">Необязательный номер пинга (0 — хост назначит свой).</param>
+    public void SendPingMarker(PingMarkerKind kind, Vector3D position, int targetBodyIndex, double simTime, long id = 0)
+    {
+        SendRaw(new PingMarkerClientMessage(
+            PingMarkerCatalog.ToWire(kind),
+            position.X,
+            position.Y,
+            position.Z,
+            targetBodyIndex,
+            simTime,
+            id));
+    }
 
     /// <summary>Отправляет <c>ping</c> и запоминает метку для расчёта RTT.</summary>
     /// <returns>Метка <c>t</c>, которая вернётся в <c>pong</c>.</returns>
@@ -719,6 +744,11 @@ public sealed class RoomClient : IDisposable
                 break;
             case ChatClientMessage:
                 break;
+            case PingMarkerMessage marker:
+                HandlePingMarker(marker);
+                break;
+            case PingMarkerClientMessage:
+                break;
             case PingMessage ping:
                 TrySendReply(new PongMessage(ping.T));
                 break;
@@ -844,6 +874,19 @@ public sealed class RoomClient : IDisposable
         }
 
         ChatReceived?.Invoke(chat);
+    }
+
+    private void HandlePingMarker(PingMarkerMessage marker)
+    {
+        // Неизвестный тип или некорректная позиция от хоста/новой версии — молча игнорируем.
+        if (!PingMarkerCatalog.TryParseWire(marker.Kind, out _)
+            || marker.PlayerId <= 0
+            || !PingMarkerRules.IsValidPosition(marker.X, marker.Y, marker.Z))
+        {
+            return;
+        }
+
+        PingMarkerReceived?.Invoke(marker);
     }
 
     private void HandlePong(PongMessage pong)
