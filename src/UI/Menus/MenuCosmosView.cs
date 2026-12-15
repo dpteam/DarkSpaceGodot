@@ -431,21 +431,14 @@ public partial class MenuCosmosView : Control
 
     private void BuildSky(StarSystemData system)
     {
-        bool auroraSky = system.Star == SpectralClass.M;
+        // В открытом космосе полярных сияний не бывает: фон — всегда реальное space_sky.
         var skyMaterial = new ShaderMaterial
         {
-            Shader = GD.Load<Shader>(auroraSky
-                ? "res://assets/shaders/aurora_sky.gdshader"
-                : "res://assets/shaders/space_sky.gdshader"),
+            Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
         };
         skyMaterial.SetShaderParameter("seed", (float)(system.Seed % 100000UL));
-        _skyStarDensity = auroraSky ? AuroraStarDensity : SkyStarDensity;
-        _skyStarBrightness = auroraSky ? AuroraStarBrightness : SkyStarBrightness;
-        if (auroraSky)
-        {
-            skyMaterial.SetShaderParameter("intensity", 1.0f);
-            skyMaterial.SetShaderParameter("speed", 1.0f);
-        }
+        _skyStarDensity = SkyStarDensity;
+        _skyStarBrightness = SkyStarBrightness;
 
         var sky = new Sky
         {

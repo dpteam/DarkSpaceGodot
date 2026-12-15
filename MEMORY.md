@@ -16,7 +16,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **829 unit + 22 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v7` (`a9b15dfb…`). Версия: **0.2.1-Alpha**.
+- Последняя локальная проверка: **829 unit + 22 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v7` (`a9b15dfb…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -33,6 +33,31 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Пауза, реальные планеты/космос в меню, идеи и патч 0.2.1-Alpha2 — 2026-12-15
+
+- **Пауза (`fe90ef1`):** `PauseMenuPanel` + `InputContext.Pause` + интеграция в `SystemFlightView`:
+  `Esc` на корне полёта открывает «ПАУЗА» (Продолжить / Настройки / Путеводитель / В меню / Покинуть комнату /
+  Закрыть комнату и выйти / Выход из игры), выход — только через подтверждение. Соло: симуляция/таймер стоят,
+  кадр заморожен; сеть: хост/клиент продолжают обмен снимками, блокируется только ввод; `Esc` в модалках/чате/
+  хабе по-прежнему закрывает их первым. `SystemFlightView`: убрано «сияние» в космосе (всегда `space_sky`,
+  `aurora_sky` не подставляется M-звёздам), HUD-подсказки/статус увеличены и контрастнее. Док: `docs/pause-menu.md`.
+- **Планеты станции (`289dbb2`):** `ProceduralPlanetView` (сфера 96×48, шейдер по типу, атмосфера, кольца,
+  вращение) + `station_planet.gdshader` для Rocky/Desert/Ice/Toxic/Radioactive/Exotic; в зале станции/сцене
+  старта — шейдерные планеты, старый гранёный шар — fallback. Док: `docs/planet-visuals-improvement.md`.
+- **Космос в меню/лобби (`2fa24cf`):** `MenuCosmosView` (SubViewport 640×480) строит реальную систему/планету
+  из `GameContext.WorldSeed` через `ProceduralPlanetView`/игровые шейдеры/`space_sky` (всегда без авроры);
+  «Другая планета» меняет систему со шторкой; сетевая панель и лобби показывают мир комнаты (`NetSession.WorldSeed`).
+  Док: `docs/menu-cosmos-integration.md`, кадры `docs/screenshots/menu-cosmos-*.png`.
+- **Идеи и роадмап:** `docs/activity-ideas.md` (80), `docs/events-disasters-story-ideas.md` (85),
+  `docs/social-voice-meta-ideas.md` (128), `docs/alife-simulation-architecture.md`,
+  `docs/alife-content-economy-ideas.md` (70), `docs/current-features-improvements-ideas.md` (90, буфет
+  «здесь или с собой»), `ROADMAP.md` (волны «Живая станция» / «Живая система» / «Живой сектор», 25 быстрых
+  побед, ритм удержания без FOMO, non-goals), `docs/roadmap-idea-index.md`.
+- **Релиз-имена (`42de1fe`):** клиентский архив `DarkSpace-client-windows-x64.zip`, title релизов
+  «client + servers»; серверы `DarkSpace-servers-win-x64.zip`.
+- **Проверки:** сборка 0/0, **829 unit + 22 integration**, headless smoke, movie/ANGLE-кадры паузы (соло/сеть),
+  планет станции, меню/лобби/панели сети; 0 SHADER/SCRIPT/ERROR; golden v7 не тронут.
 
 #### Мультиплеер M1 MVP (мастер + relay + сетевой полёт/экипаж) — 2026-12-15
 
