@@ -508,6 +508,9 @@ public partial class StationHubView
             PoseRig(npc.Rig, npc.Position, npc.BaseYaw, t + npc.Phase, 0.0f, 0.0f, true, 0.0f);
         }
 
+        // Удалённые игроки (кооп-присутствие): интерполяция, походка и эмоции.
+        UpdateRemotePlayers(dt);
+
         // Экстерьер за окнами зала.
         if (_windowPlanetView != null)
         {

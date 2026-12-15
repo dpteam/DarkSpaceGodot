@@ -139,6 +139,7 @@ public partial class StationHubView : Node3D
     private Action? _onCancel;
 
     private ulong _worldSeed;
+    private ulong _hostPlanetSeed;
     private string _stationName = FallbackStationName;
     private PlanetType _planetType = PlanetType.Desert;
     private int _crewCount = 1;
@@ -321,6 +322,10 @@ public partial class StationHubView : Node3D
     /// <param name="onBoardShip">Callback после завершения сцены старта корабля (переход в полёт); также поднимается <see cref="FinishedEventHandler"/>.</param>
     /// <param name="onCancel">Callback отмены (<see cref="Cancel"/> или Esc без модальной панели и без подписчика <see cref="PauseRequested"/>); также поднимается <see cref="CancelledEventHandler"/>.</param>
     /// <param name="systemIndex">Индекс системы станции (для детерминированного спавна редкого фаната-компаньона и его тайника).</param>
+    /// <param name="hostPlanetSeed">
+    /// Сид планеты-хозяина из реальной модели системы (для вида планеты за окном, совпадающего с полётом).
+    /// Если не задан, хаб сам вычисляет его по <paramref name="worldSeed"/> и <paramref name="systemIndex"/>.
+    /// </param>
     public void Begin(
         ulong worldSeed,
         string stationName,
@@ -328,7 +333,8 @@ public partial class StationHubView : Node3D
         int crewCount = 1,
         Action? onBoardShip = null,
         Action? onCancel = null,
-        int systemIndex = 0)
+        int systemIndex = 0,
+        ulong? hostPlanetSeed = null)
     {
         EnsureBuilt();
 
@@ -339,11 +345,13 @@ public partial class StationHubView : Node3D
         _onBoardShip = onBoardShip;
         _onCancel = onCancel;
         _fanSystemIndex = Mathf.Max(0, systemIndex);
+        _hostPlanetSeed = hostPlanetSeed ?? ResolveHostPlanetSeed(worldSeed, _fanSystemIndex);
         _elapsed = 0.0f;
         _launchTime = 0.0f;
         _phase = HubPhase.Roam;
         _inputBlocked = false;
         ResetEmoteState();
+        ClearRemotePlayers();
         _startedOnce = true;
         _livingStation = null;
         _currentInteractable = null;
@@ -451,6 +459,7 @@ public partial class StationHubView : Node3D
         _onCancel = null;
         _inputBlocked = false;
         ResetEmoteState();
+        ClearRemotePlayers();
         TeardownFanCompanion();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
@@ -1013,6 +1022,7 @@ public partial class StationHubView : Node3D
         _inputBlocked = false;
         _jumpQueued = false;
         _exitHold.Reset();
+        ClearRemotePlayers();
         // Завершение: 3D-сцена скрыта, но HUD остаётся с непрозрачным тёмным кадром (как в интро),
         // пока интегратор не сменит сцену по колбэку onBoardShip.
         SetStageVisible(hub: false, launch: false);

@@ -100,8 +100,8 @@ PauseMenuPanel ── «Продолжить» / Esc / B / Start ──► по�
 - «Продолжить» / `Esc` / `B` / `Start`: `CloseHubPause()` снимает `Pause` (мышь снова захвачена, `Esc` не протекает в хаб и не переоткрывает паузу) и вызывает `StationHubView.SetInputBlocked(false)`.
 - «В меню» → подтверждение (`Enter`/`A` — да, `Esc`/`B` — нет) → `StationHubView.Cancel()` → `MainMenu.OnHubCancelled()`: `FreeHub()`, `GameContext.SetPendingMissionOffer(null)`, `Controls.Reset(Menu)`, возврат фона/меню и фокус на «Новая игра» (или «Продолжить», если хаб открыт оттуда).
 - «Выход из игры» → подтверждение → остановка звука, сохранение настроек и `GetTree().Quit()` через 0.16 с.
-- Доковый хаб `SystemFlightView._dockedHub` не подписан на `StationHubView.PauseRequested`, поэтому сохраняет прежнее поведение: `Esc` закрывает станцию и возвращает в полёт; пауза полёта открывается следующим `Esc` уже в полёте.
-- Сетевая сессия/лобби не затрагиваются: `ContinueAsync` при активной `NetSession` идёт прежним путём сразу в `SystemFlightView`, сетевые режимы панели (`Host`/`Client`) используют контекст `Flight` без изменений.
+- Доковый хаб `SystemFlightView._dockedHub` подписан на `StationHubView.PauseRequested`: `Esc`/`B`/`Start` открывает отдельную `PauseMenuPanel` на `CanvasLayer` 30 (`DockedHubPauseLayer`, видна при скрытом `Hud`), хаб блокируется (`SetInputBlocked(true)`), в одиночной игре смена замирает, в сети симуляция продолжается; «Продолжить» возвращает в хаб (не в полёт), «В меню»/«Покинуть комнату»/«Закрыть комнату» работают по сетевому режиму через `LeaveToMenu`. Подробности — в [`docs/station-hub-fixes.md`](station-hub-fixes.md).
+- Сетевая сессия/лобби не затрагиваются: `ContinueAsync` при активной `NetSession` идёт прежним путём сразу в `SystemFlightView`, сетевые режимы панели (`Host`/`Client`) используют контекст `Flight` без изменений; в доковом хабе — `PauseMenuContext.StationHub` с режимом `PauseMenuModeForNet`.
 
 ---
 

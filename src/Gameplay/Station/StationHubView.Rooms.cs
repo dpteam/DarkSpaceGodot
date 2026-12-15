@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Gameplay.Visuals;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -39,15 +40,16 @@ public partial class StationHubView
         AddCeilingTubeLamp(room, new Vector3(-12.8f, h - 0.16f, -1.6f), 90.0f, new Color(0.80f, 0.95f, 1.0f));
         AddCeilingTubeLamp(room, new Vector3(-13.2f, h - 0.16f, 1.2f), 90.0f, new Color(0.80f, 0.95f, 1.0f));
 
-        // Большая стена-доска «КОНТРАКТЫ» + CRT-экран на западной стене.
-        var boardRoot = new Node3D { Name = "ContractsWall", Position = new Vector3(-15.84f, 1.5f, -0.3f), RotationDegrees = new Vector3(0.0f, 90.0f, 0.0f) };
+        // Большая стена-доска «КОНТРАКТЫ» + CRT-экран на западной стене (плоскость стены x = -15.85;
+        // корпус доски толщиной 0.14 прижат к стене задней гранью, экран выступает на 1.5 см).
+        var boardRoot = new Node3D { Name = "ContractsWall", Position = new Vector3(-15.70f, 1.5f, -0.3f), RotationDegrees = new Vector3(0.0f, 90.0f, 0.0f) };
         room.AddChild(boardRoot);
         AddBox(boardRoot, "Casing", new Vector3(0.0f, 0.0f, -0.08f), new Vector3(3.3f, 1.9f, 0.14f), Lit(new Color(0.08f, 0.13f, 0.24f)));
         AddBox(boardRoot, "CasingTop", new Vector3(0.0f, 0.955f, -0.03f), new Vector3(3.34f, 0.05f, 0.18f), Lit(ColSteelLight));
         AddBox(boardRoot, "CasingBottom", new Vector3(0.0f, -0.955f, -0.03f), new Vector3(3.34f, 0.05f, 0.18f), Lit(ColSteelDark));
         _crtContracts = CreateCrt(boardRoot, "ContractsCrt", new Vector3(0.0f, 0.0f, 0.005f), new Vector2(3.0f, 1.62f), 320, 180, out _);
 
-        var signRoot = new Node3D { Name = "ContractsSign", Position = new Vector3(-15.79f, 2.95f, -0.3f), RotationDegrees = new Vector3(0.0f, 90.0f, 0.0f) };
+        var signRoot = new Node3D { Name = "ContractsSign", Position = new Vector3(-15.815f, 2.95f, -0.3f), RotationDegrees = new Vector3(0.0f, 90.0f, 0.0f) };
         room.AddChild(signRoot);
         AddBox(signRoot, "Plate", Vector3.Zero, new Vector3(3.2f, 0.58f, 0.07f), Lit(new Color(0.03f, 0.055f, 0.12f)));
         Color border = new(0.16f, 0.72f, 0.86f);
@@ -57,8 +59,8 @@ public partial class StationHubView
         AddBox(signRoot, "BorderRight", new Vector3(1.58f, 0.0f, 0.03f), new Vector3(0.035f, 0.58f, 0.04f), Unshaded(border));
         AddLabel(signRoot, "Label", new Vector3(0.0f, 0.0f, 0.045f), "КОНТРАКТЫ", 72, 0.0056f, ColCyanBright, HorizontalAlignment.Center, 0.0f);
 
-        // Надпись над входом внутри комнаты.
-        AddDoorwaySign(room, "SignEntrance", new Vector3(-9.66f, 2.97f, -0.1f), -90.0f, "ПРИЁМ ЗАЯВОК · ОКНО 1", ColAmber, 2.4f);
+        // Надпись над входом внутри комнаты (внутренняя плоскость восточной стены x = -9.65).
+        AddDoorwaySign(room, "SignEntrance", new Vector3(-9.675f, 2.97f, -0.1f), -90.0f, "ПРИЁМ ЗАЯВОК · ОКНО 1", ColAmber, 2.4f);
 
         // Стойка клерка у северной стены.
         var desk = new Node3D { Name = "ClerkDesk", Position = new Vector3(-13.4f, 0.0f, -2.15f) };
@@ -83,9 +85,9 @@ public partial class StationHubView
         AddCylinder(desk, "Mug", new Vector3(0.82f, 1.03f, 0.14f), 0.055f, 0.05f, 0.12f, Lit(new Color(0.84f, 0.84f, 0.80f)), null, 8);
         AddBox(desk, "Stamp", new Vector3(0.82f, 1.00f, -0.16f), new Vector3(0.09f, 0.12f, 0.09f), Lit(new Color(0.55f, 0.18f, 0.14f)));
 
-        // Настенная табличка «ОКНО 1» над клерком.
-        AddBox(room, "WindowPlate", new Vector3(-13.4f, 2.42f, -3.2f), new Vector3(2.5f, 0.42f, 0.06f), Lit(new Color(0.03f, 0.05f, 0.11f)));
-        AddLabel(room, "WindowPlateLabel", new Vector3(-13.4f, 2.42f, -3.16f), "ОКНО 1 · ПРИЁМ ЗАЯВОК", 38, 0.0038f, ColAmber, HorizontalAlignment.Center, 0.0f);
+        // Настенная табличка «ОКНО 1» над клерком (внутренняя плоскость северной стены z = -3.25).
+        AddBox(room, "WindowPlate", new Vector3(-13.4f, 2.42f, -3.22f), new Vector3(2.5f, 0.42f, 0.06f), Lit(new Color(0.03f, 0.05f, 0.11f)));
+        AddLabel(room, "WindowPlateLabel", new Vector3(-13.4f, 2.42f, -3.18f), "ОКНО 1 · ПРИЁМ ЗАЯВОК", 38, 0.0038f, ColAmber, HorizontalAlignment.Center, 0.0f);
 
         // Терминал контрактов (интерактивный киоск) у входа.
         var kiosk = new Node3D { Name = "MissionTerminal", Position = new Vector3(-10.55f, 0.0f, -2.25f) };
@@ -259,8 +261,8 @@ public partial class StationHubView
             AddStainedGlass(room, 0.73f, 180.0f, glassZ[i], glassColors[(i + 1) % 3]);
         }
 
-        // Табличка над входом.
-        var signRoot = new Node3D { Name = "ChapelSign", Position = new Vector3(cx, 3.15f, 8.37f) };
+        // Табличка над входом (внутренняя плоскость северной стены храма z = 8.35).
+        var signRoot = new Node3D { Name = "ChapelSign", Position = new Vector3(cx, 3.15f, 8.38f) };
         room.AddChild(signRoot);
         AddBox(signRoot, "Plate", Vector3.Zero, new Vector3(4.8f, 0.56f, 0.06f), Lit(new Color(0.06f, 0.035f, 0.10f)));
         AddBox(signRoot, "BorderTop", new Vector3(0.0f, 0.27f, 0.02f), new Vector3(4.8f, 0.035f, 0.045f), Unshaded(new Color(0.92f, 0.72f, 0.30f)));
@@ -270,8 +272,16 @@ public partial class StationHubView
 
     private void BuildIconostasis(Node3D room, float cx)
     {
-        var icon = new Node3D { Name = "Iconostasis", Position = new Vector3(cx, 0.0f, 14.5f) };
+        // Иконостас развёрнут лицом на север (в неф, -Z): раньше он смотрел в южную стену,
+        // из-за чего лики/надписи оказывались за задней панелью. Задняя грань прижата к стене (z = 14.65).
+        var icon = new Node3D
+        {
+            Name = "Iconostasis",
+            Position = new Vector3(cx, 0.0f, 14.53f),
+            RotationDegrees = new Vector3(0.0f, 180.0f, 0.0f),
+        };
         room.AddChild(icon);
+        AddColliderBox(icon, "Collider", new Vector3(0.0f, 1.88f, 0.05f), new Vector3(7.4f, 3.76f, 0.34f));
         Color wood = new(0.16f, 0.09f, 0.07f);
         Color woodLight = new(0.28f, 0.17f, 0.10f);
         Color gold = new(0.86f, 0.66f, 0.26f);
@@ -399,6 +409,9 @@ public partial class StationHubView
         // Задняя барная полка с бутылками и подиум для бармена.
         AddBox(room, "BackCabinet", new Vector3(6.3f, 0.45f, 13.64f), new Vector3(4.6f, 0.90f, 0.26f), Lit(new Color(0.16f, 0.09f, 0.06f)));
         AddBox(room, "BartenderPlatform", new Vector3(6.3f, 0.18f, 13.20f), new Vector3(4.5f, 0.36f, 0.52f), Lit(new Color(0.22f, 0.13f, 0.08f)));
+        // Коллизии крупной мебели за стойкой, чтобы игрок не проходил сквозь шкаф/подиум и бутылки.
+        AddColliderBox(room, "BackCabinetCollider", new Vector3(6.3f, 0.45f, 13.58f), new Vector3(4.6f, 0.90f, 0.30f));
+        AddColliderBox(room, "BartenderPlatformCollider", new Vector3(6.3f, 0.18f, 13.20f), new Vector3(4.5f, 0.36f, 0.52f));
         foreach (float shelfY in new[] { 1.35f, 1.72f })
         {
             AddBox(room, "BackShelf", new Vector3(6.3f, shelfY, 13.58f), new Vector3(4.5f, 0.05f, 0.18f), Lit(new Color(0.30f, 0.17f, 0.10f)));
@@ -421,8 +434,9 @@ public partial class StationHubView
             AddCylinder(room, "BottleNeck", new Vector3(bx, shelfY + bh + 0.045f, 13.59f), 0.018f, 0.022f, 0.09f, Lit(c, 0.18f), null, 6);
         }
 
-        // Меню-табло над полками (CRT на южной стене, лицом на -Z).
-        var menuRoot = new Node3D { Name = "MenuBoard", Position = new Vector3(6.3f, 2.76f, 13.64f), RotationDegrees = new Vector3(0.0f, 180.0f, 0.0f) };
+        // Меню-табло над полками (CRT на южной стене, лицом на -Z; плоскость стены z = 13.65,
+        // корпус толщиной 0.12 прижат к ней, экран на 1.5 см впереди корпуса).
+        var menuRoot = new Node3D { Name = "MenuBoard", Position = new Vector3(6.3f, 2.76f, 13.52f), RotationDegrees = new Vector3(0.0f, 180.0f, 0.0f) };
         room.AddChild(menuRoot);
         AddBox(menuRoot, "Casing", new Vector3(0.0f, 0.0f, -0.07f), new Vector3(3.6f, 1.18f, 0.12f), Lit(new Color(0.10f, 0.07f, 0.06f)));
         AddBox(menuRoot, "CasingTop", new Vector3(0.0f, 0.60f, -0.02f), new Vector3(3.66f, 0.05f, 0.16f), Lit(new Color(0.50f, 0.34f, 0.18f)));
@@ -454,8 +468,8 @@ public partial class StationHubView
         AddCylinder(room, "PlateB", new Vector3(8.52f, 0.985f, 10.58f), 0.16f, 0.13f, 0.03f, Lit(new Color(0.80f, 0.78f, 0.70f)), null, 10);
         AddBox(room, "BottleOnTableA", new Vector3(3.98f, 1.12f, 10.32f), new Vector3(0.07f, 0.26f, 0.07f), Lit(new Color(0.20f, 0.52f, 0.28f), 0.15f));
 
-        // Музыкальный автомат у восточной стены.
-        var jukebox = new Node3D { Name = "Jukebox", Position = new Vector3(9.94f, 0.0f, 11.3f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
+        // Музыкальный автомат у восточной стены (плоскость стены x = 10.25; корпус глубиной 0.46 прижат).
+        var jukebox = new Node3D { Name = "Jukebox", Position = new Vector3(10.02f, 0.0f, 11.3f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
         room.AddChild(jukebox);
         AddBox(jukebox, "Body", new Vector3(0.0f, 0.76f, 0.0f), new Vector3(0.96f, 1.52f, 0.46f), Lit(new Color(0.42f, 0.16f, 0.12f)));
         AddSphere(jukebox, "Arch", new Vector3(0.0f, 1.52f, 0.0f), 0.48f, Lit(new Color(0.52f, 0.20f, 0.14f)), 12, 6, new Vector3(1.0f, 0.62f, 0.48f));
@@ -472,8 +486,8 @@ public partial class StationHubView
 
         AddColliderBox(jukebox, "Collider", new Vector3(0.0f, 0.85f, 0.0f), new Vector3(1.0f, 1.7f, 0.58f));
 
-        // Аркадный автомат «Archi-16» рядом с музыкальным автоматом у восточной стены.
-        var arcade = new Node3D { Name = "Archi16Cabinet", Position = new Vector3(9.94f, 0.0f, 12.65f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
+        // Аркадный автомат «Archi-16» рядом с музыкальным автоматом у восточной стены (глубина 0.56).
+        var arcade = new Node3D { Name = "Archi16Cabinet", Position = new Vector3(9.97f, 0.0f, 12.65f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
         room.AddChild(arcade);
         AddBox(arcade, "Body", new Vector3(0.0f, 0.86f, 0.0f), new Vector3(0.86f, 1.72f, 0.56f), Lit(new Color(0.12f, 0.10f, 0.20f)));
         AddBox(arcade, "Screen", new Vector3(0.0f, 1.18f, 0.292f), new Vector3(0.64f, 0.46f, 0.02f), Unshaded(new Color(0.04f, 0.20f, 0.26f)));
@@ -545,8 +559,8 @@ public partial class StationHubView
         AddFloorStrip(hall, 14.0f, 14.95f, -1.42f, -1.30f, ColOrange, 0.014f);
         AddFloorStrip(hall, 14.0f, 14.95f, 0.30f, 0.42f, ColOrange, 0.014f);
 
-        // Табличка «→ КУБРИК» над южным проёмом.
-        AddDoorwaySign(hall, "SignCrew", new Vector3(13.0f, 2.97f, 2.42f), 180.0f, "КУБРИК · ЗАПРАВКА", new Color(0.70f, 0.95f, 0.85f), 2.4f);
+        // Табличка «→ КУБРИК» над южным проёмом (внутренняя плоскость южной стены z = 2.45).
+        AddDoorwaySign(hall, "SignCrew", new Vector3(13.0f, 2.97f, 2.425f), 180.0f, "КУБРИК · ЗАПРАВКА", new Color(0.70f, 0.95f, 0.85f), 2.4f);
 
         // Информационная стойка с табло рейсов у окна.
         var info = new Node3D { Name = "GateInfoPost", Position = new Vector3(9.85f, 0.0f, -2.55f), RotationDegrees = new Vector3(0.0f, 35.0f, 0.0f) };
@@ -601,7 +615,8 @@ public partial class StationHubView
     {
         const float doorWidth = 1.8f;
         const float doorHeight = 2.5f;
-        _gateRoot = new Node3D { Name = "AirlockGate", Position = new Vector3(15.02f, 0.0f, -0.5f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
+        // Корень шлюза прижат к восточной стене (плоскость x = 15.05): рама/створки больше не висят в 6 см от неё.
+        _gateRoot = new Node3D { Name = "AirlockGate", Position = new Vector3(15.08f, 0.0f, -0.5f), RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f) };
         hall.AddChild(_gateRoot);
 
         // Светящийся проём за створками.
@@ -617,9 +632,11 @@ public partial class StationHubView
         _doorDigitLeft = _doorLeft.GetNode<Label3D>("Digit");
         _doorDigitRight = _doorRight.GetNode<Label3D>("Digit");
 
-        // Рама шлюза.
+        // Рама шлюза + коллизии стоек (проём между ними свободен, перекрытий нет).
         AddBox(_gateRoot, "PostLeft", new Vector3(-1.08f, 1.46f, 0.24f), new Vector3(0.30f, 2.92f, 0.42f), Lit(ColSteel));
         AddBox(_gateRoot, "PostRight", new Vector3(1.08f, 1.46f, 0.24f), new Vector3(0.30f, 2.92f, 0.42f), Lit(ColSteel));
+        AddColliderBox(_gateRoot, "PostLeftCollider", new Vector3(-1.08f, 1.46f, 0.24f), new Vector3(0.30f, 2.92f, 0.42f));
+        AddColliderBox(_gateRoot, "PostRightCollider", new Vector3(1.08f, 1.46f, 0.24f), new Vector3(0.30f, 2.92f, 0.42f));
         AddBox(_gateRoot, "Lintel", new Vector3(0.0f, 2.74f, 0.24f), new Vector3(2.46f, 0.28f, 0.44f), Lit(ColSteelDark));
         AddBox(_gateRoot, "LintelFront", new Vector3(0.0f, 2.76f, 0.47f), new Vector3(2.46f, 0.05f, 0.05f), Lit(ColSteelLight));
         foreach (float sx in new[] { -1.08f, 1.08f })
@@ -631,14 +648,15 @@ public partial class StationHubView
             }
         }
 
-        // Большая 3D-табличка «ШЛЮЗ 3».
-        AddBox(_gateRoot, "SignPlate", new Vector3(0.0f, 3.24f, 0.19f), new Vector3(2.75f, 0.60f, 0.08f), Lit(new Color(0.03f, 0.055f, 0.13f)));
+        // Большая 3D-табличка «ШЛЮЗ 3» вплотную к стене над рамой (плоскость стены в локальных
+        // координатах шлюза z = 0.03; плита 0.08 прижата задней гранью, рамка и текст — перед плитой).
+        AddBox(_gateRoot, "SignPlate", new Vector3(0.0f, 3.24f, 0.07f), new Vector3(2.75f, 0.60f, 0.08f), Lit(new Color(0.03f, 0.055f, 0.13f)));
         Color signBorder = new(0.16f, 0.72f, 0.86f);
-        AddBox(_gateRoot, "SignBorderTop", new Vector3(0.0f, 3.52f, 0.24f), new Vector3(2.75f, 0.038f, 0.02f), Unshaded(signBorder));
-        AddBox(_gateRoot, "SignBorderBottom", new Vector3(0.0f, 2.96f, 0.24f), new Vector3(2.75f, 0.038f, 0.02f), Unshaded(signBorder));
-        AddBox(_gateRoot, "SignBorderLeft", new Vector3(-1.36f, 3.24f, 0.24f), new Vector3(0.038f, 0.60f, 0.02f), Unshaded(signBorder));
-        AddBox(_gateRoot, "SignBorderRight", new Vector3(1.36f, 3.24f, 0.24f), new Vector3(0.038f, 0.60f, 0.02f), Unshaded(signBorder));
-        AddLabel(_gateRoot, "GateSignLabel", new Vector3(0.0f, 3.24f, 0.25f), "ШЛЮЗ 3", 92, 0.0056f, ColCyanBright, HorizontalAlignment.Center, 0.0f);
+        AddBox(_gateRoot, "SignBorderTop", new Vector3(0.0f, 3.52f, 0.12f), new Vector3(2.75f, 0.038f, 0.02f), Unshaded(signBorder));
+        AddBox(_gateRoot, "SignBorderBottom", new Vector3(0.0f, 2.96f, 0.12f), new Vector3(2.75f, 0.038f, 0.02f), Unshaded(signBorder));
+        AddBox(_gateRoot, "SignBorderLeft", new Vector3(-1.36f, 3.24f, 0.12f), new Vector3(0.038f, 0.60f, 0.02f), Unshaded(signBorder));
+        AddBox(_gateRoot, "SignBorderRight", new Vector3(1.36f, 3.24f, 0.12f), new Vector3(0.038f, 0.60f, 0.02f), Unshaded(signBorder));
+        AddLabel(_gateRoot, "GateSignLabel", new Vector3(0.0f, 3.24f, 0.135f), "ШЛЮЗ 3", 92, 0.0056f, ColCyanBright, HorizontalAlignment.Center, 0.0f);
 
         // Лампа статуса (красная/зелёная, мигает) и свет шлюза.
         _gateLamp = AddBox(_gateRoot, "GateLamp", new Vector3(0.0f, 2.74f, 0.47f), new Vector3(0.26f, 0.12f, 0.06f), _lampRed);
@@ -680,40 +698,18 @@ public partial class StationHubView
     private void BuildDockedShipView(Node3D hall)
     {
         // Корабль «Утренняя Звезда» за окном шлюза (отдельный слой визуала 2, освещается только DockLight).
-        _dockedShip = new Node3D { Name = "DockedShip", Position = new Vector3(12.1f, 2.35f, -17.0f), Scale = Vector3.One * 1.5f, RotationDegrees = new Vector3(0.0f, 6.0f, -3.0f) };
+        // Модель общая с пристыкованным кораблём в полёте (DockedShipModel), чтобы силуэт/палитра совпадали.
+        DockedShipModel ship = DockedShipModel.Create(includeNameLabel: true);
+        _dockedShip = ship.Root;
+        _dockedShip.Position = new Vector3(12.1f, 2.35f, -17.0f);
+        _dockedShip.Scale = Vector3.One * 1.5f;
+        _dockedShip.RotationDegrees = new Vector3(0.0f, 6.0f, -3.0f);
         hall.AddChild(_dockedShip);
         _dockedShipBase = _dockedShip.Position;
-
-        Color hullShade = new(0.56f, 0.66f, 0.84f);
-        Color hullDark = new(0.22f, 0.30f, 0.48f);
-        AddCylinder(_dockedShip, "Nose", new Vector3(-1.72f, 0.0f, 0.0f), 0.0f, 0.42f, 1.5f, Lit(ColHull), new Vector3(0.0f, 0.0f, 90.0f), 4).Scale = new Vector3(1.0f, 1.0f, 0.86f);
-        AddBox(_dockedShip, "Hull", new Vector3(0.55f, 0.0f, 0.0f), new Vector3(3.0f, 0.56f, 0.78f), Lit(ColHull));
-        AddBox(_dockedShip, "HullTop", new Vector3(0.45f, 0.295f, 0.0f), new Vector3(2.3f, 0.05f, 0.52f), Lit(ColWhite));
-        AddBox(_dockedShip, "HullBelly", new Vector3(0.55f, -0.295f, 0.0f), new Vector3(2.7f, 0.06f, 0.66f), Lit(hullShade));
-        foreach (float sz in new[] { -0.40f, 0.40f })
+        for (int i = 0; i < ship.BlinkLights.Count; i++)
         {
-            AddBox(_dockedShip, "Livery", new Vector3(0.55f, 0.02f, sz), new Vector3(2.5f, 0.14f, 0.035f), Lit(ColOrange, 0.25f));
-            AddBox(_dockedShip, "LiveryNose", new Vector3(-1.25f, 0.02f, sz * 0.72f), new Vector3(0.42f, 0.11f, 0.035f), Lit(ColOrangeDeep));
+            _dockBlinkLights.Add(ship.BlinkLights[i]);
         }
-
-        AddBox(_dockedShip, "NoseStripe", new Vector3(-0.98f, 0.0f, 0.0f), new Vector3(0.18f, 0.60f, 0.80f), Lit(ColOrange));
-        AddBox(_dockedShip, "CanopyFrame", new Vector3(-0.58f, 0.36f, 0.0f), new Vector3(1.0f, 0.28f, 0.50f), Lit(hullDark));
-        AddBox(_dockedShip, "Canopy", new Vector3(-0.62f, 0.40f, 0.0f), new Vector3(0.78f, 0.18f, 0.38f), Unshaded(ColCyan));
-        AddBox(_dockedShip, "CanopyGlint", new Vector3(-0.80f, 0.455f, 0.06f), new Vector3(0.28f, 0.05f, 0.16f), Unshaded(ColCyanBright));
-        foreach (float side in new[] { -1.0f, 1.0f })
-        {
-            AddBox(_dockedShip, "Wing", new Vector3(0.95f, -0.06f, side * 1.15f), new Vector3(0.95f, 0.07f, 1.75f), Lit(hullShade), new Vector3(side * -8.0f, 0.0f, 0.0f));
-            AddBox(_dockedShip, "WingTip", new Vector3(1.15f, -0.06f, side * 1.95f), new Vector3(0.55f, 0.085f, 0.34f), Lit(ColOrange));
-            AddBox(_dockedShip, "Fin", new Vector3(1.55f, 0.45f, side * 0.36f), new Vector3(0.85f, 0.72f, 0.075f), Lit(hullShade), new Vector3(side * 16.0f, 0.0f, -8.0f));
-            AddBox(_dockedShip, "FinTip", new Vector3(1.82f, 0.80f, side * 0.44f), new Vector3(0.34f, 0.16f, 0.08f), Lit(ColOrange));
-            MeshInstance3D runLight = AddBox(_dockedShip, "RunLight", new Vector3(1.15f, -0.01f, side * 2.13f), new Vector3(0.12f, 0.07f, 0.08f), Unshaded(side < 0.0f ? ColRed : ColCyanBright));
-            _dockBlinkLights.Add(runLight);
-            AddCylinder(_dockedShip, "Nacelle", new Vector3(1.85f, -0.02f, side * 0.34f), 0.17f, 0.20f, 0.55f, Lit(hullDark), new Vector3(0.0f, 0.0f, 90.0f), 8);
-            MeshInstance3D nozzle = AddSphere(_dockedShip, "Nozzle", new Vector3(2.16f, -0.02f, side * 0.34f), 0.14f, Lit(new Color(0.30f, 0.14f, 0.08f), 0.5f), 8, 4, new Vector3(0.5f, 1.0f, 1.0f));
-            _dockBlinkLights.Add(nozzle);
-        }
-
-        AddLabel(_dockedShip, "ShipNameLabel", new Vector3(0.45f, 0.02f, 0.44f), "УТРЕННЯЯ ЗВЕЗДА", 30, 0.0026f, new Color(0.16f, 0.10f, 0.06f), HorizontalAlignment.Center, 0.0f);
 
         // Стыковочная ферма станции (силуэт на переднем плане окна).
         Color gantry = new(0.12f, 0.17f, 0.28f);
@@ -824,9 +820,9 @@ public partial class StationHubView
         AddPlant(room, "CrewPlantA", new Vector3(17.75f, 0.0f, 6.3f), 0.9f);
         AddPlant(room, "CrewPlantB", new Vector3(17.75f, 0.0f, 10.5f), 0.8f);
 
-        // Табличка над входом.
-        AddDoorwaySign(room, "CrewSign", new Vector3(13.0f, 2.95f, 5.77f), 0.0f, "КУБРИК ЭКИПАЖА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), 2.6f);
-        AddPoster(room, "CrewPoster", new Vector3(14.0f, 2.0f, 11.23f), 180.0f, 1.25f, 0.46f, new Color(0.035f, 0.08f, 0.08f), new Color(0.22f, 0.42f, 0.44f), "СМЕНА КОНЧЕНА —", "ЛЮК ЗАКРЫТ", new Color(0.70f, 0.95f, 0.85f), ColAmber);
+        // Табличка над входом (внутренняя плоскость северной стены z = 5.75).
+        AddDoorwaySign(room, "CrewSign", new Vector3(13.0f, 2.95f, 5.775f), 0.0f, "КУБРИК ЭКИПАЖА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), 2.6f);
+        AddPoster(room, "CrewPoster", new Vector3(14.0f, 2.0f, 11.225f), 180.0f, 1.25f, 0.46f, new Color(0.035f, 0.08f, 0.08f), new Color(0.22f, 0.42f, 0.44f), "СМЕНА КОНЧЕНА —", "ЛЮК ЗАКРЫТ", new Color(0.70f, 0.95f, 0.85f), ColAmber);
     }
 
     private void AddBunk(Node3D parent, string name, Vector3 position, bool teal)

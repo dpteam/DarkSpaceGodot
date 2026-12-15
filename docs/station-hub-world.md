@@ -171,7 +171,17 @@ public void PlayLaunchSequence();          // запустить сцену ст
 public void RequestBoardShip();            // прямой запрос посадки: BoardingRequested + InteractableActivated(boarding_gate) → сцена старта → onBoardShip
 public void Teleport(string spawnId);      // перенести игрока в именованную точку (работает в фазе прогулки)
 public void SetCameraYaw(float yawRadians);// принудительно задать рыскание камеры (0 — взгляд на север, к окну зала)
+
+// Кооп-присутствие в хабе (сторона хаба; транспорт hub_presence подключает интегратор — см. docs/station-hub-fixes.md):
+public void UpsertRemotePlayer(int playerId, string name, float x, float y, float z, float yaw, string? anim = null);
+public void RemoveRemotePlayer(int playerId);
+public void ClearRemotePlayers();
+// Свойства: LocalPlayerPosition (Vector3), LocalPlayerYaw (float, рад), LocalEmoteId (string, "" если нет), RemotePlayerCount (int)
 ```
+
+`Begin(..., int systemIndex = 0, ulong? hostPlanetSeed = null)` — необязательный сид планеты-хозяина
+из модели системы для совпадения вида планеты за окном с полётом (если не передан, хаб вычисляет
+его сам по `worldSeed` и `systemIndex`).
 
 **Точки `spawnId` для `Teleport`:** `start`/`concourse` (центр зала, взгляд на окно), `window`, `monk`, `passenger`, `west_door`, `mission`, `kiosk`, `clerk`, `chapel`, `confessor`, `bar`, `bartender`, `crew`, `engineer`, `refuel`, `gate`, `airlock`. Неизвестный id → `start`.
 
