@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
@@ -611,6 +612,76 @@ public sealed class StationNpcCatalog
         }
 
         return CloneWithNodes(npc, nodes);
+    }
+
+    /// <summary>
+    /// Возвращает копию бармена, у которого ветка <c>rumors</c> заменена на слухи «живой станции»
+    /// из A-Life (трафик, дефицит, фракции, Архитектор, «Приход»). Для других ролей и пустого списка
+    /// возвращает исходного NPC без изменений.
+    /// </summary>
+    /// <param name="npc">NPC из каталога (ожидается роль <see cref="StationNpcRole.Bartender"/>).</param>
+    /// <param name="rumors">2–3 реплики-слуха из <c>LivingStationSnapshot.BartenderRumors</c>.</param>
+    /// <returns>NPC с обновлённым узлом <c>rumors</c> (выборы и переходы сохраняются).</returns>
+    public static StationNpc WithLivingStationRumors(StationNpc npc, IReadOnlyList<BartenderRumor>? rumors)
+    {
+        ArgumentNullException.ThrowIfNull(npc);
+        if (npc.Role != StationNpcRole.Bartender || rumors is null || rumors.Count == 0)
+        {
+            return npc;
+        }
+
+        var picked = new List<string>(MaxNodeLines);
+        for (int i = 0; i < rumors.Count && picked.Count < MaxNodeLines; i++)
+        {
+            BartenderRumor? rumor = rumors[i];
+            string text = (rumor?.Text ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            if (text.Length > MaxLineLength)
+            {
+                text = text[..(MaxLineLength - 1)] + "…";
+            }
+
+            if (!picked.Contains(text))
+            {
+                picked.Add(text);
+            }
+        }
+
+        if (picked.Count == 0)
+        {
+            return npc;
+        }
+
+        var lines = new List<string>(MaxNodeLines);
+        if (picked.Count <= MaxNodeLines - 1)
+        {
+            lines.Add("Слухи сегодня такие:");
+            lines.AddRange(picked);
+        }
+        else
+        {
+            lines.AddRange(picked);
+        }
+
+        var nodes = new List<StationDialogueNode>(npc.Nodes.Count);
+        bool replaced = false;
+        foreach (StationDialogueNode node in npc.Nodes)
+        {
+            if (!string.Equals(node.Id, "rumors", StringComparison.Ordinal))
+            {
+                nodes.Add(node);
+                continue;
+            }
+
+            replaced = true;
+            nodes.Add(new StationDialogueNode(node.Id, lines, node.Choices));
+        }
+
+        return replaced ? CloneWithNodes(npc, nodes) : npc;
     }
 
     private static IReadOnlyList<string> BuildConfessionLines(ConfessionSummary s)

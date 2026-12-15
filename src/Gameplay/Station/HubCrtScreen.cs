@@ -1,11 +1,12 @@
 using System;
+using DarkSpace.Core.ALife;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
 
 /// <summary>
 /// Содержимое процедурного CRT-экрана станции для <see cref="SubViewport"/> 320×180: табло рейсов,
-/// доска контрактов, меню буфета или терминал заправки.
+/// доска контрактов, меню буфета, терминал заправки или табло «живой станции» (новости и настроение).
 /// </summary>
 /// <remarks>
 /// Рисуется кодом в текстуру, которая натягивается на 3D-экран в зале/комнатах. Стиль — фосфорный CRT
@@ -28,6 +29,9 @@ public partial class HubCrtScreen : Control
 
         /// <summary>Терминал заправки и снаряжения.</summary>
         Kiosk,
+
+        /// <summary>Табло «живой станции»: настроение, свежие новости и слухи рынка.</summary>
+        StationNews,
     }
 
     private const float BoardWidth = 320.0f;
@@ -40,12 +44,16 @@ public partial class HubCrtScreen : Control
     private static readonly Color Amber = new(1.0f, 0.74f, 0.30f);
     private static readonly Color Cyan = new(0.74f, 0.99f, 1.0f);
     private static readonly Color Red = new(1.0f, 0.30f, 0.28f);
+    private static readonly Color Violet = new(0.82f, 0.62f, 0.92f);
 
     private ScreenMode _mode = ScreenMode.Departure;
     private string _registry = "000";
     private string _targetLine = "ЦЕЛЬ  НЕИЗВЕСТНА";
     private string[] _jokes = { "КАЛИБРОВКА ДУШИ: 10:00" };
     private string[] _rows = Array.Empty<string>();
+    private string[] _newsLines = Array.Empty<string>();
+    private string _newsMoodLine = string.Empty;
+    private StationMood _newsMood = StationMood.Calm;
     private string _footer = string.Empty;
     private float _time;
 
@@ -103,6 +111,27 @@ public partial class HubCrtScreen : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Задаёт табло «живой станции» (режим <see cref="ScreenMode.StationNews"/>): настроение/трафик,
+    /// 2–4 свежие новости и бегущую строку слухов рынка. Тексты приходят из <c>LivingStationSnapshot</c>.
+    /// </summary>
+    /// <param name="mood">Настроение станции (влияет на цвет заголовка).</param>
+    /// <param name="moodLine">Строка настроения/трафика, например «НАСТРОЕНИЕ: СПОКОЙНО · ТРАФИК: ОБЫЧНО».</param>
+    /// <param name="newsLines">2–4 короткие строки новостей табло.</param>
+    /// <param name="tickerLines">Строки бегущей строки (ценовые слухи рынка).</param>
+    public void ConfigureStationNews(StationMood mood, string moodLine, string[] newsLines, string[] tickerLines)
+    {
+        _mode = ScreenMode.StationNews;
+        _newsMood = mood;
+        _newsMoodLine = string.IsNullOrWhiteSpace(moodLine) ? "НАСТРОЕНИЕ: СПОКОЙНО" : moodLine;
+        _newsLines = newsLines is { Length: > 0 } ? newsLines : new[] { "ТАБЛО МОЛЧИТ. АРХИТЕКТОР В ОТПУСКЕ." };
+        _jokes = tickerLines is { Length: > 0 }
+            ? tickerLines
+            : new[] { "СЛУХОВ НЕТ. БАРМЕН ВСЁ РАВНО ЧТО-ТО ПРИДУМАЕТ." };
+        _time = 0.0f;
+        QueueRedraw();
+    }
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -143,6 +172,9 @@ public partial class HubCrtScreen : Control
                     break;
                 case ScreenMode.Kiosk:
                     DrawKiosk(font);
+                    break;
+                case ScreenMode.StationNews:
+                    DrawStationNews(font);
                     break;
             }
         }
@@ -233,6 +265,84 @@ public partial class HubCrtScreen : Control
         }
 
         DrawTypedFooter(font, 154.0f, 12, PhosphorSoft);
+    }
+
+    private void DrawStationNews(Font font)
+    {
+        Color moodColor = MoodColor(_newsMood);
+        string moodUpper = _newsMood switch
+        {
+            StationMood.Calm => "СПОКОЙНО",
+            StationMood.Uneasy => "НЕРВНО",
+            StationMood.Bustling => "АЖИОТАЖ",
+            StationMood.Gloomy => "УНЫНИЕ",
+            _ => "СТАНЦИЯ",
+        };
+        DrawHeader(font, "ТАБЛО СТАНЦИИ · " + moodUpper, "LIVE");
+        float lineWidth = BoardWidth - (TextX * 2.0f);
+        DrawString(
+            font,
+            new Vector2(TextX, 47.0f),
+            FitText(font, _newsMoodLine, lineWidth, 10),
+            HorizontalAlignment.Left,
+            lineWidth,
+            10,
+            moodColor);
+
+        int count = Math.Min(_newsLines.Length, 4);
+        int active = count > 0 ? ((int)(_time / 2.4f)) % count : 0;
+        for (int i = 0; i < count; i++)
+        {
+            float y = 68.0f + (i * 21.0f);
+            bool selected = i == active;
+            if (selected)
+            {
+                DrawRect(new Rect2(8.0f, y - 12.0f, 304.0f, 17.0f), new Color(0.06f, 0.20f, 0.16f, 0.72f));
+                DrawString(font, new Vector2(10.0f, y), ">", HorizontalAlignment.Left, -1.0f, 11, moodColor);
+            }
+
+            DrawString(
+                font,
+                new Vector2(20.0f, y),
+                FitText(font, _newsLines[i], lineWidth - 8.0f, 11),
+                HorizontalAlignment.Left,
+                lineWidth - 8.0f,
+                11,
+                selected ? Cyan : PhosphorSoft);
+        }
+
+        DrawTypedFooter(font, 163.0f, 10, PhosphorSoft);
+    }
+
+    private static Color MoodColor(StationMood mood) => mood switch
+    {
+        StationMood.Calm => Phosphor,
+        StationMood.Uneasy => Amber,
+        StationMood.Bustling => Cyan,
+        StationMood.Gloomy => Violet,
+        _ => PhosphorSoft,
+    };
+
+    private static string FitText(Font font, string text, float maxWidth, int fontSize)
+    {
+        if (string.IsNullOrEmpty(text) || font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, fontSize).X <= maxWidth)
+        {
+            return text;
+        }
+
+
+        int length = text.Length;
+        while (length > 1)
+        {
+            length--;
+            string candidate = text[..length].TrimEnd() + "…";
+            if (font.GetStringSize(candidate, HorizontalAlignment.Left, -1.0f, fontSize).X <= maxWidth)
+            {
+                return candidate;
+            }
+        }
+
+        return "…";
     }
 
     private void DrawHeader(Font font, string title, string tag)

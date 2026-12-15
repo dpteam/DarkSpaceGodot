@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
 using DarkSpace.Gameplay.Visuals;
 using Godot;
@@ -116,6 +117,7 @@ public partial class StationHubView
     private HubCrtScreen _crtMenu = null!;
     private HubCrtScreen _crtKiosk = null!;
     private MeshInstance3D _boardRecLight = null!;
+    private LivingStationSnapshot? _livingStation;
 
     private DirectionalLight3D _hallSun = null!;
     private DirectionalLight3D _dockSun = null!;
@@ -1678,6 +1680,55 @@ public partial class StationHubView
                 "ТОПЛИВО ДОРОЖАЕТ НОЧЬЮ. КАК И ВСЁ ОСТАЛЬНОЕ",
                 "ЗАПРАВКА БЕЗ ПАЛАТЫ СГОРАНИЯ — ЭТО ЛОТЕРЕЯ",
             });
+        if (_livingStation is not null)
+        {
+            ApplyLivingStationVisuals();
+        }
+    }
+
+    /// <summary>
+    /// Задаёт снимок «живой станции» (Phase 1 A-Life) и обновляет CRT-табло в зале шлюза:
+    /// настроение/трафик, свежие новости и бегущую строку ценовых слухов. Вызывается UI-контроллером
+    /// хаба при входе/возврате; повторный вызов перерисовывает табло новыми данными.
+    /// </summary>
+    /// <param name="snapshot">Снимок из <c>LivingStationGenerator</c> или <see langword="null"/>, чтобы сбросить табло.</param>
+    public void SetLivingStation(LivingStationSnapshot? snapshot)
+    {
+        _livingStation = snapshot;
+        if (_livingStation is null)
+        {
+            _crtGate?.ConfigureDeparture(_registryCode, $"ЦЕЛЬ  {BoardPlanetName(_planetType)} {_planetDesignation}", _boardJokes);
+            return;
+        }
+
+        ApplyLivingStationVisuals();
+    }
+
+    private void ApplyLivingStationVisuals()
+    {
+        LivingStationSnapshot? snapshot = _livingStation;
+        if (snapshot is null || _crtGate is null)
+        {
+            return;
+        }
+
+        int newsCount = Math.Min(4, snapshot.News.Count);
+        var newsLines = new string[newsCount];
+        for (int i = 0; i < newsCount; i++)
+        {
+            newsLines[i] = snapshot.News[i].Text;
+        }
+
+        int rumorCount = snapshot.PriceRumors.Count;
+        var tickerLines = new string[rumorCount];
+        for (int i = 0; i < rumorCount; i++)
+        {
+            tickerLines[i] = snapshot.PriceRumors[i].Text;
+        }
+
+        string moodLine = "НАСТРОЕНИЕ: " + snapshot.MoodLabel.ToUpperInvariant()
+            + " · ТРАФИК: " + snapshot.TrafficLabel.ToUpperInvariant();
+        _crtGate.ConfigureStationNews(snapshot.Mood, moodLine, newsLines, tickerLines);
     }
 
     // ---------------------------------------------------------------------------------------------

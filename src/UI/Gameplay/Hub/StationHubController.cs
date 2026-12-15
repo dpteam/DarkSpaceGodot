@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
+using DarkSpace.Core.ALife;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
@@ -62,6 +63,7 @@ public sealed class StationHubController
     private readonly Action? _abandonMission;
     private readonly Action<BarOrderRequest>? _orderBar;
     private readonly CanvasLayer _uiLayer;
+    private readonly StationLifeOverlay _lifeOverlay;
     private readonly StationHubInfoOverlay _info;
     private readonly StationDialoguePanel _dialogue;
     private readonly StationMissionBoardPanel _board;
@@ -69,6 +71,7 @@ public sealed class StationHubController
     private readonly ArcadePanel _arcade;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
+    private readonly LivingStationSnapshot _livingStation;
 
     private MissionOffer? _pendingOffer;
     private bool _monkBlessed;
@@ -141,9 +144,14 @@ public sealed class StationHubController
         _orderBar = orderBar;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
+        _livingStation = BuildLivingStationSnapshot();
 
         _uiLayer = new CanvasLayer { Name = "HubUiLayer", Layer = UiCanvasLayer };
         host.AddChild(_uiLayer);
+
+        _lifeOverlay = new StationLifeOverlay { Name = "HubStationLife" };
+        _uiLayer.AddChild(_lifeOverlay);
+        _lifeOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _info = new StationHubInfoOverlay { Name = "HubInfo" };
         _uiLayer.AddChild(_info);
@@ -186,9 +194,80 @@ public sealed class StationHubController
         _arcade.Closed += OnArcadeClosed;
 
         Refresh(force: true);
+        ApplyLivingStationToHub();
         Log.Info(
             "StationHubUi",
             $"UI хаба подключён ({(dockedMode ? "док" : "старт")}): «{_stationName}», система {_systemIndex}, смена {_runIndex + 1}.");
+    }
+
+    private LivingStationSnapshot BuildLivingStationSnapshot()
+    {
+        SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+        LivingStationVisitLedger ledger = StationLivingSession.Ledger;
+        LivingStationVisitRecord? previous = ledger.GetPrevious(_worldSeed, 0, _systemIndex, _stationName);
+        int visitNumber = (previous?.VisitNumber ?? 0) + 1;
+        long timeSeconds;
+        if (snapshot is not null)
+        {
+            timeSeconds = Math.Max(previous?.TimeSeconds ?? 0L, ALifeClock.FromSimTime(snapshot.SimTime));
+        }
+        else if (previous is not null)
+        {
+            timeSeconds = previous.TimeSeconds + LivingStationGenerator.NewsCycleSeconds;
+        }
+        else
+        {
+            timeSeconds = 0;
+        }
+
+        EconomyType? economy = snapshot?.Economy;
+        FactionType? faction = snapshot?.Faction;
+        if (_model is not null)
+        {
+            economy ??= _model.System.Economy;
+            faction ??= _model.System.ControllingFaction;
+        }
+
+        var request = new LivingStationRequest(
+            _worldSeed,
+            _systemIndex,
+            _stationName,
+            _planetType,
+            _runIndex,
+            timeSeconds,
+            visitNumber,
+            economy,
+            faction,
+            previous);
+        LivingStationSnapshot living = LivingStationGenerator.Generate(request);
+        ledger.Record(_worldSeed, 0, _systemIndex, _stationName, living.ToVisitRecord());
+        return living;
+    }
+
+    private string BuildLivingStationLine()
+    {
+        string rumor = _livingStation.PriceRumors.Count > 0 ? _livingStation.PriceRumors[0].Text
+            : _livingStation.News.Count > 0 ? _livingStation.News[0].Text
+            : string.Empty;
+        return rumor.Length > 0 ? _livingStation.MoodSummary + " · " + rumor : _livingStation.MoodSummary;
+    }
+
+    private void ApplyLivingStationToHub()
+    {
+        _hub.SetLivingStation(_livingStation);
+        _info.SetLivingStationLine(BuildLivingStationLine());
+        if (!_livingStation.HasWhileAway)
+        {
+            return;
+        }
+
+        var lines = new List<string>(_livingStation.WhileAway.Count);
+        for (int i = 0; i < _livingStation.WhileAway.Count; i++)
+        {
+            lines.Add(_livingStation.WhileAway[i].Text);
+        }
+
+        _lifeOverlay.ShowWhileAway(_livingStation.WhileAwayElapsedSeconds, lines);
     }
 
     /// <summary>
@@ -234,6 +313,7 @@ public sealed class StationHubController
         _info.SetStatus(_statusLine);
         _info.SetObjective(_objective);
         _info.SetContract(contractText, contractColor);
+        _info.SetLivingStationLine(BuildLivingStationLine());
         if (_dialogue.IsOpen)
         {
             _dialogue.StatusLine = _statusLine;
@@ -390,6 +470,7 @@ public sealed class StationHubController
 
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
         ulong seed = SeedHelper.Combine(_worldSeed, "arcade", unchecked((ulong)(uint)_runIndex));
         _arcade.Open(initialGame: 0, seed: seed);
@@ -444,9 +525,14 @@ public sealed class StationHubController
             SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
             personalized = StationNpcCatalog.WithConfessionDiff(personalized, BuildConfessionSummary(snapshot));
         }
+        else if (personalized.Role == StationNpcRole.Bartender)
+        {
+            personalized = StationNpcCatalog.WithLivingStationRumors(personalized, _livingStation.BartenderRumors);
+        }
 
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
         _dialogue.StatusLine = _statusLine;
         _dialogue.Open(personalized);
@@ -515,6 +601,7 @@ public sealed class StationHubController
     private void OnBoardingRequested()
     {
         // Во время сцены старта корабля информационная плашка хаба не нужна (E1 показывает карточку рейса).
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
     }
 
@@ -539,6 +626,7 @@ public sealed class StationHubController
         StationNpc npc = BuildRefuelTerminal(snapshot);
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
         _dialogue.StatusLine = _statusLine;
         _dialogue.Open(npc);
@@ -731,6 +819,7 @@ public sealed class StationHubController
 
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
 
         SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
@@ -871,6 +960,7 @@ public sealed class StationHubController
         }
 
         _hub.SetInputBlocked(true);
+        _lifeOverlay.HideOverlay();
         _info.Visible = false;
         if (_dockedMode)
         {
