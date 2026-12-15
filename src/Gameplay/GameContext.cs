@@ -1,10 +1,20 @@
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Utils.Logging;
 using Godot;
 
 namespace DarkSpace.Gameplay;
+
+/// <summary>
+/// Предрейсовое состояние хаба станции, которое переносится в старт полёта: остаток кредитов
+/// после покупок в буфете и накопленный снимок буфета (счётчики и запас «с собой»).
+/// </summary>
+/// <param name="Credits">Стартовый баланс кредитов для <c>WorldSimulation</c>/<c>GameServer</c>.</param>
+/// <param name="Buffet">Снимок буфета для <c>WorldSimulation</c>/<c>GameServer</c> (<c>initialBuffet</c>).</param>
+public sealed record PreRunHubState(double Credits, BuffetSnapshot Buffet);
 
 /// <summary>
 /// Глобальный контекст игровой сессии, разделяемый между сценами.
@@ -24,6 +34,63 @@ public static class GameContext
 
     /// <summary>Каталог сохранений (в слое движка — путь к <c>user://saves</c>).</summary>
     public static string SaveDirectory { get; set; } = string.Empty;
+
+    private static BarLedger _hubBar = new();
+
+    /// <summary>
+    /// Предрейсовый кошелёк хаба станции: стартует с <see cref="WorldSimulation.StartingCredits"/> (1000)
+    /// и уменьшается при покупках в буфете до старта полёта. Сбрасывается в <see cref="StartNew"/> и <see cref="Reset"/>.
+    /// </summary>
+    public static double HubCredits { get; private set; } = WorldSimulation.StartingCredits;
+
+    /// <summary>Накопленный снимок буфета предрейсового хаба (счётчики и личный запас «с собой»).</summary>
+    public static BuffetSnapshot HubBuffet => _hubBar.Capture();
+
+    /// <summary>
+    /// Покупает позицию буфета в предрейсовом хабе: проверяет меню/режим/кредиты через
+    /// <see cref="BarOrderRules.Evaluate"/>, списывает кредиты из <see cref="HubCredits"/> и пишет счётчики.
+    /// </summary>
+    /// <param name="itemId">Стабильный id позиции меню (<see cref="BarMenu"/>).</param>
+    /// <param name="takeaway"><see langword="true"/> — «с собой», <see langword="false"/> — «здесь».</param>
+    /// <returns>Итог с кодом и готовой репликой бармена; при отказе кошелёк и счётчики не меняются.</returns>
+    public static BarOrderOutcome TryBuyHubBuffet(int itemId, bool takeaway)
+    {
+        BarOrderOutcome outcome = BarOrderRules.Evaluate(itemId, takeaway, HubCredits);
+        if (!outcome.Success || outcome.Item is null)
+        {
+            return outcome;
+        }
+
+        HubCredits -= outcome.PriceCredits;
+        if (Math.Abs(HubCredits) < 1e-9)
+        {
+            HubCredits = 0.0;
+        }
+
+        _hubBar.Record(outcome.Item, takeaway);
+        return outcome;
+    }
+
+    /// <summary>Сбрасывает предрейсовый кошелёк и счётчики буфета к стартовым значениям (новая игра/выход в меню).</summary>
+    public static void ResetHubBuffet()
+    {
+        _hubBar = new BarLedger();
+        HubCredits = WorldSimulation.StartingCredits;
+    }
+
+    /// <summary>Возвращает предрейсовое состояние хаба для старта полёта, не сбрасывая его.</summary>
+    public static PreRunHubState PeekHubStateForFlight() => new(HubCredits, _hubBar.Capture());
+
+    /// <summary>
+    /// Возвращает предрейсовое состояние хаба для старта полёта и сразу сбрасывает кошелёк/буфет,
+    /// чтобы покупки не применились повторно в следующем старте или после «Продолжить».
+    /// </summary>
+    public static PreRunHubState ConsumeHubStateForFlight()
+    {
+        PreRunHubState state = new(HubCredits, _hubBar.Capture());
+        ResetHubBuffet();
+        return state;
+    }
 
     /// <summary>
     /// Абсолютный <c>OfferIndex</c> контракта, принятого в 3D-хабе станции до старта полётной сцены,
@@ -101,6 +168,7 @@ public static class GameContext
     {
         EnsureSaveDirectory();
         PendingMissionOfferIndex = null;
+        ResetHubBuffet();
         Session = new GameSession(worldSeed, SaveDirectory);
         Log.Info("GameContext", $"Новая сессия. Мировой сид: 0x{worldSeed:X16}.");
         return Session;
@@ -120,5 +188,6 @@ public static class GameContext
     {
         Session = null;
         PendingMissionOfferIndex = null;
+        ResetHubBuffet();
     }
 }

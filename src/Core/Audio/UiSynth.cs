@@ -44,6 +44,146 @@ public static class UiSynth
     /// <summary>Число вариантов для <see cref="UiCue.Type"/>.</summary>
     public const int TypeVariantCount = 4;
 
+    /// <summary>Число вариантов процедурного «голосового» блипа для каждого <see cref="VoiceBlipKind"/>.</summary>
+    public const int VoiceVariantCount = 4;
+
+    /// <summary>
+    /// Рендерит короткий «голосовой» блип NPC (22050 Гц, моно, пик −21 dBFS): тембр зависит от
+    /// <see cref="VoiceBlipKind"/>, вариант 0..3 слегка меняет высоту/рисунок. Функция чистая и
+    /// детерминированная: одинаковые аргументы дают побайтно одинаковый PCM.
+    /// </summary>
+    /// <param name="kind">Тембр (вид NPC).</param>
+    /// <param name="variant">Вариант 0..3 (приводится по модулю).</param>
+    /// <returns>Моно-буфер блипа длительностью 30–55 мс.</returns>
+    public static PcmBuffer RenderVoiceBlip(VoiceBlipKind kind, int variant = 0)
+    {
+        int v = ((variant % VoiceVariantCount) + VoiceVariantCount) % VoiceVariantCount;
+        PcmBuffer buffer = kind switch
+        {
+            VoiceBlipKind.Cyborg => RenderVoiceCyborg(v),
+            VoiceBlipKind.Reptilian => RenderVoiceReptilian(v),
+            VoiceBlipKind.Insectoid => RenderVoiceInsectoid(v),
+            VoiceBlipKind.EnergyBeing => RenderVoiceEnergy(v),
+            _ => RenderVoiceHuman(v),
+        };
+        PcmOps.NormalizePeak(buffer, -21f);
+        return buffer;
+    }
+
+    private static PcmBuffer RenderVoiceHuman(int v)
+    {
+        float[] freqs = { 520f, 610f, 700f, 470f };
+        PcmBuffer buf = Allocate(0.042f);
+        float freq = freqs[v];
+        double phase = 0.0;
+        double dt = freq / (double)SampleRate;
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float env = Envelopes.Adsrr(t, 0.042f, 0.002f, 0.012f, 0.35f, 0.015f);
+            phase += dt;
+            float raw = (Oscillators.Triangle(phase) * 0.85f) + (0.2f * Oscillators.Sine(phase * 2.0));
+            buf.Left[i] = raw * env;
+        }
+
+        return buf;
+    }
+
+    private static PcmBuffer RenderVoiceCyborg(int v)
+    {
+        float[] freqs = { 330f, 370f, 415f, 300f };
+        PcmBuffer buf = Allocate(0.040f);
+        float freq = freqs[v];
+        double phase = 0.0;
+        double dt = freq / (double)SampleRate;
+        var crush = new BitCrusher(6, 2);
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float env = Envelopes.Adsrr(t, 0.040f, 0.001f, 0.010f, 0.45f, 0.014f);
+            phase += dt;
+            float raw = Oscillators.Square(phase, dt) * 0.8f;
+            buf.Left[i] = crush.Process(raw * env);
+        }
+
+        return buf;
+    }
+
+    private static PcmBuffer RenderVoiceReptilian(int v)
+    {
+        float[] centers = { 2600f, 3200f, 3800f, 2200f };
+        PcmBuffer buf = Allocate(0.050f);
+        var noise = new NoiseGenerator(AudioSeeds.Ui("voice_reptilian", (ulong)v), SampleRate);
+        Svf band = default;
+        double g = Svf.G(SampleRate, centers[v]);
+        double k = 1.0 / 2.2;
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float attack = MathF.Min(1f, t / 0.003f);
+            float env = attack * Envelopes.ExpDecay(t, 0.018f);
+            band.Process(noise.NextWhite(), g, k, out _, out float bp, out _);
+            buf.Left[i] = bp * env;
+        }
+
+        return buf;
+    }
+
+    private static PcmBuffer RenderVoiceInsectoid(int v)
+    {
+        float[] freqs = { 1850f, 2100f, 2350f, 1650f };
+        PcmBuffer buf = Allocate(0.036f);
+        float first = freqs[v];
+        float second = first * 1.18f;
+        double phase = 0.0;
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float local;
+            float freq;
+            if (t < 0.014f)
+            {
+                local = t;
+                freq = first;
+            }
+            else if (t >= 0.018f && t < 0.032f)
+            {
+                local = t - 0.018f;
+                freq = second;
+            }
+            else
+            {
+                continue;
+            }
+
+            phase += freq / SampleRate;
+            float env = Envelopes.Adsrr(local, 0.014f, 0.001f, 0.004f, 0.3f, 0.006f);
+            buf.Left[i] = ((float)Math.Sin(TwoPi * phase) * 0.8f) * env;
+        }
+
+        return buf;
+    }
+
+    private static PcmBuffer RenderVoiceEnergy(int v)
+    {
+        float[] carriers = { 880f, 1040f, 1175f, 784f };
+        PcmBuffer buf = Allocate(0.055f);
+        double carrier = carriers[v];
+        double modRate = 38.0;
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float env = Envelopes.Adsrr(t, 0.055f, 0.004f, 0.016f, 0.45f, 0.020f);
+            double vibrato = 0.5 + (0.5 * Math.Sin(TwoPi * modRate * t));
+            double carrierPhase = carrier * t + (0.6 * Math.Sin(TwoPi * modRate * t));
+            double modPhase = carrier * 2.0 * t;
+            float raw = Oscillators.Fm(carrierPhase, modPhase, 0.4 + (0.5 * vibrato));
+            buf.Left[i] = raw * env;
+        }
+
+        return buf;
+    }
+
     private static PcmBuffer Allocate(float seconds)
     {
         return PcmBuffer.Silence(SampleRate, 1, Math.Max(1, (int)MathF.Round(seconds * SampleRate)));

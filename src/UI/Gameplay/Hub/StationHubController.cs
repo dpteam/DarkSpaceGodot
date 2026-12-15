@@ -6,11 +6,13 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Input;
 using Godot;
@@ -56,19 +58,32 @@ public sealed class StationHubController
     private readonly Action<MissionOffer>? _acceptOffer;
     private readonly Action? _requestRefuel;
     private readonly Action? _abandonMission;
+    private readonly Action<BarOrderRequest>? _orderBar;
     private readonly CanvasLayer _uiLayer;
     private readonly StationHubInfoOverlay _info;
     private readonly StationDialoguePanel _dialogue;
     private readonly StationMissionBoardPanel _board;
+    private readonly BuffetOrderPanel _buffetPanel;
     private readonly StationNpcCatalog _catalog;
+    private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
 
     private MissionOffer? _pendingOffer;
     private bool _monkBlessed;
     private bool _switchingToBoard;
+    private bool _switchingToBuffet;
     private bool _disposed;
     private long _lastRefreshTick = long.MinValue;
     private string _statusLine = string.Empty;
     private string _objective = string.Empty;
+
+    // Память NPC/буфета в рамках сессии хаба (в снимок не пишется, сбрасывается при новом контроллере).
+    private int _lastHereItemId = -1;
+    private int _lastTakeawayItemId = -1;
+    private int _barOrdersHereSession;
+    private int _contractsAcceptedSession;
+    private int _blipCounter;
+    private long _lastBarNoticeId;
+    private BarOrderRequest? _pendingBarRequest;
 
     /// <summary>
     /// Создаёт контроллер и подписывается на события хаба; панели создаются сразу и скрыты до первого открытия.
@@ -86,6 +101,12 @@ public sealed class StationHubController
     /// <param name="acceptOffer">Колбэк принятия контракта с доски (при абсолютном <see cref="MissionOffer.OfferIndex"/>).</param>
     /// <param name="requestRefuel">Колбэк подтверждения заправки из диалога терминала (только в доке).</param>
     /// <param name="abandonMission">Колбэк расторжения активного контракта с доски (только в доке; удержание).</param>
+    /// <param name="orderBar">
+    /// Колбэк заказа буфета в доке: интегратор отправляет <c>BarOrderCommand(1, seq, request.ItemId, request.Takeaway)</c>
+    /// в ядро (через <c>SendCommand</c>). В предрейсовом хабе (<c>dockedMode=false</c>) не нужен:
+    /// заказ проводится через <see cref="GameContext.TryBuyHubBuffet"/>. Если в доке колбэк не передан,
+    /// панель покажет честный отказ «касса не подключена к ядру».
+    /// </param>
     public StationHubController(
         Node host,
         StationHubView hub,
@@ -99,7 +120,8 @@ public sealed class StationHubController
         Func<SimulationSnapshot?>? dockedSnapshot = null,
         Action<MissionOffer>? acceptOffer = null,
         Action? requestRefuel = null,
-        Action? abandonMission = null)
+        Action? abandonMission = null,
+        Action<BarOrderRequest>? orderBar = null)
     {
         _hub = hub;
         _worldSeed = worldSeed;
@@ -113,6 +135,7 @@ public sealed class StationHubController
         _acceptOffer = acceptOffer;
         _requestRefuel = requestRefuel;
         _abandonMission = abandonMission;
+        _orderBar = orderBar;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
 
@@ -131,6 +154,10 @@ public sealed class StationHubController
         _uiLayer.AddChild(_board);
         _board.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _buffetPanel = new BuffetOrderPanel { Name = "HubBuffetOrder" };
+        _uiLayer.AddChild(_buffetPanel);
+        _buffetPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
@@ -139,10 +166,14 @@ public sealed class StationHubController
         _dialogue.Closed += OnDialogueClosed;
         _dialogue.ChoiceSelected += OnDialogueChoiceSelected;
         _dialogue.ChoiceActivated += OnDialogueChoiceActivated;
+        _dialogue.TextBlip += OnDialogueTextBlip;
 
         _board.Closed += OnBoardClosed;
         _board.OfferAccepted += OnOfferAccepted;
         _board.AbandonRequested += OnBoardAbandonRequested;
+
+        _buffetPanel.OrderRequested += OnBuffetOrderRequested;
+        _buffetPanel.Closed += OnBuffetClosed;
 
         Refresh(force: true);
         Log.Info(
@@ -197,11 +228,64 @@ public sealed class StationHubController
         {
             _dialogue.StatusLine = _statusLine;
         }
+
+        if (_buffetPanel.IsOpen && snapshot is not null)
+        {
+            UpdateBuffetFromSnapshot(snapshot);
+        }
+    }
+
+    private void UpdateBuffetFromSnapshot(SimulationSnapshot snapshot)
+    {
+        SimulationNotice? barNotice = FindLatestBarNotice(snapshot.Notices);
+        if (barNotice is not null && barNotice.Id > _lastBarNoticeId)
+        {
+            _lastBarNoticeId = barNotice.Id;
+            bool warning = barNotice.Kind is NoticeKind.Warning or NoticeKind.Danger;
+            _buffetPanel.UpdateState(snapshot.Credits, snapshot.Buffet, barNotice.Text, warning);
+            if (!warning && _pendingBarRequest is { } request
+                && BarMenu.Find(request.ItemId) is { } item)
+            {
+                if (request.Takeaway)
+                {
+                    _lastTakeawayItemId = item.Id;
+                }
+                else
+                {
+                    _lastHereItemId = item.Id;
+                    _barOrdersHereSession++;
+                }
+            }
+
+            AudioDirector.PlayUi(warning ? UiCue.Denied : UiCue.Confirm, -2f);
+            _pendingBarRequest = null;
+        }
+        else
+        {
+            _buffetPanel.UpdateState(snapshot.Credits, snapshot.Buffet, notice: null);
+        }
+    }
+
+    private static SimulationNotice? FindLatestBarNotice(IReadOnlyList<SimulationNotice> notices)
+    {
+        for (int i = notices.Count - 1; i >= 0; i--)
+        {
+            SimulationNotice notice = notices[i];
+            if (string.Equals(notice.Code, BarOrderRules.HereCode, StringComparison.Ordinal)
+                || string.Equals(notice.Code, BarOrderRules.TakeawayCode, StringComparison.Ordinal)
+                || string.Equals(notice.Code, BarOrderRules.DeniedCode, StringComparison.Ordinal)
+                || string.Equals(notice.Code, BarOrderRules.CreditsCode, StringComparison.Ordinal))
+            {
+                return notice;
+            }
+        }
+
+        return null;
     }
 
     private string BuildStatusLine(SimulationSnapshot? snapshot)
     {
-        double credits = snapshot?.Credits ?? WorldSimulation.StartingCredits;
+        double credits = snapshot?.Credits ?? (_dockedMode ? WorldSimulation.StartingCredits : GameContext.HubCredits);
         double fuel = snapshot?.Fuel ?? FuelBarCapacity;
         string text = "Кредиты: " + credits.ToString("0", CultureInfo.InvariantCulture)
             + " · Топливо " + fuel.ToString("0.0", CultureInfo.InvariantCulture)
@@ -258,9 +342,12 @@ public sealed class StationHubController
         _dialogue.Closed -= OnDialogueClosed;
         _dialogue.ChoiceSelected -= OnDialogueChoiceSelected;
         _dialogue.ChoiceActivated -= OnDialogueChoiceActivated;
+        _dialogue.TextBlip -= OnDialogueTextBlip;
         _board.Closed -= OnBoardClosed;
         _board.OfferAccepted -= OnOfferAccepted;
         _board.AbandonRequested -= OnBoardAbandonRequested;
+        _buffetPanel.OrderRequested -= OnBuffetOrderRequested;
+        _buffetPanel.Closed -= OnBuffetClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -271,7 +358,7 @@ public sealed class StationHubController
 
     private void OnNpcInteracted(string npcId, string displayName)
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
         {
             return;
         }
@@ -284,13 +371,72 @@ public sealed class StationHubController
             return;
         }
 
+        int priorVisits = _npcVisits.TryGetValue(npc.Id, out int known) ? known : 0;
+        _npcVisits[npc.Id] = priorVisits + 1;
+        var memory = new NpcMemory(
+            priorVisits,
+            _lastHereItemId,
+            _lastTakeawayItemId,
+            _barOrdersHereSession,
+            _contractsAcceptedSession,
+            _monkBlessed);
+        StationNpc personalized = StationNpcCatalog.WithMemory(npc, memory);
+        if (personalized.Role == StationNpcRole.Monk)
+        {
+            SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+            personalized = StationNpcCatalog.WithConfessionDiff(personalized, BuildConfessionSummary(snapshot));
+        }
+
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
         _info.Visible = false;
         _dialogue.StatusLine = _statusLine;
-        _dialogue.Open(npc);
+        _dialogue.Open(personalized);
         AudioDirector.PlayUi(UiCue.PanelOpen);
         AudioDirector.PlayUi(UiCue.Click, -3f);
+    }
+
+    private static ConfessionSummary BuildConfessionSummary(SimulationSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return StationNpcCatalog.PreRunConfession;
+        }
+
+        RunSnapshot run = snapshot.Run;
+        double fuelBurned = Math.Max(0.0, ShipPhysicsProfile.Default.FuelMass - snapshot.Fuel);
+        BuffetSnapshot buffet = snapshot.Buffet;
+        return new ConfessionSummary(
+            run.Status == RunStatus.Active,
+            run.MissionsCompleted,
+            run.MissionsFailed,
+            run.MissionsAbandoned,
+            run.MissionsExpired,
+            fuelBurned,
+            run.RefuelSpentCredits,
+            buffet.SpentCredits,
+            buffet.OrdersHere + buffet.OrdersTakeaway,
+            run.EarnedCredits);
+    }
+
+    private void OnDialogueTextBlip()
+    {
+        StationNpc? npc = _dialogue.CurrentNpc;
+        if (_disposed || npc is null)
+        {
+            return;
+        }
+
+        VoiceBlipKind kind = npc.Species switch
+        {
+            StationNpcSpecies.Cyborg => VoiceBlipKind.Cyborg,
+            StationNpcSpecies.Reptilian => VoiceBlipKind.Reptilian,
+            StationNpcSpecies.Insectoid => VoiceBlipKind.Insectoid,
+            StationNpcSpecies.EnergyBeing => VoiceBlipKind.EnergyBeing,
+            _ => VoiceBlipKind.Human,
+        };
+        int variant = _blipCounter++ % UiSynth.VoiceVariantCount;
+        AudioDirector.PlayVoiceBlip(kind, variant);
     }
 
     private static string NormalizeNpcId(string? npcId)
@@ -316,7 +462,7 @@ public sealed class StationHubController
 
     private void OnMissionTerminal()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
         {
             return;
         }
@@ -326,7 +472,7 @@ public sealed class StationHubController
 
     private void OnRefuelKiosk()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen)
         {
             return;
         }
@@ -481,6 +627,13 @@ public sealed class StationHubController
                 AudioDirector.PlayUi(UiCue.Confirm);
                 break;
 
+            case StationNpcAction.BarOrder:
+                _switchingToBuffet = true;
+                _dialogue.Close();
+                _switchingToBuffet = false;
+                OpenBuffet();
+                break;
+
             case StationNpcAction.Close:
                 AudioDirector.PlayUi(UiCue.Back, -3f);
                 break;
@@ -493,7 +646,7 @@ public sealed class StationHubController
 
     private void OnDialogueClosed()
     {
-        if (_disposed || _switchingToBoard)
+        if (_disposed || _switchingToBoard || _switchingToBuffet)
         {
             return;
         }
@@ -549,7 +702,7 @@ public sealed class StationHubController
             activeMission = _pendingOffer is { } pending
                 ? new MissionState(pending, MissionStatus.Accepted, 0.0, pending.DeadlineSeconds, 0.0)
                 : null;
-            credits = WorldSimulation.StartingCredits;
+            credits = _dockedMode ? WorldSimulation.StartingCredits : GameContext.HubCredits;
             fuel = FuelBarCapacity;
             runInfo = "СМЕНА " + (_runIndex + 1).ToString(CultureInfo.InvariantCulture)
                 + " · КВОТА 0 / " + RunUiFormat.Integer(WorldSimulation.RunQuotaCredits) + " кр"
@@ -638,9 +791,121 @@ public sealed class StationHubController
         }
 
         _pendingOffer = offer;
+        _contractsAcceptedSession++;
         _acceptOffer?.Invoke(offer);
         Refresh(force: true);
-        _board.SetNotice(Controls.Format("Контракт выбран. Закройте доску ({back}) и следуйте к кораблю."), false);
+        _board.SetNotice(
+            Controls.Format(
+                "ЗАЯВКА №" + offer.OfferIndex.ToString(CultureInfo.InvariantCulture)
+                + " · ПЕЧАТЬ ПОСТАВЛЕНА. Закройте доску ({back}) и следуйте к кораблю."),
+            false);
+        AudioDirector.PlayUi(UiCue.Type, -2f);
         AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    // ------------------------------------------------------------------ Буфет «здесь или с собой»
+
+    private void OpenBuffet()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        _info.Visible = false;
+        if (_dockedMode)
+        {
+            SimulationSnapshot? snapshot = _dockedSnapshot?.Invoke();
+            SimulationNotice? latest = snapshot is null ? null : FindLatestBarNotice(snapshot.Notices);
+            _lastBarNoticeId = latest?.Id ?? 0;
+            string? notice = latest?.Text;
+            bool warning = latest?.Kind is NoticeKind.Warning or NoticeKind.Danger;
+            _buffetPanel.Open(
+                snapshot?.Credits ?? WorldSimulation.StartingCredits,
+                snapshot?.Buffet ?? BuffetSnapshot.Empty,
+                notice,
+                warning);
+        }
+        else
+        {
+            _buffetPanel.Open(GameContext.HubCredits, GameContext.HubBuffet);
+        }
+
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnBuffetOrderRequested(BarOrderRequest request)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_dockedMode)
+        {
+            if (_orderBar is null)
+            {
+                _buffetPanel.SetNotice(
+                    "Касса буфета не подключена к ядру: интегратору нужен колбэк orderBar.",
+                    true);
+                AudioDirector.PlayUi(UiCue.Denied, -3f);
+                return;
+            }
+
+            _pendingBarRequest = request;
+            _orderBar(request);
+            return;
+        }
+
+        BarOrderOutcome outcome = GameContext.TryBuyHubBuffet(request.ItemId, request.Takeaway);
+        if (!outcome.Success)
+        {
+            _buffetPanel.UpdateState(GameContext.HubCredits, GameContext.HubBuffet, outcome.Text, true);
+            AudioDirector.PlayUi(UiCue.Denied, -2f);
+            return;
+        }
+
+        if (outcome.Item is { } item)
+        {
+            if (request.Takeaway)
+            {
+                _lastTakeawayItemId = item.Id;
+            }
+            else
+            {
+                _lastHereItemId = item.Id;
+                _barOrdersHereSession++;
+            }
+        }
+
+        string notice = outcome.Text;
+        if (!request.Takeaway && _barOrdersHereSession == 5)
+        {
+            notice += " " + BarOrderRules.FifthOrderLine;
+        }
+
+        _buffetPanel.UpdateState(GameContext.HubCredits, GameContext.HubBuffet, notice, false);
+        AudioDirector.PlayUi(UiCue.Confirm, -2f);
+        Refresh(force: true);
+    }
+
+    private void OnBuffetClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        _pendingBarRequest = null;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
     }
 }

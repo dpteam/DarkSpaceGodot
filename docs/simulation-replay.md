@@ -25,14 +25,46 @@ ReplayResult result = SimulationReplay.Run(0x51A7UL, 1.0 / 60.0, 180, commands);
 
 Типы находятся в namespace `DarkSpace.Core.Simulation`.
 
-## Канонизация v7 (история v6/v5/v4/v3)
+## Канонизация v8 (история v7/v6/v5/v4/v3)
 
 `SnapshotDigest.Compute` сериализует наблюдаемый снимок с invariant culture, рекурсивно сортирует
 ключи объектов JSON через ordinal comparison, сохраняет порядок массивов и считает SHA-256 UTF-8.
 Перед JSON записывается версия формата и LF. Результат — 64 hex-символа в нижнем регистре.
-Порядок вставки ключей Cargo/TradeCargo и текущая культура ОС не влияют на результат.
+Порядок вставки ключей Cargo/TradeCargo/OrdersByItem/TakeawayItems и текущая культура ОС не влияют
+на результат.
 
-**v7 (системы полёта: автонавигация и «Каскадёр»):**
+**v8 (буфет станции «здесь или с собой»):**
+
+- `SnapshotDigest.FormatVersion = "darkspace-snapshot-v8"`, `DecimalPlaces = 12` (без изменений
+  относительно v5/v6/v7: 1e-12 AU ≈ 0.15 м).
+- В `SimulationSnapshot` **последним** полем добавлен `BuffetSnapshot Buffet`:
+  - `double SpentCredits` — потрачено в буфете за смену (включая предрейсовые заказы), кр.;
+  - `int OrdersHere` — заказов «здесь» за смену;
+  - `int OrdersTakeaway` — заказов «с собой» за смену;
+  - `IReadOnlyDictionary<int, int> OrdersByItem` — счётчик заказов по id позиции 0..4
+    (0 чай, 1 компот, 2 кофе, 3 рационы, 4 борщ; все 5 ключей присутствуют, порядок ключей не важен);
+  - `IReadOnlyDictionary<int, int> TakeawayItems` — личный запас «с собой» по id позиции 0..4
+    (переносится между сменами `NextRun`, продажа еды обратно не предусмотрена; у борща всегда 0).
+- В покое (новый мир без предрейсовых покупок): `SpentCredits = 0`, `OrdersHere = 0`,
+  `OrdersTakeaway = 0`, `OrdersByItem = {0..4: 0}`, `TakeawayItems = {0..4: 0}`.
+- Команда `BarOrderCommand(PlayerId, Sequence, ItemId, Takeaway)` добавлена в `CommandType`
+  (`BarOrder`, в конец), `CommandCodec` (`itemId`, `takeaway`), `NetCommandHelper` (нормализация
+  `PlayerId`) и `RolePolicy` (роль `Quartermaster`; хост и `freeAccess` — как обычно). В ядре
+  заказ требует активной смены, стыковки со станцией и не уничтоженного корабля; проверяет меню
+  (`BarMenu`), режим (борщ «Орбита» — только здесь) и кредиты; списывает цену, пишет счётчики и
+  добавляет уведомления `bar-order-here` / `bar-order-takeaway` (Success), `bar-order-credits` /
+  `bar-order-denied` (Warning), а после 5-й позиции «здесь» за смену — `bar-order-fifth` (Info).
+- `WorldSimulation`/`GameServer` получили опциональные аддитивные параметры `startingCredits` и
+  `initialBuffet` (в конце сигнатуры; по умолчанию `null` — прежнее поведение и прежние снимки).
+  `ApplyNextRun` сбрасывает счётчики буфета смены, но сохраняет `TakeawayItems` и возвращает
+  кредиты к `StartingCredits` (1000).
+- Тесты `DigestV8Tests` проверяют изменение hash при изменении каждого нового поля, независимость от
+  порядка ключей словарей и round-trip `MessageCodec`; `BuffetTests` — меню, валидацию, отказы,
+  счётчики, пятый заказ, перенос «с собой» через `NextRun`, `startingCredits`/`initialBuffet`,
+  `GameServer` и культуронезависимость текстов; `DigestV6Tests`, `DigestV7Tests`,
+  `ScalePhysicsTests`, `SimulationReplayTests` обновлены на версию v8.
+
+**v7 (системы полёта: автонавигация и «Каскадёр» — историческая схема):**
 
 - `SnapshotDigest.FormatVersion = "darkspace-snapshot-v7"`, `DecimalPlaces = 12` (без изменений
   относительно v5/v6: 1e-12 AU ≈ 0.15 м).
@@ -112,7 +144,7 @@ double между Windows и Linux (v1: Windows `fdc59111…`, Linux `72b4a76e�
 симуляции, репутацию, отложенные команды или конфигурацию: это не save/checkpoint и не полный
 state hash.
 
-## Golden flight v7
+## Golden flight v8
 
 Тест `SimulationReplayTests.EliteFlight_MatchesReviewedGolden` фиксирует:
 
@@ -134,21 +166,25 @@ state hash.
   (11 с прошло), `Run.QuotaCredits = 2500`, `EarnedCredits = 0`, счётчики 0, `Mission = null`,
   `MissionOffers` — 3 детерминированных предложения для системы 0, `Notices` — одно уведомление
   `run-started` (Id 1, Info), `Reputation` — 4 фракции по 0, `TradeCargoCapacity = 50`;
-- новые поля v7 на 660-м тике: `SpeedMode = Impulse`, `CascadeDrive` — `Phase = Idle`, `ChargeProgress = 0`,
+- новые поля v7 на 660-м тике (без изменений в v8): `SpeedMode = Impulse`, `CascadeDrive` — `Phase = Idle`, `ChargeProgress = 0`,
   `Stage = 0`, `StageProgress = 0`, `CooldownRemainingSeconds = 0`, `CooldownSeconds = 10`,
   `TargetKind = None`, `TargetBodyIndex = -1`, `FuelCost = 0`, `Reason = ""`; `AutoNav` — `Active = false`,
   `Phase = Idle`, `TargetKind = None`, `TargetBodyIndex = -1`, `DistanceAu = 0`, `Progress = 0`,
-  `EtaSeconds = 0`, `FuelRequired = 0`, `FuelSufficient = true`, `Reason = ""`.
+  `EtaSeconds = 0`, `FuelRequired = 0`, `FuelSufficient = true`, `Reason = ""`;
+- новые поля v8 на 660-м тике (сценарий не заказывает в буфете): `Buffet` — `SpentCredits = 0`,
+  `OrdersHere = 0`, `OrdersTakeaway = 0`, `OrdersByItem = {0:0, 1:0, 2:0, 3:0, 4:0}`,
+  `TakeawayItems = {0:0, 1:0, 2:0, 3:0, 4:0}`.
 
-Hash:
+Hash v8:
 
 ```text
-a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e
+e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
 ```
 
-> Hash v7 пересчитан и проверен вручную после добавления полей систем полёта (схема
-> `darkspace-snapshot-v7`, 12 знаков, поля `SpeedMode`, `CascadeDrive`, `AutoNav`). Физика V2,
-> профиль корабля и сценарий не менялись, поэтому Speed/Fuel/Position совпадают с v5/v6: корабль
+> Hash v8 пересчитан и проверен вручную после добавления поля буфета `Buffet` (схема
+> `darkspace-snapshot-v8`, 12 знаков; поля `SpentCredits`/`OrdersHere`/`OrdersTakeaway`/
+> `OrdersByItem`/`TakeawayItems` в покое нулевые). Физика V2, профиль корабля и сценарий не
+> менялись, поэтому Speed/Fuel/Position и поля v7/M0 совпадают с v7/v6/v5: корабль
 > стартует в 20 км от станции в локальном фрейме планеты-хозяина; примерно на 55-м тике выходит
 > из зоны фрейма, скорость преобразуется `v_inertial = v_rel + v_планеты` (добавляется орбитальная
 > скорость планеты ≈ 0.0148 AU/с — физически непрерывный выход без искусственного скачка, но с
@@ -156,7 +192,8 @@ a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e
 > тягой −0.6 при `F/m(t)` гасится ≈ 0.0136 AU/с, остаётся `0.00106014 AU/с`. Топливо расходуется
 > ровно 10 с · 0.6 · (0.45/0.54) = 5.0 массы → `Fuel = 45.0` (топливный ребаланс изменил только
 > `SupercruiseFuelRate`, стоимости посадки/взлёта и цену заправки, но не импульсный профиль).
-> Прежние хеши: v6 (M0 «Смена», без полей систем полёта) —
+> Прежние хеши: v7 (системы полёта, без поля `Buffet`) —
+> `a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e`; v6 (M0 «Смена», без полей систем полёта) —
 > `933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e`; промежуточный локальный
 > v6 под `ru-RU` до фикса культуры `DescriptionGenerator` —
 > `5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436`; v5 (схема с `Landing`, без
@@ -172,8 +209,9 @@ a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e
 
 - Повторные прогоны и прогон после CommandCodec round-trip совпадают для EliteAligned/Newtonian
   (включая `TakeOffCommand`, `AcceptMissionCommand`, `AbandonMissionCommand`, `RefuelCommand`,
-  `NextRunCommand`, `AbandonRunCommand`, `SetAutoNavigateCommand`, `SetCascadeDriveCommand`;
-  см. `CommandCodecTests`, `DigestV6Tests`, `DigestV7Tests`, `AutoNavTests`, `CascadeDriveTests`).
+  `NextRunCommand`, `AbandonRunCommand`, `SetAutoNavigateCommand`, `SetCascadeDriveCommand`,
+  `BarOrderCommand`; см. `CommandCodecTests`, `DigestV6Tests`, `DigestV7Tests`, `DigestV8Tests`,
+  `BuffetTests`, `AutoNavTests`, `CascadeDriveTests`).
 - Проверяются изменение input/seed/profile/mode, порядок команд, границы тиков и ошибочные аргументы.
 - GitHub Actions запускает общий unit suite на Linux и replay suite отдельно на Windows.
 - Локальный результат Windows не доказывает кроссплатформенный детерминизм. Отличия libm/CPU/runtime

@@ -34,6 +34,20 @@ public sealed class CommandCodecTests
         yield return new object[] { new SetAutoNavigateCommand(1, 80, false) };
         yield return new object[] { new SetCascadeDriveCommand(1, 81, true) };
         yield return new object[] { new SetCascadeDriveCommand(1, 82, false) };
+        yield return new object[] { new BarOrderCommand(1, 83, 0, false) };
+        yield return new object[] { new BarOrderCommand(2, 84, 1, true) };
+        yield return new object[] { new BarOrderCommand(3, 85, 4, false) };
+    }
+
+    [Fact]
+    public void BarOrder_RoundTripsItemAndTakeaway()
+    {
+        var command = new BarOrderCommand(1, 90, 2, true);
+        string json = CommandCodec.Encode(command);
+        Assert.Contains("\"type\":\"BarOrder\"", json);
+        Assert.Contains("\"itemId\":2", json);
+        Assert.Contains("\"takeaway\":true", json);
+        Assert.Equal(command, CommandCodec.Decode(json));
     }
 
     [Theory]

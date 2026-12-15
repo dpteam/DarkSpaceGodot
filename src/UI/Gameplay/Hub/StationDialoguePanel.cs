@@ -60,6 +60,7 @@ public partial class StationDialoguePanel : Control
     private const int MaxTextLines = 3;
     private const int MaxVisibleChoices = 4;
     private const double RevealCharsPerSecond = 75.0;
+    private const float BlipEveryChars = 3f;
     private const string FooterHints = "W/S или ↑/↓ — выбор · Enter/Space/E — далее · 1–4 — пункт · Esc — закрыть";
 
     private static readonly Color PixelDark = new(0.035f, 0.045f, 0.07f, 1f);
@@ -72,6 +73,7 @@ public partial class StationDialoguePanel : Control
     private string _fullText = string.Empty;
     private string _fittedText = string.Empty;
     private float _revealChars;
+    private float _lastBlipReveal;
     private int _selected;
     private int _choiceCount;
     private string _statusLine = string.Empty;
@@ -87,6 +89,12 @@ public partial class StationDialoguePanel : Control
 
     /// <summary>Выбран вариант с смысловым действием (дублирует <see cref="ChoiceSelected"/> для интегратора).</summary>
     public event Action<string, StationNpcAction>? ChoiceActivated;
+
+    /// <summary>
+    /// Тик печати текста (примерно каждые 3 символа, ~40 мс): интегратор играет короткий
+    /// процедурный «голосовой» блип под вид текущего NPC (см. <c>AudioDirector.PlayVoiceBlip</c>).
+    /// </summary>
+    public event Action? TextBlip;
 
     /// <summary>Открыта ли панель в данный момент.</summary>
     public bool IsOpen => _isOpen;
@@ -421,6 +429,12 @@ public partial class StationDialoguePanel : Control
 
         float step = (float)Math.Max(0.0, delta) * (float)RevealCharsPerSecond;
         _revealChars = MathF.Min(_fittedText.Length, _revealChars + step);
+        if (_revealChars - _lastBlipReveal >= BlipEveryChars)
+        {
+            _lastBlipReveal = _revealChars;
+            TextBlip?.Invoke();
+        }
+
         QueueRedraw();
     }
 
@@ -653,6 +667,7 @@ public partial class StationDialoguePanel : Control
             ? _fullText
             : StationHubUiTheme.FitMultiline(font, _fullText, textWidth, TextFontSize, MaxTextLines, out _);
         _revealChars = 0f;
+        _lastBlipReveal = 0f;
         _selected = 0;
         _choiceCount = Math.Min(node.Choices.Count, MaxVisibleChoices);
         QueueRedraw();

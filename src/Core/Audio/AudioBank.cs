@@ -10,6 +10,12 @@ public static class AudioBank
     /// <param name="variant">Вариант (для <see cref="UiCue.Type"/> — 0..3).</param>
     public static PcmBuffer RenderUi(UiCue cue, int variant = 0) => UiSynth.Render(cue, variant);
 
+    /// <summary>Рендерит «голосовой» блип диалога NPC (тембр по виду NPC, вариант 0..3).</summary>
+    /// <param name="kind">Тембр.</param>
+    /// <param name="variant">Вариант 0..3.</param>
+    public static PcmBuffer RenderVoiceBlip(VoiceBlipKind kind, int variant = 0)
+        => UiSynth.RenderVoiceBlip(kind, variant);
+
     /// <summary>Рендерит все 4 варианта терминального тика <see cref="UiCue.Type"/>.</summary>
     public static PcmBuffer[] RenderTypeVariants()
     {

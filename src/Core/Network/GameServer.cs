@@ -36,12 +36,25 @@ public sealed class GameServer
     /// <see langword="null"/> — обычное поведение (доска без активного контракта). Неверный индекс
     /// отклоняется безопасно: контракт не активируется, в ленту добавляется <c>mission-accept-denied</c>.
     /// </param>
-    public GameServer(ulong worldSeed, int runIndex = 0, int? initialMissionOfferIndex = null)
+    /// <param name="startingCredits">
+    /// Необязательный стартовый баланс кредитов (предрейсовые покупки в хабе станции; <see langword="null"/> — 1000).
+    /// </param>
+    /// <param name="initialBuffet">
+    /// Необязательное стартовое состояние буфета (счётчики и запас «с собой» из предрейсового хаба; <see langword="null"/> — пусто).
+    /// </param>
+    public GameServer(
+        ulong worldSeed,
+        int runIndex = 0,
+        int? initialMissionOfferIndex = null,
+        double? startingCredits = null,
+        DarkSpace.Core.Simulation.Buffet.BuffetSnapshot? initialBuffet = null)
     {
         _simulation = new WorldSimulation(
             worldSeed,
             runIndex: runIndex,
-            initialMissionOfferIndex: initialMissionOfferIndex);
+            initialMissionOfferIndex: initialMissionOfferIndex,
+            startingCredits: startingCredits,
+            initialBuffet: initialBuffet);
     }
 
     /// <summary>

@@ -71,6 +71,9 @@ public sealed class NetRolePolicyTests
         Assert.True(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.SellCommodity, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.BuyItem, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.SellItem, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.BarOrder, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.BarOrder, false, false));
+        Assert.False(RolePolicy.IsAllowed(NetRole.Navigator, CommandType.BarOrder, false, false));
         Assert.False(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.Move, false, false));
         Assert.False(RolePolicy.IsAllowed(NetRole.Quartermaster, CommandType.SetTarget, false, false));
 

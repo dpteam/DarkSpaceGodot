@@ -40,6 +40,7 @@ internal static class NetCommandHelper
             AbandonRunCommand c => new AbandonRunCommand(playerId, c.Sequence),
             SetAutoNavigateCommand c => new SetAutoNavigateCommand(playerId, c.Sequence, c.Engage),
             SetCascadeDriveCommand c => new SetCascadeDriveCommand(playerId, c.Sequence, c.Engage),
+            BarOrderCommand c => new BarOrderCommand(playerId, c.Sequence, c.ItemId, c.Takeaway),
             _ => throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}."),
         };
     }

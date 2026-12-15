@@ -103,6 +103,10 @@ public static class CommandCodec
             case SetCascadeDriveCommand cascadeDrive:
                 obj["engage"] = cascadeDrive.Engage;
                 break;
+            case BarOrderCommand barOrder:
+                obj["itemId"] = barOrder.ItemId;
+                obj["takeaway"] = barOrder.Takeaway;
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -168,6 +172,7 @@ public static class CommandCodec
                 CommandType.AbandonRun => new AbandonRunCommand(playerId, sequence),
                 CommandType.SetAutoNavigate => new SetAutoNavigateCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 CommandType.SetCascadeDrive => new SetCascadeDriveCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
+                CommandType.BarOrder => new BarOrderCommand(playerId, sequence, (int?)obj["itemId"] ?? -1, (bool?)obj["takeaway"] ?? false),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }

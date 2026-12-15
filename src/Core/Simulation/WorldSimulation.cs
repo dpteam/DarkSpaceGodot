@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Economy;
@@ -138,6 +139,7 @@ public sealed partial class WorldSimulation
     private readonly Dictionary<FactionType, int> _reputation = new();
     private readonly ShipPhysicsProfile _profile;
     private readonly Archi16Machine _computer = new();
+    private readonly BarLedger _bar = new();
 
     // Смена «Смена»: контракты, таймер, квота, уведомления и итоги «Полётного листа».
     private IReadOnlyList<MissionOffer> _offers = Array.Empty<MissionOffer>();
@@ -377,6 +379,9 @@ public sealed partial class WorldSimulation
     /// <summary>Текущая доска предложений контрактов.</summary>
     public IReadOnlyList<MissionOffer> MissionOffers => _offers;
 
+    /// <summary>Счётчики буфета «Усталый штурман» и личный запас «с собой» (копия для UI/снимка).</summary>
+    public BuffetSnapshot Buffet => _bar.Capture();
+
     /// <summary>Занято единиц торгового трюма (сумма количеств в <see cref="TradeCargo"/>).</summary>
     public int TradeCargoUsed
     {
@@ -405,16 +410,32 @@ public sealed partial class WorldSimulation
     /// <see langword="null"/> — обычное поведение без активного контракта; неизвестный индекс безопасно
     /// отклоняется уведомлением <c>mission-accept-denied</c>.
     /// </param>
-    /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен.</exception>
+    /// <param name="startingCredits">
+    /// Необязательный стартовый баланс кредитов (предрейсовые покупки в хабе станции, например буфет):
+    /// <see langword="null"/> — <see cref="StartingCredits"/> (1000). Должен быть конечным и неотрицательным.
+    /// </param>
+    /// <param name="initialBuffet">
+    /// Необязательное стартовое состояние буфета (счётчики и личный запас «с собой» из предрейсового хаба):
+    /// <see langword="null"/> — пусто; иначе переносится в снимок тика 0 (см. <see cref="BuffetSnapshot"/>).
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен или <paramref name="startingCredits"/> недопустим.</exception>
+    /// <exception cref="ArgumentException">Если <paramref name="initialBuffet"/> содержит некорректные данные.</exception>
     public WorldSimulation(
         ulong worldSeed,
         ShipPhysicsProfile? profile = null,
         int runIndex = 0,
-        int? initialMissionOfferIndex = null)
+        int? initialMissionOfferIndex = null,
+        double? startingCredits = null,
+        BuffetSnapshot? initialBuffet = null)
     {
         if (runIndex < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(runIndex), runIndex, "Номер смены не может быть отрицательным.");
+        }
+
+        if (startingCredits is double creditsValue && (!double.IsFinite(creditsValue) || creditsValue < 0.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(startingCredits), creditsValue, "Стартовый баланс должен быть конечным и неотрицательным.");
         }
 
         WorldSeed = worldSeed;
@@ -427,6 +448,16 @@ public sealed partial class WorldSimulation
         SetCurrentSystem(0, 0);
         _computer.TryLoadBuiltIn(DefaultComputerProgramId);
         ResetRunProgress();
+        if (startingCredits is double credits)
+        {
+            Credits = credits;
+        }
+
+        if (initialBuffet is not null)
+        {
+            _bar.Restore(initialBuffet);
+        }
+
         AddNotice(NoticeKind.Info, "run-started", RunBriefingText());
         if (initialMissionOfferIndex is int offerIndex)
         {
@@ -1235,7 +1266,8 @@ public sealed partial class WorldSimulation
             TradeCargoCapacity,
             SpeedMode,
             CaptureCascadeDriveSnapshot(),
-            CaptureAutoNavSnapshot());
+            CaptureAutoNavSnapshot(),
+            _bar.Capture());
     }
 
     /// <summary>Формирует наблюдаемое состояние смены и итогов для снимка.</summary>
@@ -1494,6 +1526,10 @@ public sealed partial class WorldSimulation
                 }
 
                 ApplyCascadeDrive(cascadeDrive);
+                break;
+
+            case BarOrderCommand barOrder:
+                ApplyBarOrder(barOrder);
                 break;
         }
     }
@@ -2036,6 +2072,7 @@ public sealed partial class WorldSimulation
         _time10Warned = false;
         _lowFuelWarned = false;
         _fuelEmptyNotified = false;
+        _bar.ResetRunCounters();
     }
 
     /// <summary>Добавляет уведомление с монотонным Id и ограничивает длину ленты.</summary>
@@ -2613,6 +2650,47 @@ public sealed partial class WorldSimulation
             NoticeKind.Success,
             "refuel",
             "Заправка: +" + InvariantText.Number(missing) + " ед. за " + InvariantText.Int(cost) + " кр.");
+    }
+
+    private void ApplyBarOrder(BarOrderCommand command)
+    {
+        if (Destroyed)
+        {
+            AddNotice(NoticeKind.Warning, BarOrderRules.DeniedCode, "Буфет закрыт: корабль уничтожен.");
+            return;
+        }
+
+        if (_runStatus != RunStatus.Active)
+        {
+            AddNotice(NoticeKind.Warning, BarOrderRules.DeniedCode, "Смена закрыта: буфет больше не обслуживает.");
+            return;
+        }
+
+        if (!DockedStation)
+        {
+            AddNotice(NoticeKind.Warning, BarOrderRules.DeniedCode, "Буфет только на станции. Состыкуйтесь (G).");
+            return;
+        }
+
+        BarOrderOutcome outcome = BarOrderRules.Evaluate(command.ItemId, command.Takeaway, Credits);
+        if (!outcome.Success || outcome.Item is null)
+        {
+            AddNotice(NoticeKind.Warning, outcome.Code, outcome.Text);
+            return;
+        }
+
+        Credits -= outcome.PriceCredits;
+        if (Math.Abs(Credits) < 1e-9)
+        {
+            Credits = 0.0;
+        }
+
+        _bar.Record(outcome.Item, command.Takeaway);
+        AddNotice(NoticeKind.Success, outcome.Code, outcome.Text);
+        if (!command.Takeaway && _bar.OrdersHere == 5)
+        {
+            AddNotice(NoticeKind.Info, BarOrderRules.FifthOrderCode, BarOrderRules.FifthOrderLine);
+        }
     }
 
     private void ApplyAbandonRun()

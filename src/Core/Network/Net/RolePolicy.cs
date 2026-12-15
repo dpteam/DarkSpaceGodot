@@ -16,7 +16,7 @@ public enum NetRole
     /// <summary>Штурман: цель, автопилот, «Каскадёр», бортовой ПК.</summary>
     Navigator = 2,
 
-    /// <summary>Квартирмейстер: контракты, рынок, заправка.</summary>
+    /// <summary>Квартирмейстер: контракты, рынок, заправка, буфет.</summary>
     Quartermaster = 3,
 }
 
@@ -114,6 +114,7 @@ public static class RolePolicy
         CommandType.SellCommodity,
         CommandType.BuyItem,
         CommandType.SellItem,
+        CommandType.BarOrder,
     };
 
     /// <summary>Команды роли <see cref="NetRole.Crew"/> (только универсальный чат).</summary>

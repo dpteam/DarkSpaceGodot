@@ -96,6 +96,25 @@ public enum UiCue
     TargetLock,
 }
 
+/// <summary>Тембр процедурного «голосового» блипа NPC в диалоге (шина UI).</summary>
+public enum VoiceBlipKind
+{
+    /// <summary>Человек — мягкий треугольный тон.</summary>
+    Human = 0,
+
+    /// <summary>Киборг — квадратный биткраш-тон.</summary>
+    Cyborg = 1,
+
+    /// <summary>Рептилоид — шипящий полосовой шум.</summary>
+    Reptilian = 2,
+
+    /// <summary>Насекомоид — двойной высокий щелчок-чириканье.</summary>
+    Insectoid = 3,
+
+    /// <summary>Энергетическая сущность — синус с вибрато.</summary>
+    EnergyBeing = 4,
+}
+
 /// <summary>Одноразовые SFX (шина SFX/Space в зависимости от кью).</summary>
 public enum SfxCue
 {

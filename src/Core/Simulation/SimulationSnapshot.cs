@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Physics;
@@ -55,6 +56,7 @@ namespace DarkSpace.Core.Simulation;
 /// <param name="SpeedMode">Явный режим скорости: Impulse / Supercruise / Cascade; добавлено в v7.</param>
 /// <param name="CascadeDrive">Состояние внутрисистемного гиперпривода «Каскадёр»; добавлено в v7.</param>
 /// <param name="AutoNav">Состояние детерминированной автонавигации к выбранной цели; добавлено в v7.</param>
+/// <param name="Buffet">Счётчики буфета «Усталый штурман» и личный запас «с собой»; добавлено в v8.</param>
 public sealed record SimulationSnapshot(
     ulong WorldSeed,
     long Tick,
@@ -96,4 +98,5 @@ public sealed record SimulationSnapshot(
     int TradeCargoCapacity,
     FlightSpeedMode SpeedMode,
     CascadeDriveSnapshot CascadeDrive,
-    AutoNavSnapshot AutoNav);
+    AutoNavSnapshot AutoNav,
+    BuffetSnapshot Buffet);

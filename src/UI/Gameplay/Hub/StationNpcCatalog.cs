@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -69,7 +70,52 @@ public enum StationNpcAction
 
     /// <summary>Шуточная косметическая печать «Бэкап души сделан» (без изменения баланса и репутации).</summary>
     MonkBlessing,
+
+    /// <summary>Открыть панель заказа буфета «здесь или с собой» (<c>BuffetOrderPanel</c>).</summary>
+    BarOrder,
 }
+
+/// <summary>
+/// Память NPC о прошлых визитах в рамках сессии хаба (счётчики и последние заказы; в снимок не входит).
+/// </summary>
+/// <param name="PriorVisits">Сколько раз игрок уже говорил с этим NPC до текущего визита (0 — первый).</param>
+/// <param name="LastHereItemId">Id последней позиции, заказанной «здесь» (<see cref="BarMenu"/>), или -1.</param>
+/// <param name="LastTakeawayItemId">Id последней позиции «с собой» или -1.</param>
+/// <param name="BarOrdersHere">Сколько заказов «здесь» сделано в этой сессии.</param>
+/// <param name="ContractsAccepted">Сколько контрактов принято в этой сессии хаба.</param>
+/// <param name="SoulBackedUp">Была ли уже поставлена печать «Бэкап души сделан».</param>
+public sealed record NpcMemory(
+    int PriorVisits = 0,
+    int LastHereItemId = -1,
+    int LastTakeawayItemId = -1,
+    int BarOrdersHere = 0,
+    int ContractsAccepted = 0,
+    bool SoulBackedUp = false);
+
+/// <summary>
+/// Сводка «грехов смены» для исповеди-2.0 (diff): контракты, топливо, заправка и буфет.
+/// </summary>
+/// <param name="RunActive">Идёт ли активная смена (в предрейсовом хабе — <see langword="false"/>).</param>
+/// <param name="MissionsCompleted">Сдано контрактов.</param>
+/// <param name="MissionsFailed">Провалено контрактов всего.</param>
+/// <param name="MissionsAbandoned">Расторгнуто контрактов.</param>
+/// <param name="MissionsExpired">Просрочено контрактов.</param>
+/// <param name="FuelBurned">Сожжено топлива за смену (ед.).</param>
+/// <param name="RefuelSpentCredits">Потрачено на заправку (кр.).</param>
+/// <param name="BarSpentCredits">Потрачено в буфете (кр.).</param>
+/// <param name="BarOrders">Заказов в буфете за смену.</param>
+/// <param name="EarnedCredits">Заработано контрактами (кр.).</param>
+public sealed record ConfessionSummary(
+    bool RunActive,
+    int MissionsCompleted,
+    int MissionsFailed,
+    int MissionsAbandoned,
+    int MissionsExpired,
+    double FuelBurned,
+    double RefuelSpentCredits,
+    double BarSpentCredits,
+    int BarOrders,
+    double EarnedCredits);
 
 /// <summary>
 /// Процедурное описание пиксельного портрета NPC (16×16 «пикселей», рисует панель диалога).
@@ -270,6 +316,8 @@ public sealed class StationNpcCatalog
     /// <summary>Максимальная длина подписи выбора (символов).</summary>
     public const int MaxChoiceTextLength = 42;
 
+
+
     /// <summary>Стабильный список id ролей в порядке генерации.</summary>
     public static readonly IReadOnlyList<string> StableIds = new[]
     {
@@ -429,6 +477,200 @@ public sealed class StationNpcCatalog
     /// <summary>Проверяет наличие NPC с указанным id (с учётом алиасов <c>traveler</c> и <c>confessor</c>).</summary>
     /// <param name="id">Идентификатор роли.</param>
     public bool Contains(string? id) => Find(id) is not null;
+
+    /// <summary>Пустая сводка исповеди для предрейсового хаба (смена ещё не открыта).</summary>
+    public static ConfessionSummary PreRunConfession { get; } = new(false, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0, 0.0);
+
+    /// <summary>
+    /// Возвращает копию NPC с репликой-колбэком о прошлых визитах в корневом узле (B1 «Память NPC»).
+    /// Чистая детерминированная функция: при <see cref="NpcMemory.PriorVisits"/> ≤ 0 возвращает исходного NPC;
+    /// иначе заменяет последнюю реплику <c>root</c> (или дописывает третью) и сохраняет все выборы/переходы.
+    /// </summary>
+    /// <param name="npc">Исходный NPC из каталога.</param>
+    /// <param name="memory">Накопленная память сессии по этому NPC.</param>
+    /// <returns>NPC с обновлённым корневым узлом (или исходный, если менять нечего).</returns>
+    public static StationNpc WithMemory(StationNpc npc, NpcMemory memory)
+    {
+        ArgumentNullException.ThrowIfNull(npc);
+        ArgumentNullException.ThrowIfNull(memory);
+        if (memory.PriorVisits <= 0)
+        {
+            return npc;
+        }
+
+        string? line = BuildMemoryLine(npc.Role, memory);
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return npc;
+        }
+
+        if (line.Length > MaxLineLength)
+        {
+            line = "С возвращением. Архитектор всё ещё в отпуске, но я на месте.";
+        }
+
+        var nodes = new List<StationDialogueNode>(npc.Nodes.Count);
+        foreach (StationDialogueNode node in npc.Nodes)
+        {
+            if (!string.Equals(node.Id, npc.RootNodeId, StringComparison.Ordinal))
+            {
+                nodes.Add(node);
+                continue;
+            }
+
+            var lines = new List<string>(node.Lines);
+            if (lines.Count >= MaxNodeLines)
+            {
+                lines[MaxNodeLines - 1] = line;
+            }
+            else
+            {
+                lines.Add(line);
+            }
+
+            nodes.Add(new StationDialogueNode(node.Id, lines, node.Choices));
+        }
+
+        return CloneWithNodes(npc, nodes);
+    }
+
+    private static string BuildMemoryLine(StationNpcRole role, NpcMemory memory)
+    {
+        switch (role)
+        {
+            case StationNpcRole.Bartender:
+                if (memory.BarOrdersHere >= 3)
+                {
+                    return "Ты сегодня уже " + memory.BarOrdersHere.ToString(CultureInfo.InvariantCulture)
+                        + " раз у стойки. Чай не заменяет сон, но помогает.";
+                }
+
+                if (BarMenu.Find(memory.LastHereItemId) is { } usual)
+                {
+                    return "Как обычно? " + usual.Name + " — " + usual.PriceCredits.ToString(CultureInfo.InvariantCulture)
+                        + " кр. Здесь или с собой?";
+                }
+
+                if (BarMenu.Find(memory.LastTakeawayItemId) is { } takeaway)
+                {
+                    return "С прошлого раза помню: " + takeaway.Name + " с собой. Повторим?";
+                }
+
+                return "Снова ты. Компот «Тёмный Разрыв» всё ещё 6 кр. — здесь или с собой?";
+            case StationNpcRole.Clerk:
+                if (memory.ContractsAccepted > 0)
+                {
+                    return "Опять за контрактами? Оформлено уже "
+                        + memory.ContractsAccepted.ToString(CultureInfo.InvariantCulture)
+                        + ", печать ещё тёплая.";
+                }
+
+                return "Опять за контрактами? Доска та же, сроки те же — Архитектор не меняет привычек.";
+            case StationNpcRole.Monk:
+                return memory.SoulBackedUp
+                    ? "Снова вы. Печать на месте? Бэкап души не имеет срока годности."
+                    : "Снова вы. Исповедь во второй раз — это уже не грех, а отчётность.";
+            case StationNpcRole.Preacher:
+                return "Вы уже приходили. Второй визит — это уже не исповедь, а плановый аудит.";
+            case StationNpcRole.Engineer:
+                return "Снова ты. Бак помнит каждую заправку. Я, к сожалению, тоже.";
+            case StationNpcRole.Passenger:
+                return "Вы всё ещё здесь? А я всё ещё жду рейс. У нас с вами разный Архитектор.";
+            default:
+                return "Единица учёта распознана: визит №"
+                    + (memory.PriorVisits + 1).ToString(CultureInfo.InvariantCulture) + ". Одобрение: условное.";
+        }
+    }
+
+    /// <summary>
+    /// Возвращает копию монаха с узлом <c>confess</c>, заменённым на шуточный «diff грехов смены» (A6):
+    /// сдано/расторгнуто/просрочено, сожжённое топливо, заправка и буфет. Только косметика/текст.
+    /// </summary>
+    /// <param name="npc">NPC-монах из каталога (для других ролей возвращается как есть).</param>
+    /// <param name="summary">Сводка смены из снимка или <see cref="PreRunConfession"/>.</param>
+    /// <returns>NPC с обновлённым узлом <c>confess</c> (выборы и переходы сохраняются).</returns>
+    public static StationNpc WithConfessionDiff(StationNpc npc, ConfessionSummary summary)
+    {
+        ArgumentNullException.ThrowIfNull(npc);
+        ArgumentNullException.ThrowIfNull(summary);
+        if (npc.Role != StationNpcRole.Monk)
+        {
+            return npc;
+        }
+
+        var nodes = new List<StationDialogueNode>(npc.Nodes.Count);
+        foreach (StationDialogueNode node in npc.Nodes)
+        {
+            if (!string.Equals(node.Id, "confess", StringComparison.Ordinal))
+            {
+                nodes.Add(node);
+                continue;
+            }
+
+            nodes.Add(new StationDialogueNode(node.Id, BuildConfessionLines(summary), node.Choices));
+        }
+
+        return CloneWithNodes(npc, nodes);
+    }
+
+    private static IReadOnlyList<string> BuildConfessionLines(ConfessionSummary s)
+    {
+        if (!s.RunActive)
+        {
+            return new[]
+            {
+                "Смена ещё не открыта: в журнале ноль грехов. Девственная бухгалтерия.",
+                "Как откроется — приходи: diff посчитаю по топливу, контрактам и буфету.",
+            };
+        }
+
+        int total = s.MissionsFailed + s.MissionsAbandoned + s.MissionsExpired
+            + (s.BarOrders > 0 ? 1 : 0)
+            + (s.FuelBurned > 0.05 ? 1 : 0)
+            + 1;
+        string line1 = "Diff грехов: +сдано ×" + s.MissionsCompleted.ToString(CultureInfo.InvariantCulture)
+            + ", −расторгнуто ×" + s.MissionsAbandoned.ToString(CultureInfo.InvariantCulture)
+            + ", −просрочено ×" + s.MissionsExpired.ToString(CultureInfo.InvariantCulture) + ".";
+        string line2 = "Топливо сожжено " + s.FuelBurned.ToString("0.0", CultureInfo.InvariantCulture)
+            + " ед., заправка " + s.RefuelSpentCredits.ToString("0.##", CultureInfo.InvariantCulture)
+            + " кр., буфет " + s.BarSpentCredits.ToString("0.##", CultureInfo.InvariantCulture) + " кр.";
+        string line3 = "К списанию: " + total.ToString(CultureInfo.InvariantCulture)
+            + " грех(ов). Печать «Бэкап сделан» — бесплатно.";
+        if (line1.Length > MaxLineLength)
+        {
+            line1 = "Diff грехов: +×" + s.MissionsCompleted.ToString(CultureInfo.InvariantCulture)
+                + " сдано, −×" + s.MissionsFailed.ToString(CultureInfo.InvariantCulture) + " провалено.";
+        }
+
+        if (line2.Length > MaxLineLength)
+        {
+            line2 = "Топливо " + s.FuelBurned.ToString("0.0", CultureInfo.InvariantCulture)
+                + " ед., заправка " + s.RefuelSpentCredits.ToString("0.##", CultureInfo.InvariantCulture)
+                + " кр., буфет " + s.BarSpentCredits.ToString("0.##", CultureInfo.InvariantCulture) + " кр.";
+        }
+
+        if (line3.Length > MaxLineLength)
+        {
+            line3 = "К списанию: " + total.ToString(CultureInfo.InvariantCulture) + ". Отпущение бесплатно.";
+        }
+
+        return new[] { line1, line2, line3 };
+    }
+
+    private static StationNpc CloneWithNodes(StationNpc npc, IReadOnlyList<StationDialogueNode> nodes)
+        => new(
+            npc.Id,
+            npc.Role,
+            npc.DisplayName,
+            npc.RoleTitle,
+            npc.Species,
+            npc.Shtuka,
+            npc.AccentRgb,
+            npc.Portrait,
+            npc.Greeting,
+            npc.SmallTalk,
+            npc.RootNodeId,
+            nodes);
 
     /// <summary>Возвращает русскую подпись вида/расы NPC.</summary>
     /// <param name="species">Вид NPC.</param>
@@ -936,20 +1178,21 @@ public sealed class StationNpcCatalog
                     "drink",
                     new[]
                     {
-                        "Есть компот «Тёмный Разрыв» и чай «Калибровка Души». Оба без обещаний.",
-                        "Первый — прохладный. Второй — тёплый. Оба напоминают, что ты ещё жив.",
+                        "Чай — 8 кр., компот — 6 кр., борщ — 15 кр. Здесь или с собой?",
+                        "Всё, кроме борща, можно здесь или с собой. Борщ — только здесь.",
                     },
+                    Choice("bartender.order", "Сделать заказ (здесь или с собой)", null, StationNpcAction.BarOrder),
                     Choice("bartender.drink.kompot", "Компот «Тёмный Разрыв»", "kompot"),
                     Choice("bartender.drink.tea", "Чай «Калибровка Души»", "tea"),
-                    Choice("bartender.back", "Назад", "root"),
                     Choice("bartender.leave", "Уйти", null, StationNpcAction.Close)),
                 Node(
                     "kompot",
                     new[]
                     {
                         "На вкус как тишина между галактиками. Двадцать лет выдержки в вакууме.",
-                        "Кредиты не списываю: за счёт заведения. Заплатишь репутацией.",
+                        "Шесть кредитов — и он твой. Здесь или с собой, решай.",
                     },
+                    Choice("bartender.order", "Сделать заказ (здесь или с собой)", null, StationNpcAction.BarOrder),
                     Choice("bartender.drink.tea", "Чай «Калибровка Души»", "tea"),
                     Choice("bartender.back", "Назад", "root"),
                     Choice("bartender.leave", "Уйти", null, StationNpcAction.Close)),
@@ -957,9 +1200,10 @@ public sealed class StationNpcCatalog
                     "tea",
                     new[]
                     {
-                        "Тёплый. Медитация в кружке: сидишь в тишине и на что-то надеешься.",
-                        "Второй глоток — как молитва. Третий — как незакрытый тикет.",
+                        "Тёплый. Медитация в кружке: второй глоток — как молитва.",
+                        "Восемь кредитов. Третий глоток — незакрытый тикет. Здесь или с собой?",
                     },
+                    Choice("bartender.order", "Сделать заказ (здесь или с собой)", null, StationNpcAction.BarOrder),
                     Choice("bartender.drink.kompot", "Компот «Тёмный Разрыв»", "kompot"),
                     Choice("bartender.back", "Назад", "root"),
                     Choice("bartender.leave", "Уйти", null, StationNpcAction.Close)),

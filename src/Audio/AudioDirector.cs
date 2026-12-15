@@ -60,6 +60,7 @@ public partial class AudioDirector : Node
     private const float HoverThrottleSeconds = 0.030f;
     private const float TypeThrottleSeconds = 0.035f;
     private const float SliderThrottleSeconds = 0.030f;
+    private const float VoiceThrottleSeconds = 0.045f;
 
     private static readonly UiCue[] StartupUiCues =
     {
@@ -134,6 +135,8 @@ public partial class AudioDirector : Node
     private readonly float[] _uiLastTime = new float[Enum.GetValues<UiCue>().Length];
     private readonly AudioStreamWav?[] _uiStreams = new AudioStreamWav?[Enum.GetValues<UiCue>().Length];
     private readonly AudioStreamWav[] _typeStreams = new AudioStreamWav[UiSynth.TypeVariantCount];
+    private readonly AudioStreamWav?[,] _voiceStreams = new AudioStreamWav?[Enum.GetValues<VoiceBlipKind>().Length, UiSynth.VoiceVariantCount];
+    private readonly float[] _voiceLastTime = new float[Enum.GetValues<VoiceBlipKind>().Length];
     private readonly AudioStreamWav?[,] _spaceEvents = new AudioStreamWav?[3, SpaceEventVariantCount];
     private readonly AudioStreamPlayer[] _uiPlayers = new AudioStreamPlayer[UiPoolSize];
     private readonly AudioStreamPlayer[] _sfxPlayers = new AudioStreamPlayer[SfxPoolSize];
@@ -315,6 +318,15 @@ public partial class AudioDirector : Node
     public static void PlayUi(UiCue cue, float volumeOffsetDb = 0f)
     {
         Instance?.HandlePlayUi(cue, volumeOffsetDb);
+    }
+
+    /// <summary>Проигрывает короткий процедурный «голосовой» блип NPC (шина UI, анти-спам 45 мс на тембр).</summary>
+    /// <param name="kind">Тембр (вид NPC).</param>
+    /// <param name="variant">Вариант 0..3.</param>
+    /// <param name="volumeDb">Громкость в dB (по умолчанию тихо, −8 dB).</param>
+    public static void PlayVoiceBlip(VoiceBlipKind kind, int variant = 0, float volumeDb = -8f)
+    {
+        Instance?.HandlePlayVoiceBlip(kind, variant, volumeDb);
     }
 
     /// <summary>Проигрывает одноразовый SFX из банка (шина зависит от кью).</summary>
@@ -1084,6 +1096,54 @@ public partial class AudioDirector : Node
         player.Bus = "UI";
         player.VolumeDb = volumeOffsetDb + jitterDb;
         player.PitchScale = pitch;
+        player.Play();
+    }
+
+    private AudioStreamWav? GetVoiceStream(VoiceBlipKind kind, int variant)
+    {
+        int ki = (int)kind;
+        int v = ((variant % UiSynth.VoiceVariantCount) + UiSynth.VoiceVariantCount) % UiSynth.VoiceVariantCount;
+        if (_voiceStreams[ki, v] is AudioStreamWav cached)
+        {
+            return cached;
+        }
+
+        AudioStreamWav stream = BakeSyncStream(
+            $"ui_voice_{kind.ToString().ToLowerInvariant()}_{v}",
+            false,
+            () => AudioBank.RenderVoiceBlip(kind, v));
+        _voiceStreams[ki, v] = stream;
+        return stream;
+    }
+
+    private void HandlePlayVoiceBlip(VoiceBlipKind kind, int variant, float volumeDb)
+    {
+        _cueCount++;
+        if (!IsAvailable || !Enum.IsDefined(kind))
+        {
+            return;
+        }
+
+        int ki = (int)kind;
+        if (_time - _voiceLastTime[ki] < VoiceThrottleSeconds)
+        {
+            return;
+        }
+
+        _voiceLastTime[ki] = _time;
+        AudioStreamWav? stream = GetVoiceStream(kind, variant);
+        if (stream == null)
+        {
+            return;
+        }
+
+        int slot = _uiPoolIndex++ % _uiPlayers.Length;
+        AudioStreamPlayer player = _uiPlayers[slot];
+        player.Stop();
+        player.Stream = stream;
+        player.Bus = "UI";
+        player.VolumeDb = volumeDb;
+        player.PitchScale = 1f;
         player.Play();
     }
 

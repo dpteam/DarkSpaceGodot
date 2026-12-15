@@ -156,6 +156,7 @@ internal static class StationHubUiTheme
         StationNpcAction.Close => TextDim,
         StationNpcAction.OpenMissionBoard => Green,
         StationNpcAction.MonkBlessing => Violet,
+        StationNpcAction.BarOrder => Orange,
         _ => TextMain,
     };
 }
