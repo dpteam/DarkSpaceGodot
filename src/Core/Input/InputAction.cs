@@ -34,6 +34,14 @@ public enum InputAction
     FlightYawRight,
     FlightRollLeft,
     FlightRollRight,
+    /// <summary>Боковая тяга влево в Frontier6DOF.</summary>
+    FlightStrafeLeft,
+    /// <summary>Боковая тяга вправо в Frontier6DOF.</summary>
+    FlightStrafeRight,
+    /// <summary>Вертикальная тяга вверх в Frontier6DOF.</summary>
+    FlightLiftUp,
+    /// <summary>Вертикальная тяга вниз в Frontier6DOF.</summary>
+    FlightLiftDown,
     FlightThrustForward,
     FlightThrustBack,
     FlightBoost,
@@ -112,6 +120,10 @@ public static class InputActionNames
         InputAction.FlightYawRight => "flight_yaw_right",
         InputAction.FlightRollLeft => "flight_roll_left",
         InputAction.FlightRollRight => "flight_roll_right",
+        InputAction.FlightStrafeLeft => "flight_strafe_left",
+        InputAction.FlightStrafeRight => "flight_strafe_right",
+        InputAction.FlightLiftUp => "flight_lift_up",
+        InputAction.FlightLiftDown => "flight_lift_down",
         InputAction.FlightThrustForward => "flight_thrust_forward",
         InputAction.FlightThrustBack => "flight_thrust_back",
         InputAction.FlightBoost => "flight_boost",

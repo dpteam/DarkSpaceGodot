@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Input;
 using Godot;
 
 namespace DarkSpace.UI.Net;
@@ -489,6 +491,7 @@ public partial class NetSession : Node
         bool started;
         try
         {
+            _host.FlightMode = Controls.Settings.FlightProfile.ToFlightMode();
             started = _host.StartGame(initialMissionOfferIndex: null);
         }
         catch (Exception ex)

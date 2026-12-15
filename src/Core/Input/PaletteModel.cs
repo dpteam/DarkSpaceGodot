@@ -36,7 +36,8 @@ public readonly record struct PaletteState(
     bool HasStation,
     bool AutoNavActive,
     CascadeDrivePhase CascadePhase,
-    bool HasTarget);
+    bool HasTarget,
+    FlightMode Mode = FlightMode.EliteAligned);
 
 /// <summary>Чистая модель палитры команд: состав пунктов, доступность по состоянию и причина отказа.</summary>
 public static class PaletteModel
@@ -68,15 +69,17 @@ public static class PaletteModel
         bool mapEnabled = !landing;
         entries.Add(Entry(PaletteCommand.Map, "Карта системы", mapEnabled, ReasonLanding));
 
-        bool autoEnabled = !destroyed && !landing;
+        bool classic = state.Mode == FlightMode.EliteAligned;
+        const string ClassicOnly = "только в ClassicElite";
+        bool autoEnabled = classic && !destroyed && !landing;
         string autoTitle = state.AutoNavActive ? "Автонавигация: выкл" : "Автонавигация: вкл";
         entries.Add(new PaletteEntry(
             PaletteCommand.AutoNav,
             autoTitle,
             autoEnabled,
-            destroyed ? ReasonDestroyed : ReasonLanding));
+            !classic ? ClassicOnly : destroyed ? ReasonDestroyed : ReasonLanding));
 
-        bool cascadeEnabled = !destroyed && !landing && state.CascadePhase != CascadeDrivePhase.Stage1
+        bool cascadeEnabled = classic && !destroyed && !landing && state.CascadePhase != CascadeDrivePhase.Stage1
             && state.CascadePhase != CascadeDrivePhase.Stage2 && state.CascadePhase != CascadeDrivePhase.Stage3;
         string cascadeTitle = state.CascadePhase switch
         {
@@ -88,7 +91,7 @@ public static class PaletteModel
             PaletteCommand.Cascade,
             cascadeTitle,
             cascadeEnabled,
-            destroyed ? ReasonDestroyed : landing ? ReasonLanding : ReasonInTransit));
+            !classic ? ClassicOnly : destroyed ? ReasonDestroyed : landing ? ReasonLanding : ReasonInTransit));
 
         string landTitle = landed ? "Взлёт" : "Посадка";
         bool landEnabled = !destroyed && !maneuvering;

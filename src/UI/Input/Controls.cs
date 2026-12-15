@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Menus;
 using Godot;
@@ -53,6 +54,7 @@ public partial class Controls : Node
     private readonly HashSet<InputAction> _repeatThisFrame = new();
 
     private ControlsSettings _settings = new();
+    private FlightMode _flightMode;
     private InputDeviceKind _lastDevice = InputDeviceKind.KeyboardMouse;
     private InputDeviceKind _hintDevice = InputDeviceKind.KeyboardMouse;
     private int _lastJoyDevice = -1;
@@ -532,6 +534,29 @@ public partial class Controls : Node
     /// <summary>Ось из двух действий: positive − negative, диапазон −1..1.</summary>
     public static float Axis(InputAction negative, InputAction positive) => Strength(positive) - Strength(negative);
 
+    /// <summary>Устанавливает раскладку текущей сессии, в том числе при подключении к хосту.</summary>
+    public static void SetFlightMode(FlightMode mode)
+    {
+        if (Instance is null || Instance._flightMode == mode)
+        {
+            return;
+        }
+
+        Instance._flightMode = mode;
+        ReloadBindings();
+    }
+
+    /// <summary>Цифровая часть полётной оси (клавиатура и кнопки геймпада).</summary>
+    public static bool FlightButton(InputAction action) =>
+        Instance is { _appFocused: true } && GodotInput.IsActionPressed(InputBindings.AxisNames(action).Buttons);
+
+    /// <summary>Значение стика без порога InputMap. Пользовательская мёртвая зона применяется в ядре.</summary>
+    public static double FlightStick(InputAction negative, InputAction positive) =>
+        Instance is { _appFocused: true }
+            ? GodotInput.GetActionRawStrength(InputBindings.AxisNames(positive).Stick)
+                - GodotInput.GetActionRawStrength(InputBindings.AxisNames(negative).Stick)
+            : 0.0;
+
     /// <summary>Проверяет, является ли событие нажатием указанного действия (для Control/_Input).</summary>
     public static bool EventIsActionPressed(InputEvent @event, InputAction action) =>
         @event.IsActionPressed(action.ToActionName());
@@ -564,7 +589,7 @@ public partial class Controls : Node
         }
 
         Instance._settings = SettingsStore.Current.Controls;
-        InputBindings.RegisterAll(Instance._settings);
+        InputBindings.RegisterAll(Instance._settings, Instance._flightMode);
         Instance.UpdateHintDevice(raiseEvent: true);
         DeviceChanged?.Invoke();
     }
@@ -585,7 +610,8 @@ public partial class Controls : Node
     public static string MainMenuHint() => HintOrEmpty(PromptFormatter.MainMenuHint(HintDevice, Ascii));
 
     /// <summary>Длинная подсказка полёта для HUD.</summary>
-    public static string FlightHelp() => HintOrEmpty(PromptFormatter.FlightHelp(HintDevice, Ascii));
+    public static string FlightHelp() => HintOrEmpty(PromptFormatter.FlightHelp(
+        HintDevice, Ascii, Instance?._flightMode ?? FlightMode.EliteAligned));
 
     /// <summary>Короткая подсказка полёта.</summary>
     public static string FlightHintShort() => HintOrEmpty(PromptFormatter.FlightHintShort(HintDevice, Ascii));

@@ -31,6 +31,9 @@ public class AudioRecipeTests
         [UiCue.Slider] = -20f,
         [UiCue.MapPing] = -14f,
         [UiCue.TargetLock] = -11f,
+        [UiCue.FuelWarning] = -15f,
+        [UiCue.ScannerContact] = -21f,
+        [UiCue.DockingComplete] = -12f,
     };
 
     [Fact]

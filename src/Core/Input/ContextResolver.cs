@@ -177,6 +177,7 @@ public sealed class ContextResolver
     private static bool IsFlightAction(InputAction action) => action is InputAction.FlightPitchUp
         or InputAction.FlightPitchDown or InputAction.FlightYawLeft or InputAction.FlightYawRight
         or InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.FlightThrustForward
+        or InputAction.FlightStrafeLeft or InputAction.FlightStrafeRight or InputAction.FlightLiftUp or InputAction.FlightLiftDown
         or InputAction.FlightThrustBack or InputAction.FlightBoost or InputAction.FlightSupercruise
         or InputAction.FlightCascade or InputAction.FlightAutonav or InputAction.FlightTargetNext
         or InputAction.FlightTargetPrev or InputAction.FlightLand or InputAction.FlightDock

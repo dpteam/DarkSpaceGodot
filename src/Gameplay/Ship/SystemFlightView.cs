@@ -38,8 +38,8 @@ namespace DarkSpace.Gameplay.Ship;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Модель полёта — элитовская (см. <see cref="FlightMode.EliteAligned"/>): скорость направлена вдоль
-/// носа, тангаж/крен для разворота. Камера стоит в носу корабля и смотрит вперёд, поэтому при
+/// В ClassicElite скорость направлена вдоль носа, в Frontier6DOF корабль сохраняет инерцию
+/// и маневрирует по трём осям. Камера стоит в носу корабля и смотрит вперёд, поэтому при
 /// манёвре вращается всё звёздное окружение.
 /// </para>
 /// <para>
@@ -48,7 +48,8 @@ namespace DarkSpace.Gameplay.Ship;
 /// </para>
 /// <para>
 /// Управление (как в Elite): W/S — тангаж, A/D — крен, Q/E — рыскание, Shift — разгон, Ctrl — торможение,
-/// T — цель, F — стыковка, Esc — пауза (выход в меню — только из паузы с подтверждением).
+/// В Frontier6DOF стрелки и правый стик задают боковую и вертикальную тягу, Ctrl — реверс.
+/// T — цель, F — посадка, G — стыковка, Esc — пауза.
 /// </para>
 /// </remarks>
 public partial class SystemFlightView : Node3D
@@ -141,6 +142,9 @@ public partial class SystemFlightView : Node3D
     private int _systemIndex;
     private AudioState _audioState = AudioState.None;
     private long _lastAudioNoticeId;
+    private bool _hasFlightAudioSample;
+    private uint _scannerContactMask;
+    private StarSystemModel? _scannerModel;
     private WarpOverlay _warp = null!;
     private bool _leaving;
     private bool _marketOpen;
@@ -212,8 +216,6 @@ public partial class SystemFlightView : Node3D
         _status = GetNode<Label>("Hud/Status");
         _targetInfo = GetNode<Label>("Hud/TargetInfo");
         _help = GetNode<Label>("Hud/Help");
-        _lastHelpText = Controls.FlightHelp();
-        _help.Text = _lastHelpText;
         _marketPanel.Visible = false;
         _computerPanel.Visible = false;
         _guidePanel.Visible = false;
@@ -235,6 +237,9 @@ public partial class SystemFlightView : Node3D
             StartNetworkSession();
         }
 
+        Controls.SetFlightMode(CurrentFlightMode);
+        _lastHelpText = Controls.FlightHelp();
+        _help.Text = _lastHelpText;
         BuildScene();
         BuildStardust();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
@@ -253,7 +258,7 @@ public partial class SystemFlightView : Node3D
         }
 
         UpdateFlightAudio(_currSnapshot ?? LatestSnapshot, 0.0);
-        Log.Info("SystemFlightView", $"Полёт (вид от первого лица) запущен. Режим сети: {_netMode}.");
+        Log.Info("SystemFlightView", $"Полёт запущен. Модель: {CurrentFlightMode}. Режим сети: {_netMode}.");
     }
 
     /// <summary>
@@ -290,6 +295,9 @@ public partial class SystemFlightView : Node3D
         _verticalSpeedKmPerSec = 0.0;
         _dockCameraBlend = 0.0f;
         _lastAudioNoticeId = 0;
+        _hasFlightAudioSample = false;
+        _scannerContactMask = 0u;
+        _scannerModel = null;
         _audioState = AudioState.None;
         _netClock = 0.0;
         _netDisconnected = false;
@@ -483,8 +491,6 @@ public partial class SystemFlightView : Node3D
         _help.AddThemeColorOverride("font_color", new Color(0.84f, 0.90f, 0.97f));
         _help.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.95f));
         _help.AddThemeConstantOverride("outline_size", 2);
-        _lastHelpText = Controls.FlightHelp();
-        _help.Text = _lastHelpText;
 
         _hudLayer = GetNode<CanvasLayer>("Hud");
         SetupEmoteWheel();
@@ -550,6 +556,9 @@ public partial class SystemFlightView : Node3D
         _verticalSpeedKmPerSec = 0.0;
         _dockCameraBlend = 0.0f;
         _lastAudioNoticeId = 0;
+        _hasFlightAudioSample = false;
+        _scannerContactMask = 0u;
+        _scannerModel = null;
         _audioState = AudioState.None;
 
         // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
@@ -584,6 +593,7 @@ public partial class SystemFlightView : Node3D
                 runIndex: 0,
                 startingCredits: hasHubState ? hubState.Credits : null,
                 initialBuffet: hasHubState ? hubState.Buffet : null);
+        _server.FlightMode = Controls.Settings.FlightProfile.ToFlightMode();
         if (!initialInConstructor)
         {
             _server.SetCurrentSystem(0, systemIndex);
@@ -1348,11 +1358,11 @@ public partial class SystemFlightView : Node3D
         }
     }
 
-    /// <summary>Режим полёта (EliteAligned) из локального сервера или хоста комнаты.</summary>
+    /// <summary>Режим текущей игры. В сети выбор хоста действует для всех участников.</summary>
     private FlightMode CurrentFlightMode => _netMode switch
     {
         NetSessionMode.HostingRelay or NetSessionMode.HostingDirect => _netSession?.Host?.FlightMode ?? FlightMode.EliteAligned,
-        NetSessionMode.Client => FlightMode.EliteAligned,
+        NetSessionMode.Client => _netSession?.Client?.FlightMode ?? FlightMode.EliteAligned,
         _ => _server.FlightMode,
     };
 
@@ -1660,7 +1670,60 @@ public partial class SystemFlightView : Node3D
         float speed01 = (float)Math.Clamp(snapshot.Speed / Math.Max(1e-9, maxSpeed), 0.0, 1.0);
         bool boost = Math.Abs(snapshot.Thrust.X) > EngineBoostThreshold;
         AudioDirector.SetEngineState(thrust01, speed01, snapshot.Supercruise, boost);
+        UpdateCockpitCues(snapshot);
         PlayNoticeAudioCues(snapshot.Notices);
+    }
+
+    /// <summary>
+    /// Одноразовые сигналы кабины по переходам состояния: стыковка и новый контакт в радиусе
+    /// сканера. Первый снимок сессии задаёт базу, чтобы не пищать при входе в игру.
+    /// </summary>
+    private void UpdateCockpitCues(SimulationSnapshot snapshot)
+    {
+        if (!_hasFlightAudioSample || !ReferenceEquals(_scannerModel, _model))
+        {
+            _hasFlightAudioSample = true;
+            _scannerModel = _model;
+            _prevDockedStation = snapshot.DockedStation;
+            _scannerContactMask = ComputeScannerContactMask(snapshot);
+            return;
+        }
+
+        if (snapshot.DockedStation && !_prevDockedStation)
+        {
+            AudioDirector.PlayUi(UiCue.DockingComplete);
+        }
+
+        _prevDockedStation = snapshot.DockedStation;
+        uint contacts = ComputeScannerContactMask(snapshot);
+        if ((contacts & ~_scannerContactMask) != 0u)
+        {
+            AudioDirector.PlayUi(UiCue.ScannerContact);
+        }
+
+        _scannerContactMask = contacts;
+    }
+
+    private uint ComputeScannerContactMask(SimulationSnapshot snapshot)
+    {
+        double range = FlightScaleBands.ScannerRangeAu;
+        uint mask = 0u;
+        int bodyCount = Math.Min(_model.BodyCount, 31);
+        for (int i = 0; i < bodyCount; i++)
+        {
+            Vector3D rel = _model.BodyPosition(i, snapshot.SimTime) - snapshot.Position;
+            if (rel.Length <= range)
+            {
+                mask |= 1u << i;
+            }
+        }
+
+        if (_model.HasStation && _model.DistanceToStation(snapshot.Position, snapshot.SimTime) <= range)
+        {
+            mask |= 1u << 31;
+        }
+
+        return mask;
     }
 
     private void PlayNoticeAudioCues(IReadOnlyList<SimulationNotice>? notices)
@@ -1702,6 +1765,10 @@ public partial class SystemFlightView : Node3D
 
                 case "cascade-charging":
                     AudioDirector.PlayUi(UiCue.MapPing, -2f);
+                    break;
+
+                case "fuel-low":
+                    AudioDirector.PlayUi(UiCue.FuelWarning);
                     break;
 
                 case "cascade-jump":
@@ -2706,7 +2773,8 @@ public partial class SystemFlightView : Node3D
             HasStation: _model.HasStation,
             AutoNavActive: latest?.AutoNav.Active ?? false,
             CascadePhase: latest?.CascadeDrive.Phase ?? CascadeDrivePhase.Idle,
-            HasTarget: latest is not null && (latest.TargetBodyIndex >= 0 || latest.TargetBodyIndex == WorldSimulation.StationTargetIndex));
+            HasTarget: latest is not null && (latest.TargetBodyIndex >= 0 || latest.TargetBodyIndex == WorldSimulation.StationTargetIndex),
+            Mode: CurrentFlightMode);
         ReleaseFlightControls();
         _paletteOpen = true;
         _palettePanel.Entries = PaletteModel.Build(state);
@@ -3132,7 +3200,7 @@ public partial class SystemFlightView : Node3D
         {
             if (CurrentFlightMode != FlightMode.EliteAligned)
             {
-                ShowMessage("СУПЕРКРУИЗ НЕДОСТУПЕН В ЭТОМ РЕЖИМЕ");
+                ShowMessage("СУПЕРКРУИЗ ДОСТУПЕН ТОЛЬКО В ClassicElite");
                 return;
             }
 
@@ -3200,7 +3268,11 @@ public partial class SystemFlightView : Node3D
             Controls.Strength(InputAction.FlightThrustBack));
         _thrustLevel = FlightInputMath.SmoothThrust(_thrustLevel, target, ThrustResponse, tickSeconds);
 
-        var thrust = new Vector3D(_thrustLevel, 0.0, 0.0);
+        bool sixDof = CurrentFlightMode == FlightMode.Newtonian;
+        var thrust = new Vector3D(
+            _thrustLevel,
+            sixDof ? ReadThrustAxis(InputAction.FlightStrafeLeft, InputAction.FlightStrafeRight) : 0.0,
+            sixDof ? ReadThrustAxis(InputAction.FlightLiftDown, InputAction.FlightLiftUp) : 0.0);
         if (thrust.X != _lastThrust.X || thrust.Y != _lastThrust.Y || thrust.Z != _lastThrust.Z)
         {
             SendCommand(new MoveCommand(1, _commandSequence++, thrust.X, thrust.Y, thrust.Z));
@@ -3208,17 +3280,22 @@ public partial class SystemFlightView : Node3D
         }
     }
 
+    private static double ReadThrustAxis(InputAction negative, InputAction positive) =>
+        FlightInputMath.MixAxis(Controls.FlightButton(negative), Controls.FlightButton(positive),
+            Controls.FlightStick(negative, positive), Controls.Settings);
+
     private Vector3D ReadRotation()
     {
-        // Действия InputMap смешивают клавиши/WASD (физические коды) и стики/бамперы геймпада:
-        // цифровые ±1 остаются ровно ±1, аналог проходит мёртвую зону/экспоненту из настроек.
-        double pitchUp = Controls.Axis(InputAction.FlightPitchDown, InputAction.FlightPitchUp);
-        double yawRight = Controls.Axis(InputAction.FlightYawLeft, InputAction.FlightYawRight);
-        double rollRight = Controls.Axis(InputAction.FlightRollLeft, InputAction.FlightRollRight);
-        FlightAxes axes = FlightInputMath.ComputeRotationFromAxes(
-            pitchUp,
-            yawRight,
-            rollRight,
+        FlightAxes axes = FlightInputMath.ComputeRotation(
+            Controls.FlightButton(InputAction.FlightPitchUp),
+            Controls.FlightButton(InputAction.FlightPitchDown),
+            Controls.FlightButton(InputAction.FlightYawLeft),
+            Controls.FlightButton(InputAction.FlightYawRight),
+            Controls.FlightButton(InputAction.FlightRollLeft),
+            Controls.FlightButton(InputAction.FlightRollRight),
+            Controls.FlightStick(InputAction.FlightPitchDown, InputAction.FlightPitchUp),
+            Controls.FlightStick(InputAction.FlightYawLeft, InputAction.FlightYawRight),
+            Controls.FlightStick(InputAction.FlightRollLeft, InputAction.FlightRollRight),
             _mouseRotation.X,
             _mouseRotation.Y,
             Controls.Settings);
@@ -3738,8 +3815,13 @@ public partial class SystemFlightView : Node3D
     private string BuildFlightTargetText(SimulationSnapshot s)
     {
         bool targetIsStation = s.TargetBodyIndex == WorldSimulation.StationTargetIndex && _model.HasStation;
-        string autoHint = Controls.Format(s.AutoNav.Active ? "{autonav}: отмена автопилота" : "{autonav} — автонавигация");
-        string cascadeHint = Controls.Format(s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? "{cascade}: отмена зарядки" : "{cascade} — Каскадёр");
+        bool classic = CurrentFlightMode == FlightMode.EliteAligned;
+        string autoHint = classic
+            ? Controls.Format(s.AutoNav.Active ? " · {autonav}: отмена автопилота" : " · {autonav} — автонавигация")
+            : string.Empty;
+        string cascadeHint = classic
+            ? Controls.Format(s.CascadeDrive.Phase == CascadeDrivePhase.Charging ? " · {cascade}: отмена зарядки" : " · {cascade} — Каскадёр")
+            : string.Empty;
         string dockHint = Controls.Format("{dock}: стыковка");
 
         // Подсказка о стыковке со станцией: зона guided capture 0.05 а.е.
@@ -3749,7 +3831,7 @@ public partial class SystemFlightView : Node3D
             if (stationDistance <= _model.StationCaptureRadius)
             {
                 return targetIsStation
-                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint} · {autoHint}"
+                    ? $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}{autoHint}"
                     : $"Станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} → {dockHint}";
             }
 
@@ -3760,7 +3842,7 @@ public partial class SystemFlightView : Node3D
 
             if (targetIsStation)
             {
-                return $"Цель: станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)} · {autoHint} · {cascadeHint}";
+                return $"Цель: станция «{s.StationName}» · {FlightScaleBands.FormatDistanceAu(stationDistance)}{autoHint}{cascadeHint}";
             }
         }
 
@@ -3783,7 +3865,7 @@ public partial class SystemFlightView : Node3D
                 prompt = string.Empty;
             }
 
-            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt} · {autoHint} · {cascadeHint}";
+            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt}{autoHint}{cascadeHint}";
         }
 
         return Controls.Format("Цель не выбрана ({target_next})");
@@ -3818,7 +3900,8 @@ public partial class SystemFlightView : Node3D
             ? _model.SpeedLimitAt(s.Position, s.SimTime, ShipPhysicsProfile.Default.MaxSpeed)
             : double.PositiveInfinity;
         _hud.ScannerRange = (float)FlightScaleBands.ScannerRangeAu;
-        _hud.ThrustLevel = (float)Math.Abs(s.Thrust.X);
+        bool sixDof = CurrentFlightMode == FlightMode.Newtonian;
+        _hud.ThrustLevel = (float)(sixDof ? s.Thrust.Length : Math.Abs(s.Thrust.X));
         _hud.Snapshot = s;
 
         (double forward, double strafe, double lift) velocityLocal =
@@ -3899,8 +3982,11 @@ public partial class SystemFlightView : Node3D
                 speedLine = $"Скорость {FlightScaleBands.FormatSpeedAu(s.Speed, false)}";
             }
 
+            string thrustLine = sixDof
+                ? $"Frontier6DOF · тяга {_hud.ThrustLevel * 100.0:0}%"
+                : $"ClassicElite · тяга {s.Thrust.X * 100.0:0}%";
             _status.Text =
-                $"Тяга {s.Thrust.X * 100.0:0}%\n" +
+                thrustLine + "\n" +
                 speedLine + "\n" +
                 $"Δv {FlightScaleBands.FormatDeltaVAu(s.RemainingDeltaV)}\n" +
                 $"Топливо {s.Fuel:0.0}";

@@ -53,6 +53,7 @@ public partial class ControlsTabView : Control
 
         InputDeviceKind hintDevice = Controls.HintDevice;
         bool ascii = Controls.AsciiFallback;
+        bool frontier = Controls.Settings.FlightProfile == FlightProfile.Frontier6DOF;
         InputDeviceKind diagramDevice = hintDevice == InputDeviceKind.KeyboardMouse
             ? InputDeviceKind.GamepadXbox
             : hintDevice;
@@ -68,12 +69,12 @@ public partial class ControlsTabView : Control
 
         float diagramTop = 18f;
         const float diagramH = 118f;
-        DrawControllerDiagram(font, new Rect2(4f, diagramTop, size.X - 8f, diagramH), ps, ascii);
+        DrawControllerDiagram(font, new Rect2(4f, diagramTop, size.X - 8f, diagramH), ps, ascii, frontier);
 
         float y = diagramTop + diagramH + 12f;
         const int lineFont = 9;
-        const float lineStep = 12.5f;
-        foreach (string line in BuildTableLines(hintDevice, ascii))
+        const float lineStep = 11f; // Все 12 строк геймпада помещаются при минимальной высоте схемы 274 px.
+        foreach (string line in BuildTableLines(hintDevice, ascii, frontier))
         {
             if (y > size.Y - 4f)
             {
@@ -108,7 +109,7 @@ public partial class ControlsTabView : Control
         return result + "…";
     }
 
-    private void DrawControllerDiagram(Font font, Rect2 area, bool ps, bool ascii)
+    private void DrawControllerDiagram(Font font, Rect2 area, bool ps, bool ascii, bool frontier)
     {
         float cx = area.Position.X + (area.Size.X * 0.5f);
         float top = area.Position.Y + 4f;
@@ -157,14 +158,11 @@ public partial class ControlsTabView : Control
         float centerW = font.GetStringSize(center, HorizontalAlignment.Left, -1f, 8).X;
         DrawString(font, new Vector2(area.Position.X + ((area.Size.X - centerW) * 0.5f), top + 14f), center, HorizontalAlignment.Left, -1f, 8, Cyan);
 
-        DrawString(
-            font,
-            new Vector2(area.Position.X + 22f, top + 104f),
-            "A/✕ — подтвердить · B/○ — назад · X/□ — суперкруиз · Y/△ — Каскадёр",
-            HorizontalAlignment.Left,
-            -1f,
-            8,
-            TextDim);
+        string legend = frontier
+            ? "A/✕ — подтвердить · B/○ — назад · X/□ и Y/△ только в ClassicElite"
+            : "A/✕ — подтвердить · B/○ — назад · X/□ — суперкруиз · Y/△ — Каскадёр";
+        DrawString(font, new Vector2(area.Position.X, top + 104f), legend,
+            HorizontalAlignment.Center, area.Size.X, 8, TextDim);
     }
 
     private void DrawFaceButton(Font font, Vector2 center, string label, Color color)
@@ -175,15 +173,23 @@ public partial class ControlsTabView : Control
         DrawString(font, new Vector2(center.X - (width * 0.5f), center.Y + 3f), label, HorizontalAlignment.Left, -1f, 8, color);
     }
 
-    private static string[] BuildTableLines(InputDeviceKind device, bool ascii)
+    private static string[] BuildTableLines(InputDeviceKind device, bool ascii, bool frontier)
     {
+        string thrust = PromptFormatter.Format(frontier
+            ? "Тяга: {thrust_forward} вперёд · {thrust_back} реверс"
+            : "Тяга: {thrust_forward} вперёд · {thrust_back} торможение", device, ascii);
+        string strafe = PromptFormatter.IsGamepad(device) ? "RS" : "стрелки";
+        string modes = frontier
+            ? $"Смещение: {strafe} по горизонтали и вертикали"
+            : PromptFormatter.Format("Режимы: {supercruise} суперкруиз · {cascade} Каскадёр · {autonav} авто", device, ascii);
+
         if (device == InputDeviceKind.KeyboardMouse)
         {
             return new[]
             {
                 PromptFormatter.Format("Полёт: {pitch_up}{pitch_down} {roll_left}{roll_right} {yaw_left}{yaw_right} + мышь", device, ascii),
-                PromptFormatter.Format("Тяга: {thrust_forward} вперёд · {thrust_back} торможение", device, ascii),
-                PromptFormatter.Format("Режимы: {supercruise} суперкруиз · {cascade} Каскадёр · {autonav} авто", device, ascii),
+                thrust,
+                modes,
                 PromptFormatter.Format("Цель/карта: {target_next} цель · {map} карта · {palette} команды", device, ascii),
                 PromptFormatter.Format("Полёт: {land} посадка · {dock} стыковка · {interact} станция · {market} рынок · {board} доска", device, ascii),
                 PromptFormatter.Format("Сервис: {refuel} заправка · {computer} ПК · {guide} путеводитель · {pause} меню", device, ascii),
@@ -198,8 +204,8 @@ public partial class ControlsTabView : Control
         return new[]
         {
             PromptFormatter.Format("Штурвал: {pitch_up} тангаж/рыскание · {roll_left}/{roll_right} крен", device, ascii),
-            PromptFormatter.Format("Тяга: {thrust_forward} вперёд · {thrust_back} назад/торможение", device, ascii),
-            PromptFormatter.Format("Режимы: {supercruise} суперкруиз · {cascade} Каскадёр · {autonav} авто", device, ascii),
+            thrust,
+            modes,
             PromptFormatter.Format("Навигация: {target_next}/{target_prev} цель · {map} карта · {palette} команды", device, ascii),
             PromptFormatter.Format("Полёт: {context} посадка/взлёт/стыковка (контекст) · {pause} меню (удерж.)", device, ascii),
             PromptFormatter.Format("Станция: {move_forward} идти · {look_right} обзор · {sprint} бег · {jump} прыжок/говорить", device, ascii),

@@ -20,8 +20,10 @@ public sealed class NetRelayIntegrationTests
     private const string RelayToken = "secret-token";
     private const ulong WorldSeed = 0x4E455432303236UL;
 
-    [Fact]
-    public async Task Relay_TwoClients_FullFlow_AndSnapshotsMatchHostDigest()
+    [Theory]
+    [InlineData(FlightMode.EliteAligned)]
+    [InlineData(FlightMode.Newtonian)]
+    public async Task Relay_TwoClients_FullFlow_AndSnapshotsMatchHostDigest(FlightMode mode)
     {
         int offerIndex = NetDirectIntegrationTests.FindOfferIndex(WorldSeed, 0);
         using var relay = new FakeRelayServer(RelayToken);
@@ -77,6 +79,7 @@ public sealed class NetRelayIntegrationTests
                 () => c2.Lobby?.FindPlayer(2) is { Role: "pilot", Ready: true },
                 "relay: обновление лобби доставлено");
 
+            host.FlightMode = mode;
             Assert.True(host.StartGame(offerIndex));
             await WaitUntilAsync(
                 () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing,
@@ -86,6 +89,9 @@ public sealed class NetRelayIntegrationTests
                 "relay: начальный снимок tick 0");
             Assert.True(startMessages.TryPeek(out StartMessage? start));
             Assert.Equal(offerIndex, start!.InitialMissionOfferIndex);
+            Assert.Equal(mode, start.FlightMode);
+            Assert.Equal(mode, c1.FlightMode);
+            Assert.Equal(mode, c2.FlightMode);
             Assert.Equal(offerIndex, c1.LatestSnapshot!.Mission!.Offer.OfferIndex);
             Assert.Equal(offerIndex, c2.LatestSnapshot!.Mission!.Offer.OfferIndex);
 
@@ -153,8 +159,10 @@ public sealed class NetRelayIntegrationTests
 
             // Закрытие хоста: host_closed через relay, оба соединения закрываются.
             connector.Close();
-            await WaitUntilAsync(() => c1.State == RoomClientState.Disconnected, "relay: клиент отключён после закрытия хоста");
-            Assert.Contains("host_closed", c1Disconnect);
+            // RoomClient меняет State до вызова Disconnected в потоке приёма.
+            await WaitUntilAsync(() => !c1Disconnect.IsEmpty, "relay: событие Disconnected после закрытия хоста");
+            Assert.Equal(RoomClientState.Disconnected, c1.State);
+            Assert.Equal("host_closed", Assert.Single(c1Disconnect));
             Assert.True(host.IsClosed);
         }
         finally

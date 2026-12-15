@@ -141,7 +141,7 @@ public sealed partial class WorldSimulation
 
         if (_flightMode != FlightMode.EliteAligned)
         {
-            DenyCascade("flight-mode", "«Каскадёр» работает только в режиме EliteAligned.");
+            DenyCascade("flight-mode", "«Каскадёр» работает только в ClassicElite.");
             return;
         }
 

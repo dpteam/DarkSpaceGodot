@@ -8,7 +8,7 @@
 ## Актуальный срез проекта
 
 - Репозиторий: https://github.com/dpteam/DarkSpaceGodot; автор: **DartPower**.
-- По решению пользователя остаёмся на **Godot 4.7.2 stable .NET / net8.0**; dev-релизы не используем.
+- По решению пользователя остаёмся на **Godot 4.7.1 stable .NET / net8.0**; dev-релизы не используем.
 - Актуализация документации: **2026-10-15**.
 - `main` — единственная ветка; main-only процесс по решению DartPower.
 - **ПРАВИЛО (DartPower, 2026-12-16):** перед каждым релизом/крупной фичей обязательно самим
@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **829 unit + 22 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v7` (`a9b15dfb…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **1145 unit + 24 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,34 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Профили полёта ClassicElite/Frontier6DOF, звуки кабины и сетевая передача режима — 2026-12-16
+
+- **Профили (ROADMAP P0):** `FlightProfile` (`ClassicElite`/`Frontier6DOF`) в `ControlsSettings`
+  и переключатель в `SettingsPanel` (Настройки → УПРАВЛЕНИЕ). `ClassicElite → EliteAligned`,
+  `Frontier6DOF → Newtonian`; профиль применяется к новой игре (`SystemFlightView.StartLocalHost`)
+  и к сетевому хосту (`NetSession.StartGame`). `RoomHost.FlightMode` валидируется и блокируется
+  после старта; `StartMessage` несёт опциональный `flightMode: "newtonian"` (для Classic поле
+  опущено, неизвестные значения → EliteAligned), `RoomClient` хранит `StartMessage`, `HandleStart`
+  идемпотентен, `SystemFlightView.CurrentFlightMode` учитывает режим хоста/клиента.
+- **Оси:** в `Frontier6DOF` стрелки и RS задают `FlightStrafeLeft/Right` и `FlightLiftUp/Down`,
+  у вращения они убраны (`BindingTable.Resolve(action, settings, mode)`); `InputAction` +8 действий,
+  подсказки/глифы/палитра/HUD обновлены. `InputBindings` разделяет для полётных осей
+  `<action>_buttons` и `<action>_stick` (сырой стик, deadzone InputMap = 0); `Controls.FlightButton`/
+  `FlightStick` + `FlightInputMath.MixAxis` применяют настройки стика в ядре, не ослабляя клавиши
+  и бамперы. Тесты: `FlightControlTests`, `FlightProfileSettingsTests`.
+- **Звуки кабины:** `UiCue.FuelWarning` (две нисходящие ноты, −15 dBFS), `ScannerContact`
+  (FM-колокольчик 0.09 с, −21), `DockingComplete` (удар корпуса + квинта, −12) в `AudioTypes`/
+  `UiSynth`; добавлены в `StartupUiCues`. Интеграция в `SystemFlightView`: `fuel-low` →
+  `FuelWarning`, новый контакт в радиусе сканера 45 а.е. (битовая маска тел/станции) →
+  `ScannerContact`, переход `DockedStation → true` → `DockingComplete` (первый снимок сессии
+  задаёт базу без ложных сигналов). Тесты: `CockpitAudioTests`, `AudioRecipeTests`.
+- **Сеть/интеграция:** `NetDirectIntegrationTests` и `NetRelayIntegrationTests` гоняют полный
+  поток для обоих режимов; исправлены гонки ожиданий событий лобби/отказов/Disconnected
+  (`WaitUntilAsync` вместо мгновенных `Assert.Contains`).
+- **Документы:** `docs/flight-profiles-cockpit-audio.md`, обновлены `ROADMAP.md` (P0 ✅), `README.md`,
+  `docs/audio-implementation.md`, статьи путеводителя (`flight-controls`, `controls-gamepad`,
+  `station-hub-future`). Проверено: сборка 0/0, 1145 unit + 24 integration.
 
 #### Переход проекта на Godot 4.7.1 + порт Anbernic H700 (muOS/PortMaster) — 2026-12-16
 

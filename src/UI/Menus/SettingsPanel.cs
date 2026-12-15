@@ -14,7 +14,7 @@ namespace DarkSpace.UI.Menus;
 /// <summary>
 /// Модальная панель настроек главного меню (616×444 при базовых 640×480) с вкладками
 /// «ЗВУК», «ВИД», «УПРАВЛЕНИЕ». Вкладки переключаются кликом, Tab/Shift+Tab или LB/RB;
-/// все изменения применяются сразу и сохраняются в <c>user://settings.json</c>.
+/// изменения сохраняются в <c>user://settings.json</c>. Профиль полёта применяется при старте новой игры.
 /// </summary>
 public partial class SettingsPanel : PanelContainer
 {
@@ -84,6 +84,7 @@ public partial class SettingsPanel : PanelContainer
     private string _lastFooterHint = string.Empty;
 
     // Вкладка «Управление»
+    private Button _flightProfileButton = null!;
     private HSlider _hintLayoutSlider = null!;
     private Label _hintLayoutValue = null!;
     private HSlider _mouseSensSlider = null!;
@@ -172,6 +173,7 @@ public partial class SettingsPanel : PanelContainer
         _footerHint = GetNode<Label>($"{content}/Footer/FooterHint");
 
         const string controls = pages + "/ControlsPage/ControlsLeft";
+        _flightProfileButton = GetNode<Button>($"{controls}/FlightProfileButton");
         _hintLayoutSlider = GetNode<HSlider>($"{controls}/HintLayoutRow/HintLayoutSlider");
         _hintLayoutValue = GetNode<Label>($"{controls}/HintLayoutRow/HintLayoutValue");
         _mouseSensSlider = GetNode<HSlider>($"{controls}/MouseSensRow/MouseSensSlider");
@@ -255,6 +257,7 @@ public partial class SettingsPanel : PanelContainer
 
         _pageFocusables[1].Add(_rerollButton);
 
+        _pageFocusables[2].Add(_flightProfileButton);
         _pageFocusables[2].Add(_hintLayoutSlider);
         _pageFocusables[2].Add(_mouseSensSlider);
         _pageFocusables[2].Add(_stickSensSlider);
@@ -523,6 +526,7 @@ public partial class SettingsPanel : PanelContainer
         _rerollButton.Pressed += OnRerollPressed;
         _closeButton.Pressed += OnClosePressed;
 
+        _flightProfileButton.Pressed += OnFlightProfilePressed;
         _hintLayoutSlider.ValueChanged += OnHintLayoutChanged;
         _mouseSensSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.MouseSensitivity = v, (float)value / 100f, _mouseSensValue);
         _stickSensSlider.ValueChanged += value => OnControlFloatChanged((s, v) => s.StickSensitivity = v, (float)value / 100f, _stickSensValue);
@@ -614,6 +618,7 @@ public partial class SettingsPanel : PanelContainer
         _syncing = true;
         try
         {
+            UpdateFlightProfileButton(controls.FlightProfile);
             _hintLayoutSlider.SetValueNoSignal(Math.Clamp((int)controls.HintLayout, 0, 3));
             _hintLayoutValue.Text = HintLayoutNames[Math.Clamp((int)controls.HintLayout, 0, HintLayoutNames.Length - 1)];
 
@@ -646,6 +651,24 @@ public partial class SettingsPanel : PanelContainer
     }
 
     private static string FormatFloat(float value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private void UpdateFlightProfileButton(FlightProfile profile)
+    {
+        string model = profile == FlightProfile.Frontier6DOF ? "инерция" : "по курсу";
+        _flightProfileButton.Text = $"Профиль · {profile} · {model}";
+    }
+
+    private void OnFlightProfilePressed()
+    {
+        ControlsSettings controls = SettingsStore.Current.Controls;
+        controls.FlightProfile = controls.FlightProfile == FlightProfile.ClassicElite
+            ? FlightProfile.Frontier6DOF
+            : FlightProfile.ClassicElite;
+        UpdateFlightProfileButton(controls.FlightProfile);
+        Controls.NotifySettingsChanged();
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(UiCue.Click);
+    }
 
     private void OnHintLayoutChanged(double value)
     {

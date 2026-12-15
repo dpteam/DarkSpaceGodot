@@ -68,7 +68,7 @@ public sealed class RoomClient : IDisposable
     private string _playerName = string.Empty;
     private LobbyState? _lobby;
     private SimulationSnapshot? _latestSnapshot;
-    private int? _initialMissionOfferIndex;
+    private StartMessage? _start;
     private int _pingMs;
     private double _lastRttMs;
     private long _nextPingId;
@@ -215,7 +215,19 @@ public sealed class RoomClient : IDisposable
         {
             lock (_sync)
             {
-                return _initialMissionOfferIndex;
+                return _start?.InitialMissionOfferIndex;
+            }
+        }
+    }
+
+    /// <summary>Режим полёта общего корабля из <c>start</c>. До старта и со старым хостом — EliteAligned.</summary>
+    public FlightMode FlightMode
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _start?.FlightMode ?? FlightMode.EliteAligned;
             }
         }
     }
@@ -600,7 +612,7 @@ public sealed class RoomClient : IDisposable
         _playerName = string.Empty;
         _lobby = null;
         _latestSnapshot = null;
-        _initialMissionOfferIndex = null;
+        _start = null;
         _pingMs = 0;
         _lastRttMs = 0;
         _nextPingId = 0;
@@ -779,18 +791,15 @@ public sealed class RoomClient : IDisposable
     {
         lock (_sync)
         {
+            if (_start is not null || _state == RoomClientState.Disconnected)
+            {
+                return;
+            }
+
+            _start = start;
             _worldSeed = start.WorldSeed;
             _runIndex = start.RunIndex;
-            _initialMissionOfferIndex = start.InitialMissionOfferIndex;
-            if (_state == RoomClientState.Lobby)
-            {
-                _state = RoomClientState.Playing;
-            }
-            else if (_state == RoomClientState.Connecting)
-            {
-                // Защита от нестандартного порядка сообщений: старт после welcome.
-                _state = RoomClientState.Playing;
-            }
+            _state = RoomClientState.Playing;
         }
 
         RaiseStateChanged(RoomClientState.Playing);

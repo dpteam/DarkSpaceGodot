@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 using Godot;
 
@@ -13,6 +14,12 @@ namespace DarkSpace.UI.Input;
 /// </summary>
 public static class InputBindings
 {
+    // Пара дополнительных действий отделяет кнопки от аналогового ввода до применения кривой.
+    // Основное действие остаётся общим для навигации по панелям.
+    private static readonly Dictionary<InputAction, (StringName Buttons, StringName Stick)> FlightAxes = new();
+
+    internal static (StringName Buttons, StringName Stick) AxisNames(InputAction action) => FlightAxes[action];
+
     private static readonly HashSet<string> PreserveBuiltIn = new(StringComparer.Ordinal)
     {
         "ui_up",
@@ -22,7 +29,7 @@ public static class InputBindings
     };
 
     /// <summary>Регистрирует/перерегистрирует все действия по текущим настройкам управления.</summary>
-    public static void RegisterAll(ControlsSettings settings)
+    public static void RegisterAll(ControlsSettings settings, FlightMode mode = FlightMode.EliteAligned)
     {
         ArgumentNullException.ThrowIfNull(settings);
         foreach (InputAction action in Enum.GetValues<InputAction>())
@@ -38,7 +45,24 @@ public static class InputBindings
                 InputMap.ActionEraseEvents(name);
             }
 
-            foreach (Binding binding in BindingTable.Resolve(action, settings))
+            bool splitAxis = BindingTable.IsFlightAxis(action);
+            if (splitAxis)
+            {
+                if (!FlightAxes.TryGetValue(action, out var names))
+                {
+                    names = (name + "_buttons", name + "_stick");
+                    FlightAxes.Add(action, names);
+                    InputMap.AddAction(names.Buttons);
+                    InputMap.AddAction(names.Stick, 0f);
+                }
+                else
+                {
+                    InputMap.ActionEraseEvents(names.Buttons);
+                    InputMap.ActionEraseEvents(names.Stick);
+                }
+            }
+
+            foreach (Binding binding in BindingTable.Resolve(action, settings, mode))
             {
                 InputEvent? inputEvent = ToEvent(binding);
                 if (inputEvent is null)
@@ -49,6 +73,11 @@ public static class InputBindings
                 if (!InputMap.ActionHasEvent(name, inputEvent))
                 {
                     InputMap.ActionAddEvent(name, inputEvent);
+                    if (splitAxis)
+                    {
+                        var names = FlightAxes[action];
+                        InputMap.ActionAddEvent(binding.Device == BindingDevice.JoyAxis ? names.Stick : names.Buttons, inputEvent);
+                    }
                 }
             }
 

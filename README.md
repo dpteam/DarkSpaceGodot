@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-829%20unit%20%2B%2022%20integration-brightgreen" alt="829 unit + 22 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-1145%20unit%20%2B%2024%20integration-brightgreen" alt="1145 unit + 24 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 829 unit + 22 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v7` в CI |
+| **Проверки** | 1145 unit + 24 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v8` в CI |
 | **Статус** | активная разработка; ветка одна — `main` |
 
 ---
@@ -81,7 +81,8 @@
 ### Полёт и масштаб
 
 - **Вид от первого лица** из носа корабля в духе Elite: прицел, детерминированная звёздная пыль вытянутыми искрами, FOV-kick от скорости; рендер интерполируется между фиксированными тиками 1/60 (`alpha = accumulator / dt`) — без дёрганья и дублей кадров на любом FPS, камера без паразитной тряски.
-- **Два режима полёта:** `EliteAligned` (скорость вдоль носа, тяга через `F/m(t)`, подходный лимитер у тел, локальный фрейм без скачка скорости) и `Newtonian` (свободный полёт, гравитация звезды и планет, velocity Verlet).
+- **Два режима полёта:** `EliteAligned` (скорость вдоль носа, тяга через `F/m(t)`, подходный лимитер у тел, локальный фрейм без скачка скорости) и `Newtonian` (свободный полёт, гравитация звезды и планет, velocity Verlet). В настройках управления — явный профиль новой игры: `ClassicElite` (по умолчанию; `N` автонавигация и `J` «Каскадёр» доступны) и `Frontier6DOF` (инерция; стрелки и RS задают боковую и вертикальную тягу, крен на `A/D`/`LB/RB`; `N`/`J`/`X` отключены). В сети профиль задаёт хост и передаёт его в `start` ([`docs/flight-profiles-cockpit-audio.md`](docs/flight-profiles-cockpit-audio.md)).
+- **Настройка осей:** чувствительность мыши/стика, мёртвая зона, экспонента и инверсия тангажа применяются к стику в ядре один раз; цифровые клавиши и бамперы от них не зависят (`FlightInputMath.MixAxis`).
 - **Реалистичный масштаб V2:** `1 SU = 1 AU`, κ = 52 596 (год = 600 игровых секунд); радиусы/массы/плотности/`μ`/`g` звёзд и планет из реальных значений (Земля 6371 км, Юпитер 71 492 км, Солнце 0.0046505 AU); орбиты 0.3–40 AU по Кеплеру, станция — кеплерова орбита вокруг планеты (2 км), `μ☉ = 4π² AU³/600²`.
 - **Рендер в полосах масштаба:** O (1 ед. = 1 а.е., звёзды/планеты реальных размеров), P (1 ед. = 1 км у планеты/станции), L (посадка); динамические Near/Far, floating origin, позиции в `double`, настоящие сиды планет.
 - **Суперкруиз (`X`):** до 1.0 а.е./с с ускорением 4.0 а.е./с², тормозной контур и безопасный автосброс у тел, без спайков перегрузки; топливо 0.01 массы/с, без топлива — нет импульса.
@@ -92,7 +93,7 @@
 - **Станция:** процедурный «Кориолис» — корпус, вращающийся тор, доковый коридор и огни; стыковка по `G` в 0.05 а.е. (guided capture), отход любой тягой вперёд; в доке `E` — сойти на станцию (свободный 3D-хаб поверх полёта).
 - **Посадка и взлёт (`F`):** вблизи планеты (≤ 40R) — заход на посадку `Descent` 8 с → `Landed` → `TakeOff` 4 с; полноэкранная процедурная сцена снижения `landing_descent` и биомный пейзаж `landing_*_terrain`, HUD с высотой/вертикальной скоростью/`g` в м/с²; газовые гиганты не сажают; полётные команды в посадке блокируются. Коллизии — непрерывный swept-свип по относительному отрезку тика (сквозь планеты/звезду/станцию не пролететь).
 - **HUD и карта:** скорость/Δv в а.е./с, дистанции в км (< 0.01 а.е.) и а.е., перегрузка, крен, лог-сканер 45 а.е., маркер вектора скорости, маркеры тел/станции/цели (станция `-2` выбирается и на карте) с прижатием к краю, подсказки стыковки/посадки/авто навигации/«Каскадёра» и тосты отказов.
-- **Звук:** полностью процедурный (`src/Core/Audio/**` DSP + autoload `AudioDirector`): меню-эмбиент, UI-звуки, композит портала (riser → drone → wash по фазам `WarpOverlay`), тихий космос (RMS −44.9 дБ) с NASA-style плазменными событиями, гул кабины, двигатель (`SetEngineState` каждый кадр), реакция на уведомления `autonav-*`/`cascade-*`/`mission-*`/`refuel`; 9 шин с лимитером, дакинг, WASAPI 44100 в окне, no-op в headless.
+- **Звук:** полностью процедурный (`src/Core/Audio/**` DSP + autoload `AudioDirector`): меню-эмбиент, UI-звуки, композит портала (riser → drone → wash по фазам `WarpOverlay`), тихий космос (RMS −44.9 дБ) с NASA-style плазменными событиями, гул кабины, двигатель (`SetEngineState` каждый кадр), сигналы кабины `FuelWarning` (топливо ниже 20%), `ScannerContact` (новый контакт в 45 а.е.), `DockingComplete` (вход в док), реакция на уведомления `autonav-*`/`cascade-*`/`mission-*`/`refuel`; 9 шин с лимитером, дакинг, WASAPI 44100 в окне, no-op в headless.
 - **Небо:** процедурный скайбокс `space_sky` с объёмными туманностями, тёмными пылевыми складками, тёплыми HII-карманами и широким Млечным Путём; у красных карликов (M) — полярное сияние `aurora_sky`; звезда — `star_surface` с короной `star_corona` и светом-ребёнком (дружит с floating origin).
 
 ### Свободная 3D-станция и «Смена» (M0)
@@ -115,6 +116,7 @@
 - **Мастер-сервер и relay (`servers/DarkSpace.Servers`, .NET 8):** HTTP REST комнаты с TTL/heartbeat/тикетами (TCP **27500**), TCP-туннель relay (TCP **27501**, outbound-only — не нужны входящие порты у игроков), direct-хост (TCP **27502**). Скрипты: `tools\run-servers.cmd` (запуск `--mode all`), `servers\allow-firewall-ports.cmd` / `remove-firewall-ports.cmd` (правило брандмауэра Windows для 27500–27502), `--public-host` для VPS; релизный `DarkSpace-servers-win-x64.zip`.
 - **Лобби:** код комнаты, игроки (цвет, имя, `★ ХОСТ`, роль, готовность, пинг), роли **Пилот / Штурман / Квартирмейстер / Экипаж** (маска команд в сетевом слое; `NextRun/AbandonRun` только хост), тумблер «Свободный доступ» (по умолчанию вкл), «Начать игру» у хоста / «Готов» у клиента; переход в общий полёт через портал.
 - **В полёте:** хост — авторитетный `RoomHost` 60 Гц; клиенты — 20 Гц JSON-снимки с jitter-буфером 120 мс и интерполяцией (`NetworkSnapshotTimeline`), без предсказания (задержка ≈ RTT + ~120 мс); все команды/панели/хаб станции идут через единый `SendCommand`; `CrewOverlay` — состав экипажа, пинг, код комнаты, чат (клавиша **Y**, геймпад R3; Enter — отправить, Esc — отмена, полётный ввод блокируется); «СВЯЗЬ ПОТЕРЯНА»/«Хост закрыл комнату» → возврат в меню; Esc хоста закрывает комнату (`host_closed`, DELETE с мастера).
+- **Профиль в сети:** хост выбирает профиль полёта для всей комнаты (из своих настроек; передаётся в `start`, клиенты применяют его к подсказкам/управлению, `N`/`J`/`X` в `Frontier6DOF` недоступны).
 - **Ограничения MVP:** нет late join/реконнекта/host migration/голоса; хаб станции локальный у каждого; TCP+JSON без шифрования (для друзей, мастер за HTTPS-прокси на VPS); публичный `play.dartpower.xyz:27500` требует проброса портов 27500/27501 (+27502 для direct) и правила брандмауэра.
 
 ### Карта, станция и рынок
@@ -166,8 +168,8 @@
 - Собственный PRNG **SplitMix64** (`DeterministicRandom`) и смешивание сидов `SeedHelper` (FNV-1a + SplitMix64); `System.Random` в ядре запрещён.
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
-- **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v7`, 12 знаков после запятой под AU-масштаб; golden `a9b15dfb…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 829 unit + 22 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
+- **Тесты:** 1145 unit + 24 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -320,8 +322,8 @@ DarkSpaceGodot/
 │   └── fonts/              # минимальный набор шрифтов
 ├── docs/                   # исследования, планы, спецификации, скриншот
 ├── tests/
-│   ├── UnitTests/          # 500 unit-тестов (xUnit)
-│   └── IntegrationTests/   # 13 интеграционных тестов
+│   ├── UnitTests/          # 1145 unit-тестов (xUnit)
+│   └── IntegrationTests/   # 24 интеграционных теста
 └── tools/                  # open-editor.cmd, run-game.cmd, build-and-test.cmd
 ```
 
@@ -417,6 +419,7 @@ flowchart LR
 | [`docs/audio-integration.md`](docs/audio-integration.md) | исследование | карта звуковых событий, настройки громкости, этапы внедрения |
 | [`docs/audio-implementation.md`](docs/audio-implementation.md) | реализовано | DSP-движок, `AudioDirector`, рецепты, меню настроек звука, драйвер WASAPI |
 | [`docs/flight-systems-v2.md`](docs/flight-systems-v2.md) | реализовано | автонавигация `N`, «Каскадёр» `J`, режимы скорости, ребаланс топлива, API снимка v7 |
+| [`docs/flight-profiles-cockpit-audio.md`](docs/flight-profiles-cockpit-audio.md) | реализовано | профили `ClassicElite`/`Frontier6DOF`, раздельные оси кнопок/стика, сетевой `flightMode`, звуки кабины (топливо/сканер/стыковка) |
 | [`docs/station-hub-world.md`](docs/station-hub-world.md) | реализовано | свободная 3D-станция: комнаты, контроллер, взаимодействия, старт корабля |
 | [`docs/station-hub-npc-ui.md`](docs/station-hub-npc-ui.md) | реализовано | NPC-каталог, диалоги, доска контрактов хаба, HUD |
 | [`docs/integration-m0-final.md`](docs/integration-m0-final.md) | реализовано | связка «меню → станция → контракт → полёт», `N`/`J` HUD, станция из дока, звук полёта |
@@ -459,7 +462,7 @@ flowchart LR
 - **Станции на планетах и поселения:** переиспользовать свободный 3D-хаб (`StationHubView`) для планетных станций/поселений/баз — та же схема «комнаты + NPC + терминалы + выход к кораблю», плюс 3D-поверхность/ровер — [`ROADMAP.md`](ROADMAP.md), [`docs/station-hub-world.md`](docs/station-hub-world.md).
 - **Посадка глубже (No Man's Sky-style):** 3D-рельеф/чанки и вылазка на поверхности вместо полноэкранного фона, ровер, POI — [`docs/landing-plan.md`](docs/landing-plan.md).
 - **Космические исследования:** октодеревья и quadtree, воксельные планеты и cube-sphere, L-системы и суперформула для жизни, Kepler/N-body/ОТО, климат и сиды, SpaceEngine-подобный рендеринг — [`docs/cosmos-study-generation.md`](docs/cosmos-study-generation.md), [`docs/cosmos-study-physics.md`](docs/cosmos-study-physics.md), [`docs/cosmos-study-rendering.md`](docs/cosmos-study-rendering.md), [`docs/cosmos-study-seeds-climate.md`](docs/cosmos-study-seeds-climate.md), [`docs/cosmos-study-voxel-planets.md`](docs/cosmos-study-voxel-planets.md), [`docs/cosmos-study-life.md`](docs/cosmos-study-life.md).
-- **Полётная модель V2:** 6DOF твёрдое тело, Flight Assist ON/OFF, масса, ENG и буст, профили `ClassicElite` и `Frontier6DOF` — [`docs/flight-model-dynamics.md`](docs/flight-model-dynamics.md), [`docs/flight-model-gameplay-ui.md`](docs/flight-model-gameplay-ui.md).
+- **Полётная модель V2:** профили `ClassicElite` и `Frontier6DOF` и настройки осей уже в игре; дальше — 6DOF твёрдое тело, Flight Assist ON/OFF, масса, ENG и буст — [`docs/flight-model-dynamics.md`](docs/flight-model-dynamics.md), [`docs/flight-model-gameplay-ui.md`](docs/flight-model-gameplay-ui.md).
 - **Звук дальше:** биомы/посадка/подводный мир/фауна, несколько якорей двигателя, суперкруиз — [`docs/audio-implementation.md`](docs/audio-implementation.md), [`docs/audio-soundscape.md`](docs/audio-soundscape.md).
 - **Управление дальше:** экран переназначения клавиш/геймпада (Phase 4) — [`docs/controls-gamepad-plan.md`](docs/controls-gamepad-plan.md).
 - **Атлас, гиперпрыжки между системами, торговый цикл между системами**, бой, дальний сканер, честные сохранения прогресса.

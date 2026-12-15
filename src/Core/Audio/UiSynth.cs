@@ -5,7 +5,7 @@ namespace DarkSpace.Core.Audio;
 
 /// <summary>
 /// Синтез коротких UI-звуков (22050 Гц, моно): hover, click, confirm, back, denied, error,
-/// type, panel open/close, toggle, slider, map ping, target lock.
+/// type, panel open/close, toggle, slider, map ping, target lock и сигналы кабины.
 /// </summary>
 /// <remarks>
 /// Рецепты из <c>docs/audio-soundscape.md</c> §3.1. Все функции чистые и детерминированные:
@@ -38,6 +38,9 @@ public static class UiSynth
         UiCue.Slider => RenderSlider(),
         UiCue.MapPing => RenderMapPing(),
         UiCue.TargetLock => RenderTargetLock(),
+        UiCue.FuelWarning => RenderFuelWarning(),
+        UiCue.ScannerContact => RenderScannerContact(),
+        UiCue.DockingComplete => RenderDockingComplete(),
         _ => RenderClick(),
     };
 
@@ -614,6 +617,78 @@ public static class UiSynth
 
         ApplyTailFade(buf, 0.004f);
         PcmOps.NormalizePeak(buf, -11f);
+        return buf;
+    }
+
+    private static PcmBuffer RenderFuelWarning()
+    {
+        // Нисходящая малая терция с паузой, чтобы не путать с коротким восходящим захватом цели.
+        const float NoteSeconds = 0.10f;
+        const float SecondStart = 0.15f;
+        const double FirstHz = 523.25;
+        const double SecondHz = 440.0;
+        PcmBuffer buf = Allocate(SecondStart + NoteSeconds);
+        var crusher = new BitCrusher(bits: 8, hold: 2);
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            float local = t < SecondStart ? t : t - SecondStart;
+            double phase = local * (t < SecondStart ? FirstHz : SecondHz);
+            float envelope = Envelopes.Adsrr(local, NoteSeconds, 0.006f, 0.025f, 0.6f, 0.035f);
+            buf.Left[i] = crusher.Process(Oscillators.Triangle(phase)) * envelope;
+        }
+
+        ApplyTailFade(buf, 0.005f);
+        PcmOps.NormalizePeak(buf, -15f);
+        return buf;
+    }
+
+    private static PcmBuffer RenderScannerContact()
+    {
+        // Короткая атака FM-колокольчика оставляет место для остальных сигналов.
+        const float CarrierHz = 1568f;
+        const float Duration = 0.09f;
+        PcmBuffer buf = Allocate(Duration);
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            double phase = CarrierHz * t;
+            double index = 0.8 * Envelopes.ExpDecay(t, 0.009f);
+            float envelope = Envelopes.Smooth01(t / 0.002f) * Envelopes.ExpDecay(t, 0.023f);
+            buf.Left[i] = Oscillators.Fm(phase, phase * 1.5, index) * envelope;
+        }
+
+        ApplyTailFade(buf, 0.012f);
+        PcmOps.NormalizePeak(buf, -21f);
+        return buf;
+    }
+
+    private static PcmBuffer RenderDockingComplete()
+    {
+        // Замок глухо ударяет по корпусу, затем бортовой терминал отвечает чистой квинтой.
+        const float ChimeStart = 0.15f;
+        const float ChimeSeconds = 0.22f;
+        const double ChimeHz = 392.0;
+        const double HullHz = 105.0;
+        PcmBuffer buf = Allocate(ChimeStart + ChimeSeconds);
+        var noise = new NoiseGenerator(AudioSeeds.Ui("dock_latch"), SampleRate);
+        Svf latch = default;
+        double g = Svf.G(SampleRate, 1800.0);
+        for (int i = 0; i < buf.Frames; i++)
+        {
+            float t = i / (float)SampleRate;
+            latch.Process(noise.NextWhite(), g, 0.5, out _, out float click, out _);
+            float impact = Oscillators.Sine(HullHz * t) * Envelopes.ExpDecay(t, 0.039f)
+                + click * Envelopes.ExpDecay(t, 0.014f);
+            float local = t - ChimeStart;
+            double phase = ChimeHz * local;
+            float chime = Oscillators.Triangle(phase) + Oscillators.Sine(phase * 1.5);
+            float envelope = Envelopes.Adsrr(local, ChimeSeconds, 0.006f, 0.04f, 0.4f, 0.10f);
+            buf.Left[i] = impact * Envelopes.Smooth01(t / 0.001f) + chime * 0.32f * envelope;
+        }
+
+        ApplyTailFade(buf, 0.01f);
+        PcmOps.NormalizePeak(buf, -12f);
         return buf;
     }
 

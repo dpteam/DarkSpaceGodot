@@ -213,7 +213,7 @@ public sealed partial class WorldSimulation
 
         if (_flightMode != FlightMode.EliteAligned)
         {
-            DenyAutoNav("flight-mode", "автонавигация работает только в режиме EliteAligned");
+            DenyAutoNav("flight-mode", "автонавигация работает только в ClassicElite");
             return;
         }
 

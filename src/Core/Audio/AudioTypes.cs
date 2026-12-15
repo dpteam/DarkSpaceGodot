@@ -94,6 +94,15 @@ public enum UiCue
 
     /// <summary>Захват цели (два бипа).</summary>
     TargetLock,
+
+    /// <summary>Низкий уровень топлива (две нисходящие ноты).</summary>
+    FuelWarning,
+
+    /// <summary>Новый контакт в радиусе сканера.</summary>
+    ScannerContact,
+
+    /// <summary>Механический захват и подтверждение стыковки.</summary>
+    DockingComplete,
 }
 
 /// <summary>Тембр процедурного «голосового» блипа NPC в диалоге (шина UI).</summary>

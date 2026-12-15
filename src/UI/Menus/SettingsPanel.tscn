@@ -288,11 +288,12 @@ custom_minimum_size = Vector2(272, 0)
 layout_mode = 2
 theme_override_constants/separation = 0
 
-[node name="ControlsHeader" type="Label" parent="Center/Frame/Content/Pages/ControlsPage/ControlsLeft"]
+[node name="FlightProfileButton" type="Button" parent="Center/Frame/Content/Pages/ControlsPage/ControlsLeft"]
+custom_minimum_size = Vector2(0, 24)
 layout_mode = 2
-theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
-theme_override_font_sizes/font_size = 13
-text = "УПРАВЛЕНИЕ"
+theme_override_colors/font_color = Color(0.3, 0.92, 1, 1)
+theme_override_font_sizes/font_size = 11
+text = "Профиль полёта"
 
 [node name="HintLayoutRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/ControlsPage/ControlsLeft"]
 layout_mode = 2
@@ -508,7 +509,7 @@ script = ExtResource("2_controls_view")
 layout_mode = 2
 theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
 theme_override_font_sizes/font_size = 9
-text = "Изменения применяются сразу и сохраняются автоматически."
+text = "Профиль меняется при старте новой игры из меню.\nВ сети профиль выбирает хост."
 horizontal_alignment = 1
 
 [node name="Footer" type="HBoxContainer" parent="Center/Frame/Content"]

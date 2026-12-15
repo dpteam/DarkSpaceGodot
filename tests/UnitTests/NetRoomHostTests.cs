@@ -151,6 +151,7 @@ public sealed class NetRoomHostTests
         Assert.Equal(Seed, start.WorldSeed);
         Assert.Equal(2, start.RunIndex);
         Assert.Equal(1, start.InitialMissionOfferIndex);
+        Assert.Equal(FlightMode.EliteAligned, start.FlightMode);
         var playingLobby = Assert.IsType<LobbyMessage>(afterStart[3]);
         Assert.Equal("playing", playingLobby.Status);
         var initialSnapshot = Assert.IsType<SnapshotMessage>(afterStart[4]);
@@ -166,6 +167,24 @@ public sealed class NetRoomHostTests
         List<SnapshotMessage> snapshots = bob.Messages().OfType<SnapshotMessage>().ToList();
         long[] ticks = snapshots.Select(s => DecodeSnapshot(s).Tick).ToArray();
         Assert.Equal(new long[] { 0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30 }, ticks);
+    }
+
+    [Fact]
+    public void StartGame_LocksAnnouncedMode_AndAppliesLateralThrustInNewtonian()
+    {
+        using var host = new RoomHost(Seed);
+        FakePeerLink bob = JoinClient(host, 1, "Bob");
+        Assert.Throws<ArgumentOutOfRangeException>(() => host.FlightMode = (FlightMode)99);
+        host.FlightMode = FlightMode.Newtonian;
+        Assert.True(host.StartGame());
+        Assert.Equal(FlightMode.Newtonian, LastOf<StartMessage>(bob).FlightMode);
+        Assert.Throws<InvalidOperationException>(() => host.FlightMode = FlightMode.EliteAligned);
+        Assert.Equal(FlightMode.Newtonian, host.FlightMode);
+
+        double initialFuel = host.LatestSnapshot!.Fuel;
+        Assert.True(host.SubmitLocalCommand(new MoveCommand(1, 1, 0.0, 0.5, -0.5)));
+        host.StepFixed();
+        Assert.True(host.LatestSnapshot!.Fuel < initialFuel);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Simulation;
 
 namespace DarkSpace.Core.Input;
 
@@ -56,6 +57,39 @@ public static class BindingTable
         }
 
         return KeyboardDefaults.TryGetValue(action, out Binding[]? keyboard) ? keyboard : Array.Empty<Binding>();
+    }
+
+    /// <summary>Оси, у которых кривая отклика применяется только к стику, отдельно от кнопок.</summary>
+    public static bool IsFlightAxis(InputAction action) => action is
+        InputAction.FlightPitchUp or InputAction.FlightPitchDown or InputAction.FlightYawLeft or InputAction.FlightYawRight
+        or InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.FlightStrafeLeft
+        or InputAction.FlightStrafeRight or InputAction.FlightLiftUp or InputAction.FlightLiftDown;
+
+    /// <summary>
+    /// В текущей сессии стрелки и правый стик отвечают либо за поворот, либо за поперечную тягу.
+    /// Выбор профиля следующей игры в настройках не меняет активную раскладку.
+    /// </summary>
+    public static IReadOnlyList<Binding> Resolve(InputAction action, ControlsSettings? settings, FlightMode mode)
+    {
+        if (mode != FlightMode.Newtonian)
+        {
+            return action is InputAction.FlightStrafeLeft or InputAction.FlightStrafeRight
+                or InputAction.FlightLiftUp or InputAction.FlightLiftDown
+                ? Array.Empty<Binding>() : Resolve(action, settings);
+        }
+
+        var bindings = Resolve(action, settings);
+        if (action is not (InputAction.FlightPitchUp or InputAction.FlightPitchDown
+            or InputAction.FlightRollLeft or InputAction.FlightRollRight))
+        {
+            return bindings;
+        }
+
+        var rotation = new List<Binding>(bindings);
+        rotation.RemoveAll(b =>
+            (b.Device == BindingDevice.Keyboard && (KeyId)b.Code is KeyId.Up or KeyId.Down or KeyId.Left or KeyId.Right)
+            || (b.Device == BindingDevice.JoyAxis && (JoyAxisId)b.Code is JoyAxisId.RightX or JoyAxisId.RightY));
+        return rotation;
     }
 
     /// <summary>
@@ -262,6 +296,10 @@ public static class BindingTable
         Add(InputAction.FlightYawRight, Binding.Key(KeyId.E));
         Add(InputAction.FlightRollLeft, Binding.Key(KeyId.A), Binding.Key(KeyId.Left));
         Add(InputAction.FlightRollRight, Binding.Key(KeyId.D), Binding.Key(KeyId.Right));
+        Add(InputAction.FlightStrafeLeft, Binding.Key(KeyId.Left));
+        Add(InputAction.FlightStrafeRight, Binding.Key(KeyId.Right));
+        Add(InputAction.FlightLiftUp, Binding.Key(KeyId.Up));
+        Add(InputAction.FlightLiftDown, Binding.Key(KeyId.Down));
         Add(InputAction.FlightThrustForward, Binding.Key(KeyId.Shift), Binding.Key(KeyId.Space));
         Add(InputAction.FlightThrustBack, Binding.Key(KeyId.Ctrl));
         Add(InputAction.FlightSupercruise, Binding.Key(KeyId.X));
@@ -356,6 +394,10 @@ public static class BindingTable
             Binding.Axis(JoyAxisId.RightX, 1, stick),
             Binding.Joy(JoyButtonId.RightShoulder));
         Add(InputAction.FlightThrustForward, Binding.Axis(JoyAxisId.TriggerRight, 1, trigger));
+        Add(InputAction.FlightStrafeLeft, Binding.Axis(JoyAxisId.RightX, -1, stick));
+        Add(InputAction.FlightStrafeRight, Binding.Axis(JoyAxisId.RightX, 1, stick));
+        Add(InputAction.FlightLiftUp, Binding.Axis(JoyAxisId.RightY, -1, stick));
+        Add(InputAction.FlightLiftDown, Binding.Axis(JoyAxisId.RightY, 1, stick));
         Add(InputAction.FlightThrustBack, Binding.Axis(JoyAxisId.TriggerLeft, 1, trigger));
         Add(InputAction.FlightSupercruise, Binding.Joy(JoyButtonId.X));
         Add(InputAction.FlightCascade, Binding.Joy(JoyButtonId.Y));

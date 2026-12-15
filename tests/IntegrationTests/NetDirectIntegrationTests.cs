@@ -30,8 +30,10 @@ public sealed class NetDirectIntegrationTests
         Assert.Equal(4, NetDefaults.MaxPlayers);
     }
 
-    [Fact]
-    public async Task Direct_TwoClients_FullLobbyGameFlow_AndSnapshotsMatchHostDigest()
+    [Theory]
+    [InlineData(FlightMode.EliteAligned)]
+    [InlineData(FlightMode.Newtonian)]
+    public async Task Direct_TwoClients_FullLobbyGameFlow_AndSnapshotsMatchHostDigest(FlightMode mode)
     {
         int offerIndex = FindOfferIndex(WorldSeed, 0);
         var host = new RoomHost(WorldSeed, runIndex: 0, hostName: "Host");
@@ -99,7 +101,7 @@ public sealed class NetDirectIntegrationTests
             Assert.Equal("Ann", c1.Lobby.Players[2].Name);
             Assert.Equal("quartermaster", c1.Lobby.Players[2].Role);
             Assert.False(c1.Lobby.Players[1].Ready);
-            Assert.True(c1LobbyEvents.Count >= 2);
+            await WaitUntilAsync(() => c1LobbyEvents.Count >= 2, "события лобби для обоих подключений");
 
             c1.SendRole(NetRole.Pilot);
             c1.SendReady(true);
@@ -113,6 +115,7 @@ public sealed class NetDirectIntegrationTests
                     && c1.Lobby?.FindPlayer(3) is { Ready: true },
                 "обновления лобби доставлены клиентам");
 
+            host.FlightMode = mode;
             Assert.True(host.StartGame(offerIndex));
             await WaitUntilAsync(
                 () => c1.State == RoomClientState.Playing && c2.State == RoomClientState.Playing,
@@ -127,6 +130,10 @@ public sealed class NetDirectIntegrationTests
             Assert.Equal(offerIndex, start1.InitialMissionOfferIndex);
             Assert.True(c2Start.TryPeek(out StartMessage? start2));
             Assert.Equal(offerIndex, start2!.InitialMissionOfferIndex);
+            Assert.Equal(mode, start1.FlightMode);
+            Assert.Equal(mode, start2.FlightMode);
+            Assert.Equal(mode, c1.FlightMode);
+            Assert.Equal(mode, c2.FlightMode);
 
             Assert.NotNull(c1.LatestSnapshot!.Mission);
             Assert.Equal(offerIndex, c1.LatestSnapshot.Mission!.Offer.OfferIndex);
@@ -184,7 +191,7 @@ public sealed class NetDirectIntegrationTests
             int acceptedBefore = accepted.Count;
             c2.SubmitCommand(new MoveCommand(1, c2.NextSequence(), 1.0, 0.0, 0.0));
             await WaitUntilAsync(() => c2.LastError == "command_denied:role:Move", "отказ роли Quartermaster на Move");
-            Assert.Contains((3, CommandType.Move, "role"), rejected);
+            await WaitUntilAsync(() => rejected.Contains((3, CommandType.Move, "role")), "событие отказа роли на Move");
             Assert.Equal(acceptedBefore, accepted.Count);
 
             for (int i = 0; i < 3; i++)
@@ -215,7 +222,7 @@ public sealed class NetDirectIntegrationTests
             int acceptedBeforeNextRun = accepted.Count;
             c1.SubmitCommand(new NextRunCommand(1, c1.NextSequence()));
             await WaitUntilAsync(() => c1.LastError == "command_denied:host:NextRun", "NextRun запрещён клиенту");
-            Assert.Contains((2, CommandType.NextRun, "host"), rejected);
+            await WaitUntilAsync(() => rejected.Contains((2, CommandType.NextRun, "host")), "событие отказа на NextRun");
             Assert.Equal(acceptedBeforeNextRun, accepted.Count);
 
             // Свободный доступ: Ann (Quartermaster) может слать Rotate, но NextRun всё ещё нельзя.
@@ -255,8 +262,10 @@ public sealed class NetDirectIntegrationTests
 
             // Закрытие хоста: host_closed и Disconnected.
             listener.Close();
-            await WaitUntilAsync(() => c1.State == RoomClientState.Disconnected, "клиент отключён после закрытия хоста");
-            Assert.Contains("host_closed", c1DisconnectReasons);
+            // RoomClient меняет State до вызова Disconnected в потоке приёма.
+            await WaitUntilAsync(() => !c1DisconnectReasons.IsEmpty, "событие Disconnected после закрытия хоста");
+            Assert.Equal(RoomClientState.Disconnected, c1.State);
+            Assert.Equal("host_closed", Assert.Single(c1DisconnectReasons));
             Assert.True(host.IsClosed);
             Assert.False(listener.IsRunning);
         }

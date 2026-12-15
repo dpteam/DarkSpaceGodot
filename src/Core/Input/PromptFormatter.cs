@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Simulation;
 
 namespace DarkSpace.Core.Input;
 
@@ -34,6 +35,12 @@ public static class PromptFormatter
     /// <summary>Глиф без обёртки (для клавиши-бокса промпта или компактных строк).</summary>
     public static string Glyph(InputAction action, InputDeviceKind device, bool asciiOnly = false)
     {
+        if (IsGamepad(device) && action is InputAction.FlightStrafeLeft or InputAction.FlightStrafeRight
+            or InputAction.FlightLiftUp or InputAction.FlightLiftDown)
+        {
+            return "RS";
+        }
+
         if (device == InputDeviceKind.KeyboardMouse)
         {
             return action switch
@@ -61,6 +68,10 @@ public static class PromptFormatter
                 InputAction.FlightYawRight => "E",
                 InputAction.FlightRollLeft => "A",
                 InputAction.FlightRollRight => "D",
+                InputAction.FlightStrafeLeft => "←",
+                InputAction.FlightStrafeRight => "→",
+                InputAction.FlightLiftUp => "↑",
+                InputAction.FlightLiftDown => "↓",
                 InputAction.FlightThrustForward => "Shift",
                 InputAction.FlightThrustBack => "Ctrl",
                 InputAction.FlightBoost => "—",
@@ -242,6 +253,10 @@ public static class PromptFormatter
         InputAction.FlightYawRight => "рыскание вправо",
         InputAction.FlightRollLeft => "крен влево",
         InputAction.FlightRollRight => "крен вправо",
+        InputAction.FlightStrafeLeft => "тяга влево",
+        InputAction.FlightStrafeRight => "тяга вправо",
+        InputAction.FlightLiftUp => "тяга вверх",
+        InputAction.FlightLiftDown => "тяга вниз",
         InputAction.FlightThrustForward => "тяга вперёд",
         InputAction.FlightThrustBack => "торможение",
         InputAction.FlightBoost => "ускорение (резерв)",
@@ -336,8 +351,20 @@ public static class PromptFormatter
     /// а полный список клавиш живёт в путеводителе. Все ключевые глаголы остаются на месте,
     /// включая «Esc/Start — пауза».
     /// </remarks>
-    public static string FlightHelp(InputDeviceKind device, bool asciiOnly = false)
+    public static string FlightHelp(InputDeviceKind device, bool asciiOnly = false, FlightMode mode = FlightMode.EliteAligned)
     {
+        if (mode == FlightMode.Newtonian)
+        {
+            return Format(IsGamepad(device)
+                ? "{pitch_up} штурвал · {roll_left}/{roll_right} крен · {strafe_right} смещение · {thrust_forward}/{thrust_back} тяга\n"
+                    + "{target_next} цель · {context} посадка/док · {map} карта · {pause} пауза\n"
+                    + "{palette} доска/рынок/заправка/ПК/гид · {chat} чат"
+                : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · [←↑↓→] смещение · {thrust_forward}{thrust_back} тяга\n"
+                    + "{target_next} цель · {land}/{dock} посадка · {interact} станция · {map} карта · {computer} ПК · {pause} пауза\n"
+                    + "{board} доска · {market} рынок · {refuel} заправка · {chat} чат · {guide} гид",
+                device, asciiOnly);
+        }
+
         if (!IsGamepad(device))
         {
             return Format(
@@ -570,6 +597,7 @@ public static class PromptFormatter
             ["yaw_right"] = InputAction.FlightYawRight,
             ["roll_left"] = InputAction.FlightRollLeft,
             ["roll_right"] = InputAction.FlightRollRight,
+            ["strafe_right"] = InputAction.FlightStrafeRight,
             ["thrust_forward"] = InputAction.FlightThrustForward,
             ["thrust_back"] = InputAction.FlightThrustBack,
             ["supercruise"] = InputAction.FlightSupercruise,

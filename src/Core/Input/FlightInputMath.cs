@@ -128,6 +128,10 @@ public static class FlightInputMath
         return ClampAxis(next);
     }
 
+    /// <summary>Смешивает цифровые кнопки и стик. Настройки стика не ослабляют клавиши или бамперы.</summary>
+    public static double MixAxis(bool negative, bool positive, double stick, ControlsSettings settings, bool invert = false) =>
+        ClampAxis(KeyboardAxis(negative, positive) + ApplyStick(stick, settings, settings.StickSensitivity, invert));
+
     /// <summary>
     /// Собирает оси вращения корабля:
     /// тангаж = клавиши (W/S) + стик LS Y (вверх = +1, с инверсией), рыскание = клавиши (Q/E) + LS X,
@@ -148,13 +152,9 @@ public static class FlightInputMath
         ControlsSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        double sensitivity = settings.StickSensitivity;
-        double pitch = KeyboardAxis(pitchDown, pitchUp)
-            + ApplyStick(stickPitchUp, settings, sensitivity, settings.InvertFlightY);
-        double yaw = KeyboardAxis(yawLeft, yawRight)
-            + ApplyStick(stickYawRight, settings, sensitivity);
-        double roll = KeyboardAxis(rollLeft, rollRight)
-            + ApplyStick(stickRollRight, settings, sensitivity);
+        double pitch = MixAxis(pitchDown, pitchUp, stickPitchUp, settings, settings.InvertFlightY);
+        double yaw = MixAxis(yawLeft, yawRight, stickYawRight, settings);
+        double roll = MixAxis(rollLeft, rollRight, stickRollRight, settings);
 
         // Мышь — короткий импульс: чувствительность масштабирует уже накопленный импульс.
         double mousePitchScaled = settings.InvertFlightY ? -ClampAxis(mousePitch) : ClampAxis(mousePitch);

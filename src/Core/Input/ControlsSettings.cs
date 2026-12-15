@@ -23,6 +23,9 @@ public sealed class ControlsSettings
     public const float DefaultStickSensitivity = 1.0f;
     public const float DefaultLookSensitivity = 1.0f;
 
+    /// <summary>Профиль новой игры из главного меню. В сетевой игре профиль задаёт хост.</summary>
+    public FlightProfile FlightProfile { get; set; } = FlightProfile.ClassicElite;
+
     /// <summary>Раскладка подсказок/глифов: авто по последнему устройству, клавиатура, Xbox, PlayStation.</summary>
     public HintLayout HintLayout { get; set; } = HintLayout.Auto;
 
@@ -70,6 +73,7 @@ public sealed class ControlsSettings
     {
         var copy = new ControlsSettings
         {
+            FlightProfile = FlightProfile,
             HintLayout = HintLayout,
             MouseSensitivity = MouseSensitivity,
             StickSensitivity = StickSensitivity,
@@ -107,6 +111,7 @@ public sealed class ControlsSettings
     /// <summary>Сбрасывает настройки управления к значениям по умолчанию (не трогая звук/видео).</summary>
     public void ResetToDefaults()
     {
+        FlightProfile = FlightProfile.ClassicElite;
         HintLayout = HintLayout.Auto;
         MouseSensitivity = DefaultMouseSensitivity;
         StickSensitivity = DefaultStickSensitivity;
@@ -126,6 +131,11 @@ public sealed class ControlsSettings
     /// <summary>Клампит значения в допустимые диапазоны; NaN/∞ заменяются дефолтами.</summary>
     public void Normalize()
     {
+        if (!Enum.IsDefined(FlightProfile))
+        {
+            FlightProfile = FlightProfile.ClassicElite;
+        }
+
         if (!Enum.IsDefined(HintLayout))
         {
             HintLayout = HintLayout.Auto;

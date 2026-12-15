@@ -190,7 +190,9 @@ public sealed class RoomHost : IDisposable
     /// <summary>Игроки комнаты (хост первым, затем по слоту).</summary>
     public IReadOnlyList<LobbyPlayerDto> Players => Lobby.Players;
 
-    /// <summary>Режим полёта, применяемый к симуляции хоста (по умолчанию EliteAligned).</summary>
+    /// <summary>Режим полёта общего корабля. Выбирается в лобби, по умолчанию EliteAligned.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">Неизвестный режим полёта.</exception>
+    /// <exception cref="InvalidOperationException">Попытка сменить режим после старта.</exception>
     public FlightMode FlightMode
     {
         get
@@ -204,11 +206,17 @@ public sealed class RoomHost : IDisposable
         {
             lock (_sync)
             {
-                _flightMode = value;
-                if (_simulation is not null)
+                if (!Enum.IsDefined(value))
                 {
-                    _simulation.FlightMode = value;
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "Неизвестный режим полёта.");
                 }
+
+                if (_simulation is not null && value != _flightMode)
+                {
+                    throw new InvalidOperationException("Режим полёта уже передан экипажу.");
+                }
+
+                _flightMode = value;
             }
         }
     }
@@ -342,7 +350,7 @@ public sealed class RoomHost : IDisposable
             _pingTimer = 0;
             _latestSnapshot = simulation.CaptureSnapshot();
 
-            var start = new StartMessage(_worldSeed, _runIndex, effectiveOfferIndex);
+            var start = new StartMessage(_worldSeed, _runIndex, effectiveOfferIndex, simulation.FlightMode);
             string startJson = NetMessageCodec.Encode(start);
             byte[] startFrame = NetFrameCodec.EncodeFrame(startJson);
             List<PeerSession> targets = JoinedSessionsLocked();

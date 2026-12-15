@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Simulation;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
@@ -281,6 +282,8 @@ public sealed class RoleMessage : NetMessage
 /// <summary>Сообщение <c>start</c>: хост запускает симуляцию и рассылку снимков.</summary>
 public sealed class StartMessage : NetMessage
 {
+    private const string NewtonianWireName = "newtonian";
+
     /// <summary>Создаёт пустое сообщение для десериализации.</summary>
     public StartMessage() : base(NetMessageTypes.Start)
     {
@@ -290,11 +293,17 @@ public sealed class StartMessage : NetMessage
     /// <param name="worldSeed">Мировой сид.</param>
     /// <param name="runIndex">Номер смены.</param>
     /// <param name="initialMissionOfferIndex">Индекс стартового контракта или <see langword="null"/>.</param>
-    public StartMessage(ulong worldSeed, int runIndex, int? initialMissionOfferIndex) : base(NetMessageTypes.Start)
+    /// <param name="flightMode">Режим полёта общего корабля на всю сессию.</param>
+    public StartMessage(
+        ulong worldSeed,
+        int runIndex,
+        int? initialMissionOfferIndex,
+        FlightMode flightMode = FlightMode.EliteAligned) : base(NetMessageTypes.Start)
     {
         WorldSeed = worldSeed;
         RunIndex = runIndex;
         InitialMissionOfferIndex = initialMissionOfferIndex;
+        FlightMode = flightMode;
     }
 
     /// <summary>Мировой сид.</summary>
@@ -306,6 +315,21 @@ public sealed class StartMessage : NetMessage
     /// <summary>Абсолютный индекс стартового контракта или <see langword="null"/>.</summary>
     [JsonProperty("initialMissionOfferIndex", NullValueHandling = NullValueHandling.Include)]
     public int? InitialMissionOfferIndex { get; init; }
+
+    /// <summary>Режим полёта хоста, по умолчанию EliteAligned для старых и неизвестных значений.</summary>
+    [JsonIgnore]
+    public FlightMode FlightMode { get; private init; } = FlightMode.EliteAligned;
+
+    // Обычный старт сохраняет прежний формат. Расширение неизвестного типа не должно срывать вход в игру.
+    [JsonProperty("flightMode", NullValueHandling = NullValueHandling.Ignore)]
+    private JToken? FlightModeWire
+    {
+        get => FlightMode == FlightMode.Newtonian ? new JValue(NewtonianWireName) : null;
+        init => FlightMode = value?.Type == JTokenType.String
+            && string.Equals((string?)value, NewtonianWireName, StringComparison.OrdinalIgnoreCase)
+            ? FlightMode.Newtonian
+            : FlightMode.EliteAligned;
+    }
 }
 
 /// <summary>Сообщение <c>command</c>: клиент → хост, внутри строки — JSON <see cref="CommandCodec"/>.</summary>

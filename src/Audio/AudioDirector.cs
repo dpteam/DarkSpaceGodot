@@ -75,6 +75,9 @@ public partial class AudioDirector : Node
         UiCue.ToggleOn,
         UiCue.ToggleOff,
         UiCue.Slider,
+        UiCue.FuelWarning,
+        UiCue.ScannerContact,
+        UiCue.DockingComplete,
     };
 
     private sealed class BakedClip

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.Simulation;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -152,13 +153,39 @@ public sealed class NetMessageCodecTests
         Assert.Equal(0, (int)obj["runIndex"]!);
         Assert.True(obj.ContainsKey("initialMissionOfferIndex"));
         Assert.Equal(JTokenType.Null, obj["initialMissionOfferIndex"]!.Type);
+        Assert.False(obj.ContainsKey("flightMode"));
 
         var backNull = Assert.IsType<StartMessage>(NetMessageCodec.Decode(nullJson));
         Assert.Null(backNull.InitialMissionOfferIndex);
+        Assert.Equal(FlightMode.EliteAligned, backNull.FlightMode);
 
         var withOffer = Assert.IsType<StartMessage>(RoundTrip(new StartMessage(123UL, 1, 42)));
         Assert.Equal(42, withOffer.InitialMissionOfferIndex);
         Assert.Equal(1, withOffer.RunIndex);
+    }
+
+    [Fact]
+    public void StartMessage_Newtonian_RoundTripsAsOptionalString()
+    {
+        string json = NetMessageCodec.Encode(new StartMessage(123UL, 1, 42, FlightMode.Newtonian));
+        Assert.Equal("newtonian", (string?)JObject.Parse(json)["flightMode"]);
+        var start = Assert.IsType<StartMessage>(NetMessageCodec.Decode(json));
+        Assert.Equal(FlightMode.Newtonian, start.FlightMode);
+        Assert.Equal(42, start.InitialMissionOfferIndex);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"future\"")]
+    [InlineData("1")]
+    [InlineData("{}")]
+    public void StartMessage_UnknownMode_DefaultsToEliteAligned(string mode)
+    {
+        string json = $$"""{"type":"start","worldSeed":123,"runIndex":1,"flightMode":{{mode}}}""";
+        var start = Assert.IsType<StartMessage>(NetMessageCodec.Decode(json));
+        Assert.Equal(FlightMode.EliteAligned, start.FlightMode);
+        Assert.Equal(123UL, start.WorldSeed);
+        Assert.Equal(1, start.RunIndex);
     }
 
     [Fact]
