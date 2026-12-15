@@ -1,0 +1,989 @@
+using System;
+using System.Collections.Generic;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Utils;
+using DarkSpace.Core.Utils.Logging;
+using DarkSpace.UI.Widgets;
+using Godot;
+
+namespace DarkSpace.Gameplay.Station;
+
+/// <summary>
+/// Свободная 3D-локация орбитальной станции: вид от третьего лица, бег, прыжки, несколько комнат
+/// (зал ожидания, канцелярия контрактов, храм, буфет, кубрик, шлюз «ШЛЮЗ 3») и взаимодействие с NPC
+/// и терминалами. Заменяет линейное интро <c>StationIntroView</c> для «Новой игры».
+/// </summary>
+/// <remarks>
+/// <para>
+/// Сцена полностью процедурная (примитивы Godot + несколько <see cref="ArrayMesh"/> + CRT-экраны в
+/// <see cref="SubViewport"/> + шейдер неба <c>assets/shaders/station_intro_sky.gdshader</c>); внешних
+/// текстур и ассетов нет. Координаты — метры, пол всех комнат на <c>y = 0</c>, начало координат — в
+/// центре зала ожидания. Компоновка: зал (центр), западный коридор → канцелярия контрактов,
+/// юго-западный коридор → храм, юго-восточный коридор → буфет, восточный коридор → шлюз «ШЛЮЗ 3»
+/// (с окном на пристыкованный корабль), южный коридор из шлюза → кубрик экипажа с терминалом заправки.
+/// </para>
+/// <para>
+/// Интеграция: <see cref="Begin(ulong, string, PlanetType, int, Action, Action)"/> запускает прогулку; UI-агент подписывается на события
+/// <see cref="MissionTerminalActivated"/>, <see cref="RefuelKioskActivated"/>, <see cref="NpcInteracted"/>,
+/// <see cref="BoardingRequested"/>, <see cref="InteractableActivated"/> и вызывает <see cref="SetInputBlocked"/>,
+/// пока открыта модальная панель. Посадка на корабль запускает короткую сцену старта внутри хаба и затем
+/// вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели вызывает <see cref="Cancel"/>.
+/// </para>
+/// </remarks>
+public partial class StationHubView : Node3D
+{
+    /// <summary>Сигнал: посадка завершена (сцена старта доиграла, Skip или прямой вызов) — можно переходить в полёт.</summary>
+    [Signal]
+    public delegate void FinishedEventHandler();
+
+    /// <summary>Сигнал: прогулка отменена (Esc/выход в меню); <see cref="Finished"/> не поднимается.</summary>
+    [Signal]
+    public delegate void CancelledEventHandler();
+
+    /// <summary>Сигнал: сработала интерактивная точка (стабильный id: mission_terminal, refuel_kiosk, npc:monk, boarding_gate, …).</summary>
+    /// <param name="interactableId">Стабильный идентификатор точки.</param>
+    [Signal]
+    public delegate void InteractedEventHandler(string interactableId);
+
+    /// <summary>Сигнал: игрок перешёл в другую комнату/коридор (id зоны).</summary>
+    /// <param name="roomId">Идентификатор зоны, например concourse, mission_office, chapel, bar, crew_quarters, gate_hall.</param>
+    [Signal]
+    public delegate void RoomChangedEventHandler(string roomId);
+
+    /// <summary>Станция по умолчанию для автономного запуска и пустого имени.</summary>
+    public const string FallbackStationName = "ТИХАЯ ПРИСТАНЬ";
+
+    /// <summary>Название корабля экипажа (канон «Утренняя Звезда»).</summary>
+    public const string ShipName = "Утренняя Звезда";
+
+    /// <summary>Максимальный размер экипажа (задел под кооператив 2–4: спутники идут следом за игроком).</summary>
+    public const int MaxCrewCount = 4;
+
+    /// <summary>Длительность сцены старта корабля (полёт до финальной вспышки), секунды.</summary>
+    public const float LaunchSeconds = 3.8f;
+
+    /// <summary>Длительность финальной вспышки/затемнения после сцены старта, секунды.</summary>
+    public const float LaunchFinaleSeconds = 0.7f;
+
+    /// <summary>Максимальная дистанция взаимодействия по умолчанию, метры.</summary>
+    public const float DefaultInteractRange = 2.2f;
+
+    /// <summary>Текст верхней подсказки управления.</summary>
+    public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Esc — меню";
+
+    private const float MaxFrameDelta = 0.1f;
+    private const int BoardJokeCount = 4;
+    private const ulong SeedSalt = 0x4855425354415431UL; // "HUBSTAT1"
+    private const string ShipDisplayUpper = "УТРЕННЯЯ ЗВЕЗДА";
+
+    private enum HubPhase
+    {
+        Idle,
+        Roam,
+        Launch,
+        Done,
+    }
+
+    /// <summary>Автозапуск при открытии сцены напрямую (F6 / отдельный запуск).</summary>
+    [Export]
+    public bool AutoStartOnReady { get; set; } = true;
+
+    /// <summary>Мировой сид для автономного запуска.</summary>
+    [Export]
+    public ulong DefaultWorldSeed { get; set; } = 0x4F4459414C555441UL; // "ODYALUTA"
+
+    /// <summary>Станция для автономного запуска.</summary>
+    [Export]
+    public string DefaultStationName { get; set; } = FallbackStationName;
+
+    /// <summary>Тип планеты для автономного запуска (палитра планеты за окнами и на старте).</summary>
+    [Export]
+    public PlanetType DefaultPlanetType { get; set; } = PlanetType.Desert;
+
+    /// <summary>Размер экипажа для автономного запуска (1–4).</summary>
+    [Export(PropertyHint.Range, "1,4,1")]
+    public int DefaultCrewCount { get; set; } = 1;
+
+    /// <summary>Событие: активирован терминал контрактов (канцелярия). UI открывает панель контрактов и вызывает <see cref="SetInputBlocked"/>.</summary>
+    public event Action? MissionTerminalActivated;
+
+    /// <summary>Событие: активирован терминал заправки/снаряжения (кубрик).</summary>
+    public event Action? RefuelKioskActivated;
+
+    /// <summary>Событие: игрок заговорил с NPC (<c>npcId</c> из каталога, <c>displayName</c> — отображаемое имя).</summary>
+    public event Action<string, string>? NpcInteracted;
+
+    /// <summary>Событие: запрошена посадка на корабль (шлюз «ШЛЮЗ 3»); сразу после него запускается сцена старта.</summary>
+    public event Action? BoardingRequested;
+
+    /// <summary>Общее событие: сработала любая интерактивная точка (поднимается вместе со специфичным событием).</summary>
+    public event Action<HubInteractable>? InteractableActivated;
+
+    private HubPhase _phase = HubPhase.Idle;
+    private bool _startedOnce;
+    private float _elapsed;
+    private float _launchTime;
+    private Action? _onBoardShip;
+    private Action? _onCancel;
+
+    private ulong _worldSeed;
+    private string _stationName = FallbackStationName;
+    private PlanetType _planetType = PlanetType.Desert;
+    private int _crewCount = 1;
+    private bool _inputBlocked;
+
+    // Процедурные данные, детерминированно построенные из мирового сида.
+    private PlanetLook _look;
+    private PlanetSpot[] _planetSpots = Array.Empty<PlanetSpot>();
+    private string[] _boardJokes = new string[BoardJokeCount];
+    private string[] _contractRows = Array.Empty<string>();
+    private string _planetDesignation = "X-47";
+    private string _registryCode = "7K2";
+
+    // Зоны для HUD/события смены комнаты.
+    private readonly record struct RoomZone(string Id, string Title, float X0, float X1, float Z0, float Z1);
+
+    private static readonly RoomZone[] RoomZones =
+    {
+        new("concourse", "ЗАЛ ОЖИДАНИЯ", -6.0f, 6.0f, -7.0f, 5.0f),
+        new("corridor_west", "КОРИДОР · КАНЦЕЛЯРИЯ", -9.5f, -6.0f, -1.1f, 0.9f),
+        new("mission_office", "КАНЦЕЛЯРИЯ КОНТРАКТОВ", -16.0f, -9.5f, -3.4f, 2.8f),
+        new("corridor_chapel", "КОРИДОР · ХРАМ", -5.3f, -3.3f, 5.0f, 8.2f),
+        new("chapel", "ВСЕЛЕНСКОЕ ПРАВОСЛАВИЕ", -9.5f, 0.9f, 8.2f, 14.8f),
+        new("corridor_bar", "КОРИДОР · БУФЕТ", 3.4f, 5.6f, 5.0f, 8.0f),
+        new("bar", "БУФЕТ «УСТАЛЫЙ ШТОРМАН»", 2.4f, 10.4f, 8.0f, 13.8f),
+        new("corridor_east", "КОРИДОР · ШЛЮЗ 3", 6.0f, 9.0f, -2.1f, -0.1f),
+        new("gate_hall", "ШЛЮЗ 3 · ПОСАДКА", 9.0f, 15.2f, -3.6f, 2.6f),
+        new("corridor_crew", "КОРИДОР · КУБРИК", 12.0f, 14.0f, 2.6f, 5.6f),
+        new("crew_quarters", "КУБРИК ЭКИПАЖА", 11.4f, 18.2f, 5.6f, 11.4f),
+    };
+
+    private string _currentRoomId = string.Empty;
+    private string _currentRoomTitle = string.Empty;
+    private HubInteractable? _currentInteractable;
+    private string _currentPrompt = string.Empty;
+    private float _promptBlend;
+
+    /// <summary>Идёт ли прогулка/сцена старта прямо сейчас.</summary>
+    public bool IsPlaying { get; private set; }
+
+    /// <summary>Заблокирован ли ввод игрока модальной панелью UI (см. <see cref="SetInputBlocked"/>).</summary>
+    public bool IsInputBlocked => _inputBlocked;
+
+    /// <summary>Идёт ли сейчас сцена старта корабля (после посадки в шлюз).</summary>
+    public bool IsLaunching => _phase == HubPhase.Launch;
+
+    /// <summary>Полное время с начала прогулки, секунды (останавливается по завершении/отмене).</summary>
+    public float Elapsed => _elapsed;
+
+    /// <summary>Синоним <see cref="Elapsed"/>.</summary>
+    public float Time => _elapsed;
+
+    /// <summary>Синоним <see cref="Elapsed"/>.</summary>
+    public float ElapsedSeconds => _elapsed;
+
+    /// <summary>Мировой сид текущего запуска.</summary>
+    public ulong WorldSeed => _worldSeed;
+
+    /// <summary>Название станции (нормализованное, верхний регистр).</summary>
+    public string StationName => _stationName;
+
+    /// <summary>Тип планеты, определяющий палитру планеты за окнами и в сцене старта.</summary>
+    public PlanetType PlanetType => _planetType;
+
+    /// <summary>Текущий размер экипажа (1–4).</summary>
+    public int CrewCount => _crewCount;
+
+    /// <summary>Код борта, детерминированно выведенный из сида (например, «7K2»).</summary>
+    public string RegistryCode => _registryCode;
+
+    /// <summary>Обозначение планеты назначения (например, «X-47»).</summary>
+    public string PlanetDesignation => _planetDesignation;
+
+    /// <summary>Идентификатор текущей зоны (concourse, mission_office, chapel, bar, crew_quarters, gate_hall или коридор).</summary>
+    public string CurrentRoomId => _currentRoomId;
+
+    /// <summary>Название текущей зоны для HUD.</summary>
+    public string CurrentRoomTitle => _currentRoomTitle;
+
+    /// <summary>Интерактивная точка в радиусе действия игрока (или <see langword="null"/>).</summary>
+    public HubInteractable? CurrentInteractable => _currentInteractable;
+
+    /// <summary>Текущая подсказка взаимодействия с клавишей, например «[E] Терминал контрактов» (пусто, если рядом ничего нет).</summary>
+    public string CurrentPrompt => _currentPrompt;
+
+    /// <summary>Все интерактивные точки станции (стабильные id, подписи, NPC-каталог).</summary>
+    public IReadOnlyList<HubInteractable> Interactables => _interactables;
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        ProcessMode = ProcessModeEnum.Always;
+        SetProcessInput(true);
+        EnsureBuilt();
+
+        if (!_startedOnce)
+        {
+            BuildProceduralData();
+            ApplyProceduralVisuals();
+            HideAllStage();
+        }
+
+        if (AutoStartOnReady)
+        {
+            // Отложенный старт: если родитель вызывает Begin() сразу после AddChild, автостарт не сработает.
+            CallDeferred(nameof(StartStandaloneIfIdle));
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        if (IsPlaying || _mouseCaptured)
+        {
+            ReleaseMouse();
+        }
+    }
+
+    private void StartStandaloneIfIdle()
+    {
+        if (_startedOnce || IsPlaying)
+        {
+            return;
+        }
+
+        Begin(DefaultWorldSeed, DefaultStationName, DefaultPlanetType, DefaultCrewCount);
+    }
+
+    /// <summary>Упрощённый запуск без callback-делегатов (удобно для GDScript/сигналов <see cref="FinishedEventHandler"/> и <see cref="CancelledEventHandler"/>).</summary>
+    /// <param name="worldSeed">Мировой сид.</param>
+    /// <param name="stationName">Название станции.</param>
+    /// <param name="planetType">Тип планеты.</param>
+    /// <param name="crewCount">Размер экипажа 1–4.</param>
+    public void Begin(ulong worldSeed, string stationName, PlanetType planetType, int crewCount)
+    {
+        Begin(worldSeed, stationName, planetType, crewCount, null, null);
+    }
+
+    /// <summary>
+    /// Запускает свободную прогулку по станции с указанными параметрами (повторный вызов перезапускает её с нуля).
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид: детерминированно задаёт небо, облик планеты, код борта, шутки табло, строки контрактов и меню.</param>
+    /// <param name="stationName">Название станции; пустая строка заменяется на <see cref="FallbackStationName"/>.</param>
+    /// <param name="planetType">Тип планеты для палитры планеты за окнами и в сцене старта.</param>
+    /// <param name="crewCount">Размер экипажа 1–4: спутники с другими окрасами идут следом за игроком.</param>
+    /// <param name="onBoardShip">Callback после завершения сцены старта корабля (переход в полёт); также поднимается <see cref="FinishedEventHandler"/>.</param>
+    /// <param name="onCancel">Callback отмены (Esc без модальной панели или <see cref="Cancel"/>); также поднимается <see cref="CancelledEventHandler"/>.</param>
+    public void Begin(
+        ulong worldSeed,
+        string stationName,
+        PlanetType planetType,
+        int crewCount = 1,
+        Action? onBoardShip = null,
+        Action? onCancel = null)
+    {
+        EnsureBuilt();
+
+        _worldSeed = worldSeed;
+        _stationName = NormalizeStationName(stationName);
+        _planetType = planetType;
+        _crewCount = Mathf.Clamp(crewCount, 1, MaxCrewCount);
+        _onBoardShip = onBoardShip;
+        _onCancel = onCancel;
+        _elapsed = 0.0f;
+        _launchTime = 0.0f;
+        _phase = HubPhase.Roam;
+        _inputBlocked = false;
+        _startedOnce = true;
+        _currentInteractable = null;
+        _currentPrompt = string.Empty;
+        _promptBlend = 0.0f;
+        IsPlaying = true;
+        Visible = true;
+
+        BuildProceduralData();
+        ApplyProceduralVisuals();
+        ResetForSpawn("start");
+
+        SetStageVisible(hub: true, launch: false);
+        _hudLayer.Visible = true;
+        _hud.Mode = HubHudOverlay.HudMode.Roam;
+        _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
+        _hud.RoomTitle = _currentRoomTitle;
+        _hud.HeaderAlpha = 1.0f;
+        _hud.HintText = ControlsHint;
+        _hud.HintAlpha = 1.0f;
+        _hud.PromptText = string.Empty;
+        _hud.PromptAlpha = 0.0f;
+        _hud.OverlayColor = new Color(0.012f, 0.016f, 0.035f);
+        _hud.OverlayAlpha = 1.0f;
+
+        ProcessMode = ProcessModeEnum.Always;
+        SetProcess(true);
+        SetPhysicsProcess(true);
+        SetProcessInput(true);
+        CaptureMouse();
+        UpdateHud(0.0f);
+        Log.Info("StationHub", $"Хаб станции запущен: «{_stationName}», планета {_planetType}, экипаж {_crewCount}, сид 0x{_worldSeed:X16}.");
+    }
+
+    /// <summary>
+    /// Блокирует ввод игрока на время модальной панели UI (диалог/контракты/рынок): игрок замирает,
+    /// промпт и захват мыши снимаются, чтобы панель могла принимать клики и клавиши. Снятие блокировки
+    /// возвращает захват мыши.
+    /// </summary>
+    /// <param name="blocked"><see langword="true"/> — заморозить ввод и отпустить мышь; <see langword="false"/> — вернуть управление.</param>
+    public void SetInputBlocked(bool blocked)
+    {
+        if (_inputBlocked == blocked)
+        {
+            return;
+        }
+
+        _inputBlocked = blocked;
+        _keysDown.Clear();
+        _jumpQueued = false;
+        if (_phase != HubPhase.Roam)
+        {
+            return;
+        }
+
+        if (blocked)
+        {
+            ReleaseMouse();
+            if (_player != null)
+            {
+                Vector3 v = _player.Velocity;
+                _player.Velocity = new Vector3(0.0f, v.Y, 0.0f);
+            }
+        }
+        else
+        {
+            CaptureMouse();
+        }
+    }
+
+    /// <summary>Немедленно завершает прогулку и посадку: поднимает <see cref="FinishedEventHandler"/> и вызывает <c>onBoardShip</c>.</summary>
+    /// <remarks>В фазе старта корабля пропускает сцену старта; вне активной сессии — безопасный no-op.</remarks>
+    public void Skip()
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        CompleteBoard();
+    }
+
+    /// <summary>
+    /// Немедленно отменяет прогулку: скрывает сцену, отпускает мышь, поднимает <see cref="CancelledEventHandler"/>
+    /// и вызывает <c>onCancel</c>. <see cref="FinishedEventHandler"/> и <c>onBoardShip</c> не вызываются.
+    /// </summary>
+    public void Cancel()
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        Action? callback = _onCancel;
+        IsPlaying = false;
+        _phase = HubPhase.Idle;
+        _elapsed = 0.0f;
+        _startedOnce = false;
+        _onBoardShip = null;
+        _onCancel = null;
+        _inputBlocked = false;
+        _keysDown.Clear();
+        _currentInteractable = null;
+        _currentPrompt = string.Empty;
+        HideAllStage();
+        Visible = false;
+        ReleaseMouse();
+        SetProcess(false);
+        SetPhysicsProcess(false);
+
+        EmitSignal(SignalName.Cancelled);
+        callback?.Invoke();
+    }
+
+    /// <summary>
+    /// Запускает сцену старта корабля «Утренняя Звезда» (отход от станции, ~4.5 с) и по её завершении
+    /// вызывает <c>onBoardShip</c>. Событие <see cref="BoardingRequested"/> при этом не поднимается.
+    /// </summary>
+    public void PlayLaunchSequence()
+    {
+        if (!IsPlaying || _phase != HubPhase.Roam)
+        {
+            return;
+        }
+
+        _phase = HubPhase.Launch;
+        _launchTime = 0.0f;
+        _keysDown.Clear();
+        _jumpQueued = false;
+        _currentInteractable = null;
+        _currentPrompt = string.Empty;
+        _promptBlend = 0.0f;
+        if (_player != null)
+        {
+            _player.Velocity = Vector3.Zero;
+        }
+
+        ReleaseMouse();
+        SetStageVisible(hub: false, launch: true);
+        _launchCamera.Current = true;
+        PrepareLaunchStage();
+
+        _hud.Mode = HubHudOverlay.HudMode.Launch;
+        _hud.PromptAlpha = 0.0f;
+        _hud.LaunchLine1 = $"БОРТ {_registryCode} · «{ShipDisplayUpper}»";
+        _hud.LaunchLine2 = "СМЕНА НАЧАЛАСЬ · ДА ХРАНИТ ВАС АРХИТЕКТОР";
+        _hud.LaunchVisibleChars = 0;
+        _hud.LaunchCaptionAlpha = 0.0f;
+        _hud.HintText = "[Enter / Esc] — пропустить";
+        _hud.HintAlpha = 0.0f;
+        _hud.OverlayColor = new Color(0.90f, 0.98f, 1.0f);
+        _hud.OverlayAlpha = 1.0f;
+        Log.Info("StationHub", $"Посадка на корабль: сцена старта борта {_registryCode}.");
+    }
+
+    /// <summary>
+    /// Прямой запрос посадки на корабль (минуя шлюз): поднимает <see cref="BoardingRequested"/> /
+    /// <see cref="InteractableActivated"/> и запускает сцену старта. Вне прогулки — no-op.
+    /// </summary>
+    public void RequestBoardShip()
+    {
+        if (!IsPlaying || _phase != HubPhase.Roam)
+        {
+            return;
+        }
+
+        HubInteractable? gate = FindInteractableById("boarding_gate");
+        if (gate != null)
+        {
+            RaiseInteractable(gate);
+        }
+        else
+        {
+            BoardingRequested?.Invoke();
+        }
+
+        PlayLaunchSequence();
+    }
+
+    /// <summary>Телепортирует игрока в именованную точку станции (например, «start», «mission», «chapel», «bar», «crew», «gate»).</summary>
+    /// <param name="spawnId">Идентификатор точки; неизвестный идентификатор игнорируется.</param>
+    public void Teleport(string spawnId)
+    {
+        if (!IsPlaying || _phase != HubPhase.Roam)
+        {
+            return;
+        }
+
+        ResetForSpawn(spawnId);
+    }
+
+    /// <summary>Принудительно задаёт рыскание камеры (радианы; 0 — взгляд на север, в сторону окна зала).</summary>
+    /// <param name="yawRadians">Угол рыскания камеры.</param>
+    public void SetCameraYaw(float yawRadians)
+    {
+        _camYaw = yawRadians;
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        if (_phase == HubPhase.Launch)
+        {
+            HandleLaunchInput(@event);
+            return;
+        }
+
+        if (_phase != HubPhase.Roam || _inputBlocked)
+        {
+            return;
+        }
+
+        if (@event is InputEventKey key)
+        {
+            HandleKeyEvent(key);
+        }
+        else if (@event is InputEventMouseMotion motion)
+        {
+            if (_mouseCaptured)
+            {
+                _camYaw -= motion.Relative.X * MouseSensitivity;
+                _camPitch = Mathf.Clamp(_camPitch + (motion.Relative.Y * MouseSensitivity), MinCameraPitch, MaxCameraPitch);
+                GetViewport()?.SetInputAsHandled();
+            }
+        }
+        else if (@event is InputEventMouseButton button && button.Pressed && button.ButtonIndex == MouseButton.Left)
+        {
+            if (!_mouseCaptured)
+            {
+                CaptureMouse();
+                GetViewport()?.SetInputAsHandled();
+            }
+        }
+    }
+
+    private void HandleLaunchInput(InputEvent @event)
+    {
+        if (@event is InputEventKey key && key.Pressed && !key.Echo)
+        {
+            if (key.Keycode is Key.Escape or Key.Enter or Key.KpEnter or Key.Space)
+            {
+                Skip();
+            }
+
+            GetViewport()?.SetInputAsHandled();
+        }
+        else if (@event is InputEventMouseButton button && button.Pressed && button.ButtonIndex == MouseButton.Left)
+        {
+            Skip();
+            GetViewport()?.SetInputAsHandled();
+        }
+    }
+
+    private void HandleKeyEvent(InputEventKey key)
+    {
+        Key primary = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
+        if (key.Pressed)
+        {
+            if (key.Keycode != Key.None)
+            {
+                _keysDown.Add(key.Keycode);
+            }
+
+            if (key.PhysicalKeycode != Key.None)
+            {
+                _keysDown.Add(key.PhysicalKeycode);
+            }
+
+            if (!key.Echo)
+            {
+                switch (primary)
+                {
+                    case Key.Escape:
+                        GetViewport()?.SetInputAsHandled();
+                        if (_onCancel != null)
+                        {
+                            Cancel();
+                        }
+                        else
+                        {
+                            Skip();
+                        }
+
+                        return;
+
+                    case Key.E:
+                    case Key.Enter:
+                    case Key.KpEnter:
+                        GetViewport()?.SetInputAsHandled();
+                        TryInteract();
+                        return;
+
+                    case Key.Space:
+                        _jumpQueued = true;
+                        GetViewport()?.SetInputAsHandled();
+                        return;
+                }
+            }
+
+            GetViewport()?.SetInputAsHandled();
+        }
+        else
+        {
+            if (key.Keycode != Key.None)
+            {
+                _keysDown.Remove(key.Keycode);
+            }
+
+            if (key.PhysicalKeycode != Key.None)
+            {
+                _keysDown.Remove(key.PhysicalKeycode);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        float dt = Mathf.Clamp((float)delta, 0.0f, MaxFrameDelta);
+        _elapsed += dt;
+
+        // HUD занимает весь логический вьюпорт (640×480 при stretch-режиме проекта).
+        Viewport? viewport = GetViewport();
+        if (viewport != null)
+        {
+            Vector2 visible = viewport.GetVisibleRect().Size;
+            if (visible.X >= 1.0f && visible.Y >= 1.0f && _hud.Size != visible)
+            {
+                _hud.Size = visible;
+            }
+        }
+
+        if (_phase == HubPhase.Launch)
+        {
+            UpdateLaunchCutscene(dt);
+            return;
+        }
+
+        if (_phase == HubPhase.Roam)
+        {
+            UpdateHubVisuals(dt);
+            UpdateInteraction(dt);
+            UpdateHud(dt);
+        }
+    }
+
+    private void UpdateHud(float dt)
+    {
+        if (_phase == HubPhase.Launch || _phase == HubPhase.Done)
+        {
+            _hud.QueueRedraw();
+            return;
+        }
+
+        // Плавное появление из затемнения в начале.
+        Color dark = new(0.012f, 0.016f, 0.035f);
+        float fade = 1.0f - Mathf.Clamp(_elapsed / 0.45f, 0.0f, 1.0f);
+        _hud.OverlayColor = dark;
+        _hud.OverlayAlpha = fade * fade;
+
+        _hud.Mode = HubHudOverlay.HudMode.Roam;
+        _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
+        _hud.RoomTitle = _currentRoomTitle;
+        _hud.HeaderAlpha = 1.0f;
+        _hud.HintText = ControlsHint;
+        _hud.HintAlpha = _inputBlocked ? 0.0f : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
+
+        bool showPrompt = !_inputBlocked && _currentInteractable != null;
+        _promptBlend = Mathf.MoveToward(_promptBlend, showPrompt ? 1.0f : 0.0f, dt * 9.0f);
+        _hud.PromptText = _currentInteractable?.Label ?? string.Empty;
+        _hud.PromptAlpha = _promptBlend;
+        _hud.PulseTime = _elapsed;
+        _hud.QueueRedraw();
+    }
+
+    private void UpdateInteraction(float dt)
+    {
+        if (_inputBlocked)
+        {
+            _currentInteractable = null;
+            _currentPrompt = string.Empty;
+            return;
+        }
+
+        Vector3 playerPos = _player.Position;
+        HubInteractable? best = null;
+        float bestScore = float.MaxValue;
+        for (int i = 0; i < _interactables.Count; i++)
+        {
+            HubInteractable item = _interactables[i];
+            float dx = item.Position.X - playerPos.X;
+            float dz = item.Position.Z - playerPos.Z;
+            float dist = Mathf.Sqrt((dx * dx) + (dz * dz));
+            if (dist > item.Radius || playerPos.Y > 1.4f || playerPos.Y < -1.0f)
+            {
+                continue;
+            }
+
+            if (dist < bestScore)
+            {
+                bestScore = dist;
+                best = item;
+            }
+        }
+
+        _currentInteractable = best;
+        _currentPrompt = best != null ? best.Prompt : string.Empty;
+
+        // Зона/комната для HUD и события смены комнаты.
+        string zoneId = string.Empty;
+        string zoneTitle = string.Empty;
+        for (int i = 0; i < RoomZones.Length; i++)
+        {
+            RoomZone zone = RoomZones[i];
+            if (playerPos.X >= zone.X0 && playerPos.X <= zone.X1 && playerPos.Z >= zone.Z0 && playerPos.Z <= zone.Z1)
+            {
+                zoneId = zone.Id;
+                zoneTitle = zone.Title;
+                break;
+            }
+        }
+
+        if (zoneId.Length > 0 && zoneId != _currentRoomId)
+        {
+            _currentRoomId = zoneId;
+            _currentRoomTitle = zoneTitle;
+            EmitSignal(SignalName.RoomChanged, zoneId);
+        }
+    }
+
+    private void TryInteract()
+    {
+        if (_phase != HubPhase.Roam || _inputBlocked)
+        {
+            return;
+        }
+
+        HubInteractable? target = _currentInteractable;
+        if (target == null)
+        {
+            return;
+        }
+
+        if (target.Kind == HubInteractableKind.BoardingGate)
+        {
+            RequestBoardShip();
+            return;
+        }
+
+        RaiseInteractable(target);
+    }
+
+    private void RaiseInteractable(HubInteractable item)
+    {
+        InteractableActivated?.Invoke(item);
+        EmitSignal(SignalName.Interacted, item.Id);
+        switch (item.Kind)
+        {
+            case HubInteractableKind.MissionTerminal:
+                MissionTerminalActivated?.Invoke();
+                break;
+            case HubInteractableKind.RefuelKiosk:
+                RefuelKioskActivated?.Invoke();
+                break;
+            case HubInteractableKind.Npc:
+                NpcInteracted?.Invoke(item.NpcId, item.DisplayName);
+                break;
+            case HubInteractableKind.BoardingGate:
+                BoardingRequested?.Invoke();
+                break;
+        }
+    }
+
+    private HubInteractable? FindInteractableById(string id)
+    {
+        for (int i = 0; i < _interactables.Count; i++)
+        {
+            if (_interactables[i].Id == id)
+            {
+                return _interactables[i];
+            }
+        }
+
+        return null;
+    }
+
+    private void CompleteBoard()
+    {
+        if (!IsPlaying)
+        {
+            return;
+        }
+
+        IsPlaying = false;
+        _phase = HubPhase.Done;
+        _elapsed = 0.0f;
+        _startedOnce = false;
+        _inputBlocked = false;
+        _keysDown.Clear();
+        _jumpQueued = false;
+        // Завершение: 3D-сцена скрыта, но HUD остаётся с непрозрачным тёмным кадром (как в интро),
+        // пока интегратор не сменит сцену по колбэку onBoardShip.
+        SetStageVisible(hub: false, launch: false);
+        if (_hudLayer != null)
+        {
+            _hudLayer.Visible = true;
+        }
+
+        if (_hud != null)
+        {
+            _hud.Mode = HubHudOverlay.HudMode.None;
+            _hud.OverlayColor = new Color(0.012f, 0.016f, 0.035f);
+            _hud.OverlayAlpha = 1.0f;
+            _hud.QueueRedraw();
+        }
+
+        ReleaseMouse();
+        SetProcess(false);
+        SetPhysicsProcess(false);
+
+        Action? callback = _onBoardShip;
+        _onBoardShip = null;
+        _onCancel = null;
+        Log.Info("StationHub", $"Посадка завершена (борт {_registryCode}); переход к полёту.");
+
+        EmitSignal(SignalName.Finished);
+        callback?.Invoke();
+    }
+
+    private static string NormalizeStationName(string? raw)
+    {
+        string value = (raw ?? string.Empty).Trim().Trim('«', '»', '"', '\'');
+        if (value.Length == 0)
+        {
+            value = FallbackStationName;
+        }
+
+        value = value.ToUpperInvariant();
+        return value.Length > 22 ? value[..22] : value;
+    }
+
+    private static string BoardPlanetName(PlanetType type) => type switch
+    {
+        PlanetType.Rocky => "КАМЕНИСТАЯ",
+        PlanetType.GasGiant => "ГАЗ. ГИГАНТ",
+        PlanetType.Ice => "ЛЕДЯНАЯ",
+        PlanetType.Oceanic => "ОКЕАНИЧЕСКАЯ",
+        PlanetType.Volcanic => "ВУЛКАНИЧЕСКАЯ",
+        PlanetType.Toxic => "ТОКСИЧНАЯ",
+        PlanetType.Radioactive => "РАДИОАКТИВНАЯ",
+        PlanetType.Desert => "ПУСТЫННАЯ",
+        PlanetType.Jungle => "ДЖУНГЛИ",
+        PlanetType.Exotic => "ЭКЗОТИЧЕСКАЯ",
+        _ => "НЕИЗВЕСТНАЯ",
+    };
+
+    private static readonly string[] BoardJokes =
+    {
+        "КАЛИБРОВКА ДУШИ: 10:00",
+        "БЭКАП ДУШИ ПО ЗАПРОСУ",
+        "ИСПОВЕДЬ: УДАЛИ ЛОГ САМ",
+        "МАНУАЛЫ ЧИТАТЬ НЕ ОБЯЗАТЕЛЬНО",
+        "ДЕСЯТИНА — ДЕЛО ДОБРОВОЛЬНОЕ",
+        "ПРИЧАСТИЕ ДАННЫМИ: КРУГЛОСУТОЧНО",
+        "ТИКЕТ В ОТПУСК НЕ РАССМОТРЕН",
+        "ГАРАНТИЯ НА ДУШУ: 2000 ЛЕТ",
+        "НЕ ЗАБУДЬТЕ ЗАКРЫТЬ ЛЮК",
+    };
+
+    private static readonly string[] ContractCommodities =
+    {
+        "РУДА", "ЛЁД", "ТОПЛИВО", "ПРОДУКТЫ", "МЕДИЦИНА", "МЕХАНИЗМЫ", "РЕЛИКВИИ", "СПИРТ",
+    };
+
+    private readonly record struct PlanetSpot(Vector3 Direction, float Cosine, int Kind);
+
+    private readonly record struct PlanetLook(
+        Color Deep,
+        Color Land,
+        Color High,
+        Color Atmosphere,
+        bool GasBands,
+        bool HasRing,
+        float Emissive,
+        Color EmissiveColor,
+        float BandFreq,
+        float BandPhase);
+
+    /// <summary>Детерминированно строит процедурные данные станции из мирового сида (без <see cref="System.Random"/>).</summary>
+    private void BuildProceduralData()
+    {
+        var rng = new DeterministicRandom(_worldSeed ^ SeedSalt);
+        PlanetVisuals.Palette palette = PlanetVisuals.For(_planetType);
+
+        bool hasRing = _planetType == PlanetType.GasGiant || rng.NextBool(0.30);
+        _look = new PlanetLook(
+            palette.Deep,
+            palette.Land,
+            palette.High,
+            palette.Atmosphere,
+            palette.GasBands,
+            hasRing,
+            palette.Emissive,
+            palette.EmissiveColor,
+            rng.NextFloat(6.5f, 10.0f),
+            rng.NextFloat(0f, Mathf.Tau));
+
+        // Пятна на 3D-планете: направления на единичной сфере + угловой радиус.
+        int spotCount = _look.GasBands ? 5 : 18;
+        var spots = new PlanetSpot[spotCount];
+        for (int i = 0; i < spotCount; i++)
+        {
+            float z = rng.NextFloat(-0.85f, 0.95f);
+            float angle = rng.NextFloat(0f, Mathf.Tau);
+            float r = Mathf.Sqrt(Mathf.Max(0.0f, 1.0f - (z * z)));
+            Vector3 dir = new Vector3(Mathf.Cos(angle) * r, z, Mathf.Sin(angle) * r).Normalized();
+            float angular = _look.GasBands ? rng.NextFloat(0.14f, 0.26f) : rng.NextFloat(0.16f, 0.42f);
+            int kind = rng.NextInt(0, 3);
+            if (kind == 2 && _look.Emissive <= 0f)
+            {
+                kind = 1;
+            }
+
+            if (_look.GasBands && kind == 1)
+            {
+                kind = 0;
+            }
+
+            spots[i] = new PlanetSpot(dir, Mathf.Cos(angular), kind);
+        }
+
+        _planetSpots = spots;
+
+        const string registryLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string planetLetters = "XKVRTNM";
+        _registryCode = $"{registryLetters[rng.NextInt(0, registryLetters.Length)]}{rng.NextInt(1, 10)}{registryLetters[rng.NextInt(0, registryLetters.Length)]}";
+        _planetDesignation = $"{planetLetters[rng.NextInt(0, planetLetters.Length)]}-{rng.NextInt(10, 100)}";
+
+        // Набор шуток на табло: выбираем без повторов, чтобы не зависеть от частоты кадров.
+        int[] order = new int[BoardJokes.Length];
+        for (int i = 0; i < order.Length; i++)
+        {
+            order[i] = i;
+        }
+
+        for (int i = order.Length - 1; i > 0; i--)
+        {
+            int j = rng.NextInt(0, i + 1);
+            (order[i], order[j]) = (order[j], order[i]);
+        }
+
+        for (int i = 0; i < BoardJokeCount; i++)
+        {
+            _boardJokes[i] = BoardJokes[order[i % order.Length]];
+        }
+
+        // Доска контрактов: три типа в перестановке от сида + товар/награды (только для текста CRT-экрана).
+        string[] types = { "ДОСТАВКА", "РАЗВЕДКА", "СНАБЖЕНИЕ" };
+        for (int i = types.Length - 1; i > 0; i--)
+        {
+            int j = rng.NextInt(0, i + 1);
+            (types[i], types[j]) = (types[j], types[i]);
+        }
+
+        var rows = new string[3];
+        for (int i = 0; i < 3; i++)
+        {
+            string type = types[i];
+            string commodity = ContractCommodities[rng.NextInt(0, ContractCommodities.Length)];
+            int reward = type switch
+            {
+                "ДОСТАВКА" => rng.NextInt(500, 801),
+                "РАЗВЕДКА" => rng.NextInt(400, 651),
+                _ => rng.NextInt(650, 951),
+            };
+            string target = type == "РАЗВЕДКА" ? _planetDesignation : $"{_planetDesignation}";
+            rows[i] = type == "РАЗВЕДКА"
+                ? $"{i + 1} {type} {target}   {reward} кр."
+                : $"{i + 1} {type} {commodity}→{target}  {reward} кр.";
+        }
+
+        _contractRows = rows;
+    }
+}

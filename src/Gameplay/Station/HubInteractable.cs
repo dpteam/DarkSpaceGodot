@@ -1,0 +1,58 @@
+using Godot;
+
+namespace DarkSpace.Gameplay.Station;
+
+/// <summary>
+/// Тип интерактивного объекта на станции (стабильные категории для UI-интеграции).
+/// </summary>
+public enum HubInteractableKind
+{
+    /// <summary>Терминал контрактов в канцелярии (событие <c>MissionTerminalActivated</c>).</summary>
+    MissionTerminal,
+
+    /// <summary>Терминал заправки/снаряжения в кубрике (событие <c>RefuelKioskActivated</c>).</summary>
+    RefuelKiosk,
+
+    /// <summary>NPC, с которым можно побеседовать (событие <c>NpcInteracted</c>).</summary>
+    Npc,
+
+    /// <summary>Стойка шлюза «ШЛЮЗ 3»: посадка на корабль (событие <c>BoardingRequested</c>).</summary>
+    BoardingGate,
+}
+
+/// <summary>
+/// Описание интерактивной точки свободной локации станции (HUD-подсказка, радиус, идентификаторы).
+/// </summary>
+/// <remarks>
+/// <para>Стабильные <see cref="Id"/>: <c>mission_terminal</c>, <c>refuel_kiosk</c>, <c>boarding_gate</c>,
+/// а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
+/// <para>Каталог NPC (<see cref="NpcId"/> / <see cref="DisplayName"/>): <c>clerk</c> «Клерк контрактов»,
+/// <c>monk</c> «Монах-бухгалтер», <c>confessor</c> «Отец-Настоятель», <c>bartender</c> «Бармен»,
+/// <c>engineer</c> «Инженер-снабженец», <c>passenger</c> «Пассажир с чемоданом».</para>
+/// </remarks>
+public sealed class HubInteractable
+{
+    /// <summary>Стабильный строковый идентификатор интерактивной точки.</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary>Категория интерактивной точки.</summary>
+    public HubInteractableKind Kind { get; init; }
+
+    /// <summary>Текст подсказки без клавиши, например «Терминал контрактов» или «Беседовать: монах-бухгалтер».</summary>
+    public string Label { get; init; } = string.Empty;
+
+    /// <summary>Идентификатор NPC из каталога (только для <see cref="HubInteractableKind.Npc"/>).</summary>
+    public string NpcId { get; init; } = string.Empty;
+
+    /// <summary>Отображаемое имя NPC (только для <see cref="HubInteractableKind.Npc"/>).</summary>
+    public string DisplayName { get; init; } = string.Empty;
+
+    /// <summary>Точка взаимодействия в локальных координатах станции (пол, метры).</summary>
+    public Vector3 Position { get; init; }
+
+    /// <summary>Максимальная дистанция взаимодействия от игрока до <see cref="Position"/>, метры.</summary>
+    public float Radius { get; init; } = 2.2f;
+
+    /// <summary>Готовая подсказка HUD с клавишей, например «[E] Терминал контрактов».</summary>
+    public string Prompt => $"[E] {Label}";
+}
