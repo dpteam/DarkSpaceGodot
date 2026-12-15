@@ -549,6 +549,7 @@ public partial class StationHubView
         _hud.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
         _hud.Position = Vector2.Zero;
         _hud.Size = new Vector2(640.0f, 480.0f);
+        BuildEmoteWheel();
     }
 
     private void BuildFloorCollision()

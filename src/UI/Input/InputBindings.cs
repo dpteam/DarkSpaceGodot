@@ -187,6 +187,7 @@ public static class InputBindings
         KeyId.Kp3 => Godot.Key.Kp3,
         KeyId.Kp4 => Godot.Key.Kp4,
         KeyId.QuoteLeft => Godot.Key.Quoteleft,
+        KeyId.V => Godot.Key.V,
         _ => Godot.Key.None,
     };
 }

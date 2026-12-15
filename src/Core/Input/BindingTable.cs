@@ -253,6 +253,7 @@ public static class BindingTable
         Add(InputAction.UiRecaptureMouse, Binding.Mouse(MouseButtonId.Left));
         Add(InputAction.PaletteOpen, Binding.Key(KeyId.QuoteLeft));
         Add(InputAction.GuideToggle, Binding.Key(KeyId.H), Binding.Key(KeyId.F1));
+        Add(InputAction.EmoteWheel, Binding.Key(KeyId.V));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));

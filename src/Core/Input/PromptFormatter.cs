@@ -54,6 +54,7 @@ public static class PromptFormatter
                 InputAction.UiRecaptureMouse => "ЛКМ",
                 InputAction.PaletteOpen => "`",
                 InputAction.GuideToggle => "H",
+                InputAction.EmoteWheel => "V",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -134,6 +135,7 @@ public static class PromptFormatter
                     InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                         or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
                     InputAction.FlightChat => "R3",
+                    InputAction.EmoteWheel => "—",
                     InputAction.FlightBoost => "—",
                     _ => "?",
                 };
@@ -170,6 +172,7 @@ public static class PromptFormatter
                 InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                     or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
                 InputAction.FlightChat => "R3",
+                InputAction.EmoteWheel => "—",
                 InputAction.FlightBoost => "—",
                 _ => "?",
             };
@@ -207,6 +210,7 @@ public static class PromptFormatter
             InputAction.FlightRollLeft or InputAction.FlightRollRight or InputAction.LookLeft
                 or InputAction.LookRight or InputAction.LookUp or InputAction.LookDown => "RS",
             InputAction.FlightChat => "R3",
+            InputAction.EmoteWheel => "—",
             InputAction.FlightBoost => "—",
             _ => "?",
         };
@@ -231,6 +235,7 @@ public static class PromptFormatter
         InputAction.UiRecaptureMouse => "вернуть мышь",
         InputAction.PaletteOpen => "команды",
         InputAction.GuideToggle => "путеводитель",
+        InputAction.EmoteWheel => "колесо эмоций",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",
@@ -367,7 +372,7 @@ public static class PromptFormatter
     {
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [H] — путеводитель · [Esc] — пауза";
+            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [H] — путеводитель · [V] — эмоции · [Esc] — пауза";
         }
 
         return Format(
@@ -558,6 +563,7 @@ public static class PromptFormatter
             ["retry"] = InputAction.UiRetryNextRun,
             ["palette"] = InputAction.PaletteOpen,
             ["guide"] = InputAction.GuideToggle,
+            ["emote"] = InputAction.EmoteWheel,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

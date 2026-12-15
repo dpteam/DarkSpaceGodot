@@ -195,6 +195,8 @@ public partial class StationHubView
         _camPitch = 0.28f;
         _camDistance = CameraDistance;
         _playerFacingYaw = spawn.CameraYaw + Mathf.Pi;
+        _activeEmoteId = string.Empty;
+        _emoteElapsed = 0f;
         _walkPhase = 0.0f;
         _playerMoveBlend = 0.0f;
         _coyoteTimer = 0.0f;
@@ -251,7 +253,7 @@ public partial class StationHubView
             return;
         }
 
-        bool blocked = _inputBlocked || !Controls.In(InputContext.StationRoam);
+        bool blocked = _inputBlocked || EmoteWheelOpen || !Controls.In(InputContext.StationRoam);
         float inputX = 0.0f;
         float inputZ = 0.0f;
         bool sprint = false;
@@ -344,6 +346,8 @@ public partial class StationHubView
         _playerMoveBlend = Mathf.Lerp(_playerMoveBlend, targetBlend, 1.0f - Mathf.Exp(-14.0f * dt));
         _walkPhase += planarSpeed * dt * 3.4f;
         PoseRig(_playerRig, Vector3.Zero, _playerFacingYaw, _elapsed, _walkPhase, _playerMoveBlend, _grounded, _player.Velocity.Y);
+        UpdateEmotePlayback(dt, planarSpeed > 0.35f || !_grounded);
+        ApplyEmotePose(_playerRig);
 
         UpdateHubCamera(dt);
     }

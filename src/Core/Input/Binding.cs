@@ -59,6 +59,7 @@ public enum KeyId
     Kp3,
     Kp4,
     QuoteLeft,
+    V,
 }
 
 /// <summary>Кнопки мыши.</summary>

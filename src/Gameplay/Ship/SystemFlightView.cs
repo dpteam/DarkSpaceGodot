@@ -4,6 +4,7 @@ using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Emotes;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Network.Net;
@@ -19,6 +20,7 @@ using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Landing;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Gameplay.Emotes;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
@@ -101,6 +103,9 @@ public partial class SystemFlightView : Node3D
     private NetSessionMode _netMode = NetSessionMode.Off;
     private NetworkSnapshotTimeline? _netTimeline;
     private CrewOverlay? _crewOverlay;
+    private EmoteWheelPanel? _emoteWheel;
+    private bool _emoteWheelWasOpen;
+    private float _emoteGuardTimer;
     private double _netClock;
     private bool _netSynced;
     private bool _netDisconnected;
@@ -329,6 +334,75 @@ public partial class SystemFlightView : Node3D
         _crewOverlay.DisconnectConfirmed += OnNetDisconnectConfirmed;
     }
 
+    private void SetupEmoteWheel()
+    {
+        var wheel = new EmoteWheelPanel { Name = "EmoteWheel" };
+        _hudLayer.AddChild(wheel);
+        wheel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        wheel.EmoteChosen += OnFlightEmoteChosen;
+        _emoteWheel = wheel;
+    }
+
+    private bool EmoteWheelOpen => _emoteWheel is { IsOpen: true };
+
+    private void UpdateEmoteWheel(double delta)
+    {
+        if (_emoteGuardTimer > 0f)
+        {
+            _emoteGuardTimer = MathF.Max(0f, _emoteGuardTimer - (float)delta);
+        }
+
+        if (_emoteWheel is not { } wheel)
+        {
+            return;
+        }
+
+        bool open = wheel.IsOpen;
+        if (_emoteWheelWasOpen && !open)
+        {
+            _emoteGuardTimer = 0.18f;
+        }
+
+        if (open)
+        {
+            if (!Controls.IsPressed(InputAction.EmoteWheel))
+            {
+                wheel.Confirm();
+            }
+        }
+        else if (_emoteGuardTimer <= 0f && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
+            && !_leaving && !_warp.IsTransitioning && !_netDisconnected && !AnyModalOpen()
+            && Controls.AppFocused && Controls.Current == InputContext.Flight
+            && Controls.PressedOnce(InputAction.EmoteWheel))
+        {
+            ReleaseFlightControls();
+            wheel.Open();
+            _hudLayer.MoveChild(wheel, _hudLayer.GetChildCount() - 1);
+            AudioDirector.PlayUi(UiCue.PanelOpen, -6f);
+        }
+
+        _emoteWheelWasOpen = wheel.IsOpen;
+    }
+
+    private void OnFlightEmoteChosen(EmoteDefinition emote)
+    {
+        if (_netMode != NetSessionMode.Off && _netSession is { IsActive: true } session)
+        {
+            session.SendChat(EmoteCatalog.NetChatLine(emote));
+        }
+    }
+
+    private void DismissEmoteWheel()
+    {
+        if (_emoteWheel is { IsOpen: true } wheel)
+        {
+            wheel.Dismiss();
+        }
+
+        _emoteWheelWasOpen = false;
+        _emoteGuardTimer = 0f;
+    }
+
     private void OnNetSnapshot(SimulationSnapshot snapshot)
     {
         if (_netMode != NetSessionMode.Client || _netTimeline is null || _leaving)
@@ -409,6 +483,7 @@ public partial class SystemFlightView : Node3D
         _help.Text = _lastHelpText;
 
         _hudLayer = GetNode<CanvasLayer>("Hud");
+        SetupEmoteWheel();
 
         // Эффекты «Каскадёра» — первым ребёнком слоя HUD: поверх 3D, но под прицелом и панелями.
         _warpEffects = new FlightWarpEffects { Name = "WarpEffects" };
@@ -949,9 +1024,12 @@ public partial class SystemFlightView : Node3D
         if (_dockedHubOpen)
         {
             _exitHold.Reset();
+            DismissEmoteWheel();
             ProcessDockedHub(delta);
             return;
         }
+
+        UpdateEmoteWheel(delta);
 
         // Дискретные поля M0 (Run/Mission/MissionOffers/Notices) берём из последнего целого снимка.
         SimulationSnapshot? latestDiscrete = LatestSnapshot ?? _currSnapshot;
@@ -998,7 +1076,7 @@ public partial class SystemFlightView : Node3D
                     return;
                 }
             }
-            else if (!rootModalOpen && Controls.In(InputContext.Flight))
+            else if (!rootModalOpen && Controls.In(InputContext.Flight) && !EmoteWheelOpen && _emoteGuardTimer <= 0f)
             {
                 _exitHold.Reset();
                 SetHoldVisuals(0f, string.Empty);
@@ -1025,7 +1103,7 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!_pauseOpen)
+        if (!_pauseOpen && !EmoteWheelOpen && _emoteGuardTimer <= 0f)
         {
             HandleCommands(delta);
         }
@@ -1036,7 +1114,7 @@ public partial class SystemFlightView : Node3D
         }
 
         bool modalOpen = AnyModalOpen();
-        bool inputBlocked = modalOpen || _summaryOpen;
+        bool inputBlocked = modalOpen || _summaryOpen || EmoteWheelOpen || _emoteGuardTimer > 0f;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -1122,7 +1200,7 @@ public partial class SystemFlightView : Node3D
         }
 
         modalOpen = AnyModalOpen();
-        inputBlocked = modalOpen || _summaryOpen;
+        inputBlocked = modalOpen || _summaryOpen || EmoteWheelOpen || _emoteGuardTimer > 0f;
 
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно
@@ -1191,6 +1269,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
+        || EmoteWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
     /// <summary>
@@ -1688,6 +1767,8 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        DismissEmoteWheel();
+
         _pauseOpen = true;
         _flightInputSuppressed = false;
         ReleaseFlightControls();
@@ -1851,6 +1932,7 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void EnterSummary(SimulationSnapshot snapshot)
     {
+        DismissEmoteWheel();
         if (_pauseOpen)
         {
             // Смена закрылась под паузой (возможно в сети): сводка важнее, пауза уступает.

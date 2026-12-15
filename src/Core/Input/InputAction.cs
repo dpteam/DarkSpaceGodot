@@ -25,6 +25,7 @@ public enum InputAction
     UiRecaptureMouse,
     PaletteOpen,
     GuideToggle,
+    EmoteWheel,
 
     // Полёт
     FlightPitchUp,
@@ -104,6 +105,7 @@ public static class InputActionNames
         InputAction.UiRecaptureMouse => "ui_recapture_mouse",
         InputAction.PaletteOpen => "palette_open",
         InputAction.GuideToggle => "guide_toggle",
+        InputAction.EmoteWheel => "emote_wheel",
         InputAction.FlightPitchUp => "flight_pitch_up",
         InputAction.FlightPitchDown => "flight_pitch_down",
         InputAction.FlightYawLeft => "flight_yaw_left",

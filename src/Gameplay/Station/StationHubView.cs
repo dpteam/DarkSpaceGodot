@@ -340,6 +340,7 @@ public partial class StationHubView : Node3D
         _launchTime = 0.0f;
         _phase = HubPhase.Roam;
         _inputBlocked = false;
+        ResetEmoteState();
         _startedOnce = true;
         _currentInteractable = null;
         _currentPrompt = string.Empty;
@@ -399,6 +400,11 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        if (blocked)
+        {
+            ResetEmoteState();
+        }
+
         if (blocked && _player != null)
         {
             Vector3 v = _player.Velocity;
@@ -439,6 +445,7 @@ public partial class StationHubView : Node3D
         _onBoardShip = null;
         _onCancel = null;
         _inputBlocked = false;
+        ResetEmoteState();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _guideOpen = false;
@@ -472,6 +479,7 @@ public partial class StationHubView : Node3D
         _phase = HubPhase.Launch;
         _launchTime = 0.0f;
         _jumpQueued = false;
+        ResetEmoteState();
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
@@ -562,7 +570,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
-        if (_phase != HubPhase.Roam || _inputBlocked || _guideOpen)
+        if (_phase != HubPhase.Roam || _inputBlocked || _guideOpen || EmoteWheelOpen)
         {
             return;
         }
@@ -697,6 +705,14 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        if (EmoteWheelOpen || _emoteWheelGuard > 0f)
+        {
+            _exitHold.Reset();
+            _hud.HoldProgress = 0f;
+            _hud.HoldLabel = string.Empty;
+            return;
+        }
+
         if (Controls.PressedOnce(InputAction.UiInteract))
         {
             if (_currentInteractable != null)
@@ -806,6 +822,7 @@ public partial class StationHubView : Node3D
 
         if (_phase == HubPhase.Roam)
         {
+            UpdateEmoteWheelInput(dt);
             if (_guideOpen)
             {
                 HandleGuideActions();
