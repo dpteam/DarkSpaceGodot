@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using DarkSpace.Audio;
+using DarkSpace.Core.Activities;
+using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.UI.Gameplay.Activities;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Widgets;
@@ -14,14 +18,23 @@ namespace DarkSpace.UI.Gameplay;
 /// <summary>
 /// Сетевой HUD поверх полёта (PS1, 640×480): компактный список экипажа (имя, роль, цвет,
 /// пинг, значок хоста) в правой нижней полосе над приборной панелью, лента сетевого чата
-/// слева (последние 5 сообщений, затухание ~8 с), поле ввода чата по клавише Y и модальное
+/// справа (последние 5 сообщений, затухание ~8 с), поле ввода чата по клавише Y и модальное
 /// уведомление о потере связи/закрытии комнаты хостом.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Данные берутся из <see cref="NetSession"/> (Lobby, PingMs, ChatHistory); собственных правил
 /// игры здесь нет. Пока открыт ввод чата, оверлей поднимает <see cref="InputContext.FlightModal"/>
 /// (полётный ввод блокируется в <c>SystemFlightView</c>, мышь отпускается), Enter отправляет,
 /// Esc отменяет. Ввод чата не перехватывает мышь вне поля ввода.
+/// </para>
+/// <para>
+/// Чат-активности экипажа (<c>/quiz</c>, <c>/score</c>, <c>/dice</c>, <c>/coin</c>, <c>/games</c>,
+/// ответы <c>/1</c>…<c>/4</c> и клавиши 1–4) обслуживаются <see cref="ChatActivityController"/>:
+/// команды и служебный протокол <c>~A~</c> скрываются из общей ленты, панель вопроса/итогов/справки
+/// рисует дочерний <see cref="ChatActivityPanel"/>. Сетевой протокол не меняется — всё идёт
+/// обычными сообщениями чата.
+/// </para>
 /// </remarks>
 public partial class CrewOverlay : Control
 {
@@ -56,9 +69,16 @@ public partial class CrewOverlay : Control
     private static readonly Color InputBg = new(0.02f, 0.03f, 0.055f, 0.96f);
     private static readonly Color SystemColor = new(1.0f, 0.82f, 0.3f);
     private static readonly Color ErrorColor = new(1.0f, 0.38f, 0.32f);
+    private static readonly Color ActivityQuestionColor = new(0.0f, 0.9f, 0.9f);
+    private static readonly Color ActivityAckColor = new(0.72f, 0.9f, 1.0f);
+    private static readonly Color ActivityRevealColor = new(0.49f, 0.99f, 0.0f);
+    private static readonly Color ActivityFinishedColor = new(1.0f, 0.86f, 0.36f);
+    private static readonly Color ActivityFunColor = new(0.82f, 0.66f, 1.0f);
 
     private readonly List<ChatLine> _lines = new();
     private LineEdit? _chatInput;
+    private ChatActivityPanel? _activityPanel;
+    private ChatActivityController? _activity;
     private NetSession? _session;
     private double _time;
     private bool _disconnectVisible;
@@ -106,16 +126,27 @@ public partial class CrewOverlay : Control
         _chatInput.TextSubmitted += OnChatSubmitted;
         AddChild(_chatInput);
 
+        _activityPanel = new ChatActivityPanel { Name = "ChatActivityPanel", Visible = false };
+        AddChild(_activityPanel);
+        _activityPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+
         _session = NetSession.Instance;
         if (_session is not null)
         {
             _session.ChatReceived += OnChatReceived;
             _session.ErrorOccurred += OnErrorOccurred;
-            // Подтягиваем уже накопленную историю (сообщения лобби/подключения).
+            _session.LobbyChanged += OnLobbyChanged;
+            // Подтягиваем уже накопленную историю (сообщения лобби/подключения); служебный
+            // протокол активностей в общую ленту не попадает.
             IReadOnlyList<NetChatEntry> history = _session.ChatHistory;
             int start = Math.Max(0, history.Count - MaxVisibleChatLines);
             for (int i = start; i < history.Count; i++)
             {
+                if (ChatActivityProtocol.IsProtocol(history[i].Text))
+                {
+                    continue;
+                }
+
                 AppendLine(history[i], lifeSeconds: ChatLifeSeconds * 2.0);
             }
         }
@@ -128,6 +159,7 @@ public partial class CrewOverlay : Control
         {
             _session.ChatReceived -= OnChatReceived;
             _session.ErrorOccurred -= OnErrorOccurred;
+            _session.LobbyChanged -= OnLobbyChanged;
         }
     }
 
@@ -202,6 +234,14 @@ public partial class CrewOverlay : Control
             LayoutChatInput();
         }
 
+        NetSession? session = _session;
+        ChatActivityController? activity = session is { IsActive: true } ? EnsureActivity(session) : _activity;
+        activity?.Tick(delta);
+        if (_activityPanel is not null)
+        {
+            _activityPanel.Visible = session is { IsActive: true } && activity is not null && activity.HasVisibleContent && !_disconnectVisible;
+        }
+
         if (Visible)
         {
             QueueRedraw();
@@ -223,10 +263,124 @@ public partial class CrewOverlay : Control
             return;
         }
 
-        if (ChatOpen && @event.IsActionPressed("ui_cancel"))
+        if (ChatOpen)
+        {
+            if (@event.IsActionPressed("ui_cancel"))
+            {
+                GetViewport().SetInputAsHandled();
+                CloseChat();
+            }
+
+            return;
+        }
+
+        ChatActivityController? activity = _activity;
+        if (activity is { HelpVisible: true } && @event.IsActionPressed("ui_cancel"))
         {
             GetViewport().SetInputAsHandled();
-            CloseChat();
+            activity.CloseHelp();
+            if (_activityPanel is not null)
+            {
+                _activityPanel.Visible = activity.HasVisibleContent;
+            }
+
+            return;
+        }
+
+        // Быстрый ответ 1–4 без открытия чата: только во время вопроса, когда верхний контекст —
+        // обычный полёт (пауза/рынок/путеводитель/диалог не перехватываются).
+        if (activity is not null
+            && _session is { IsActive: true }
+            && activity.View.Phase == ActivityPhase.Question
+            && Controls.In(InputContext.Flight)
+            && TryGetChoiceKey(@event, out int choice))
+        {
+            GetViewport().SetInputAsHandled();
+            ActivityInputResult result = activity.TryDirectAnswer(choice);
+            AppendActivityLines(result.LocalLines);
+            if (result.Send)
+            {
+                _session.SendChat(result.Text);
+                ChatSent?.Invoke(result.Text);
+                AudioDirector.PlayUi(UiCue.Click, -4f);
+            }
+            else
+            {
+                AudioDirector.PlayUi(UiCue.Denied, -8f);
+            }
+        }
+    }
+
+    private ChatActivityController? EnsureActivity(NetSession session)
+    {
+        if (_activity is null)
+        {
+            _activity = new ChatActivityController(session.IsHost, session.LocalPlayerId, session.WorldSeed, session.SendChat);
+            _activityPanel?.Initialize(_activity);
+            ApplyRoster(session);
+        }
+
+        return _activity;
+    }
+
+    private void OnLobbyChanged()
+    {
+        if (_session is { IsActive: true } session)
+        {
+            EnsureActivity(session);
+            ApplyRoster(session);
+        }
+    }
+
+    private void ApplyRoster(NetSession session)
+    {
+        if (_activity is null)
+        {
+            return;
+        }
+
+        var players = new List<KeyValuePair<int, string>>();
+        LobbyState? lobby = session.Lobby;
+        if (lobby?.Players is { } list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                players.Add(new KeyValuePair<int, string>(list[i].PlayerId, list[i].Name ?? string.Empty));
+            }
+        }
+
+        _activity.SetRoster(players);
+    }
+
+    private static bool TryGetChoiceKey(InputEvent @event, out int choice)
+    {
+        choice = 0;
+        if (@event is not InputEventKey key || !key.Pressed || key.Echo || key.CtrlPressed || key.AltPressed || key.MetaPressed || key.ShiftPressed)
+        {
+            return false;
+        }
+
+        Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
+        switch (code)
+        {
+            case Key.Key1:
+            case Key.Kp1:
+                choice = 1;
+                return true;
+            case Key.Key2:
+            case Key.Kp2:
+                choice = 2;
+                return true;
+            case Key.Key3:
+            case Key.Kp3:
+                choice = 3;
+                return true;
+            case Key.Key4:
+            case Key.Kp4:
+                choice = 4;
+                return true;
+            default:
+                return false;
         }
     }
 
@@ -363,7 +517,7 @@ public partial class CrewOverlay : Control
             }
 
             float alpha = (float)Math.Clamp(remaining / fadeEdge, 0.0, 1.0);
-            Color color = line.System ? SystemColor : line.Color;
+            Color color = line.Color;
             color = new Color(color.R, color.G, color.B, alpha);
             string text = line.Text;
             if (!line.System && line.Prefix.Length > 0)
@@ -379,7 +533,7 @@ public partial class CrewOverlay : Control
             drawn++;
         }
 
-        if (!ChatOpen)
+        if (!ChatOpen && drawn == 0)
         {
             DrawString(font, new Vector2(ChatX + 4f, ChatBottomBaseline), "Y — чат", HorizontalAlignment.Right, ChatWidth - 8f, CrewHeaderFontSize, new Color(0.5f, 0.6f, 0.75f, 0.75f));
         }
@@ -429,8 +583,22 @@ public partial class CrewOverlay : Control
         string clean = NetTextSanitizer.SanitizeChat(text);
         if (clean.Length > 0)
         {
-            _session?.SendChat(clean);
-            ChatSent?.Invoke(clean);
+            ChatActivityController? activity = _session is { IsActive: true } session ? EnsureActivity(session) : null;
+            if (activity is not null)
+            {
+                ActivityInputResult result = activity.HandleLocalInput(clean);
+                AppendActivityLines(result.LocalLines);
+                if (result.Send)
+                {
+                    _session?.SendChat(result.Text);
+                    ChatSent?.Invoke(result.Text);
+                }
+            }
+            else
+            {
+                _session?.SendChat(clean);
+                ChatSent?.Invoke(clean);
+            }
         }
 
         CloseChat();
@@ -438,7 +606,97 @@ public partial class CrewOverlay : Control
 
     private void OnChatReceived(NetChatEntry entry)
     {
+        ChatActivityController? activity = _session is { IsActive: true } session ? EnsureActivity(session) : null;
+        if (activity is not null)
+        {
+            ActivityInboundResult result = activity.OnChatReceived(entry.From, entry.FromName, entry.Text, entry.IsSystem);
+            AppendActivityLines(result.FeedLines);
+            if (result.SuppressGeneric)
+            {
+                return;
+            }
+        }
+
         AppendLine(entry, entry.IsSystem ? ChatLifeSeconds * 1.5 : ChatLifeSeconds);
+    }
+
+    private void AppendActivityLines(IReadOnlyList<ActivityFeedLine> lines)
+    {
+        for (int i = 0; i < lines.Count; i++)
+        {
+            AppendActivityLine(lines[i]);
+        }
+    }
+
+    private void AppendActivityLine(ActivityFeedLine line)
+    {
+        Color color;
+        if (line.PlayerId > 0 && (line.Kind == ActivityFeedKind.Ack || line.Kind == ActivityFeedKind.Fun))
+        {
+            color = MultiplayerText.PlayerColor(line.PlayerId);
+        }
+        else
+        {
+            color = FeedColor(line.Kind);
+        }
+
+        _lines.Add(new ChatLine
+        {
+            Prefix = string.Empty,
+            Text = line.Text,
+            Color = color,
+            System = true,
+            ExpireAt = _time + (ChatLifeSeconds * 1.5),
+        });
+        TrimLines();
+        PlayFeedCue(line.Kind);
+    }
+
+    private static Color FeedColor(ActivityFeedKind kind) => kind switch
+    {
+        ActivityFeedKind.Question => ActivityQuestionColor,
+        ActivityFeedKind.Ack => ActivityAckColor,
+        ActivityFeedKind.Reveal => ActivityRevealColor,
+        ActivityFeedKind.Finished => ActivityFinishedColor,
+        ActivityFeedKind.Score => ActivityQuestionColor,
+        ActivityFeedKind.Fun => ActivityFunColor,
+        _ => SystemColor,
+    };
+
+    private static void PlayFeedCue(ActivityFeedKind kind)
+    {
+        switch (kind)
+        {
+            case ActivityFeedKind.Question:
+                AudioDirector.PlayUi(UiCue.MapPing, -5f);
+                break;
+            case ActivityFeedKind.Ack:
+                AudioDirector.PlayUi(UiCue.Click, -8f);
+                break;
+            case ActivityFeedKind.Reveal:
+                AudioDirector.PlayUi(UiCue.Confirm, -5f);
+                break;
+            case ActivityFeedKind.Finished:
+                AudioDirector.PlayUi(UiCue.Confirm, 0f);
+                break;
+            case ActivityFeedKind.Fun:
+                AudioDirector.PlayUi(UiCue.Click, -5f);
+                break;
+            case ActivityFeedKind.Notice:
+                AudioDirector.PlayUi(UiCue.Denied, -7f);
+                break;
+            case ActivityFeedKind.Info:
+                AudioDirector.PlayUi(UiCue.PanelOpen, -7f);
+                break;
+        }
+    }
+
+    private void TrimLines()
+    {
+        while (_lines.Count > 40)
+        {
+            _lines.RemoveAt(0);
+        }
     }
 
     private void OnErrorOccurred(string message)
@@ -469,11 +727,7 @@ public partial class CrewOverlay : Control
             System = entry.IsSystem,
             ExpireAt = _time + lifeSeconds,
         });
-
-        while (_lines.Count > 40)
-        {
-            _lines.RemoveAt(0);
-        }
+        TrimLines();
     }
 
     private static string FitText(Font font, string text, float maxWidth, int fontSize)
