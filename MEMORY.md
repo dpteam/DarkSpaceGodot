@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **1586 unit + 31 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **1599 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -62,7 +62,12 @@ changelog ниже сохраняются как история и не счит
   сетка, скрытие HUD (`H`), PNG в `user://screenshots/` без HUD; `InputContext.PhotoMode`; `docs/photo-mode.md`.
 - **A-Life Phase 2a (`a8e5402`):** `TrafficLedger`, `NewsQueue` с задержкой, `WorldDirector`,
   `DeficitSignal`, JSON, read-only мост к `LivingUniverse`; `docs/alife-phase2a.md`.
-- **Проверки:** сборка 0/0; **1586 unit + 31 integration**; headless smoke меню/хаба/полёта — exit 0.
+- **Мультиплеерные столы в буфете (`bbcfbac`):** `src/Core/Arcade/**` — host-authoritative столы
+  2–4 + наблюдатели для «Змейки» (гонка), «Дартса» (поочерёдно) и «Очка 21» (общий стол), реванш/
+  выход/дисконнект; сообщения `arcade_*` в `NetMessages`/`RoomHost`/`RoomClient`/`NetSession`;
+  `ArcadeMatchPanel` + команда «СТОЛ» в `ArcadePanel` и `StationHubController`; соло не тронуто;
+  `docs/multiplayer-arcade.md`.
+- **Проверки:** сборка 0/0; **1599 unit + 33 integration**; headless smoke меню/хаба/полёта — exit 0.
 
 #### Волна фич и багфиксов после кооп-плейтеста (пинги, A-Life станции, инвентарь Phase 0, сходка, диковинки, сеть, станция, полёт, переходы) — 2026-12-16
 
