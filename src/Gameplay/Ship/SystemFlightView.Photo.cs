@@ -8,6 +8,7 @@ using DarkSpace.Core.Network;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
@@ -29,7 +30,13 @@ public partial class SystemFlightView
     private const int PhotoLayerIndex = 40;
     private const float PhotoExternalElevationBias = 0.26f;
     private const float PhotoExternalDistanceFactor = 2.0f;
-    private const float PhotoExternalShipScaleFactor = 0.35f;
+    // Камера обзора корабля снаружи отходит минимум на 2.5 длины корпуса (50 м), чтобы 20-метровая
+    // модель не проваливалась в near и не выглядела гигантской на фоне станции/планеты.
+    private const float PhotoExternalDistanceInShipLengths = 2.5f;
+    // Внешний вид фоторежима — витрина корабля: если 20-метровая модель с дистанции камеры
+    // стала бы меньше этого углового диаметра, она показывается стилизованным силуэтом
+    // ровно такого размера (не раздувается пропорционально near и не перекрывает планету).
+    private const float PhotoMinShipAngularDegrees = 2.4f;
     private const float PhotoMinNear = 1.0e-5f;
 
     // Экранный шейдер фильтров фоторежима: без внешних ассетов, простые операции canvas_item,
@@ -312,12 +319,15 @@ public partial class SystemFlightView
             float elevation = Mathf.Clamp(model.Pitch + PhotoExternalElevationBias, -1.45f, 1.45f);
             Vector3 horizontal = (shipBasis.Z * Mathf.Cos(model.Yaw)) + (shipBasis.X * Mathf.Sin(model.Yaw));
             Vector3 offsetDir = ((horizontal * Mathf.Cos(elevation)) + (shipBasis.Y * Mathf.Sin(elevation))).Normalized();
-            float distance = near * PhotoExternalDistanceFactor;
+            // В P 1 единица = 1 км, в O — 1 а.е.; физическая длина 20 м переводится в единицы полосы.
+            double unitsPerKm = _currentBand == FlightRenderBand.Orbit ? 1.0 / FlightScaleBands.AuKm : 1.0;
+            float minShipDistance = (float)(CosmicScale.ShipLengthKm * PhotoExternalDistanceInShipLengths * unitsPerKm);
+            float distance = Mathf.Max(near * PhotoExternalDistanceFactor, minShipDistance);
             Vector3 cameraPosition = offsetDir * distance;
             Vector3 upRef = Mathf.Abs(offsetDir.Dot(Vector3.Up)) > 0.98f ? shipBasis.Y : Vector3.Up;
             Basis cameraBasis = CameraBasis(-offsetDir, upRef);
             _camera.GlobalTransform = new Transform3D(cameraBasis, cameraPosition);
-            UpdatePhotoShipNode(s, shipBasis, near, visible: true);
+            UpdatePhotoShipNode(shipBasis, cameraDistance: distance, visible: true);
             return true;
         }
 
@@ -326,12 +336,16 @@ public partial class SystemFlightView
         float eyeOffset = _currentBand == FlightRenderBand.Planet ? FlightScaleBands.PlanetEyeOffsetKm : 0f;
         Vector3 eye = (up * eyeOffset) + (baseBasis.Z * (DockCameraBackoffKm * _dockCameraBlend));
         _camera.GlobalTransform = new Transform3D(lookBasis, eye);
-        UpdatePhotoShipNode(s, Basis.Identity, 0f, visible: false);
+        UpdatePhotoShipNode(Basis.Identity, cameraDistance: 0f, visible: false);
         return true;
     }
 
-    /// <summary>Ставит/прячет процедурную модель корабля для внешнего вида, масштабируя её по near-плоскости полосы.</summary>
-    private void UpdatePhotoShipNode(SimulationSnapshot s, Basis shipBasis, float near, bool visible)
+    /// <summary>
+    /// Ставит/прячет процедурную модель корабля для внешнего вида: физический масштаб 20 м
+    /// (в единицах полосы: км в P, а.е. в O) с витринным минимумом углового размера
+    /// <see cref="PhotoMinShipAngularDegrees"/>, чтобы силуэт не терялся на дистанции камеры.
+    /// </summary>
+    private void UpdatePhotoShipNode(Basis shipBasis, float cameraDistance, bool visible)
     {
         if (_photoShipHolder is null)
         {
@@ -344,7 +358,17 @@ public partial class SystemFlightView
             return;
         }
 
-        float scale = Mathf.Max(near, PhotoMinNear) * PhotoExternalShipScaleFactor;
+        double unitsPerKm = _currentBand == FlightRenderBand.Orbit ? 1.0 / FlightScaleBands.AuKm : 1.0;
+        float physicalScale = (float)(CosmicScale.DockedShipModelScaleKmPerUnit * unitsPerKm);
+        float scale = physicalScale;
+        if (cameraDistance > 0f)
+        {
+            float halfAngleRad = PhotoMinShipAngularDegrees * 0.5f * (Mathf.Pi / 180f);
+            float minLengthUnits = 2f * cameraDistance * Mathf.Tan(halfAngleRad);
+            float minScale = minLengthUnits / (float)CosmicScale.DockedShipModelLengthUnits;
+            scale = Mathf.Max(physicalScale, minScale);
+        }
+
         _photoShipHolder.Visible = true;
         _photoShipHolder.Transform = new Transform3D(shipBasis.Scaled(Vector3.One * scale), Vector3.Zero);
     }

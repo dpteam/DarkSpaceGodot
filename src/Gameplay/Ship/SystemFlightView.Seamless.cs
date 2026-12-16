@@ -2,6 +2,7 @@ using System;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Seamless;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -51,6 +52,8 @@ public partial class SystemFlightView
             HasStation = _model.HasStation,
             StationHostBodyIndex = _model.Station?.HostBodyIndex ?? -1,
             BodyRadiiAu = radii,
+            // Радиус корабля для LOD/стриминга — половина физической длины корпуса (10 м), а не 50 м.
+            ShipRadiusAu = SeamlessUnits.KilometersToAu(CosmicScale.ShipLengthKm * 0.5),
             Quality = quality,
         });
 

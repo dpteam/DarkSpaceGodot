@@ -86,9 +86,10 @@ public partial class SystemFlightView : Node3D
     private const double TransientMessageSeconds = 3.0;
     private const float MarkerMargin = 16.0f;
     private const float StationBuildRadiusKm = (float)ScaleModelV2.StationRadiusKm;
-    // На стыковке камера отходит на 12 км от корабля (14 км до центра станции), чтобы станция
-    // радиусом 2 км читалась целиком, а не упиралась в ближнюю плоскость.
-    private const float DockCameraBackoffKm = 12.0f;
+    // На стыковке камера отходит на 2 км назад от центра корабля (модель 20 м стоит на 0.51 км
+    // снаружи швартовного порта, т.е. в 1.49 км от камеры): станция радиусом 2 км закрывает ~80 %
+    // обзора, а корабль читается маленькой песчинкой (~0.8°) на её фоне.
+    private const float DockCameraBackoffKm = 2.0f;
     private const float DockCameraBlendSeconds = 0.35f;
     private const string HubScenePath = "res://src/Gameplay/Station/StationHubView.tscn";
     private const double EngineBoostThreshold = 0.78;
@@ -123,6 +124,7 @@ public partial class SystemFlightView : Node3D
 
     private Camera3D _camera = null!;
     private MeshInstance3D _starNode = null!;
+    private MeshInstance3D? _starCorona;
     private OmniLight3D? _starOrbitLight;
     private DirectionalLight3D _sunLight = null!;
     private Node3D _stationNode = null!;
@@ -862,6 +864,7 @@ public partial class SystemFlightView : Node3D
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _starNode.AddChild(corona);
+        _starCorona = corona;
 
         if (_model.System.Star != SpectralClass.BlackHole)
         {
@@ -3885,12 +3888,42 @@ public partial class SystemFlightView : Node3D
         double unitsPerAu = SeamlessUnitsPerAu(band);
         bool orbitBand = band == FlightRenderBand.Orbit;
         bool planetBand = band == FlightRenderBand.Planet;
+        // Та же таблица near/far, что применит UpdateCameraClipping в этом кадре: по ней далёкие
+        // планета и звезда в P сжимаются к камере, чтобы поместиться в far без потери углового размера.
+        ComputeCameraClipping(s, out double planetNearKm, out double planetFarKm);
 
-        // Звезда: единичная сфера, масштаб = R★ в единицах полосы; в P она за far-плоскостью и скрыта.
+        // Звезда: единичная сфера, масштаб = R★ в единицах полосы. В O — реальный радиус в а.е.,
+        // в P — сжатие к дальней плоскости позади планеты (угловой диск и направление сохраняются).
         Vector3D starRelativeAu = Vector3D.Zero - shipAu;
-        _starNode.Position = ToGodot(SeamlessRenderAu(Vector3D.Zero) * unitsPerAu);
-        _starNode.Scale = Vector3.One * (float)(_model.StarRadius * unitsPerAu);
-        _starNode.Visible = orbitBand;
+        if (orbitBand)
+        {
+            _starNode.Position = ToGodot(SeamlessRenderAu(Vector3D.Zero) * unitsPerAu);
+            _starNode.Scale = Vector3.One * (float)(_model.StarRadius * unitsPerAu);
+            _starNode.Visible = true;
+            if (_starCorona is not null)
+            {
+                _starCorona.Visible = true;
+            }
+        }
+        else if (planetBand)
+        {
+            double starDistanceKm = starRelativeAu.Length * FlightScaleBands.AuKm;
+            double starRadiusKm = _model.StarRadius * FlightScaleBands.AuKm;
+            BodyPlacement starPlacement = FlightScaleBands.StarPlacement(starDistanceKm, starRadiusKm, planetFarKm);
+            _starNode.Position = ToGodot(SeamlessRenderAu(Vector3D.Zero) * unitsPerAu * starPlacement.CompressionFactor);
+            _starNode.Scale = Vector3.One * (float)starPlacement.VisualRadiusKm;
+            _starNode.Visible = true;
+            if (_starCorona is not null)
+            {
+                // Аддитивная корона — квад 6·R: при сильном сжатии у far-плоскости её край срезался бы.
+                _starCorona.Visible = !starPlacement.Compressed;
+            }
+        }
+        else
+        {
+            _starNode.Visible = false;
+        }
+
         if (_starOrbitLight is not null)
         {
             _starOrbitLight.Visible = orbitBand;
@@ -3928,8 +3961,22 @@ public partial class SystemFlightView : Node3D
             node.Visible = visible;
             if (visible)
             {
-                node.Position = ToGodot(SeamlessRenderAu(bodyAu) * unitsPerAu);
-                node.Scale = Vector3.One * (float)(body.Radius * unitsPerAu);
+                if (planetBand)
+                {
+                    // В P тело рендерится в км; если орбита станции не помещается в far при малой near
+                    // (стыковка/станция), дистанция и радиус сжимаются одним коэффициентом — угловой
+                    // размер и направление на маркер HUD сохраняются, near/far остаются в пределах 2·10⁵.
+                    double distanceKm = (bodyAu - shipAu).Length * FlightScaleBands.AuKm;
+                    double radiusKm = body.Radius * FlightScaleBands.AuKm;
+                    BodyPlacement placement = FlightScaleBands.PlanetPlacement(distanceKm, radiusKm, planetFarKm);
+                    node.Position = ToGodot(SeamlessRenderAu(bodyAu) * unitsPerAu * placement.CompressionFactor);
+                    node.Scale = Vector3.One * (float)placement.VisualRadiusKm;
+                }
+                else
+                {
+                    node.Position = ToGodot(SeamlessRenderAu(bodyAu) * unitsPerAu);
+                    node.Scale = Vector3.One * (float)(body.Radius * unitsPerAu);
+                }
             }
         }
 
@@ -3940,10 +3987,14 @@ public partial class SystemFlightView : Node3D
             bool hostVisible = orbitBand || (planetBand && bodyIndex == _bandPlanet);
             if (hostVisible && planetBand)
             {
-                // В P-полосе оболочка 1.05R даёт z-fighting на далёкой планете — показываем её только вблизи.
+                // В P-полосе оболочка 1.05R даёт z-fighting на далёкой/сжатой планете — показываем её
+                // только когда сфера не сжата, ближе 60R и шаг 24-битной глубины меньше 1 % радиуса.
                 double distanceKm = (bodyAu - shipAu).Length * FlightScaleBands.AuKm;
                 double radiusKm = _model.BodyRadius(bodyIndex) * FlightScaleBands.AuKm;
-                hostVisible = distanceKm < 60.0 * radiusKm;
+                BodyPlacement placement = FlightScaleBands.PlanetPlacement(distanceKm, radiusKm, planetFarKm);
+                hostVisible = !placement.Compressed
+                    && distanceKm < 60.0 * radiusKm
+                    && CosmicScale.DepthResolutionKm(distanceKm, planetNearKm) < 0.01 * radiusKm;
             }
 
             atmosphereNode.Visible = hostVisible;
@@ -4037,8 +4088,20 @@ public partial class SystemFlightView : Node3D
     /// <summary>Выставляет Near/Far камеры по таблице полос масштаба (Compatibility/ANGLE, 24-bit depth).</summary>
     private void UpdateCameraClipping(SimulationSnapshot s)
     {
-        double near;
-        double far;
+        ComputeCameraClipping(s, out double near, out double far);
+        _camera.Near = (float)near;
+        _camera.Far = (float)far;
+    }
+
+    /// <summary>
+    /// Единая таблица near/far для текущей полосы O/P/L: используется и камерой, и размещением
+    /// планет/звезды в P (сжатие к дальней плоскости), чтобы не расходиться на кадр.
+    /// </summary>
+    /// <param name="s">Снимок мира.</param>
+    /// <param name="near">Ближняя плоскость в единицах полосы (O — а.е., P/L — км).</param>
+    /// <param name="far">Дальняя плоскость в единицах полосы (O — а.е., P/L — км).</param>
+    private void ComputeCameraClipping(SimulationSnapshot s, out double near, out double far)
+    {
         double time = s.SimTime;
         if (_currentBand == FlightRenderBand.Landing)
         {
@@ -4072,7 +4135,8 @@ public partial class SystemFlightView : Node3D
                 : FlightScaleBands.PlanetFarMinKm;
             // Вплотную к станции (стыковка, 2.25 км) near ~0.007 км: ограничиваем соотношение far/near,
             // иначе light culler в Compatibility/ANGLE сыпет ошибками create_frustum_points.
-            far = Math.Min(far, near * FlightScaleBands.PlanetFarNearRatioMax);
+            // Планета/звезда, не влезающие в такой far, сжимаются к камере в UpdateScene (CosmicScale).
+            far = FlightScaleBands.ClampPlanetFar(far, near);
         }
         else
         {
@@ -4098,9 +4162,6 @@ public partial class SystemFlightView : Node3D
             near = FlightScaleBands.OrbitNear(clearanceAu);
             far = Math.Min(FlightScaleBands.OrbitFarAu, near * FlightScaleBands.OrbitFarNearRatioMax);
         }
-
-        _camera.Near = (float)near;
-        _camera.Far = (float)far;
     }
 
     /// <summary>

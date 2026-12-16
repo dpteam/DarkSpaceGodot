@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Gameplay;
@@ -16,7 +17,9 @@ public partial class SystemFlightView
 {
     private const int HubPauseLayerIndex = 30;
     private const float DockFadeSeconds = 0.35f;
-    private const float FlightDockedShipScale = 0.075f;
+    // Модель «Утренней Звезды» (~4.7 локальной единицы) приводится к реальной длине 20 м:
+    // 0.004255 км/ед.; раньше 0.075 давало ~352 м — корабль выглядел крупнее станции/планеты.
+    private static readonly float FlightDockedShipScale = (float)CosmicScale.DockedShipModelScaleKmPerUnit;
     private const float FlightDockedShipDockOffsetFactor = 1.38f;
 
     private CanvasLayer? _hubPauseLayer;
