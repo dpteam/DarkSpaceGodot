@@ -229,7 +229,7 @@ public partial class ArcadeMatchPanel
             bool selected = i == _menuIndex;
             bool hasObserve = entry.Kind == MenuEntryTable;
             var mainRect = hasObserve ? new Rect2(row.Position, new Vector2(row.Size.X - 86f, row.Size.Y)) : row;
-            int targetIndex = AddClickTarget(mainRect, () => ActivateMenuEntry(entry));
+            int targetIndex = AddClickTarget(mainRect, () => ActivateMenuEntry(entry), i);
             bool hover = targetIndex == _hoverIndex;
             Color accent = entry.Kind == MenuEntryCreate ? ColGreen : entry.Kind == MenuEntryBack ? ColCyan : ColCyan;
             DrawRect(mainRect, selected || hover ? ColHighlight : ColChoiceBg);
@@ -260,7 +260,7 @@ public partial class ArcadeMatchPanel
             if (hasObserve)
             {
                 var observeRect = new Rect2(row.Position.X + row.Size.X - 82f, row.Position.Y, 82f, row.Size.Y);
-                int observeIndex = AddClickTarget(observeRect, () => JoinTable(entry.TableId, observe: true));
+                int observeIndex = AddClickTarget(observeRect, () => JoinTable(entry.TableId, observe: true), i);
                 bool observeHover = observeIndex == _hoverIndex;
                 DrawRect(observeRect, observeHover ? ColHighlight : ColChoiceBg);
                 DrawRect(observeRect, observeHover ? ColYellow : Alpha(ColDimBorder, 0.8f), false, 1f);
@@ -1061,10 +1061,10 @@ public partial class ArcadeMatchPanel
 
     // ------------------------------------------------------------------ Общие хелперы отрисовки
 
-    private int AddClickTarget(Rect2 rect, Action action)
+    private int AddClickTarget(Rect2 rect, Action action, int menuIndex = -1)
     {
         int index = _clickTargets.Count;
-        _clickTargets.Add(new ClickTarget(rect, action));
+        _clickTargets.Add(new ClickTarget(rect, action, menuIndex));
         return index;
     }
 

@@ -272,6 +272,18 @@ public partial class Controls : Node
 
                 break;
 
+            case InputEventScreenTouch touch:
+                if (touch.Pressed)
+                {
+                    SetLastDevice(InputDeviceKind.KeyboardMouse, -1);
+                }
+
+                break;
+
+            case InputEventScreenDrag:
+                SetLastDevice(InputDeviceKind.KeyboardMouse, -1);
+                break;
+
             case InputEventJoypadButton padButton:
                 if (padButton.Pressed)
                 {
@@ -289,7 +301,7 @@ public partial class Controls : Node
                 break;
         }
 
-        // Возврат захвата мыши после alt-tab/потери фокуса: ЛКМ или любая кнопка геймпада.
+        // Возврат захвата мыши после alt-tab/потери фокуса: ЛКМ, касание или любая кнопка геймпада.
         if (_appFocused
             && ContextResolver.MouseModeFor(_resolver.Top) == PointerMode.Captured
             && (!_headless && GodotInput.MouseMode != GodotInput.MouseModeEnum.Captured || _headless))
@@ -297,6 +309,7 @@ public partial class Controls : Node
             bool recapture = @event switch
             {
                 InputEventMouseButton mb => mb.Pressed && mb.ButtonIndex == MouseButton.Left,
+                InputEventScreenTouch st => st.Pressed,
                 InputEventJoypadButton jb => jb.Pressed,
                 _ => false,
             };

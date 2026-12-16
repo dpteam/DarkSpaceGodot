@@ -21,7 +21,8 @@ namespace DarkSpace.UI.Menus;
 /// </para>
 /// <para>
 /// Ввод клавиатуры и геймпада (назад/закрыть, прокрутка) маршрутизирует хост — <c>MainMenu</c>;
-/// мышь (кнопка «Закрыть», правый клик, колесо) обрабатывается в <c>_GuiInput</c> и поднимает
+/// мышь (кнопка «Закрыть», правый клик, колесо, перетаскивание бегунка и клик по дорожке) и тач
+/// (тап/долгий тап/перетаскивание списка или бегунка) обрабатываются панелью и поднимают
 /// <see cref="CloseRequested"/>.
 /// </para>
 /// </remarks>
@@ -69,10 +70,16 @@ public partial class WhatsNewPanel : Control
     private static readonly Color ScrollThumbColor = new(0.49f, 0.99f, 0f, 0.85f);
 
     private readonly List<TextLine> _lines = new();
+    private readonly PointerGestureTracker _touch = new();
+    private readonly DragScrollModel _dragScroll = new();
     private bool _open;
     private string _version = WhatsNewCatalog.DefaultVersion;
     private int _scrollPx;
     private int _maxScrollPx;
+    private bool _closeHover;
+    private bool _thumbDragging;
+    private int _thumbDragStartScroll;
+    private float _thumbDragStartY;
 
     private readonly record struct TextLine(string Text, float Baseline, Color Color, int FontSize, float Indent);
 
@@ -93,6 +100,14 @@ public partial class WhatsNewPanel : Control
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Stop;
+        MouseExited += () =>
+        {
+            if (_closeHover)
+            {
+                _closeHover = false;
+                QueueRedraw();
+            }
+        };
     }
 
     /// <summary>Открывает панель, сбрасывает прокрутку и запускает портальный переход.</summary>
@@ -100,6 +115,10 @@ public partial class WhatsNewPanel : Control
     {
         _open = true;
         _scrollPx = 0;
+        _closeHover = false;
+        _thumbDragging = false;
+        _touch.Reset();
+        _dragScroll.Reset();
         QueueRedraw();
         UiPortalTransition.Run(this, () =>
         {
@@ -122,6 +141,9 @@ public partial class WhatsNewPanel : Control
         }
 
         _open = false;
+        _thumbDragging = false;
+        _touch.Reset();
+        _dragScroll.Reset();
         UiPortalTransition.ReleaseFocusInside(this);
         UiPortalTransition.Run(this, () =>
         {
@@ -146,7 +168,7 @@ public partial class WhatsNewPanel : Control
             return;
         }
 
-        int next = Math.Clamp(_scrollPx + (steps * (int)ScrollStepPx), 0, Math.Max(0, _maxScrollPx));
+        int next = PointerScrollModel.Clamp(_scrollPx + (steps * (int)ScrollStepPx), _maxScrollPx);
         if (next == _scrollPx)
         {
             return;
@@ -162,16 +184,251 @@ public partial class WhatsNewPanel : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (Visible)
+        if (!_open || !Visible)
         {
+            _touch.Reset();
+            _dragScroll.Reset();
+            _thumbDragging = false;
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            EmitSignal(SignalName.CloseRequested);
+            return;
+        }
+
+        QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_open || !Visible)
+        {
+            return;
+        }
+
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            HandleTouch(@event);
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion && _thumbDragging)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, motion.Position);
+            DragThumbTo(local.Y);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, mouseButton.Position);
+            if (mouseButton.Pressed && _maxScrollPx > 0 && IsOnScrollBarZone(local, touch: false))
+            {
+                if (IsOnScrollBarThumb(local, touch: false))
+                {
+                    _thumbDragging = true;
+                    _thumbDragStartScroll = _scrollPx;
+                    _thumbDragStartY = local.Y;
+                }
+                else
+                {
+                    _scrollPx = ScrollForTrackClick(local.Y);
+                    QueueRedraw();
+                }
+
+                GetViewport().SetInputAsHandled();
+            }
+            else if (!mouseButton.Pressed && _thumbDragging)
+            {
+                _thumbDragging = false;
+                GetViewport().SetInputAsHandled();
+            }
+        }
+    }
+
+    private void HandleTouch(InputEvent @event)
+    {
+        Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        if (gesture is { } value)
+        {
+            switch (value.Kind)
+            {
+                case PointerGestureKind.Tap:
+                    if (IsOnCloseButton(new Vector2(value.X, value.Y), touch: true))
+                    {
+                        EmitSignal(SignalName.CloseRequested);
+                    }
+                    else if (_maxScrollPx > 0 && IsOnScrollBarZone(new Vector2(value.X, value.Y), touch: true)
+                        && !IsOnScrollBarThumb(new Vector2(value.X, value.Y), touch: true))
+                    {
+                        _scrollPx = ScrollForTrackClick(value.Y);
+                        QueueRedraw();
+                    }
+
+                    break;
+
+                case PointerGestureKind.LongPress:
+                    EmitSignal(SignalName.CloseRequested);
+                    break;
+
+                case PointerGestureKind.DragBegin:
+                    if (_maxScrollPx > 0 && IsOnScrollBarZone(new Vector2(value.X, value.Y), touch: true))
+                    {
+                        _thumbDragging = true;
+                        _thumbDragStartScroll = _scrollPx;
+                        _thumbDragStartY = value.Y;
+                    }
+                    else
+                    {
+                        _thumbDragging = false;
+                        _dragScroll.Begin();
+                    }
+
+                    break;
+
+                case PointerGestureKind.Drag:
+                    if (_thumbDragging)
+                    {
+                        DragThumbTo(value.Y);
+                    }
+                    else if (_dragScroll.IsDragging)
+                    {
+                        int pixels = _dragScroll.Accumulate(-value.DeltaY, 1f);
+                        if (pixels != 0)
+                        {
+                            _scrollPx = PointerScrollModel.Clamp(_scrollPx + pixels, _maxScrollPx);
+                            QueueRedraw();
+                        }
+                    }
+
+                    break;
+
+                case PointerGestureKind.DragEnd:
+                    _thumbDragging = false;
+                    _dragScroll.End();
+                    break;
+            }
+        }
+
+        GetViewport().SetInputAsHandled();
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
+
+    private void DragThumbTo(float localY)
+    {
+        if (!_thumbDragging)
+        {
+            return;
+        }
+
+        float trackHeight = GetScrollTrackHeight();
+        if (trackHeight <= 0f)
+        {
+            return;
+        }
+
+        int next = ScrollBarModel.ScrollForThumbDrag(
+            _thumbDragStartScroll,
+            localY - _thumbDragStartY,
+            trackHeight,
+            trackHeight,
+            _maxScrollPx,
+            ScrollBarMinThumb);
+        if (next != _scrollPx)
+        {
+            _scrollPx = next;
             QueueRedraw();
         }
+    }
+
+    private int ScrollForTrackClick(float localY)
+    {
+        float trackHeight = GetScrollTrackHeight();
+        float trackTop = GetPanelRect().Position.Y + ContentTopOffset;
+        if (trackHeight <= 0f)
+        {
+            return _scrollPx;
+        }
+
+        return ScrollBarModel.ScrollForTrackClick(
+            localY - trackTop,
+            trackHeight,
+            trackHeight,
+            _maxScrollPx,
+            ScrollBarMinThumb);
+    }
+
+    private float GetScrollTrackHeight()
+    {
+        Rect2 panel = GetPanelRect();
+        return Math.Max(0f, panel.Position.Y + panel.Size.Y - FooterLineFromBottom - 6f - (panel.Position.Y + ContentTopOffset));
+    }
+
+    private bool IsOnScrollBarZone(Vector2 position, bool touch)
+    {
+        Rect2 panel = GetPanelRect();
+        float trackTop = panel.Position.Y + ContentTopOffset;
+        float trackHeight = GetScrollTrackHeight();
+        float x = panel.Position.X + panel.Size.X - ScrollBarInset;
+        float halfWidth = touch ? 18f : 6f;
+        return position.X >= x - halfWidth && position.X <= x + Math.Max(ScrollBarWidth, halfWidth)
+            && position.Y >= trackTop && position.Y <= trackTop + trackHeight;
+    }
+
+    private bool IsOnScrollBarThumb(Vector2 position, bool touch)
+    {
+        Rect2 panel = GetPanelRect();
+        float trackTop = panel.Position.Y + ContentTopOffset;
+        float trackHeight = GetScrollTrackHeight();
+        ScrollBarMetrics metrics = ScrollBarModel.Compute(trackHeight, trackHeight, _maxScrollPx, ScrollBarMinThumb, _scrollPx);
+        float x = panel.Position.X + panel.Size.X - ScrollBarInset;
+        var thumb = new Rect2(x, trackTop + metrics.ThumbOffset, ScrollBarWidth, metrics.ThumbSize);
+        return touch ? thumb.ExpandToTouch().HasPoint(position) : thumb.Grow(4f).HasPoint(position);
+    }
+
+    private bool IsOnCloseButton(Vector2 position, bool touch)
+    {
+        Rect2 rect = GetCloseButtonRect(GetPanelRect());
+        return touch ? rect.ExpandToTouch().HasPoint(position) : rect.Grow(4f).HasPoint(position);
     }
 
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
     {
-        if (!_open || !Visible || @event is not InputEventMouseButton mouse || !mouse.Pressed)
+        if (!_open || !Visible || PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            bool hover = IsOnCloseButton(motion.Position, touch: false);
+            if (hover != _closeHover)
+            {
+                _closeHover = hover;
+                QueueRedraw();
+            }
+
+            return;
+        }
+
+        if (@event is not InputEventMouseButton mouse || !mouse.Pressed)
         {
             return;
         }
@@ -191,7 +448,7 @@ public partial class WhatsNewPanel : Control
         }
 
         bool onCloseButton = mouse.ButtonIndex == MouseButton.Left
-            && GetCloseButtonRect(GetPanelRect()).HasPoint(mouse.Position);
+            && IsOnCloseButton(mouse.Position, touch: false);
         if (onCloseButton || mouse.ButtonIndex == MouseButton.Right)
         {
             AcceptEvent();
@@ -369,11 +626,13 @@ public partial class WhatsNewPanel : Control
         float height = Math.Max(1f, contentBottom - contentTop);
         float x = panel.Position.X + panel.Size.X - ScrollBarInset;
         DrawRect(new Rect2(x, contentTop, ScrollBarWidth, height), ScrollTrackColor);
-        float total = height + _maxScrollPx;
-        float thumb = Math.Max(ScrollBarMinThumb, height * (height / total));
-        float travel = Math.Max(0f, height - thumb);
-        float ratio = _maxScrollPx > 0 ? Math.Clamp((float)_scrollPx / _maxScrollPx, 0f, 1f) : 0f;
-        DrawRect(new Rect2(x, contentTop + (travel * ratio), ScrollBarWidth, thumb), ScrollThumbColor);
+        ScrollBarMetrics metrics = ScrollBarModel.Compute(height, height, _maxScrollPx, ScrollBarMinThumb, _scrollPx);
+        Color thumbColor = _thumbDragging ? PsxMenuTheme.Green : ScrollThumbColor;
+        DrawRect(new Rect2(x, contentTop + metrics.ThumbOffset, ScrollBarWidth, metrics.ThumbSize), thumbColor);
+        if (_thumbDragging)
+        {
+            DrawRect(new Rect2(x - 2f, contentTop + metrics.ThumbOffset, ScrollBarWidth + 4f, metrics.ThumbSize), PsxMenuTheme.Green, false, 1f);
+        }
     }
 
     private void DrawFooter(Font font, Rect2 panel)
@@ -389,8 +648,8 @@ public partial class WhatsNewPanel : Control
             PsxMenuTheme.TextDim);
 
         Rect2 closeButton = GetCloseButtonRect(panel);
-        DrawRect(closeButton, ButtonBackground);
-        DrawRect(closeButton, PsxMenuTheme.Cyan, false, 1f);
+        DrawRect(closeButton, _closeHover ? PsxMenuTheme.HoverBg : ButtonBackground);
+        DrawRect(closeButton, _closeHover ? PsxMenuTheme.Green : PsxMenuTheme.Cyan, false, _closeHover ? 2f : 1f);
         DrawString(
             font,
             new Vector2(closeButton.Position.X, closeButton.Position.Y + 14f),
@@ -398,20 +657,20 @@ public partial class WhatsNewPanel : Control
             HorizontalAlignment.Center,
             closeButton.Size.X,
             HintsFont,
-            PsxMenuTheme.Cyan);
+            _closeHover ? PsxMenuTheme.Green : PsxMenuTheme.Cyan);
     }
 
     private string BuildHint()
     {
         if (_maxScrollPx <= 0)
         {
-            return Controls.Format("мышь: кнопка ЗАКРЫТЬ · {back} — назад");
+            return Controls.Format("мышь: кнопка ЗАКРЫТЬ / ПКМ · {back} — назад");
         }
 
         bool gamepad = PromptFormatter.IsGamepad(Controls.HintDevice);
         string template = gamepad
             ? "{pad_v} — прокрутка · {tab_prev}/{tab_next} — страница · {back} — назад"
-            : "{up}/{down} — прокрутка · {page_up}/{page_down} — страница · {back} — назад";
+            : "{up}/{down} — прокрутка · колесо/бегунок/перетаскивание · {page_up}/{page_down} — страница · {back} — назад";
         return Controls.Format(template);
     }
 

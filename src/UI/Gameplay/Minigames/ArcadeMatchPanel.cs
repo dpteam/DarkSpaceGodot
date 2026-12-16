@@ -6,8 +6,10 @@ using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
+using DarkSpace.UI.Widgets;
 using Godot;
 using GodotInput = Godot.Input;
 
@@ -69,21 +71,26 @@ public partial class ArcadeMatchPanel : Control
     private float _stickY;
     private double _repeatCountdown;
     private int _hoverIndex = -1;
+    private readonly PointerGestureTracker _touch = new();
     private bool _pushedModalContext;
     private bool _mouseModeCaptured;
     private GodotInput.MouseModeEnum _previousMouseMode = GodotInput.MouseModeEnum.Visible;
 
     private readonly struct ClickTarget
     {
-        public ClickTarget(Rect2 rect, Action action)
+        public ClickTarget(Rect2 rect, Action action, int menuIndex = -1)
         {
             Rect = rect;
             Action = action;
+            MenuIndex = menuIndex;
         }
 
         public Rect2 Rect { get; }
 
         public Action Action { get; }
+
+        /// <summary>Индекс строки меню столов для синхронизации наведения с клавиатурным выбором (-1 — не меню).</summary>
+        public int MenuIndex { get; }
     }
 
     /// <summary>Панель закрыта (возврат к автомату/хабу).</summary>
@@ -147,6 +154,7 @@ public partial class ArcadeMatchPanel : Control
         _repeatCountdown = 0.0;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         _openedFrame = Engine.GetProcessFrames();
         _isOpen = true;
         Visible = true;
@@ -190,6 +198,7 @@ public partial class ArcadeMatchPanel : Control
         _repeatCountdown = 0.0;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         Visible = false;
         UnsubscribeSession();
         ReleasePointerState();
@@ -225,7 +234,13 @@ public partial class ArcadeMatchPanel : Control
     {
         if (!_isOpen)
         {
+            _touch.Reset();
             return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            HandleCommand(ArcadeCommand.Pause);
         }
 
         double dt = double.IsFinite(delta) ? Math.Clamp(delta, 0.0, MaxProcessDeltaSeconds) : 0.0;
@@ -271,26 +286,85 @@ public partial class ArcadeMatchPanel : Control
                 ConsumeInput();
                 return;
 
+            case InputEventScreenTouch:
+            case InputEventScreenDrag:
+                HandleTouchEvent(@event);
+                ConsumeInput();
+                return;
+
             case InputEventMouseMotion mouseMotion:
-                UpdateHover(mouseMotion.Position);
+                if (PointerGestureTracker.IsEmulatedMouse(mouseMotion))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
+                UpdateHover(PointerGestureTracker.ToLocal(this, mouseMotion.Position));
                 ConsumeInput();
                 return;
 
             case InputEventMouseButton mouseButton:
+                if (PointerGestureTracker.IsEmulatedMouse(mouseButton))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
                 if (mouseButton.Pressed)
                 {
+                    Vector2 local = PointerGestureTracker.ToLocal(this, mouseButton.Position);
                     if (mouseButton.ButtonIndex == MouseButton.Left)
                     {
-                        ClickAt(mouseButton.Position);
+                        ClickAt(local);
                     }
                     else if (mouseButton.ButtonIndex == MouseButton.Right)
                     {
                         HandleCommand(ArcadeCommand.Pause);
                     }
+                    else if (mouseButton.ButtonIndex == MouseButton.WheelDown)
+                    {
+                        if (CurrentView() is null)
+                        {
+                            HandleCommand(ArcadeCommand.Down);
+                        }
+                    }
+                    else if (mouseButton.ButtonIndex == MouseButton.WheelUp)
+                    {
+                        if (CurrentView() is null)
+                        {
+                            HandleCommand(ArcadeCommand.Up);
+                        }
+                    }
                 }
 
                 ConsumeInput();
                 return;
+        }
+    }
+
+    private void HandleTouchEvent(InputEvent @event)
+    {
+        Vector2 viewportPosition = @event switch
+        {
+            InputEventScreenTouch touch => touch.Position,
+            InputEventScreenDrag drag => drag.Position,
+            _ => Vector2.Zero,
+        };
+        Vector2 local = PointerGestureTracker.ToLocal(this, viewportPosition);
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        if (gesture is not { } value)
+        {
+            return;
+        }
+
+        switch (value.Kind)
+        {
+            case PointerGestureKind.Tap:
+                ClickAt(new Vector2(value.X, value.Y));
+                break;
+            case PointerGestureKind.LongPress:
+                HandleCommand(ArcadeCommand.Pause);
+                break;
         }
     }
 
@@ -1246,6 +1320,14 @@ public partial class ArcadeMatchPanel : Control
         _hoverIndex = hovered;
         if (hovered >= 0)
         {
+            ClickTarget target = _clickTargets[hovered];
+            if (CurrentView() is null && target.MenuIndex >= 0 && target.MenuIndex != _menuIndex)
+            {
+                // Наведение мышью двигает тот же выбор, что и стрелки/W/S.
+                _menuIndex = target.MenuIndex;
+                ClampMenuScroll();
+            }
+
             PlayCue(UiCue.Hover);
         }
 
@@ -1262,7 +1344,15 @@ public partial class ArcadeMatchPanel : Control
             }
 
             _hoverIndex = i;
-            _clickTargets[i].Action();
+            ClickTarget target = _clickTargets[i];
+            if (CurrentView() is null && target.MenuIndex >= 0)
+            {
+                _menuIndex = target.MenuIndex;
+                ClampMenuScroll();
+            }
+
+            target.Action();
+            QueueRedraw();
             return;
         }
     }

@@ -5,6 +5,7 @@ using System.Text;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
@@ -57,6 +58,7 @@ public partial class MultiplayerLobbyPanel : Control
     private bool _updating;
     private float _refreshTimer;
     private int _selectedPlayerId = -1;
+    private readonly PointerGestureTracker _touch = new();
     private bool _leaving;
     private bool _open;
 
@@ -139,6 +141,13 @@ public partial class MultiplayerLobbyPanel : Control
     {
         if (!Visible)
         {
+            _touch.Reset();
+            return;
+        }
+
+        if (_open && !_leaving && _touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            LeaveAndClose();
             return;
         }
 
@@ -173,7 +182,21 @@ public partial class MultiplayerLobbyPanel : Control
             return;
         }
 
-        if (@event.IsActionPressed("ui_cancel"))
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { Kind: PointerGestureKind.LongPress } && !_leaving)
+            {
+                GetViewport().SetInputAsHandled();
+                LeaveAndClose();
+            }
+
+            return;
+        }
+
+        if (@event.IsActionPressed("ui_cancel")
+            || (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } && !_leaving))
         {
             GetViewport().SetInputAsHandled();
             if (!_leaving)
@@ -333,7 +356,7 @@ public partial class MultiplayerLobbyPanel : Control
             }
         };
         bottom.AddChild(_leaveButton);
-        Label hint = MultiplayerUi.Label("Игра начнётся сразу в полёте у станции. Чат в полёте — клавиша Y.", 9, PsxMenuTheme.TextDim);
+        Label hint = MultiplayerUi.Label("Игра начнётся сразу в полёте у станции. Чат — Y · ПКМ/удержание — выйти.", 9, PsxMenuTheme.TextDim);
         hint.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         hint.HorizontalAlignment = HorizontalAlignment.Right;
         bottom.AddChild(hint);
@@ -639,6 +662,21 @@ public partial class MultiplayerLobbyPanel : Control
         Color color = MultiplayerText.PlayerColor(player.PlayerId);
         bool selected = host && player.PlayerId == _selectedPlayerId && !player.IsHost;
         var row = new PanelContainer();
+        if (host && !player.IsHost)
+        {
+            // Клик/тап по строке выбирает слот для клавиш W/S и Q/E (раньше слот выбирался только клавиатурой).
+            row.MouseFilter = MouseFilterEnum.Stop;
+            row.MouseDefaultCursorShape = CursorShape.PointingHand;
+            int rowPlayerId = player.PlayerId;
+            row.GuiInput += @event =>
+            {
+                if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
+                {
+                    Callable.From(() => SelectPlayer(session, rowPlayerId)).CallDeferred();
+                }
+            };
+        }
+
         row.AddThemeStyleboxOverride(
             "panel",
             MultiplayerUi.Box(
@@ -721,6 +759,25 @@ public partial class MultiplayerLobbyPanel : Control
                 ping <= 0 ? PsxMenuTheme.TextDim : ping < 80 ? PsxMenuTheme.Green : ping < 200 ? MultiplayerUi.WarningColor : MultiplayerUi.ErrorColor);
         }
     }
+
+    private void SelectPlayer(NetSession session, int playerId)
+    {
+        if (_leaving || _selectedPlayerId == playerId)
+        {
+            return;
+        }
+
+        _selectedPlayerId = playerId;
+        AudioDirector.PlayUi(UiCue.Hover, -6f);
+        Refresh();
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     private void MoveSelection(NetSession session, int direction)
     {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -153,6 +154,8 @@ public partial class PauseMenuPanel : Control
     private bool _open;
     private bool _confirming;
     private bool _confirmPending;
+    private int _confirmHover = -1;
+    private readonly PointerGestureTracker _touch = new();
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
     private GuidePanel? _guide;
@@ -249,6 +252,8 @@ public partial class PauseMenuPanel : Control
         _selected = 0;
         _confirming = false;
         _confirmPending = false;
+        _confirmHover = -1;
+        _touch.Reset();
         _open = true;
         AudioDirector.PlayUi(UiCue.PanelOpen);
         QueueRedraw();
@@ -290,6 +295,8 @@ public partial class PauseMenuPanel : Control
         _open = false;
         _confirmPending = false;
         _confirming = false;
+        _confirmHover = -1;
+        _touch.Reset();
         CloseSubpanels();
         UiPortalTransition.ReleaseFocusInside(this);
         if (playSound)
@@ -323,19 +330,19 @@ public partial class PauseMenuPanel : Control
     {
         if (!_open || !Visible)
         {
+            _touch.Reset();
             return;
         }
 
         // Настройки и путеводитель — модальные дочерние оверлеи: их ввод обрабатывают они сами.
-        if (_settings is { IsOpen: true })
+        if (_settings is { IsOpen: true } || _guide is { IsOpen: true })
         {
-            QueueRedraw();
-            return;
-        }
+            _touch.Reset();
+            if (_guide is { IsOpen: true })
+            {
+                HandleGuideKeys();
+            }
 
-        if (_guide is { IsOpen: true })
-        {
-            HandleGuideKeys();
             QueueRedraw();
             return;
         }
@@ -344,6 +351,13 @@ public partial class PauseMenuPanel : Control
         if (_confirmPending)
         {
             QueueRedraw();
+            return;
+        }
+
+        PointerGestureEvent? gesture = _touch.Poll(PointerGestureTracker.NowMs);
+        if (gesture is { Kind: PointerGestureKind.LongPress })
+        {
+            HandleBackGesture();
             return;
         }
 
@@ -389,9 +403,43 @@ public partial class PauseMenuPanel : Control
     }
 
     /// <inheritdoc />
-    public override void _GuiInput(InputEvent @event)
+    public override void _Input(InputEvent @event)
     {
         if (!_open || !Visible || SubpanelOpen || _confirmPending)
+        {
+            return;
+        }
+
+        if (@event is not (InputEventScreenTouch or InputEventScreenDrag))
+        {
+            return;
+        }
+
+        Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        switch (gesture?.Kind)
+        {
+            case PointerGestureKind.Tap:
+                GetViewport().SetInputAsHandled();
+                HandlePointerTap(new Vector2(gesture.Value.X, gesture.Value.Y));
+                break;
+            case PointerGestureKind.LongPress:
+                GetViewport().SetInputAsHandled();
+                HandleBackGesture();
+                break;
+            case PointerGestureKind.DragBegin:
+            case PointerGestureKind.Drag:
+            case PointerGestureKind.DragEnd:
+            case PointerGestureKind.Cancel:
+                GetViewport().SetInputAsHandled();
+                break;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (!_open || !Visible || SubpanelOpen || _confirmPending || PointerGestureTracker.IsEmulatedMouse(@event))
         {
             return;
         }
@@ -400,9 +448,15 @@ public partial class PauseMenuPanel : Control
         {
             case InputEventMouseMotion motion:
             {
+                if (_confirming)
+                {
+                    UpdateConfirmHover(motion.Position);
+                    return;
+                }
+
                 // Смена режима мыши на Visible у верхней границы кадра присылает нулевое движение
                 // с текущей позицией курсора: не перехватываем ею выбор, пока игрок реально не двинет мышью.
-                if (_confirming || motion.Relative.LengthSquared() < 0.01f)
+                if (motion.Relative.LengthSquared() < 0.01f)
                 {
                     return;
                 }
@@ -420,7 +474,19 @@ public partial class PauseMenuPanel : Control
 
             case InputEventMouseButton mouseButton:
             {
-                if (!mouseButton.Pressed || mouseButton.ButtonIndex != MouseButton.Left)
+                if (!mouseButton.Pressed)
+                {
+                    return;
+                }
+
+                if (mouseButton.ButtonIndex == MouseButton.Right)
+                {
+                    AcceptEvent();
+                    HandleBackGesture();
+                    return;
+                }
+
+                if (mouseButton.ButtonIndex != MouseButton.Left)
                 {
                     return;
                 }
@@ -428,11 +494,11 @@ public partial class PauseMenuPanel : Control
                 AcceptEvent();
                 if (_confirming)
                 {
-                    if (GetConfirmRect(true).HasPoint(mouseButton.Position))
+                    if (GetConfirmRect(true).Grow(4f).HasPoint(mouseButton.Position))
                     {
                         ConfirmPending();
                     }
-                    else if (GetConfirmRect(false).HasPoint(mouseButton.Position))
+                    else if (GetConfirmRect(false).Grow(4f).HasPoint(mouseButton.Position))
                     {
                         CancelConfirm();
                     }
@@ -451,6 +517,67 @@ public partial class PauseMenuPanel : Control
             }
         }
     }
+
+    private void HandleBackGesture()
+    {
+        if (_confirming)
+        {
+            CancelConfirm();
+            return;
+        }
+
+        ResumeRequested?.Invoke();
+    }
+
+    private void HandlePointerTap(Vector2 position)
+    {
+        if (_confirming)
+        {
+            if (GetConfirmRect(true).ExpandToTouch().HasPoint(position))
+            {
+                ConfirmPending();
+            }
+            else if (GetConfirmRect(false).ExpandToTouch().HasPoint(position))
+            {
+                CancelConfirm();
+            }
+
+            return;
+        }
+
+        int index = HitTestItem(position);
+        if (index >= 0)
+        {
+            _selected = index;
+            ActivateSelected();
+        }
+    }
+
+    private void UpdateConfirmHover(Vector2 position)
+    {
+        int hovered = GetConfirmRect(true).Grow(4f).HasPoint(position)
+            ? 1
+            : GetConfirmRect(false).Grow(4f).HasPoint(position) ? 0 : -1;
+        if (hovered == _confirmHover)
+        {
+            return;
+        }
+
+        _confirmHover = hovered;
+        if (hovered >= 0)
+        {
+            AudioDirector.PlayUi(UiCue.Hover, -6f);
+        }
+
+        QueueRedraw();
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     /// <inheritdoc />
     public override void _Draw()
@@ -580,6 +707,7 @@ public partial class PauseMenuPanel : Control
 
         PauseLeaveKind kind = _confirmKind;
         _confirming = false;
+        _confirmHover = -1;
         if (kind == PauseLeaveKind.FinishRun)
         {
             AudioDirector.PlayUi(UiCue.Confirm);
@@ -601,6 +729,7 @@ public partial class PauseMenuPanel : Control
         }
 
         _confirmPending = true;
+        _confirmHover = -1;
         AudioDirector.PlayUi(UiCue.Click);
         UiPortalTransition.Run(this, () =>
         {
@@ -626,6 +755,7 @@ public partial class PauseMenuPanel : Control
         }
 
         _confirmPending = true;
+        _confirmHover = -1;
         AudioDirector.PlayUi(UiCue.Back);
         UiPortalTransition.Run(this, () =>
         {
@@ -951,10 +1081,12 @@ public partial class PauseMenuPanel : Control
 
         Rect2 yes = GetConfirmRect(true);
         Rect2 no = GetConfirmRect(false);
-        DrawRect(yes, RunUiFormat.Highlight);
-        DrawRect(yes, RunUiFormat.Green, false, 1.5f);
-        DrawRect(no, ItemBg);
-        DrawRect(no, RunUiFormat.Cyan, false, 1f);
+        bool yesHover = _confirmHover == 1;
+        bool noHover = _confirmHover == 0;
+        DrawRect(yes, yesHover ? RunUiFormat.Highlight.Lerp(RunUiFormat.Green, 0.22f) : RunUiFormat.Highlight);
+        DrawRect(yes, RunUiFormat.Green, false, yesHover ? 2f : 1.5f);
+        DrawRect(no, noHover ? ItemBg.Lerp(RunUiFormat.Cyan, 0.16f) : ItemBg);
+        DrawRect(no, RunUiFormat.Cyan, false, noHover ? 2f : 1f);
         DrawString(
             font,
             new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),

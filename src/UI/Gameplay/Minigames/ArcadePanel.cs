@@ -4,7 +4,9 @@ using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Minigames;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 using GodotInput = Godot.Input;
 
@@ -82,7 +84,8 @@ public enum ArcadeCommand
 /// <c>Esc</c> — меню паузы (повторный <c>Esc</c> в меню — закрыть автомат);
 /// <c>Enter/Space</c> — подтверждение; <c>R</c> — заново; стрелки/<c>WASD</c> — игровые действия.
 /// Геймпад: D-pad/левый стик, <c>A</c> — подтверждение, <c>X</c> — дополнительно, <c>Y</c> — заново,
-/// <c>Start/B</c> — пауза/назад, <c>LB/RB</c> — вкладки. Мышь: вкладки, кнопки действий, ПКМ — пауза.
+/// <c>Start/B</c> — пауза/назад, <c>LB/RB</c> — вкладки. Мышь: вкладки, кнопки действий, ПКМ — пауза;
+/// тач: тап — клик по кнопке, долгий тап — пауза.
 /// </para>
 /// </remarks>
 public partial class ArcadePanel : Control
@@ -121,6 +124,7 @@ public partial class ArcadePanel : Control
     private float _stickY;
     private double _repeatCountdown;
     private int _hoverIndex = -1;
+    private readonly PointerGestureTracker _touch = new();
     private bool _pushedModalContext;
     private bool _mouseModeCaptured;
     private GodotInput.MouseModeEnum _previousMouseMode = GodotInput.MouseModeEnum.Visible;
@@ -242,6 +246,7 @@ public partial class ArcadePanel : Control
         _repeatCountdown = 0.0;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         _openedFrame = Engine.GetProcessFrames();
         _isOpen = true;
         Visible = true;
@@ -274,6 +279,7 @@ public partial class ArcadePanel : Control
         _repeatCountdown = 0.0;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         Visible = false;
         ReleasePointerState();
         PlayCue(UiCue.PanelClose);
@@ -355,7 +361,13 @@ public partial class ArcadePanel : Control
     {
         if (!_isOpen)
         {
+            _touch.Reset();
             return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            HandleCommand(ArcadeCommand.Pause);
         }
 
         double dt = double.IsFinite(delta) ? Math.Clamp(delta, 0.0, MaxProcessDeltaSeconds) : 0.0;
@@ -406,17 +418,36 @@ public partial class ArcadePanel : Control
                 ConsumeInput();
                 return;
 
+            case InputEventScreenTouch:
+            case InputEventScreenDrag:
+                HandleTouchEvent(@event);
+                ConsumeInput();
+                return;
+
             case InputEventMouseMotion mouseMotion:
-                UpdateHover(mouseMotion.Position);
+                if (PointerGestureTracker.IsEmulatedMouse(mouseMotion))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
+                UpdateHover(PointerGestureTracker.ToLocal(this, mouseMotion.Position));
                 ConsumeInput();
                 return;
 
             case InputEventMouseButton mouseButton:
+                if (PointerGestureTracker.IsEmulatedMouse(mouseButton))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
                 if (mouseButton.Pressed)
                 {
+                    Vector2 local = PointerGestureTracker.ToLocal(this, mouseButton.Position);
                     if (mouseButton.ButtonIndex == MouseButton.Left)
                     {
-                        ClickAt(mouseButton.Position);
+                        ClickAt(local);
                     }
                     else if (mouseButton.ButtonIndex == MouseButton.Right)
                     {
@@ -426,6 +457,32 @@ public partial class ArcadePanel : Control
 
                 ConsumeInput();
                 return;
+        }
+    }
+
+    private void HandleTouchEvent(InputEvent @event)
+    {
+        Vector2 viewportPosition = @event switch
+        {
+            InputEventScreenTouch touch => touch.Position,
+            InputEventScreenDrag drag => drag.Position,
+            _ => Vector2.Zero,
+        };
+        Vector2 local = PointerGestureTracker.ToLocal(this, viewportPosition);
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        if (gesture is not { } value)
+        {
+            return;
+        }
+
+        switch (value.Kind)
+        {
+            case PointerGestureKind.Tap:
+                ClickAt(new Vector2(value.X, value.Y));
+                break;
+            case PointerGestureKind.LongPress:
+                HandleCommand(ArcadeCommand.Pause);
+                break;
         }
     }
 
