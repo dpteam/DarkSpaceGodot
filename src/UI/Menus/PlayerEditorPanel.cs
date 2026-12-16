@@ -132,6 +132,7 @@ public partial class PlayerEditorPanel : Control
     private PlayerEditorPanelOverlay? _toggleOverlay;
     private bool _hoverAutoRotate;
     private bool _previewAppearanceValid;
+    private string _previewSecretsSignature = string.Empty;
     private bool _open;
     private int _selectedIndex;
     private float _scrollPx;
@@ -465,6 +466,26 @@ public partial class PlayerEditorPanel : Control
         }
 
         PilotEditorParameter parameter = SelectedParameter();
+        if (SecretCosmeticsEditor.TryGetSlot(parameter, out SecretCosmeticSlot secretSlot))
+        {
+            string next = PlayerProfileStore.Secrets.NextWornKey(secretSlot, direction);
+            bool changedSecret = PlayerProfileStore.SetSecretWorn(secretSlot, next);
+            if (changedSecret)
+            {
+                SyncPreviewAppearance(force: true);
+                ShowStatus(next.Length == 0 ? "НАХОДКА СНЯТА" : "НАДЕТО: " + SecretCosmeticsCatalog.TitleOf(next).ToUpperInvariant(), PsxMenuTheme.Cyan);
+            }
+
+            QueueRedrawAll();
+            return changedSecret;
+        }
+
+        if (SecretCosmeticsEditor.IsSecretParameter(parameter))
+        {
+            // Строка «Коллекция находок» — только индикатор прогресса, менять нечего.
+            return false;
+        }
+
         bool changed;
         if (_rgbMode >= 0 && PilotEditorCatalog.TryGetColorSlot(parameter, out PilotColorSlot slot))
         {
@@ -518,6 +539,12 @@ public partial class PlayerEditorPanel : Control
         if (_hexEditing)
         {
             return false;
+        }
+
+        if (SecretCosmeticsEditor.IsSecretParameter(parameter))
+        {
+            // Enter/A на строке находки: надеть следующий найденный предмет (или снять).
+            return AdjustValue(1);
         }
 
         ulong seed = SeedHelper.Combine(WorldSeedProvider(), "player-editor-random", (ulong)_randomCounter++);
@@ -1394,14 +1421,18 @@ public partial class PlayerEditorPanel : Control
             return;
         }
 
-        if (!force && _previewAppearanceValid && PilotPresetCatalog.Matches(_previewAppearance, _appearance))
+        SecretCosmeticsState secrets = PlayerProfileStore.Secrets;
+        string signature = secrets.WornSignature;
+        if (!force && _previewAppearanceValid && signature == _previewSecretsSignature
+            && PilotPresetCatalog.Matches(_previewAppearance, _appearance))
         {
             return;
         }
 
         _previewAppearanceValid = true;
+        _previewSecretsSignature = signature;
         _previewAppearance.CopyFrom(_appearance);
-        _preview.SetAppearance(_previewAppearance);
+        _preview.SetAppearance(_previewAppearance, secrets);
     }
 
     private void UpdatePreviewBounds()
@@ -1597,7 +1628,7 @@ public partial class PlayerEditorPanel : Control
 
             float valueStart = left + ValueZoneOffset + ValueArrowZone;
             float valueWidth = MathF.Max(10f, (left + listWidth - 18f) - valueStart);
-            string value = PilotEditorCatalog.ValueText(_appearance, parameter);
+            string value = ParameterValueText(parameter);
             Color valueColor = selected ? Yellow : new Color(1f, 0.82f, 0.28f, 0.72f);
             DrawString(
                 font,
@@ -1651,39 +1682,63 @@ public partial class PlayerEditorPanel : Control
         }
 
         float infoTop = preview.Position.Y + preview.Size.Y + PreviewInfoGap;
-        PilotPresetId? detected = PilotPresetCatalog.Detect(_appearance);
-        string presetTitle = detected is null ? "Вручную" : PilotPresetCatalog.Get(detected.Value).Title;
-        string description = detected is null
-            ? "Ручная настройка: форма, цвета, косметика и одежда под ваш вкус."
-            : PilotPresetCatalog.Get(detected.Value).Description;
-
-        DrawString(
-            font,
-            new Vector2(rightX, infoTop),
-            RunUiFormat.FitSingleLine(font, "ПРЕСЕТ: " + presetTitle.ToUpperInvariant(), rightWidth, PreviewPresetFont),
-            HorizontalAlignment.Left,
-            -1f,
-            PreviewPresetFont,
-            Yellow);
-
-        List<string> descriptionLines = WrapLines(font, description, rightWidth, PreviewDescFont, 2);
-        float y = infoTop + 12f;
-        for (int i = 0; i < descriptionLines.Count; i++)
+        PilotEditorParameter selected = SelectedParameter();
+        bool secretRow = SecretCosmeticsEditor.IsSecretParameter(selected);
+        if (secretRow)
         {
+            SecretCosmeticsState secrets = PlayerProfileStore.Secrets;
             DrawString(
                 font,
-                new Vector2(rightX, y),
-                RunUiFormat.FitSingleLine(font, descriptionLines[i], rightWidth, PreviewDescFont),
+                new Vector2(rightX, infoTop),
+                RunUiFormat.FitSingleLine(font, SecretCosmeticsEditor.ProgressLine(secrets), rightWidth, PreviewPresetFont),
+                HorizontalAlignment.Left,
+                -1f,
+                PreviewPresetFont,
+                Yellow);
+            DrawString(
+                font,
+                new Vector2(rightX, infoTop + 12f),
+                RunUiFormat.FitSingleLine(font, SecretCosmeticsEditor.SlotLine(secrets, selected), rightWidth, PreviewDescFont),
                 HorizontalAlignment.Left,
                 -1f,
                 PreviewDescFont,
-                PsxMenuTheme.TextDim);
-            y += PreviewDescLineHeight;
+                PsxMenuTheme.Cyan);
+        }
+        else
+        {
+            PilotPresetId? detected = PilotPresetCatalog.Detect(_appearance);
+            string presetTitle = detected is null ? "Вручную" : PilotPresetCatalog.Get(detected.Value).Title;
+            string description = detected is null
+                ? "Ручная настройка: форма, цвета, косметика и одежда под ваш вкус."
+                : PilotPresetCatalog.Get(detected.Value).Description;
+
+            DrawString(
+                font,
+                new Vector2(rightX, infoTop),
+                RunUiFormat.FitSingleLine(font, "ПРЕСЕТ: " + presetTitle.ToUpperInvariant(), rightWidth, PreviewPresetFont),
+                HorizontalAlignment.Left,
+                -1f,
+                PreviewPresetFont,
+                Yellow);
+
+            List<string> descriptionLines = WrapLines(font, description, rightWidth, PreviewDescFont, 2);
+            float y = infoTop + 12f;
+            for (int i = 0; i < descriptionLines.Count; i++)
+            {
+                DrawString(
+                    font,
+                    new Vector2(rightX, y),
+                    RunUiFormat.FitSingleLine(font, descriptionLines[i], rightWidth, PreviewDescFont),
+                    HorizontalAlignment.Left,
+                    -1f,
+                    PreviewDescFont,
+                    PsxMenuTheme.TextDim);
+                y += PreviewDescLineHeight;
+            }
         }
 
         float selectedTop = preview.Position.Y + preview.Size.Y + PreviewSelectedTopGap;
         DrawLine(new Vector2(rightX, selectedTop), new Vector2(rightRight, selectedTop), DividerColor, 1f);
-        PilotEditorParameter selected = SelectedParameter();
         DrawString(
             font,
             new Vector2(rightX, selectedTop + 13f),
@@ -1701,13 +1756,28 @@ public partial class PlayerEditorPanel : Control
             new Vector2(rightX, selectedTop + 28f),
             RunUiFormat.FitSingleLine(
                 font,
-                PilotEditorCatalog.ValueText(_appearance, selected),
+                ParameterValueText(selected),
                 rightWidth,
                 PreviewValueFont),
             HorizontalAlignment.Left,
             -1f,
             PreviewValueFont,
             Yellow);
+
+        if (secretRow)
+        {
+            // Слух «где искать» — без точных координат, чтобы находка осталась находкой.
+            string? hint = SecretCosmeticsEditor.HintLine(PlayerProfileStore.Secrets, WorldSeedProvider(), selected);
+            string hintText = hint ?? "СЛУХ: все предметы этого слота уже найдены";
+            DrawString(
+                font,
+                new Vector2(rightX, selectedTop + 41f),
+                RunUiFormat.FitSingleLine(font, hintText, rightWidth, PreviewDescFont),
+                HorizontalAlignment.Left,
+                -1f,
+                PreviewDescFont,
+                PsxMenuTheme.TextDim);
+        }
 
         DrawButton(font, saveButton, "СОХРАНИТЬ", PsxMenuTheme.Green, _hoverButton == 2, true);
         DrawButton(font, resetButton, "СБРОСИТЬ", Yellow, _hoverButton == 3, false);
@@ -2014,6 +2084,15 @@ public partial class PlayerEditorPanel : Control
         int index = Math.Clamp(_selectedIndex, 0, all.Count - 1);
         return all[index];
     }
+
+    /// <summary>
+    /// Значение строки списка: строки находок берут данные из коллекции профиля, остальные —
+    /// из внешности (<see cref="PilotEditorCatalog.ValueText"/>).
+    /// </summary>
+    private string ParameterValueText(PilotEditorParameter parameter)
+        => SecretCosmeticsEditor.IsSecretParameter(parameter)
+            ? SecretCosmeticsEditor.ValueText(PlayerProfileStore.Secrets, parameter)
+            : PilotEditorCatalog.ValueText(_appearance, parameter);
 
     private void ApplyAppearanceToStore()
     {

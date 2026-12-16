@@ -73,12 +73,20 @@ public static class PilotRigAppearance
     /// <param name="parts">Шарнирные части рига (туловище и четыре конечности).</param>
     /// <param name="appearance">Внешность пилота из профиля (не изменяется).</param>
     /// <param name="lowSpec">Щадящая геометрия и без теней для слабых устройств.</param>
+    /// <param name="secrets">
+    /// Коллекция находок (может быть <see langword="null"/>): надетые секретные шлем/визор/патч
+    /// и набор цветов применяются поверх обычной косметики.
+    /// </param>
     /// <returns>Новый узел огонька антенны для поля <c>AntennaLight</c> рига.</returns>
     /// <exception cref="ArgumentNullException">
     /// Если <paramref name="parts"/>, <paramref name="appearance"/> или любая часть рига равны
     /// <see langword="null"/>.
     /// </exception>
-    public static MeshInstance3D Apply(PilotRigParts parts, PilotAppearance appearance, bool lowSpec = false)
+    public static MeshInstance3D Apply(
+        PilotRigParts parts,
+        PilotAppearance appearance,
+        bool lowSpec = false,
+        SecretCosmeticsState? secrets = null)
     {
         ArgumentNullException.ThrowIfNull(parts);
         ArgumentNullException.ThrowIfNull(appearance);
@@ -90,8 +98,10 @@ public static class PilotRigAppearance
 
         var normalized = appearance.Clone();
         normalized.Normalize();
+        SecretCosmeticsLook secretLook = SecretCosmeticsCatalog.Resolve(secrets);
+        SecretCosmeticsCatalog.ApplyPalette(normalized, secretLook.Palette);
         ClearExisting(parts);
-        var builder = new Builder(normalized, lowSpec);
+        var builder = new Builder(normalized, lowSpec, secretLook);
         return builder.Build(parts);
     }
 
@@ -252,13 +262,15 @@ public static class PilotRigAppearance
         private readonly int _torusRings;
         private readonly int _torusSegments;
         private readonly GeometryInstance3D.ShadowCastingSetting _shadow;
+        private readonly SecretCosmeticsLook _secretLook;
         private Node3D _look = null!;
         private MeshInstance3D? _antennaLight;
 
-        public Builder(PilotAppearance appearance, bool lowSpec)
+        public Builder(PilotAppearance appearance, bool lowSpec, SecretCosmeticsLook secretLook)
         {
             _a = appearance;
             _lowSpec = lowSpec;
+            _secretLook = secretLook;
             _mat = Palette.Create(appearance);
             _bw = BodyRadius * appearance.BodyThickness * ShapeWidthFactor(appearance.Shape);
             _bh = BodyRadius * ShapeHeightFactor(appearance.Shape);
@@ -289,6 +301,8 @@ public static class PilotRigAppearance
             BuildTierTrim();
             BuildHat();
             BuildAntenna();
+            BuildSecretHelmet();
+            BuildSecretPatch();
 
             if (_antennaLight is null)
             {
@@ -651,6 +665,7 @@ public static class PilotRigAppearance
 
             BuildMustache(faceRoot, eyeR, darkVisor);
             BuildGlasses(faceRoot, eyeDx, eyeR, eyeZ, faceY);
+            BuildSecretVisor(faceRoot, eyeDx, eyeR, eyeZ);
         }
 
         private void CreateEye(Node3D parent, float x, float z, float radius, bool darkVisor)
@@ -1163,6 +1178,299 @@ public static class PilotRigAppearance
                         _mat.Accent,
                         new Vector3(0f, 45f, 0f),
                         4);
+                    break;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ Секретные предметы (находки)
+
+        /// <summary>Шлем/корона из коллекции находок: рисуется поверх обычной шляпы.</summary>
+        private void BuildSecretHelmet()
+        {
+            SecretCosmeticItem? item = _secretLook.Helmet;
+            if (item is null)
+            {
+                return;
+            }
+
+            float hw = _bw * 0.62f;
+            float hh = _bh;
+            var root = new Node3D
+            {
+                Name = "SecretHelmet",
+                Position = new Vector3(0f, BodyCenterY + (_bh * 0.93f), 0f),
+                Scale = Vector3.One * _hs,
+            };
+            _look.AddChild(root);
+
+            switch (item.Key)
+            {
+                case "secret_helm_ash_crown":
+                {
+                    AddCylinder(root, "AshCrownBand", new Vector3(0f, 0.05f, 0f), hw * 0.94f, hw * 0.99f, 0.075f, _mat.Wood);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float angle = MathF.Tau / 5f * i;
+                        AddCylinder(
+                            root,
+                            "AshCrownSpike",
+                            new Vector3(MathF.Cos(angle) * hw * 0.84f, 0.16f, MathF.Sin(angle) * hw * 0.84f),
+                            0.0f,
+                            hw * 0.13f,
+                            hh * 0.30f,
+                            _mat.Gold,
+                            null,
+                            6);
+                    }
+
+                    AddCylinder(
+                        root,
+                        "AshCrownGem",
+                        new Vector3(0f, 0.105f, hw * 0.94f),
+                        0.035f,
+                        0.035f,
+                        0.03f,
+                        _mat.Accent,
+                        new Vector3(90f, 0f, 0f),
+                        8);
+                    break;
+                }
+
+                case "secret_helm_diver":
+                {
+                    AddEllipsoid(
+                        root,
+                        "DiverDome",
+                        new Vector3(0f, 0.10f, 0f),
+                        new Vector3(hw * 1.10f, hw * 0.96f, hw * 1.10f),
+                        _mat.Steel);
+                    AddTorus(root, "DiverRing", new Vector3(0f, -0.01f, 0f), hw * 0.98f, hw * 1.16f, _mat.SteelDark);
+                    AddCylinder(
+                        root,
+                        "DiverPorthole",
+                        new Vector3(0f, 0.15f, hw * 0.90f),
+                        hw * 0.38f,
+                        hw * 0.38f,
+                        0.03f,
+                        _mat.Visor,
+                        new Vector3(90f, 0f, 0f),
+                        _cylSegments);
+                    AddTorus(
+                        root,
+                        "DiverPortholeRim",
+                        new Vector3(0f, 0.15f, hw * 0.90f),
+                        hw * 0.36f,
+                        hw * 0.45f,
+                        _mat.Gold,
+                        new Vector3(90f, 0f, 0f));
+                    break;
+                }
+
+                case "secret_helm_void_horn":
+                {
+                    AddEllipsoid(
+                        root,
+                        "VoidDome",
+                        new Vector3(0f, 0.09f, 0f),
+                        new Vector3(hw * 1.05f, hw * 0.86f, hw * 1.05f),
+                        _mat.DarkInk);
+                    AddCylinder(root, "VoidBand", new Vector3(0f, 0.035f, 0f), hw * 1.08f, hw * 1.08f, 0.04f, _mat.Accent);
+                    foreach (float side in new[] { -1.0f, 1.0f })
+                    {
+                        AddRod(
+                            root,
+                            "VoidHorn",
+                            new Vector3(side * hw * 0.70f, 0.16f, 0f),
+                            new Vector3(side * hw * 1.46f, 0.52f, -hw * 0.10f),
+                            hw * 0.10f,
+                            _mat.Steel);
+                        AddEllipsoid(
+                            root,
+                            "VoidHornTip",
+                            new Vector3(side * hw * 1.46f, 0.52f, -hw * 0.10f),
+                            new Vector3(hw * 0.10f, hw * 0.10f, hw * 0.10f),
+                            _mat.Accent);
+                    }
+
+                    AddEllipsoid(root, "VoidGem", new Vector3(0f, 0.13f, hw * 0.98f), new Vector3(0.05f, 0.05f, 0.03f), _mat.Accent);
+                    break;
+                }
+            }
+        }
+
+        /// <summary>Визор/очки из коллекции находок: рисуется поверх обычных очков.</summary>
+        private void BuildSecretVisor(Node3D faceRoot, float eyeDx, float eyeR, float eyeZ)
+        {
+            SecretCosmeticItem? item = _secretLook.Glasses;
+            if (item is null)
+            {
+                return;
+            }
+
+            float ringZ = eyeZ + (eyeR * 0.45f);
+            switch (item.Key)
+            {
+                case "secret_visor_ghost":
+                {
+                    AddBox(
+                        faceRoot,
+                        "GhostVisor",
+                        new Vector3(0f, 0f, ringZ - (eyeR * 0.18f)),
+                        new Vector3(eyeDx * 2.6f, eyeR * 1.12f, 0.03f),
+                        _mat.Visor);
+                    AddBox(
+                        faceRoot,
+                        "GhostVisorGlow",
+                        new Vector3(0f, 0f, ringZ),
+                        new Vector3(eyeDx * 2.2f, eyeR * 0.22f, 0.02f),
+                        _mat.Accent);
+                    break;
+                }
+
+                case "secret_visor_moth":
+                {
+                    foreach (float side in new[] { -1.0f, 1.0f })
+                    {
+                        AddTorus(
+                            faceRoot,
+                            "MothRim",
+                            new Vector3(side * eyeDx, 0f, ringZ),
+                            eyeR * 1.26f,
+                            eyeR * 1.54f,
+                            _mat.Gold,
+                            new Vector3(90f, 0f, 0f));
+                        AddCylinder(
+                            faceRoot,
+                            "MothLens",
+                            new Vector3(side * eyeDx, 0f, ringZ - (eyeR * 0.05f)),
+                            eyeR * 1.22f,
+                            eyeR * 1.22f,
+                            0.02f,
+                            _mat.EyeGlow,
+                            new Vector3(90f, 0f, 0f),
+                            _cylSegments);
+                    }
+
+                    AddBox(
+                        faceRoot,
+                        "MothBridge",
+                        new Vector3(0f, 0f, ringZ),
+                        new Vector3(eyeDx * 0.42f, eyeR * 0.24f, eyeR * 0.20f),
+                        _mat.Wood);
+                    break;
+                }
+            }
+        }
+
+        /// <summary>Патч-нашёвка на груди (левый борт, чтобы не спорить с крестом и эмблемой).</summary>
+        private void BuildSecretPatch()
+        {
+            SecretCosmeticItem? item = _secretLook.Patch;
+            if (item is null)
+            {
+                return;
+            }
+
+            float patchY = BodyCenterY - (_bh * 0.34f);
+            float patchX = -_bw * 0.34f;
+            float patchZ = _a.Outfit == PilotOutfitKind.Armor
+                ? (_bd * 1.09f) + 0.02f
+                : FrontZ(patchX, patchY) + 0.02f;
+            float size = 0.055f * MathF.Min(1.25f, _bw / BodyRadius);
+            var root = new Node3D { Name = "SecretPatch" };
+            _look.AddChild(root);
+            AddBox(
+                root,
+                "SecretPatchBase",
+                new Vector3(patchX, patchY, patchZ),
+                new Vector3(size * 2.1f, size * 1.6f, 0.02f),
+                _mat.DarkStrap);
+
+            switch (item.Key)
+            {
+                case "secret_patch_cartographer":
+                {
+                    AddTorus(
+                        root,
+                        "CartographerRing",
+                        new Vector3(patchX, patchY, patchZ + 0.014f),
+                        size * 0.44f,
+                        size * 0.66f,
+                        _mat.Gold,
+                        new Vector3(90f, 0f, 0f),
+                        0,
+                        4);
+                    AddBox(
+                        root,
+                        "CartographerNeedle",
+                        new Vector3(patchX, patchY, patchZ + 0.022f),
+                        new Vector3(size * 0.10f, size * 1.05f, 0.014f),
+                        _mat.Accent,
+                        new Vector3(0f, 0f, 26f));
+                    break;
+                }
+
+                case "secret_patch_rat":
+                {
+                    foreach (float side in new[] { -1.0f, 1.0f })
+                    {
+                        AddEllipsoid(
+                            root,
+                            "RatEar",
+                            new Vector3(patchX + (side * size * 0.52f), patchY + (size * 0.42f), patchZ + 0.018f),
+                            new Vector3(size * 0.38f, size * 0.38f, 0.012f),
+                            _mat.Wood);
+                    }
+
+                    AddEllipsoid(
+                        root,
+                        "RatFace",
+                        new Vector3(patchX, patchY - (size * 0.10f), patchZ + 0.018f),
+                        new Vector3(size * 0.62f, size * 0.54f, 0.012f),
+                        _mat.Accent);
+                    break;
+                }
+
+                case "secret_patch_oracle":
+                {
+                    AddTorus(
+                        root,
+                        "OracleRing",
+                        new Vector3(patchX, patchY, patchZ + 0.014f),
+                        size * 0.52f,
+                        size * 0.76f,
+                        _mat.Gold,
+                        new Vector3(90f, 0f, 0f));
+                    AddEllipsoid(
+                        root,
+                        "OracleEye",
+                        new Vector3(patchX, patchY, patchZ + 0.024f),
+                        new Vector3(size * 0.30f, size * 0.22f, 0.012f),
+                        _mat.Accent);
+                    break;
+                }
+
+                default:
+                {
+                    AddBox(
+                        root,
+                        "NullFrameTop",
+                        new Vector3(patchX, patchY + (size * 0.52f), patchZ + 0.014f),
+                        new Vector3(size * 1.5f, size * 0.10f, 0.014f),
+                        _mat.EmptyPip);
+                    AddBox(
+                        root,
+                        "NullFrameBottom",
+                        new Vector3(patchX, patchY - (size * 0.52f), patchZ + 0.014f),
+                        new Vector3(size * 1.5f, size * 0.10f, 0.014f),
+                        _mat.EmptyPip);
+                    AddEllipsoid(
+                        root,
+                        "NullDot",
+                        new Vector3(patchX, patchY, patchZ + 0.020f),
+                        new Vector3(size * 0.18f, size * 0.18f, 0.012f),
+                        _mat.Accent);
                     break;
                 }
             }

@@ -855,7 +855,11 @@ public partial class ShipInteriorView : Node3D
             LegR = _rig.LegR,
         };
         PilotAppearance appearance = PlayerProfileStore.Current;
-        _rig.AntennaLight = PilotRigAppearance.Apply(parts, appearance, PlatformProfile.LowSpec);
+        _rig.AntennaLight = PilotRigAppearance.Apply(
+            parts,
+            appearance,
+            PlatformProfile.LowSpec,
+            PlayerProfileStore.Secrets);
         _playerLookRevision = revision;
     }
 
