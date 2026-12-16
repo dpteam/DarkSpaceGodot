@@ -168,10 +168,18 @@ public sealed class PlayerEditorPreview3D
     /// <summary>Пересобирает 3D-модель под внешность пилота и масштабирует тень на подиуме.</summary>
     /// <param name="appearance">Внешность пилота.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="appearance"/> равен <see langword="null"/>.</exception>
-    public void SetAppearance(PilotAppearance appearance)
+    public void SetAppearance(PilotAppearance appearance) => SetAppearance(appearance, null);
+
+    /// <summary>
+    /// Пересобирает 3D-модель под внешность и надетые секретные предметы (находки из мира).
+    /// </summary>
+    /// <param name="appearance">Внешность пилота.</param>
+    /// <param name="secrets">Коллекция находок (может быть <see langword="null"/>).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="appearance"/> равен <see langword="null"/>.</exception>
+    public void SetAppearance(PilotAppearance appearance, SecretCosmeticsState? secrets)
     {
         ArgumentNullException.ThrowIfNull(appearance);
-        _avatar.Apply(appearance);
+        _avatar.Apply(appearance, secrets);
         float shadowScale = Math.Clamp(0.86f * appearance.BodyScale * (0.82f + (0.20f * appearance.BodyThickness)), 0.65f, 1.25f);
         _shadow.Scale = new Vector3(shadowScale, 1.0f, shadowScale);
     }

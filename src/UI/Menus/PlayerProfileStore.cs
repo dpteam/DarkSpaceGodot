@@ -63,6 +63,12 @@ public static class PlayerProfileStore
     /// </summary>
     public static PilotAppearance Current => Store.Current;
 
+    /// <summary>
+    /// Коллекция найденных секретных предметов и надетый набор (живой объект). Для изменения
+    /// используйте <see cref="ReplaceSecrets"/>, <see cref="AcquireSecret"/> и <see cref="SetSecretWorn"/>.
+    /// </summary>
+    public static SecretCosmeticsState Secrets => Store.Secrets;
+
     /// <summary>Была ли выполнена загрузка профиля с диска.</summary>
     public static bool Loaded => Store.Loaded;
 
@@ -91,6 +97,66 @@ public static class PlayerProfileStore
     {
         Store.ResetToDefault();
         NotifyChanged();
+    }
+
+    /// <summary>
+    /// Заменяет коллекцию находок нормализованной копией и поднимает <see cref="Changed"/>
+    /// (внешность при этом не меняется).
+    /// </summary>
+    /// <param name="secrets">Новое состояние находок.</param>
+    public static void ReplaceSecrets(SecretCosmeticsState secrets)
+    {
+        Store.ReplaceSecrets(secrets);
+        NotifyChanged();
+    }
+
+    /// <summary>
+    /// Выдаёт найденный в мире секретный предмет (дубликат превращается в осколки) и поднимает
+    /// <see cref="Changed"/>, чтобы открытые сцены пересобрали модель.
+    /// </summary>
+    /// <param name="key">Ключ предмета из <see cref="SecretCosmeticsCatalog"/>.</param>
+    /// <returns>Результат выдачи.</returns>
+    public static SecretAcquireResult AcquireSecret(string? key)
+    {
+        SecretAcquireResult result = Store.AcquireSecret(key);
+        if (result != SecretAcquireResult.Unknown)
+        {
+            NotifyChanged();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Надевает найденный секретный предмет (пустой ключ снимает предмет слота) и поднимает
+    /// <see cref="Changed"/>.
+    /// </summary>
+    /// <param name="slot">Слот секретного предмета.</param>
+    /// <param name="key">Ключ предмета либо пустая строка для снятия.</param>
+    /// <returns><see langword="true"/>, если состояние слота изменилось.</returns>
+    public static bool SetSecretWorn(SecretCosmeticSlot slot, string? key)
+    {
+        if (!Store.SetSecretWorn(slot, key))
+        {
+            return false;
+        }
+
+        NotifyChanged();
+        return true;
+    }
+
+    /// <summary>Снимает секретный предмет слота и поднимает <see cref="Changed"/>.</summary>
+    /// <param name="slot">Слот секретного предмета.</param>
+    /// <returns><see langword="true"/>, если что-то было снято.</returns>
+    public static bool UnwearSecret(SecretCosmeticSlot slot)
+    {
+        if (!Store.UnwearSecret(slot))
+        {
+            return false;
+        }
+
+        NotifyChanged();
+        return true;
     }
 
     /// <summary>Продвигает дебаунс сохранения; вызывается из <c>_Process</c> редактора.</summary>

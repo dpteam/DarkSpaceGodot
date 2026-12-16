@@ -69,6 +69,21 @@ public enum PilotEditorParameter
 
     /// <summary>Тип нательного крестика (включая «Атеист» — без креста).</summary>
     Cross = 20,
+
+    /// <summary>Найденный в мире секретный шлем/корона.</summary>
+    SecretHelmet = 21,
+
+    /// <summary>Найденный в мире секретный визор/очки.</summary>
+    SecretGlasses = 22,
+
+    /// <summary>Найденный в мире патч-нашёвка на груди.</summary>
+    SecretPatch = 23,
+
+    /// <summary>Найденный в мире набор цветов скафандра.</summary>
+    SecretPalette = 24,
+
+    /// <summary>Строка прогресса коллекции находок (не имеет значения-перечисления).</summary>
+    SecretCollection = 25,
 }
 
 /// <summary>Раздел левого списка редактора: заголовок и параметры в порядке показа.</summary>
@@ -124,6 +139,14 @@ public static class PilotEditorCatalog
             PilotEditorParameter.Preset,
             PilotEditorParameter.RandomPreset,
         }),
+        new("НАХОДКИ", new[]
+        {
+            PilotEditorParameter.SecretHelmet,
+            PilotEditorParameter.SecretGlasses,
+            PilotEditorParameter.SecretPatch,
+            PilotEditorParameter.SecretPalette,
+            PilotEditorParameter.SecretCollection,
+        }),
     };
 
     private static readonly PilotEditorParameter[] AllParametersInternal = BuildAllParameters();
@@ -160,6 +183,11 @@ public static class PilotEditorCatalog
         PilotEditorParameter.OutfitTier => "Тир отделки",
         PilotEditorParameter.Preset => "Пресет",
         PilotEditorParameter.RandomPreset => "Случайный образ",
+        PilotEditorParameter.SecretHelmet => "Секретный шлем",
+        PilotEditorParameter.SecretGlasses => "Секретный визор",
+        PilotEditorParameter.SecretPatch => "Секретный патч",
+        PilotEditorParameter.SecretPalette => "Набор цветов",
+        PilotEditorParameter.SecretCollection => "Коллекция находок",
         _ => parameter.ToString(),
     };
 
@@ -220,6 +248,14 @@ public static class PilotEditorCatalog
                     : $"Пресет «{PilotPresetCatalog.Get(detected.Value).Title}»";
             case PilotEditorParameter.RandomPreset:
                 return "Случайный по сиду";
+            case PilotEditorParameter.SecretHelmet:
+            case PilotEditorParameter.SecretGlasses:
+            case PilotEditorParameter.SecretPatch:
+            case PilotEditorParameter.SecretPalette:
+                // Внешность не знает о находках: значение показывает панель по профилю.
+                return SecretCosmeticsCatalog.EmptyTitle;
+            case PilotEditorParameter.SecretCollection:
+                return "Прогресс в профиле";
             default:
                 return string.Empty;
         }

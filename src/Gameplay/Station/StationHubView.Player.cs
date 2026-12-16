@@ -164,7 +164,11 @@ public partial class StationHubView
             LegR = _playerRig.LegR,
         };
         PilotAppearance appearance = PlayerProfileStore.Current;
-        _playerRig.AntennaLight = PilotRigAppearance.Apply(parts, appearance, PlatformProfile.LowSpec);
+        _playerRig.AntennaLight = PilotRigAppearance.Apply(
+            parts,
+            appearance,
+            PlatformProfile.LowSpec,
+            PlayerProfileStore.Secrets);
         _playerLookRevision = revision;
     }
 

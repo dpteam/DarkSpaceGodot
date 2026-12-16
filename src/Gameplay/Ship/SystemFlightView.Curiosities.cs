@@ -243,6 +243,17 @@ public partial class SystemFlightView
                 Log.Info(
                     "SystemFlightView",
                     $"Диковинка открыта: «{outcome.Instance.Name}» ({outcome.Instance.TypeId}), записей в журнале: {_curiositySession.Log.Count}.");
+
+                // Секретные находки: место детерминировано мировым сидом и телом диковинки,
+                // профиль пилота — локальный, снимок симуляции/golden не меняются.
+                SecretDiscoveryReward? secret = SecretCosmeticsRuntime.TryAwardFromDiscovery(_worldSeed, outcome.Instance);
+                if (secret is not null)
+                {
+                    _runHud.PushLocalToast(NoticeKind.Success, SecretCosmeticsRuntime.FormatToast(secret.Value));
+                    ShowMessage("СЕКРЕТНАЯ НАХОДКА: " + secret.Value.Item.Title.ToUpperInvariant());
+                    AudioDirector.PlayUi(UiCue.Confirm, -2f);
+                }
+
                 break;
 
             case CuriosityScanOutcomeKind.Rescanned when outcome.Instance is not null && outcome.Result is not null:

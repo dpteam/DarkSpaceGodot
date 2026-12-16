@@ -39,6 +39,13 @@ public sealed class PilotProfileFileStore
     /// <summary>Текущая внешность пилота (живой объект; изменяется через <see cref="Replace"/>).</summary>
     public PilotAppearance Current { get; private set; }
 
+    /// <summary>
+    /// Коллекция найденных секретных предметов и надетый набор. Читается из аддитивного поля
+    /// <c>secretCosmetics</c> того же файла профиля и меняется через <see cref="ReplaceSecrets"/>,
+    /// <see cref="AcquireSecret"/> и <see cref="SetSecretWorn"/>.
+    /// </summary>
+    public SecretCosmeticsState Secrets { get; private set; } = new();
+
     /// <summary>Была ли выполнена загрузка с диска.</summary>
     public bool Loaded { get; private set; }
 
@@ -55,6 +62,7 @@ public sealed class PilotProfileFileStore
     public void Load()
     {
         PilotAppearance appearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
+        SecretCosmeticsState secrets = new();
         try
         {
             if (File.Exists(FilePath))
@@ -68,15 +76,20 @@ public sealed class PilotProfileFileStore
                 {
                     Log.Warning(LogCategory, $"Файл профиля пилота повреждён, используется пресет «Пилот»: {FilePath}");
                 }
+
+                // Блок находок аддитивен: его отсутствие/порча не мешает читать внешность.
+                secrets = SecretCosmeticsState.FromProfileJson(json);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             Log.Warning(LogCategory, $"Не удалось прочитать профиль пилота ({ex.Message}); используется пресет «Пилот».");
             appearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
+            secrets = new SecretCosmeticsState();
         }
 
         Current = appearance;
+        Secrets = secrets;
         Loaded = true;
         Dirty = false;
         _dirtyAge = 0f;
@@ -100,6 +113,67 @@ public sealed class PilotProfileFileStore
     /// <summary>Сбрасывает профиль к пресету «Пилот» и помечает его изменённым.</summary>
     public void ResetToDefault()
         => Replace(PilotPresetCatalog.Create(PilotPresetId.Pilot));
+
+    /// <summary>
+    /// Заменяет коллекцию находок нормализованной копией (внешность не меняется) и помечает
+    /// профиль изменённым.
+    /// </summary>
+    /// <param name="secrets">Новое состояние находок.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="secrets"/> равен <see langword="null"/>.</exception>
+    public void ReplaceSecrets(SecretCosmeticsState secrets)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+        var copy = secrets.Clone();
+        copy.Normalize();
+        Secrets = copy;
+        Loaded = true;
+        MarkDirty();
+    }
+
+    /// <summary>
+    /// Пытается выдать найденный в мире секретный предмет. Дубликат превращается в осколки.
+    /// </summary>
+    /// <param name="key">Ключ предмета из <see cref="SecretCosmeticsCatalog"/>.</param>
+    /// <returns>Результат выдачи; неизвестный ключ состояние не меняет.</returns>
+    public SecretAcquireResult AcquireSecret(string? key)
+    {
+        SecretAcquireResult result = Secrets.TryAcquire(key);
+        if (result != SecretAcquireResult.Unknown)
+        {
+            MarkDirty();
+        }
+
+        return result;
+    }
+
+    /// <summary>Надевает (или снимает пустым ключом) найденный секретный предмет слота.</summary>
+    /// <param name="slot">Слот секретного предмета.</param>
+    /// <param name="key">Ключ предмета либо пустая строка для снятия.</param>
+    /// <returns><see langword="true"/>, если состояние слота изменилось.</returns>
+    public bool SetSecretWorn(SecretCosmeticSlot slot, string? key)
+    {
+        if (!Secrets.SetWorn(slot, key))
+        {
+            return false;
+        }
+
+        MarkDirty();
+        return true;
+    }
+
+    /// <summary>Снимает секретный предмет слота.</summary>
+    /// <param name="slot">Слот секретного предмета.</param>
+    /// <returns><see langword="true"/>, если что-то было снято.</returns>
+    public bool UnwearSecret(SecretCosmeticSlot slot)
+    {
+        if (!Secrets.Unwear(slot))
+        {
+            return false;
+        }
+
+        MarkDirty();
+        return true;
+    }
 
     /// <summary>Помечает профиль изменённым: сохранение произойдёт после дебаунса или по <see cref="SaveNowIfDirty"/>.</summary>
     public void MarkDirty()
@@ -153,7 +227,7 @@ public sealed class PilotProfileFileStore
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(tempPath, Current.ToJson());
+            File.WriteAllText(tempPath, PlayerProfileJson.Compose(Current.ToJson(), Secrets.ToJson()));
             File.Move(tempPath, FilePath, overwrite: true);
             Dirty = false;
             _dirtyAge = 0f;
