@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using DarkSpace.Core.Arcade;
+using DarkSpace.Core.Chat;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Input;
@@ -37,7 +38,17 @@ public enum NetSessionMode
 /// <param name="FromName">Имя отправителя.</param>
 /// <param name="Text">Текст.</param>
 /// <param name="IsSystem">Системное сообщение (join/leave/ошибки).</param>
-public sealed record NetChatEntry(int From, string FromName, string Text, bool IsSystem);
+/// <param name="Channel">Канал сообщения (общий у старых хостов/клиентов).</param>
+/// <param name="To">PlayerId получателя личного сообщения (0 — не ЛС).</param>
+/// <param name="ToName">Имя получателя личного сообщения.</param>
+public sealed record NetChatEntry(
+    int From,
+    string FromName,
+    string Text,
+    bool IsSystem,
+    ChatChannel Channel = ChatChannel.General,
+    int To = 0,
+    string ToName = "");
 
 /// <summary>
 /// Autoload <c>NetSession</c>: постоянный сервис сетевой сессии поверх Core-слоя
@@ -965,12 +976,27 @@ public partial class NetSession : Node
         }
     }
 
-    /// <summary>Отправляет сообщение сетевого чата (хост — от своего имени, клиент — хосту).</summary>
+    /// <summary>Отправляет сообщение сетевого чата в общий канал (хост — от своего имени, клиент — хосту).</summary>
     /// <param name="text">Текст сообщения (санитизируется).</param>
-    public void SendChat(string text)
+    public void SendChat(string text) => SendChat(text, ChatChannel.General, null);
+
+    /// <summary>
+    /// Отправляет сообщение сетевого чата в выбранный канал (личное — только адресату через хост).
+    /// Санитизация/цензура выполняются локально и повторно на хосте.
+    /// </summary>
+    /// <param name="text">Текст сообщения.</param>
+    /// <param name="channel">Канал назначения.</param>
+    /// <param name="toName">Имя получателя для <see cref="ChatChannel.Direct"/>.</param>
+    public void SendChat(string text, ChatChannel channel, string? toName = null)
     {
         string clean = NetTextSanitizer.SanitizeChat(text);
         if (clean.Length == 0)
+        {
+            return;
+        }
+
+        clean = ChatTextSanitizer.Censor(clean, out _);
+        if (channel == ChatChannel.System)
         {
             return;
         }
@@ -979,11 +1005,19 @@ public partial class NetSession : Node
         {
             if (IsHost && _host is not null)
             {
-                _host.SendHostChat(clean);
+                _host.SendHostChat(clean, channel, toName);
             }
             else if (_client is not null)
             {
-                _client.SendChat(clean);
+                string? wire = channel == ChatChannel.General ? null : ChatChannels.ToWire(channel);
+                if (wire is null && string.IsNullOrEmpty(toName))
+                {
+                    _client.SendChat(clean);
+                }
+                else
+                {
+                    _client.SendChat(clean, wire, toName);
+                }
             }
         }
         catch (Exception ex)
@@ -1308,7 +1342,7 @@ public partial class NetSession : Node
         {
             if (ReferenceEquals(_host, host))
             {
-                AddChat(chat.From, chat.FromName, chat.Text, isSystem: false);
+                AddNetworkChat(chat);
             }
         });
         host.PingMarkerBroadcast += marker => Post(() =>
@@ -1438,7 +1472,7 @@ public partial class NetSession : Node
         {
             if (ReferenceEquals(_client, client))
             {
-                AddChat(chat.From, chat.FromName, chat.Text, isSystem: false);
+                AddNetworkChat(chat);
             }
         });
         client.PingMarkerReceived += marker => Post(() =>
@@ -1623,9 +1657,33 @@ public partial class NetSession : Node
         }
     }
 
-    private void AddChat(int from, string fromName, string text, bool isSystem)
+    private void AddNetworkChat(ChatServerMessage chat)
     {
-        var entry = new NetChatEntry(from, fromName ?? string.Empty, text ?? string.Empty, isSystem);
+        ChatChannel channel = ChatChannels.FromWire(chat.Channel);
+        bool isSystem = chat.From <= 0 || channel == ChatChannel.System;
+        if (isSystem)
+        {
+            channel = ChatChannel.System;
+        }
+
+        AddChat(chat.From, chat.FromName, chat.Text, isSystem, channel, chat.To, chat.ToName ?? string.Empty);
+    }
+
+    private void AddChat(
+        int from,
+        string fromName,
+        string text,
+        bool isSystem,
+        ChatChannel channel = ChatChannel.System,
+        int to = 0,
+        string toName = "")
+    {
+        if (isSystem)
+        {
+            channel = ChatChannel.System;
+        }
+
+        var entry = new NetChatEntry(from, fromName ?? string.Empty, text ?? string.Empty, isSystem, channel, to, toName ?? string.Empty);
         _chatHistory.Add(entry);
         while (_chatHistory.Count > MaxChatHistory)
         {

@@ -519,9 +519,24 @@ public sealed class RoomClient : IDisposable
     /// <param name="role">Строковое имя роли.</param>
     public void SendRole(string role) => SendRaw(new RoleMessage(role ?? string.Empty));
 
-    /// <summary>Отправляет сообщение чата хосту.</summary>
+    /// <summary>Отправляет сообщение чата хосту (совместимый общий канал).</summary>
     /// <param name="text">Текст сообщения.</param>
     public void SendChat(string text) => SendRaw(new ChatClientMessage(text ?? string.Empty));
+
+    /// <summary>Отправляет сообщение чата хосту с аддитивными полями канала/получателя.</summary>
+    /// <param name="text">Текст сообщения.</param>
+    /// <param name="channel">Сетевое имя канала (<c>general/crew/local/direct</c>) или <see langword="null"/> для общего.</param>
+    /// <param name="toName">Имя получателя для личного сообщения.</param>
+    public void SendChat(string text, string? channel, string? toName = null)
+    {
+        if (string.IsNullOrEmpty(channel))
+        {
+            SendRaw(new ChatClientMessage(text ?? string.Empty));
+            return;
+        }
+
+        SendRaw(new ChatClientMessage(text ?? string.Empty, channel, toName));
+    }
 
     /// <summary>
     /// Отправляет пинг-маркер хосту (host-authoritative: хост проверит поля, троттлинг и

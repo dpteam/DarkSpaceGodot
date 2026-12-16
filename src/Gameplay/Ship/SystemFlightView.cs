@@ -266,10 +266,7 @@ public partial class SystemFlightView : Node3D
         SetupSurfaceUi();
         SetupInventory();
 
-        if (_netMode != NetSessionMode.Off)
-        {
-            SetupCrewOverlay();
-        }
+        SetupCrewOverlay();
 
         // Цель по умолчанию — тело 0, но контракт из хаба уже мог выставить свою цель с тика 0.
         // Клиент не шлёт автоцель: её выставит хост, а команда может быть запрещена ролью.
@@ -365,6 +362,7 @@ public partial class SystemFlightView : Node3D
         _crewOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _hudLayer.AddChild(_crewOverlay);
         _crewOverlay.DisconnectConfirmed += OnNetDisconnectConfirmed;
+        SetupFlightChatContext();
     }
 
     private void SetupEmoteWheel()
@@ -1509,6 +1507,7 @@ public partial class SystemFlightView : Node3D
         }
 
         UpdateWantedHud(delta);
+        UpdateFlightChat(currentSnapshot);
 
         _warpEffects.UpdateEffect(currentSnapshot, delta);
         _summaryPanel.Snapshot = currentSnapshot;
@@ -2585,7 +2584,8 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        if (_netMode != NetSessionMode.Off && _crewOverlay is not null
+        if (_crewOverlay is not null
+            && !_surfaceWalking && !ShipInteriorOpen && !_dockedHubOpen
             && Controls.PressedOnce(InputAction.FlightChat))
         {
             // Чат: отпускаем залипшие оси, открываем поле ввода (контекст FlightModal блокирует полёт).

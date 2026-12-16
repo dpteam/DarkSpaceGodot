@@ -5,6 +5,7 @@ using System.Text;
 using DarkSpace.Audio;
 using DarkSpace.Core.Activities;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Chat;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.UI.Gameplay.Activities;
@@ -16,33 +17,41 @@ using Godot;
 namespace DarkSpace.UI.Gameplay;
 
 /// <summary>
-/// Сетевой HUD поверх полёта (PS1, 640×480): компактный список экипажа (имя, роль, цвет,
-/// пинг, значок хоста) в правой нижней полосе над приборной панелью, лента сетевого чата
-/// справа (последние 5 сообщений, затухание ~8 с), поле ввода чата по клавише Y и модальное
-/// уведомление о потере связи/закрытии комнаты хостом.
+/// HUD полёта (PS1, 640×480): компактный список экипажа (в сети), текстовый чат с каналами,
+/// раскрываемой панелью, историей/прокруткой, счётчиком непрочитанного, быстрыми фразами,
+/// полем ввода (<c>Y</c>/<c>R3</c>) и модальным уведомлением о потере связи.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Данные берутся из <see cref="NetSession"/> (Lobby, PingMs, ChatHistory); собственных правил
-/// игры здесь нет. Пока открыт ввод чата, оверлей поднимает <see cref="InputContext.FlightModal"/>
-/// (полётный ввод блокируется в <c>SystemFlightView</c>, мышь отпускается), Enter отправляет,
-/// Esc отменяет. Ввод чата не перехватывает мышь вне поля ввода.
+/// Чат живёт и в одиночной игре (локальная история, «Вестник»/Галнет и бортовой ИИ), и в
+/// сетевой комнате (<see cref="NetSession"/>: общий/экипаж/рядом/личка, системные сообщения).
+/// Вся логика истории, каналов, непрочитанного, фильтра и антиспама — в <see cref="ChatModel"/>,
+/// <see cref="ChatInputModel"/>, <see cref="ChatFormatter"/> и <see cref="ChatSinglePlayerService"/>
+/// (<c>src/Core/Chat/**</c>); оверлей только рисует и маршрутизирует ввод.
 /// </para>
 /// <para>
-/// Чат-активности экипажа (<c>/quiz</c>, <c>/score</c>, <c>/dice</c>, <c>/coin</c>, <c>/games</c>,
-/// ответы <c>/1</c>…<c>/4</c> и клавиши 1–4) обслуживаются <see cref="ChatActivityController"/>:
-/// команды и служебный протокол <c>~A~</c> скрываются из общей ленты, панель вопроса/итогов/справки
-/// рисует дочерний <see cref="ChatActivityPanel"/>. Сетевой протокол не меняется — всё идёт
-/// обычными сообщениями чата.
+/// Пока открыт ввод чата, оверлей поднимает <see cref="InputContext.FlightModal"/> (полётный ввод
+/// заблокирован, мышь видима). <c>Enter</c> — отправить, <c>Esc</c> — закрыть, <c>Tab</c>/клик —
+/// канал, <c>↑/↓</c> — история ввода, <c>PgUp/PgDn</c>/колесо — прокрутка истории,
+/// <c>Ctrl+V</c> — вставка из буфера; на геймпаде — каналы LB/RB, быстрые фразы D-pad/X/A/B,
+/// на тач-экране — касания вкладок/фраз и поле ввода с экранной клавиатурой.
+/// </para>
+/// <para>
+/// Чат-активности экипажа (<c>/quiz</c>, <c>/score</c>, <c>/dice</c>, <c>/coin</c>, <c>/games</c>)
+/// обслуживаются <see cref="ChatActivityController"/> поверх обычных сообщений чата; служебный
+/// протокол <c>~A~</c> скрывается из ленты, панель вопроса/итогов рисует <see cref="ChatActivityPanel"/>.
 /// </para>
 /// </remarks>
 public partial class CrewOverlay : Control
 {
-    /// <summary>Время жизни сообщения чата на экране, секунды.</summary>
+    /// <summary>Время жизни сообщения чата на экране в компактном режиме, секунды.</summary>
     public const double ChatLifeSeconds = 8.0;
 
-    /// <summary>Максимум видимых строк чата.</summary>
-    public const int MaxVisibleChatLines = 5;
+    /// <summary>Максимум видимых строк компактной ленты (закрытый чат).</summary>
+    public const int MaxVisibleChatLines = 3;
+
+    /// <summary>Максимум видимых строк в раскрытой панели чата.</summary>
+    public const int MaxExpandedLines = 9;
 
     private const int ChatFontSize = 10;
     private const int CrewFontSize = 9;
@@ -50,41 +59,81 @@ public partial class CrewOverlay : Control
     private const int ModalTitleFontSize = 18;
     private const int ModalTextFontSize = 11;
 
-    // Раскладка в координатах 640×480 (как FlightSystemsOverlay / RunHudOverlay).
+    // Раскладка в координатах 640×480: правая колонка (x=326..632) над полосой экипажа (y=334..374).
+    // Трекер контракта заканчивается не ниже y=128, поэтому раскрытая панель начинается с y=132.
     private const float CrewX = 326.0f;
     private const float CrewY = 334.0f;
     private const float CrewWidth = 306.0f;
     private const float CrewHeight = 40.0f;
-    // Чат — в правой колонке (x 326..632), над полосой экипажа: левая колонка занята
-    // FlightSystemsOverlay/подсказками, а справа лента уведомлений появляется лишь событийно.
+
     private const float ChatX = 326.0f;
-    private const float ChatWidth = 304.0f;
-    private const float ChatBottomBaseline = 330.0f;
+    private const float ChatWidth = 306.0f;
+    private const float ExpandedTop = 132.0f;
+    private const float ExpandedHeight = 200.0f;
+    private const float HeaderBaselineOffset = 12.0f;
+    private const float TabsOffsetY = 17.0f;
+    private const float TabsHeight = 14.0f;
+    private const float MessagesTopY = 166.0f;
+    private const float MessagesBottomBaseline = 291.0f;
     private const float ChatLineHeight = 13.0f;
+    private const float QuickRowY = 294.0f;
+    private const float QuickRowHeight = 12.0f;
+    private const float ChatInputX = 327.0f;
     private const float ChatInputY = 307.0f;
+    private const float ChatInputWidth = 304.0f;
     private const float ChatInputHeight = 23.0f;
 
-    private static readonly Color PanelBg = new(0.012f, 0.02f, 0.04f, 0.86f);
-    private static readonly Color PanelBorder = new(0.0f, 0.85f, 0.85f, 0.45f);
+    private const float CompactStatusBaseline = 291.0f;
+    private const float CompactBottomBaseline = 330.0f;
+    private const float CompactLineHeight = 13.0f;
+    private const int ExpandedCharsPerLine = 48;
+    private const int CompactCharsPerLine = 50;
+
+    private const float TabsPad = 4.0f;
+    private const float TabsGap = 2.0f;
+    private const float QuickGap = 2.0f;
+
+    private static readonly Color PanelBg = new(0.012f, 0.02f, 0.04f, 0.92f);
+    private static readonly Color PanelBorder = new(0.0f, 0.85f, 0.85f, 0.55f);
     private static readonly Color InputBg = new(0.02f, 0.03f, 0.055f, 0.96f);
     private static readonly Color SystemColor = new(1.0f, 0.82f, 0.3f);
     private static readonly Color ErrorColor = new(1.0f, 0.38f, 0.32f);
+    private static readonly Color CrewColor = new(0.58f, 0.95f, 0.68f);
+    private static readonly Color AiColor = new(0.55f, 0.86f, 1.0f);
+    private static readonly Color NewsColor = new(0.90f, 0.72f, 1.0f);
+    private static readonly Color PrivateColor = new(1.0f, 0.65f, 0.84f);
+    private static readonly Color TextDim = new(0.52f, 0.62f, 0.74f);
+    private static readonly Color HintColor = new(0.45f, 0.55f, 0.68f, 0.9f);
+    private static readonly Color AccentGreen = new(0.49f, 0.99f, 0.0f);
     private static readonly Color ActivityQuestionColor = new(0.0f, 0.9f, 0.9f);
     private static readonly Color ActivityAckColor = new(0.72f, 0.9f, 1.0f);
     private static readonly Color ActivityRevealColor = new(0.49f, 0.99f, 0.0f);
     private static readonly Color ActivityFinishedColor = new(1.0f, 0.86f, 0.36f);
     private static readonly Color ActivityFunColor = new(0.82f, 0.66f, 1.0f);
 
-    private readonly List<ChatLine> _lines = new();
+    private ChatModel _model = new(localPlayerId: 0);
+    private readonly ChatInputModel _input = new();
+    private ChatSinglePlayerService? _single;
+    private string _localName = "Пилот";
+    private bool _localEnabled;
+    private bool _singleWelcomeShown;
+    private double _time;
+    private double _simTime;
+    private bool _hasDockSample;
+    private bool _lastDocked;
+    private string _inputNotice = string.Empty;
+    private double _inputNoticeUntil;
+    private bool _settingInput;
+    private int _quickIndex;
+
     private LineEdit? _chatInput;
     private ChatActivityPanel? _activityPanel;
     private ChatActivityController? _activity;
     private NetSession? _session;
-    private double _time;
     private bool _disconnectVisible;
     private string _disconnectText = string.Empty;
 
-    /// <summary>Открыт ли ввод чата (полётный ввод должен быть заблокирован).</summary>
+    /// <summary>Открыт ли ввод/панель чата (полётный ввод должен быть заблокирован).</summary>
     public bool ChatOpen { get; private set; }
 
     /// <summary>Показано ли модальное окно потери связи.</summary>
@@ -92,6 +141,15 @@ public partial class CrewOverlay : Control
 
     /// <summary>Показывать ли предупреждение «связь с хостом…» (нет снимков > 0.5 с).</summary>
     public bool LinkWarning { get; set; }
+
+    /// <summary>Открыт ли чат или модалка потери связи (блокирует полётный ввод).</summary>
+    public bool BlocksFlightInput => ChatOpen || _disconnectVisible;
+
+    /// <summary>Активный канал чата (для отладки/тестов сцены).</summary>
+    public ChatChannel ActiveChannel => _model.ActiveChannel;
+
+    /// <summary>Модель чата (для отладки/интеграционных проверок).</summary>
+    public ChatModel Model => _model;
 
     /// <summary>Ввод чата открыт или закрыт (аргумент — открыт ли).</summary>
     public event Action<bool>? ChatStateChanged;
@@ -110,12 +168,17 @@ public partial class CrewOverlay : Control
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         SetProcess(true);
 
+        _session = NetSession.Instance;
+        bool online = _session is { IsActive: true };
+        _model = new ChatModel(online ? _session!.LocalPlayerId : 1);
+
         _chatInput = new LineEdit
         {
             Visible = false,
             MaxLength = NetDefaults.MaxChatLength,
             PlaceholderText = "Сообщение чата… (Enter — отправить, Esc — отмена)",
             CaretBlink = true,
+            VirtualKeyboardEnabled = true,
         };
         _chatInput.AddThemeFontSizeOverride("font_size", 11);
         _chatInput.AddThemeColorOverride("font_color", new Color(0.85f, 0.95f, 1.0f));
@@ -124,31 +187,20 @@ public partial class CrewOverlay : Control
         _chatInput.AddThemeStyleboxOverride("normal", CreateInputBox(false));
         _chatInput.AddThemeStyleboxOverride("focus", CreateInputBox(true));
         _chatInput.TextSubmitted += OnChatSubmitted;
+        _chatInput.TextChanged += OnChatTextChanged;
         AddChild(_chatInput);
 
         _activityPanel = new ChatActivityPanel { Name = "ChatActivityPanel", Visible = false };
         AddChild(_activityPanel);
         _activityPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
 
-        _session = NetSession.Instance;
         if (_session is not null)
         {
             _session.ChatReceived += OnChatReceived;
             _session.ErrorOccurred += OnErrorOccurred;
             _session.LobbyChanged += OnLobbyChanged;
-            // Подтягиваем уже накопленную историю (сообщения лобби/подключения); служебный
-            // протокол активностей в общую ленту не попадает.
-            IReadOnlyList<NetChatEntry> history = _session.ChatHistory;
-            int start = Math.Max(0, history.Count - MaxVisibleChatLines);
-            for (int i = start; i < history.Count; i++)
-            {
-                if (ChatActivityProtocol.IsProtocol(history[i].Text))
-                {
-                    continue;
-                }
-
-                AppendLine(history[i], lifeSeconds: ChatLifeSeconds * 2.0);
-            }
+            _session.PingMarkerReceived += OnPingMarkerReceived;
+            ReplayHistory(_session);
         }
     }
 
@@ -160,20 +212,84 @@ public partial class CrewOverlay : Control
             _session.ChatReceived -= OnChatReceived;
             _session.ErrorOccurred -= OnErrorOccurred;
             _session.LobbyChanged -= OnLobbyChanged;
+            _session.PingMarkerReceived -= OnPingMarkerReceived;
         }
     }
 
-    /// <summary>Открывает поле ввода чата (клавиша Y в полёте).</summary>
+    /// <summary>
+    /// Настраивает локальный контекст чата (сид для «Вестника», имя пилота, приветствие в одиночной игре).
+    /// Вызывается после добавления оверлея в дерево сцены.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид рейса/комнаты.</param>
+    /// <param name="playerName">Имя локального игрока в одиночной игре.</param>
+    /// <param name="singlePlayer">Одиночный ли рейс (показывать приветствие и периодические новости).</param>
+    public void ConfigureLocalChat(ulong worldSeed, string playerName, bool singlePlayer)
+    {
+        _localName = string.IsNullOrWhiteSpace(playerName) ? "Пилот" : playerName.Trim();
+        _localEnabled = true;
+        _single = new ChatSinglePlayerService(worldSeed);
+        if (singlePlayer && !_singleWelcomeShown)
+        {
+            _singleWelcomeShown = true;
+            IReadOnlyList<ChatSpawn> welcome = _single.Welcome();
+            for (int i = 0; i < welcome.Count; i++)
+            {
+                AddSpawn(welcome[i]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Обновляет контекст полёта: модельное время для сводок «Вестника» и системные сообщения
+    /// о стыковке/отстыковке. Вызывается из <c>SystemFlightView.Chat.cs</c>.
+    /// </summary>
+    /// <param name="simTime">Модельное время текущего снимка, секунды.</param>
+    /// <param name="docked">Пристыкован ли корабль сейчас.</param>
+    public void UpdateFlightChat(double simTime, bool docked)
+    {
+        if (double.IsFinite(simTime))
+        {
+            _simTime = simTime;
+        }
+
+        bool online = _session is { IsActive: true };
+        if (!online && _single is not null)
+        {
+            IReadOnlyList<ChatSpawn> feed = _single.Tick(_simTime);
+            for (int i = 0; i < feed.Count; i++)
+            {
+                AddSpawn(feed[i]);
+            }
+        }
+
+        if (_hasDockSample && docked != _lastDocked)
+        {
+            _model.AddSystem(
+                docked ? "Стыковка со станцией выполнена." : "Корабль отстыковался от станции.",
+                _time,
+                ChatChannel.System,
+                tag: "dock");
+        }
+
+        _lastDocked = docked;
+        _hasDockSample = true;
+    }
+
+    /// <summary>Открывает поле ввода/панель чата (клавиша Y / R3 в полёте).</summary>
     public void OpenChat()
     {
-        if (ChatOpen || _chatInput is null || _disconnectVisible || _session is null || !_session.IsActive)
+        if (ChatOpen || _chatInput is null || _disconnectVisible || !IsChatAvailable())
         {
             return;
         }
 
         ChatOpen = true;
-        _chatInput.Text = string.Empty;
+        _model.SetOpen(true);
         _chatInput.Visible = true;
+        SetInputText(string.Empty);
+        _input.ResetHistoryCursor();
+        _quickIndex = 0;
+        _inputNotice = string.Empty;
         LayoutChatInput();
         Controls.Push(InputContext.FlightModal);
         _chatInput.GrabFocus();
@@ -182,7 +298,7 @@ public partial class CrewOverlay : Control
         QueueRedraw();
     }
 
-    /// <summary>Закрывает ввод чата (Esc/после отправки).</summary>
+    /// <summary>Закрывает ввод/панель чата (Esc/после отправки).</summary>
     public void CloseChat()
     {
         if (!ChatOpen)
@@ -191,13 +307,15 @@ public partial class CrewOverlay : Control
         }
 
         ChatOpen = false;
+        _model.SetOpen(false);
         if (_chatInput is not null)
         {
             _chatInput.Visible = false;
-            _chatInput.Text = string.Empty;
+            SetInputText(string.Empty);
             _chatInput.ReleaseFocus();
         }
 
+        _inputNotice = string.Empty;
         if (Controls.In(InputContext.FlightModal))
         {
             Controls.Pop(InputContext.FlightModal);
@@ -222,7 +340,8 @@ public partial class CrewOverlay : Control
     /// <param name="text">Текст.</param>
     public void PushSystem(string text)
     {
-        AppendLine(new NetChatEntry(0, string.Empty, text, IsSystem: true), ChatLifeSeconds * 1.5);
+        _model.AddSystem(text, _time, ChatChannel.System, tag: "system");
+        QueueRedraw();
     }
 
     /// <inheritdoc />
@@ -239,7 +358,8 @@ public partial class CrewOverlay : Control
         activity?.Tick(delta);
         if (_activityPanel is not null)
         {
-            _activityPanel.Visible = session is { IsActive: true } && activity is not null && activity.HasVisibleContent && !_disconnectVisible;
+            _activityPanel.Visible = session is { IsActive: true } && activity is not null
+                && activity.HasVisibleContent && !_disconnectVisible && !ChatOpen;
         }
 
         if (Visible)
@@ -265,12 +385,7 @@ public partial class CrewOverlay : Control
 
         if (ChatOpen)
         {
-            if (@event.IsActionPressed("ui_cancel"))
-            {
-                GetViewport().SetInputAsHandled();
-                CloseChat();
-            }
-
+            HandleChatOpenInput(@event);
             return;
         }
 
@@ -308,6 +423,661 @@ public partial class CrewOverlay : Control
             {
                 AudioDirector.PlayUi(UiCue.Denied, -8f);
             }
+
+            return;
+        }
+
+        // Касание/клик по компактной строке чата открывает панель (мышь/тач).
+        if (IsChatAvailable() && Controls.In(InputContext.Flight) && Controls.AppFocused
+            && TryGetOverlayPoint(@event, out Vector2 point)
+            && CompactStatusRect().HasPoint(point))
+        {
+            GetViewport().SetInputAsHandled();
+            OpenChat();
+        }
+    }
+
+    private bool IsChatAvailable() => _localEnabled || _session is { IsActive: true };
+
+    private void HandleChatOpenInput(InputEvent @event)
+    {
+        switch (@event)
+        {
+            case InputEventKey key when key.Pressed && !key.Echo:
+            {
+                Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
+                if (code == Key.Escape)
+                {
+                    GetViewport().SetInputAsHandled();
+                    CloseChat();
+                    return;
+                }
+
+                if (key.CtrlPressed && !key.AltPressed && !key.MetaPressed && code == Key.V)
+                {
+                    GetViewport().SetInputAsHandled();
+                    PasteClipboard();
+                    return;
+                }
+
+                if (code == Key.Tab)
+                {
+                    GetViewport().SetInputAsHandled();
+                    CycleChannel(key.ShiftPressed ? -1 : 1);
+                    return;
+                }
+
+                if (code == Key.Pageup)
+                {
+                    GetViewport().SetInputAsHandled();
+                    ScrollHistory(3);
+                    return;
+                }
+
+                if (code == Key.Pagedown)
+                {
+                    GetViewport().SetInputAsHandled();
+                    ScrollHistory(-3);
+                    return;
+                }
+
+                if (code == Key.Up && !key.CtrlPressed && !key.AltPressed)
+                {
+                    GetViewport().SetInputAsHandled();
+                    HistoryStep(-1);
+                    return;
+                }
+
+                if (code == Key.Down && !key.CtrlPressed && !key.AltPressed)
+                {
+                    GetViewport().SetInputAsHandled();
+                    HistoryStep(1);
+                    return;
+                }
+
+                break;
+            }
+
+            case InputEventMouseButton mouse when mouse.Pressed:
+            {
+                if (mouse.ButtonIndex == MouseButton.WheelUp)
+                {
+                    GetViewport().SetInputAsHandled();
+                    ScrollHistory(1);
+                    return;
+                }
+
+                if (mouse.ButtonIndex == MouseButton.WheelDown)
+                {
+                    GetViewport().SetInputAsHandled();
+                    ScrollHistory(-1);
+                    return;
+                }
+
+                if (mouse.ButtonIndex == MouseButton.Left)
+                {
+                    Vector2 point = ToBasePoint(mouse.Position);
+                    if (TryHandlePanelClick(point))
+                    {
+                        GetViewport().SetInputAsHandled();
+                    }
+                }
+
+                break;
+            }
+
+            case InputEventScreenTouch touch when touch.Pressed:
+            {
+                Vector2 point = ToBasePoint(touch.Position);
+                if (TryHandlePanelClick(point))
+                {
+                    GetViewport().SetInputAsHandled();
+                }
+                else if (InputFieldRect().HasPoint(point))
+                {
+                    _chatInput?.GrabFocus();
+                }
+
+                break;
+            }
+
+            case InputEventJoypadButton button when button.Pressed:
+            {
+                switch (button.ButtonIndex)
+                {
+                    case JoyButton.LeftShoulder:
+                    case JoyButton.DpadLeft:
+                        GetViewport().SetInputAsHandled();
+                        CycleChannel(-1);
+                        break;
+                    case JoyButton.RightShoulder:
+                    case JoyButton.DpadRight:
+                        GetViewport().SetInputAsHandled();
+                        CycleChannel(1);
+                        break;
+                    case JoyButton.DpadUp:
+                        GetViewport().SetInputAsHandled();
+                        CycleQuickPhrase(-1);
+                        break;
+                    case JoyButton.DpadDown:
+                        GetViewport().SetInputAsHandled();
+                        CycleQuickPhrase(1);
+                        break;
+                    case JoyButton.X:
+                        GetViewport().SetInputAsHandled();
+                        SendQuickPhrase(_quickIndex);
+                        break;
+                    case JoyButton.A:
+                        GetViewport().SetInputAsHandled();
+                        string current = _chatInput?.Text ?? string.Empty;
+                        if (current.Trim().Length > 0)
+                        {
+                            SubmitCurrentInput(current);
+                        }
+                        else
+                        {
+                            SendQuickPhrase(_quickIndex);
+                        }
+
+                        break;
+                    case JoyButton.B:
+                        GetViewport().SetInputAsHandled();
+                        CloseChat();
+                        break;
+                }
+
+                break;
+            }
+        }
+    }
+
+    private bool TryHandlePanelClick(Vector2 point)
+    {
+        for (int i = 0; i < ChatChannels.Count; i++)
+        {
+            if (TabRect(i).HasPoint(point))
+            {
+                _model.SetActiveChannel(ChatChannels.Order[i]);
+                QueueRedraw();
+                return true;
+            }
+        }
+
+        for (int i = 0; i < ChatFormatter.QuickPhrases.Count; i++)
+        {
+            if (QuickRect(i).HasPoint(point))
+            {
+                _quickIndex = i;
+                SendQuickPhrase(i);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void PasteClipboard()
+    {
+        if (_chatInput is null)
+        {
+            return;
+        }
+
+        string clip;
+        try
+        {
+            clip = DisplayServer.ClipboardGet() ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        string clean = ChatTextSanitizer.Sanitize(clip);
+        if (clean.Length == 0)
+        {
+            return;
+        }
+
+        int room = NetDefaults.MaxChatLength - _chatInput.Text.Length;
+        if (room <= 0)
+        {
+            return;
+        }
+
+        if (clean.Length > room)
+        {
+            clean = clean[..room];
+        }
+
+        _chatInput.InsertTextAtCaret(clean);
+        _input.ResetHistoryCursor();
+    }
+
+    private void HistoryStep(int direction)
+    {
+        if (_chatInput is null)
+        {
+            return;
+        }
+
+        string current = _chatInput.Text;
+        string next = direction < 0 ? _input.HistoryPrevious(current) : _input.HistoryNext(current);
+        SetInputText(next);
+    }
+
+    private void ScrollHistory(int delta)
+    {
+        IReadOnlyList<ChatMessage> messages = _model.Channel(_model.ActiveChannel).Messages;
+        int totalLines = ChatFormatter.BuildLines(messages, ExpandedCharsPerLine).Count;
+        int maxOffset = Math.Max(0, totalLines - MaxExpandedLines);
+        _model.ScrollBy(delta, maxOffset);
+        QueueRedraw();
+    }
+
+    private void CycleChannel(int direction)
+    {
+        _model.CycleChannel(direction);
+        _model.ResetScroll();
+        QueueRedraw();
+    }
+
+    private void CycleQuickPhrase(int direction)
+    {
+        int count = ChatFormatter.QuickPhrases.Count;
+        _quickIndex = ((_quickIndex + direction) % count + count) % count;
+        QueueRedraw();
+    }
+
+    private void SendQuickPhrase(int index)
+    {
+        if (_chatInput is null || ChatFormatter.QuickPhrases.Count == 0)
+        {
+            return;
+        }
+
+        int normalized = ((index % ChatFormatter.QuickPhrases.Count) + ChatFormatter.QuickPhrases.Count)
+            % ChatFormatter.QuickPhrases.Count;
+        _quickIndex = normalized;
+        string phrase = ChatFormatter.QuickPhrases[normalized];
+        SubmitCurrentInput(phrase);
+    }
+
+    private void SetInputText(string text)
+    {
+        if (_chatInput is null)
+        {
+            return;
+        }
+
+        _settingInput = true;
+        _chatInput.Text = text ?? string.Empty;
+        _chatInput.CaretColumn = _chatInput.Text.Length;
+        _settingInput = false;
+    }
+
+    private void OnChatTextChanged(string newText)
+    {
+        _ = newText;
+        if (!_settingInput)
+        {
+            _input.ResetHistoryCursor();
+        }
+    }
+
+    private void ShowInputNotice(string text)
+    {
+        _inputNotice = text ?? string.Empty;
+        _inputNoticeUntil = _time + 2.5;
+        QueueRedraw();
+    }
+
+    private void OnChatSubmitted(string text) => SubmitCurrentInput(text);
+
+    private void SubmitCurrentInput(string? raw)
+    {
+        string clean = ChatTextSanitizer.Sanitize(raw);
+        if (clean.Length == 0)
+        {
+            CloseChat();
+            return;
+        }
+
+        if (_model.ActiveChannel == ChatChannel.System)
+        {
+            ShowInputNotice("Канал «Система» только для чтения.");
+            return;
+        }
+
+        bool online = _session is { IsActive: true };
+        ChatCommand cmd = ChatCommands.Parse(clean);
+
+        // Чат-активности (/games, /quiz, /dice, /coin, /score, /1..4) — только в сети и не в личке.
+        if (online && _model.ActiveChannel is not (ChatChannel.Direct or ChatChannel.Onboard) && _activity is not null)
+        {
+            ActivityInputResult result = _activity.HandleLocalInput(clean);
+            AppendActivityLines(result.LocalLines);
+            if (!result.Send)
+            {
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                CloseChat();
+                return;
+            }
+
+            if (!string.Equals(result.Text, clean, StringComparison.Ordinal))
+            {
+                clean = result.Text;
+                cmd = ChatCommands.Parse(clean);
+            }
+        }
+
+        if (TryHandleLocalCommand(cmd, clean))
+        {
+            return;
+        }
+
+        ChatChannel channel = cmd.Kind switch
+        {
+            ChatCommandKind.Whisper => ChatChannel.Direct,
+            ChatCommandKind.Me => ChatChannels.IsWritable(_model.ActiveChannel) ? _model.ActiveChannel : ChatChannel.General,
+            _ => _model.ActiveChannel,
+        };
+
+        if (cmd.Kind == ChatCommandKind.Whisper && !online)
+        {
+            _model.AddSystem(
+                "В одиночном рейсе некому шептать — напишите в общий канал или спросите «Вестника».",
+                _time,
+                ChatChannels.IsWritable(_model.ActiveChannel) ? _model.ActiveChannel : ChatChannel.General);
+            _input.RememberSent(clean);
+            SetInputText(string.Empty);
+            return;
+        }
+
+        if (channel == ChatChannel.Direct && cmd.Kind != ChatCommandKind.Whisper)
+        {
+            ShowInputNotice("Личное сообщение: /w имя текст.");
+            return;
+        }
+
+        if (channel == ChatChannel.Onboard)
+        {
+            string text = cmd.Kind == ChatCommandKind.Me ? cmd.Text : clean;
+            _model.AddLocalPlayer(text, _localName, _time, ChatChannel.Onboard, emote: cmd.Kind == ChatCommandKind.Me);
+            IReadOnlyList<ChatSpawn> replies = _single?.OnPlayerMessage(text, ChatChannel.Onboard) ?? Array.Empty<ChatSpawn>();
+            for (int i = 0; i < replies.Count; i++)
+            {
+                AddSpawn(replies[i]);
+            }
+
+            _input.RememberSent(clean);
+            ChatSent?.Invoke(text);
+            CloseChat();
+            return;
+        }
+
+        ChatSubmitResult submit = _input.Submit(clean, _time);
+        if (!submit.Accepted)
+        {
+            ShowInputNotice(submit.Error);
+            return;
+        }
+
+        if (online)
+        {
+            if (cmd.Kind == ChatCommandKind.Whisper)
+            {
+                _session!.SendChat(cmd.Text, ChatChannel.Direct, cmd.TargetName);
+                ChatSent?.Invoke(cmd.Text);
+            }
+            else if (cmd.Kind == ChatCommandKind.Me)
+            {
+                _session!.SendChat("/me " + cmd.Text, channel);
+                ChatSent?.Invoke("/me " + cmd.Text);
+            }
+            else
+            {
+                _session!.SendChat(submit.Text, channel);
+                ChatSent?.Invoke(submit.Text);
+            }
+
+            CloseChat();
+            return;
+        }
+
+        bool emote = cmd.Kind == ChatCommandKind.Me;
+        string localText = emote ? cmd.Text : submit.Text;
+        _model.AddLocalPlayer(localText, _localName, _time, channel, emote);
+        if (_single is not null)
+        {
+            IReadOnlyList<ChatSpawn> replies = _single.OnPlayerMessage(localText, channel);
+            for (int i = 0; i < replies.Count; i++)
+            {
+                AddSpawn(replies[i]);
+            }
+        }
+
+        ChatSent?.Invoke(localText);
+        CloseChat();
+    }
+
+    private bool TryHandleLocalCommand(ChatCommand cmd, string clean)
+    {
+        bool online = _session is { IsActive: true };
+        ChatChannel writable = ChatChannels.IsWritable(_model.ActiveChannel) ? _model.ActiveChannel : ChatChannel.General;
+        switch (cmd.Kind)
+        {
+            case ChatCommandKind.Help:
+            {
+                IReadOnlyList<string> lines = ChatFormatter.HelpLines();
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    _model.AddSystem(lines[i], _time, writable, tag: "help");
+                }
+
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Channel:
+            {
+                if (cmd.IsValid)
+                {
+                    _model.SetActiveChannel(cmd.Channel);
+                }
+                else
+                {
+                    ShowInputNotice("Каналы: общий, экипаж, рядом, вестник, личка, система.");
+                }
+
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Clear:
+            {
+                ChatChannel active = _model.ActiveChannel;
+                _model.ClearChannel(active);
+                _model.AddSystem("Канал очищен.", _time, writable, tag: "help");
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Filter:
+            {
+                if (cmd.IsValid)
+                {
+                    _model.FilterEnabled = cmd.ToggleOn;
+                    _model.AddSystem(
+                        cmd.ToggleOn ? "Фильтр чата: ВКЛ." : "Фильтр чата: ВЫКЛ.",
+                        _time,
+                        writable,
+                        tag: "help");
+                    ShowInputNotice(cmd.ToggleOn ? "Фильтр чата включён." : "Фильтр чата выключен.");
+                }
+                else
+                {
+                    ShowInputNotice("Использование: /filter on|off");
+                }
+
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Who:
+            {
+                _model.AddSystem(BuildRosterLine(), _time, writable, tag: "help");
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Ping:
+            {
+                _model.AddSystem("Понг: бортовая шина отвечает.", _time, writable, tag: "help");
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.News:
+            {
+                _model.SetActiveChannel(ChatChannel.Onboard);
+                AddSpawn(_single?.NextNews()
+                    ?? new ChatSpawn(ChatChannel.Onboard, ChatMessageKind.News, "Галнет молчит: связи с редакцией нет."));
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Ai:
+            {
+                if (!cmd.IsValid)
+                {
+                    ShowInputNotice("Использование: /ai вопрос");
+                    return true;
+                }
+
+                _model.SetActiveChannel(ChatChannel.Onboard);
+                _model.AddLocalPlayer(cmd.Text, _localName, _time, ChatChannel.Onboard);
+                AddSpawn(_single?.AnswerAi(cmd.Text)
+                    ?? new ChatSpawn(ChatChannel.Onboard, ChatMessageKind.Ai, "«Вестник» молчит: нет связи."));
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Echo:
+            {
+                if (!cmd.IsValid)
+                {
+                    ShowInputNotice("Использование: /echo текст");
+                    return true;
+                }
+
+                _model.AddSystem("ЭХО: " + cmd.Text, _time, writable, tag: "echo");
+                _input.RememberSent(clean);
+                SetInputText(string.Empty);
+                return true;
+            }
+
+            case ChatCommandKind.Me:
+            {
+                if (!cmd.IsValid)
+                {
+                    ShowInputNotice("Использование: /me действие");
+                    return true;
+                }
+
+                return false;
+            }
+
+            case ChatCommandKind.Whisper:
+            {
+                if (!cmd.IsValid)
+                {
+                    ShowInputNotice("Использование: /w имя текст");
+                    return true;
+                }
+
+                if (!online)
+                {
+                    _model.AddSystem(
+                        "В одиночном рейсе некому шептать — напишите в общий канал или спросите «Вестника».",
+                        _time,
+                        writable);
+                    _input.RememberSent(clean);
+                    SetInputText(string.Empty);
+                    return true;
+                }
+
+                return false;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    private string BuildRosterLine()
+    {
+        LobbyState? lobby = _session?.Lobby;
+        if (_session is not { IsActive: true } || lobby?.Players is not { Count: > 0 } players)
+        {
+            return "В канале: только вы (" + _localName + ").";
+        }
+
+        var builder = new StringBuilder("В канале: ");
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (i > 0)
+            {
+                builder.Append(", ");
+            }
+
+            builder.Append(players[i].Name);
+            if (players[i].PlayerId == _session.LocalPlayerId)
+            {
+                builder.Append(" (вы)");
+            }
+        }
+
+        builder.Append('.');
+        return builder.ToString();
+    }
+
+    private void AddSpawn(ChatSpawn spawn)
+    {
+        switch (spawn.Kind)
+        {
+            case ChatMessageKind.Ai:
+                _model.AddAi(spawn.Text, _time);
+                break;
+            case ChatMessageKind.News:
+                _model.AddNews(spawn.Text, _time);
+                break;
+            default:
+                _model.AddSystem(spawn.Text, _time, spawn.Channel, tag: "spawn");
+                break;
+        }
+    }
+
+    private void ReplayHistory(NetSession session)
+    {
+        IReadOnlyList<NetChatEntry> history = session.ChatHistory;
+        for (int i = 0; i < history.Count; i++)
+        {
+            if (ChatActivityProtocol.IsProtocol(history[i].Text))
+            {
+                continue;
+            }
+
+            AddNetEntry(history[i]);
         }
     }
 
@@ -350,6 +1120,15 @@ public partial class CrewOverlay : Control
         }
 
         _activity.SetRoster(players);
+    }
+
+    private void OnPingMarkerReceived(PingMarkerMessage message)
+    {
+        string name = string.IsNullOrWhiteSpace(message.PlayerName) ? "Игрок" : message.PlayerName;
+        string title = PingMarkerCatalog.TryParseWire(message.Kind, out PingMarkerKind kind)
+            ? PingMarkerCatalog.Items[PingMarkerCatalog.IndexOf(kind)].Title
+            : message.Kind;
+        _model.AddSystem($"{name}: пинг «{title}».", _time, ChatChannel.System, tag: "ping");
     }
 
     private static bool TryGetChoiceKey(InputEvent @event, out int choice)
@@ -411,7 +1190,8 @@ public partial class CrewOverlay : Control
         DrawSetTransform(offset, 0.0f, new Vector2(scale, scale));
 
         NetSession? session = _session;
-        if (session is null || !session.IsActive)
+        bool online = session is { IsActive: true };
+        if (!online && !_localEnabled)
         {
             if (_disconnectVisible)
             {
@@ -423,8 +1203,15 @@ public partial class CrewOverlay : Control
 
         if (!_disconnectVisible)
         {
-            DrawCrewPanel(font, session);
-            DrawChat(font, session);
+            if (online)
+            {
+                DrawCrewPanel(font, session!);
+            }
+
+            if (_localEnabled || online)
+            {
+                DrawChat(font);
+            }
         }
 
         if (_disconnectVisible)
@@ -493,51 +1280,223 @@ public partial class CrewOverlay : Control
         }
     }
 
-    private void DrawChat(Font font, NetSession session)
+    private void DrawChat(Font font)
     {
-        double now = _time;
-        // Сначала рисуем фон поля ввода, затем строки снизу вверх от него.
         if (ChatOpen)
         {
-            DrawRect(new Rect2(ChatX - 2f, ChatInputY - 2f, ChatWidth + 4f, ChatInputHeight + 4f), InputBg);
-            DrawRect(new Rect2(ChatX - 2f, ChatInputY - 2f, ChatWidth + 4f, ChatInputHeight + 4f), new Color(0.49f, 0.99f, 0f, 0.8f), false, 1f);
+            DrawExpandedChat(font);
+            return;
         }
 
-        float baseline = ChatOpen ? ChatInputY - 6f : ChatBottomBaseline;
-        int drawn = 0;
-        double fadeEdge = 1.5;
+        DrawCompactChat(font);
+    }
 
-        for (int i = _lines.Count - 1; i >= 0 && drawn < MaxVisibleChatLines; i--)
+    private void DrawCompactChat(Font font)
+    {
+        double now = _time;
+        ChatChannelModel channel = _model.Channel(_model.ActiveChannel);
+        IReadOnlyList<ChatMessage> messages = channel.Messages;
+        var visibleMessages = new List<ChatMessage>();
+        for (int i = messages.Count - 1; i >= 0 && visibleMessages.Count < 12; i--)
         {
-            ChatLine line = _lines[i];
-            double remaining = line.ExpireAt - now;
-            if (remaining <= 0.0)
+            ChatMessage message = messages[i];
+            double life = message.Kind is ChatMessageKind.System or ChatMessageKind.Activity
+                ? ChatLifeSeconds * 1.5
+                : ChatLifeSeconds;
+            if (message.TimeSeconds + life > now)
             {
-                continue;
+                visibleMessages.Add(message);
             }
-
-            float alpha = (float)Math.Clamp(remaining / fadeEdge, 0.0, 1.0);
-            Color color = line.Color;
-            color = new Color(color.R, color.G, color.B, alpha);
-            string text = line.Text;
-            if (!line.System && line.Prefix.Length > 0)
-            {
-                text = line.Prefix + ": " + line.Text;
-            }
-
-            string fitted = FitText(font, text, ChatWidth - 10f, ChatFontSize);
-            float width = Math.Min(ChatWidth, font.GetStringSize(fitted, HorizontalAlignment.Left, -1f, ChatFontSize).X + 10f);
-            DrawRect(new Rect2(ChatX, baseline - 10f, width, 13f), new Color(0.01f, 0.015f, 0.03f, 0.62f * alpha));
-            DrawString(font, new Vector2(ChatX + 4f, baseline), fitted, HorizontalAlignment.Left, -1f, ChatFontSize, color);
-            baseline -= ChatLineHeight;
-            drawn++;
         }
 
-        if (!ChatOpen && drawn == 0)
+        if (visibleMessages.Count > 0)
         {
-            DrawString(font, new Vector2(ChatX + 4f, ChatBottomBaseline), "Y — чат", HorizontalAlignment.Right, ChatWidth - 8f, CrewHeaderFontSize, new Color(0.5f, 0.6f, 0.75f, 0.75f));
+            visibleMessages.Reverse();
+            IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(visibleMessages, CompactCharsPerLine);
+            int drawn = 0;
+            const double fadeEdge = 1.5;
+            for (int i = lines.Count - 1; i >= 0 && drawn < MaxVisibleChatLines; i--)
+            {
+                ChatDisplayLine line = lines[i];
+                double life = line.Kind is ChatMessageKind.System or ChatMessageKind.Activity
+                    ? ChatLifeSeconds * 1.5
+                    : ChatLifeSeconds;
+                double remaining = line.TimeSeconds + life - now;
+                if (remaining <= 0.0)
+                {
+                    continue;
+                }
+
+                float alpha = (float)Math.Clamp(remaining / fadeEdge, 0.0, 1.0);
+                Color color = ColorForLine(line);
+                color = new Color(color.R, color.G, color.B, alpha);
+                string fitted = FitText(font, line.Text, ChatWidth - 10f, ChatFontSize);
+                float width = Math.Min(ChatWidth, font.GetStringSize(fitted, HorizontalAlignment.Left, -1f, ChatFontSize).X + 10f);
+                float baseline = CompactBottomBaseline - (drawn * CompactLineHeight);
+                DrawRect(new Rect2(ChatX, baseline - 10f, width, 13f), new Color(0.01f, 0.015f, 0.03f, 0.62f * alpha));
+                DrawString(font, new Vector2(ChatX + 4f, baseline), fitted, HorizontalAlignment.Left, -1f, ChatFontSize, color);
+                drawn++;
+            }
+        }
+
+        // Компактная строка-статус: подсказка открытия, текущий канал и счётчик непрочитанного.
+        int unread = _model.UnreadTotal;
+        string status = $"{Controls.Prompt(InputAction.FlightChat)} чат · {ChatFormatter.ChannelLabel(_model.ActiveChannel)}";
+        DrawString(font, new Vector2(ChatX + 4f, CompactStatusBaseline), status, HorizontalAlignment.Left, ChatWidth - 10f, CrewHeaderFontSize, new Color(0.56f, 0.68f, 0.82f, 0.9f));
+        if (unread > 0)
+        {
+            string badge = "● " + unread.ToString(CultureInfo.InvariantCulture);
+            DrawString(font, new Vector2(ChatX + 4f, CompactStatusBaseline), badge, HorizontalAlignment.Right, ChatWidth - 8f, CrewHeaderFontSize, AccentGreen);
         }
     }
+
+    private void DrawExpandedChat(Font font)
+    {
+        DrawRect(new Rect2(ChatX, ExpandedTop, ChatWidth, ExpandedHeight), PanelBg);
+        DrawRect(new Rect2(ChatX, ExpandedTop, ChatWidth, ExpandedHeight), new Color(0.49f, 0.99f, 0.0f, 0.75f), false, 1f);
+
+        // Заголовок: название чата/канал/прокрутка и подсказка управления (или уведомление).
+        string header = $"ЧАТ · {ChatFormatter.ChannelLabel(_model.ActiveChannel)}";
+        if (_model.ScrollOffset > 0)
+        {
+            header += $" · ▲{_model.ScrollOffset}";
+        }
+
+        DrawString(font, new Vector2(ChatX + 4f, ExpandedTop + HeaderBaselineOffset), header, HorizontalAlignment.Left, 120f, 8, AccentGreen);
+        string hint = _inputNotice.Length > 0 && _inputNoticeUntil > _time
+            ? _inputNotice
+            : Controls.ChatHint();
+        Color hintColor = _inputNotice.Length > 0 && _inputNoticeUntil > _time ? ErrorColor : HintColor;
+        string fittedHint = FitText(font, hint, ChatWidth - 92f, 7);
+        DrawString(font, new Vector2(ChatX + 4f, ExpandedTop + HeaderBaselineOffset), fittedHint, HorizontalAlignment.Right, ChatWidth - 8f, 7, hintColor);
+
+        // Вкладки каналов.
+        for (int i = 0; i < ChatChannels.Count; i++)
+        {
+            ChatChannel channel = ChatChannels.Order[i];
+            Rect2 rect = TabRect(i);
+            bool active = channel == _model.ActiveChannel;
+            int channelUnread = _model.Unread(channel);
+            DrawRect(rect, active ? new Color(0.04f, 0.10f, 0.08f, 0.98f) : new Color(0.02f, 0.03f, 0.055f, 0.92f));
+            DrawRect(rect, active ? AccentGreen : new Color(0.0f, 0.85f, 0.85f, 0.35f), false, 1f);
+            string label = ChatFormatter.ChannelShort(channel);
+            if (!active && channelUnread > 0)
+            {
+                label += "•" + channelUnread.ToString(CultureInfo.InvariantCulture);
+            }
+
+            DrawString(
+                font,
+                new Vector2(rect.Position.X, rect.Position.Y + 10f),
+                FitText(font, label, rect.Size.X - 2f, 8),
+                HorizontalAlignment.Center,
+                rect.Size.X,
+                8,
+                active ? AccentGreen : channelUnread > 0 ? SystemColor : TextDim);
+        }
+
+        // История активного канала с прокруткой.
+        ChatChannelModel channelModel = _model.Channel(_model.ActiveChannel);
+        IReadOnlyList<ChatMessage> messages = channelModel.Messages;
+        IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(messages, ExpandedCharsPerLine);
+        if (lines.Count == 0)
+        {
+            DrawString(font, new Vector2(ChatX + 6f, MessagesTopY + 12f), "История пуста. Напишите сообщение или /help.", HorizontalAlignment.Left, ChatWidth - 12f, 9, TextDim);
+        }
+        else
+        {
+            int maxOffset = Math.Max(0, lines.Count - MaxExpandedLines);
+            int offset = Math.Clamp(_model.ScrollOffset, 0, maxOffset);
+            int end = Math.Max(0, lines.Count - offset);
+            int start = Math.Max(0, end - MaxExpandedLines);
+            int count = end - start;
+            for (int i = 0; i < count; i++)
+            {
+                ChatDisplayLine line = lines[start + i];
+                float baseline = MessagesBottomBaseline - ((count - 1 - i) * ChatLineHeight);
+                Color color = ColorForLine(line);
+                if (line.Continuation)
+                {
+                    color = new Color(color.R, color.G, color.B, color.A * 0.9f);
+                }
+
+                DrawString(font, new Vector2(ChatX + 5f, baseline), FitText(font, line.Text, ChatWidth - 10f, ChatFontSize), HorizontalAlignment.Left, -1f, ChatFontSize, color);
+            }
+        }
+
+        // Быстрые фразы (геймпад/тач/мышь).
+        for (int i = 0; i < ChatFormatter.QuickPhrases.Count; i++)
+        {
+            Rect2 rect = QuickRect(i);
+            bool selected = i == _quickIndex;
+            DrawRect(rect, selected ? new Color(0.04f, 0.10f, 0.08f, 0.98f) : new Color(0.02f, 0.03f, 0.055f, 0.92f));
+            DrawRect(rect, selected ? new Color(0.49f, 0.99f, 0.0f, 0.75f) : new Color(0.0f, 0.85f, 0.85f, 0.28f), false, 1f);
+            DrawString(
+                font,
+                new Vector2(rect.Position.X, rect.Position.Y + 9f),
+                FitText(font, ChatFormatter.QuickPhrases[i], rect.Size.X - 2f, 8),
+                HorizontalAlignment.Center,
+                rect.Size.X,
+                8,
+                selected ? AccentGreen : new Color(0.72f, 0.82f, 0.92f));
+        }
+    }
+
+    private static Color ColorForLine(ChatDisplayLine line)
+    {
+        switch (line.Kind)
+        {
+            case ChatMessageKind.Activity:
+                return ActivityColor(line.Tag);
+            case ChatMessageKind.System:
+                return SystemColor;
+            case ChatMessageKind.Ai:
+                return AiColor;
+            case ChatMessageKind.News:
+                return NewsColor;
+            case ChatMessageKind.Crew:
+                return CrewColor;
+            case ChatMessageKind.Private:
+                return PrivateColor;
+            default:
+                return line.FromPlayerId > 0 ? MultiplayerText.PlayerColor(line.FromPlayerId) : PsxMenuTheme.TextMain;
+        }
+    }
+
+    private static Color ActivityColor(string tag) => tag switch
+    {
+        nameof(ActivityFeedKind.Question) => ActivityQuestionColor,
+        nameof(ActivityFeedKind.Ack) => ActivityAckColor,
+        nameof(ActivityFeedKind.Reveal) => ActivityRevealColor,
+        nameof(ActivityFeedKind.Finished) => ActivityFinishedColor,
+        nameof(ActivityFeedKind.Score) => ActivityQuestionColor,
+        nameof(ActivityFeedKind.Fun) => ActivityFunColor,
+        _ => SystemColor,
+    };
+
+    private static Rect2 TabRect(int index)
+    {
+        float total = ChatWidth - (TabsPad * 2f);
+        float width = (total - (TabsGap * (ChatChannels.Count - 1))) / ChatChannels.Count;
+        float x = ChatX + TabsPad + (index * (width + TabsGap));
+        float y = ExpandedTop + TabsOffsetY;
+        return new Rect2(x, y, width, TabsHeight);
+    }
+
+    private static Rect2 QuickRect(int index)
+    {
+        float total = ChatWidth - (TabsPad * 2f);
+        float count = ChatFormatter.QuickPhrases.Count;
+        float width = (total - (QuickGap * (count - 1))) / count;
+        float x = ChatX + TabsPad + (index * (width + QuickGap));
+        return new Rect2(x, QuickRowY, width, QuickRowHeight);
+    }
+
+    private static Rect2 CompactStatusRect()
+        => new(ChatX, CompactStatusBaseline - 11f, ChatWidth, 14f);
+
+    private static Rect2 InputFieldRect()
+        => new(ChatInputX, ChatInputY, ChatInputWidth, ChatInputHeight);
 
     private void DrawDisconnectModal(Font font)
     {
@@ -574,94 +1533,112 @@ public partial class CrewOverlay : Control
 
         float offX = Mathf.Round((size.X - (640.0f * scale)) * 0.5f);
         float offY = Mathf.Round((size.Y - (480.0f * scale)) * 0.5f);
-        _chatInput.Position = new Vector2(offX + (ChatX * scale), offY + (ChatInputY * scale));
-        _chatInput.Size = new Vector2(ChatWidth * scale, ChatInputHeight * scale);
+        _chatInput.Position = new Vector2(offX + (ChatInputX * scale), offY + (ChatInputY * scale));
+        _chatInput.Size = new Vector2(ChatInputWidth * scale, ChatInputHeight * scale);
     }
 
-    private void OnChatSubmitted(string text)
+    private Vector2 ToBasePoint(Vector2 viewportPoint)
     {
-        string clean = NetTextSanitizer.SanitizeChat(text);
-        if (clean.Length > 0)
+        Vector2 size = Size;
+        if (size.X < 1.0f || size.Y < 1.0f)
         {
-            ChatActivityController? activity = _session is { IsActive: true } session ? EnsureActivity(session) : null;
-            if (activity is not null)
-            {
-                ActivityInputResult result = activity.HandleLocalInput(clean);
-                AppendActivityLines(result.LocalLines);
-                if (result.Send)
-                {
-                    _session?.SendChat(result.Text);
-                    ChatSent?.Invoke(result.Text);
-                }
-            }
-            else
-            {
-                _session?.SendChat(clean);
-                ChatSent?.Invoke(clean);
-            }
+            size = new Vector2(640.0f, 480.0f);
         }
 
-        CloseChat();
+        float scale = Mathf.Min(size.X / 640.0f, size.Y / 480.0f);
+        if (scale <= 0.0001f)
+        {
+            return new Vector2(-1f, -1f);
+        }
+
+        float offX = Mathf.Round((size.X - (640.0f * scale)) * 0.5f);
+        float offY = Mathf.Round((size.Y - (480.0f * scale)) * 0.5f);
+        return new Vector2((viewportPoint.X - offX) / scale, (viewportPoint.Y - offY) / scale);
+    }
+
+    private bool TryGetOverlayPoint(InputEvent @event, out Vector2 point)
+    {
+        switch (@event)
+        {
+            case InputEventMouseButton mouse when mouse.Pressed && mouse.ButtonIndex == MouseButton.Left:
+                point = ToBasePoint(mouse.Position);
+                return true;
+            case InputEventScreenTouch touch when touch.Pressed:
+                point = ToBasePoint(touch.Position);
+                return true;
+            default:
+                point = default;
+                return false;
+        }
     }
 
     private void OnChatReceived(NetChatEntry entry)
     {
-        ChatActivityController? activity = _session is { IsActive: true } session ? EnsureActivity(session) : null;
-        if (activity is not null)
+        NetSession? session = _session;
+        if (session is not { IsActive: true })
         {
-            ActivityInboundResult result = activity.OnChatReceived(entry.From, entry.FromName, entry.Text, entry.IsSystem);
-            AppendActivityLines(result.FeedLines);
-            if (result.SuppressGeneric)
+            return;
+        }
+
+        if (!entry.IsSystem && entry.Channel is ChatChannel.General or ChatChannel.Crew or ChatChannel.Local)
+        {
+            ChatActivityController? activity = EnsureActivity(session);
+            if (activity is not null)
             {
-                return;
+                ActivityInboundResult result = activity.OnChatReceived(entry.From, entry.FromName, entry.Text, entry.IsSystem);
+                AppendActivityLines(result.FeedLines);
+                if (result.SuppressGeneric)
+                {
+                    return;
+                }
             }
         }
 
-        AppendLine(entry, entry.IsSystem ? ChatLifeSeconds * 1.5 : ChatLifeSeconds);
+        AddNetEntry(entry);
+    }
+
+    private void AddNetEntry(NetChatEntry entry)
+    {
+        if (entry.IsSystem || entry.Channel == ChatChannel.System || entry.From <= 0)
+        {
+            _model.AddSystem(entry.Text, _time, ChatChannel.System, tag: "net");
+            return;
+        }
+
+        ChatChannel channel = entry.Channel == ChatChannel.Onboard ? ChatChannel.General : entry.Channel;
+        string text = entry.Text ?? string.Empty;
+        bool emote = false;
+        if (text.StartsWith("/me ", StringComparison.Ordinal))
+        {
+            emote = true;
+            text = text[4..].Trim();
+        }
+
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        _model.AddIncomingPlayer(
+            channel,
+            entry.From,
+            entry.FromName,
+            text,
+            _time,
+            entry.To,
+            entry.ToName ?? string.Empty,
+            emote);
     }
 
     private void AppendActivityLines(IReadOnlyList<ActivityFeedLine> lines)
     {
         for (int i = 0; i < lines.Count; i++)
         {
-            AppendActivityLine(lines[i]);
+            ActivityFeedLine line = lines[i];
+            _model.AddActivity(line.Text, _time, line.Kind.ToString());
+            PlayFeedCue(line.Kind);
         }
     }
-
-    private void AppendActivityLine(ActivityFeedLine line)
-    {
-        Color color;
-        if (line.PlayerId > 0 && (line.Kind == ActivityFeedKind.Ack || line.Kind == ActivityFeedKind.Fun))
-        {
-            color = MultiplayerText.PlayerColor(line.PlayerId);
-        }
-        else
-        {
-            color = FeedColor(line.Kind);
-        }
-
-        _lines.Add(new ChatLine
-        {
-            Prefix = string.Empty,
-            Text = line.Text,
-            Color = color,
-            System = true,
-            ExpireAt = _time + (ChatLifeSeconds * 1.5),
-        });
-        TrimLines();
-        PlayFeedCue(line.Kind);
-    }
-
-    private static Color FeedColor(ActivityFeedKind kind) => kind switch
-    {
-        ActivityFeedKind.Question => ActivityQuestionColor,
-        ActivityFeedKind.Ack => ActivityAckColor,
-        ActivityFeedKind.Reveal => ActivityRevealColor,
-        ActivityFeedKind.Finished => ActivityFinishedColor,
-        ActivityFeedKind.Score => ActivityQuestionColor,
-        ActivityFeedKind.Fun => ActivityFunColor,
-        _ => SystemColor,
-    };
 
     private static void PlayFeedCue(ActivityFeedKind kind)
     {
@@ -691,43 +1668,10 @@ public partial class CrewOverlay : Control
         }
     }
 
-    private void TrimLines()
-    {
-        while (_lines.Count > 40)
-        {
-            _lines.RemoveAt(0);
-        }
-    }
-
     private void OnErrorOccurred(string message)
     {
         // Ошибки-отказы команд уже приходят в ленту чата как системные сообщения; здесь хуков не нужно.
         _ = message;
-    }
-
-    private void AppendLine(NetChatEntry entry, double lifeSeconds)
-    {
-        string prefix = string.Empty;
-        Color color = PsxMenuTheme.TextMain;
-        if (!entry.IsSystem)
-        {
-            prefix = entry.From > 0 ? entry.FromName.Length > 0 ? entry.FromName : $"#{entry.From}" : string.Empty;
-            color = entry.From > 0 ? MultiplayerText.PlayerColor(entry.From) : color;
-        }
-        else
-        {
-            color = SystemColor;
-        }
-
-        _lines.Add(new ChatLine
-        {
-            Prefix = prefix,
-            Text = entry.Text,
-            Color = color,
-            System = entry.IsSystem,
-            ExpireAt = _time + lifeSeconds,
-        });
-        TrimLines();
     }
 
     private static string FitText(Font font, string text, float maxWidth, int fontSize)
@@ -770,14 +1714,5 @@ public partial class CrewOverlay : Control
             ContentMarginTop = 2,
             ContentMarginBottom = 2,
         };
-    }
-
-    private sealed class ChatLine
-    {
-        public string Prefix = string.Empty;
-        public string Text = string.Empty;
-        public Color Color;
-        public bool System;
-        public double ExpireAt;
     }
 }

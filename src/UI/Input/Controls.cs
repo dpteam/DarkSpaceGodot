@@ -644,6 +644,9 @@ public partial class Controls : Node
     /// <summary>Подсказка фоторежима полёта (обзор, зум, фильтр, скриншот).</summary>
     public static string PhotoModeHint() => PromptFormatter.PhotoModeHint(HintDevice, Ascii);
 
+    /// <summary>Короткая подсказка управления текстовым чатом.</summary>
+    public static string ChatHint() => PromptFormatter.ChatHint(HintDevice, Ascii);
+
     /// <summary>Подсказка станции.</summary>
     public static string StationHint() => HintOrEmpty(PromptFormatter.StationHint(HintDevice, Ascii));
 

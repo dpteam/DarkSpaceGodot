@@ -341,7 +341,7 @@ public static class PromptFormatter
         InputAction.ComputerStop => "стоп",
         InputAction.GuideBackToList => "назад к списку",
         InputAction.MapSetTarget => "назначить цель",
-        InputAction.FlightChat => "сетевой чат",
+        InputAction.FlightChat => "чат",
         InputAction.SurfaceView => "вид (1-е/3-е лицо)",
         InputAction.SurfaceSneak => "красться",
         InputAction.SurfaceHeadBob => "покачивание камеры",
@@ -439,20 +439,42 @@ public static class PromptFormatter
         {
             return Format(IsGamepad(device)
                 ? "{pitch_up} штурвал · {roll_left}/{roll_right} крен · {strafe_right} смещение\n"
-                    + "{thrust_forward}/{thrust_back} тяга/тормоз · {target_next} цель · {land}/{dock} · {guide} все клавиши"
+                    + "{thrust_forward}/{thrust_back} тяга/тормоз · {target_next} цель · {land}/{dock} · {chat} чат · {guide} все клавиши"
                 : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · [←↑↓→] смещение · {thrust_forward}/{thrust_back} тяга/тормоз\n"
-                    + "{target_next} цель · {land}/{dock} · {photo} фото · {guide} все клавиши",
+                    + "{target_next} цель · {land}/{dock} · {photo} фото · {chat} чат · {guide} все клавиши",
                 device, asciiOnly);
         }
 
         return Format(IsGamepad(device)
             ? "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
-                + "{target_next} цель · {autonav} авто · {land}/{dock} · {interior} внутрь · {guide} все клавиши"
+                + "{target_next} цель · {autonav} авто · {land}/{dock} · {interior} внутрь · {chat} чат · {guide} все клавиши"
             : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
-                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {interior} внутрь · {guide} все клавиши",
+                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {interior} внутрь · {chat} чат · {guide} все клавиши",
             device,
             asciiOnly);
     }
+
+    /// <summary>
+    /// Короткая подсказка управления текстовым чатом (показывается в шапке панели чата):
+    /// отправка, закрытие, канал, история ввода, прокрутка истории и быстрые фразы.
+    /// </summary>
+    /// <param name="device">Устройство ввода.</param>
+    /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
+    public static string ChatHint(InputDeviceKind device, bool asciiOnly = false)
+    {
+        if (!IsGamepad(device))
+        {
+            return "Tab канал · ↑↓ история · PgUp/PgDn листать · Enter отпр. · Esc";
+        }
+
+        return Format(
+            "{tab_prev}/{tab_next} канал · {pad_v} фразы · {supercruise} фраза · {confirm} отпр. · {back}",
+            device,
+            asciiOnly);
+    }
+
+    /// <summary>Подсказка управления быстрыми фразами чата на тач-экране/мышью.</summary>
+    public static string ChatTouchHint() => "Коснитесь канала/фразы; поле ввода откроет экранную клавиатуру.";
 
     /// <summary>
     /// Подсказка фоторежима полёта (две строки): обзор, зум/FOV, фильтр, точка съёмки,
