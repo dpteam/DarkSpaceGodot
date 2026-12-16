@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **2236 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **2316 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,32 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Волна UX/внешности: appearance в игре, крестики/цвета, СДВГ-ведение, мышь/тач, меню-планета, пресеты качества, консистентная посадка — 2026-12-16
+
+- **Внешность игрока в игре (`9a10bb5`):** причина бага — игровые сцены не читали `player_profile.json`;
+  `PilotRigAppearance` применяет `PilotAppearance` к колобку в 3D-хабе, интерьере корабля (`K`) и на поверхности;
+  `PlayerProfileStore.Changed`/`Revision` для live-обновления; `docs/player-appearance-in-game.md`.
+- **Редактор: крестики и свои цвета (`ace2ec6`):** `PilotCrossCatalog` (6 типов, последний «Атеист» — без креста;
+  православный/старообрядческий/орденский/архитекторский/оберег), `PilotColorValue`/`PilotColorSlot` (HEX/RGB
+  для всех 5 компонентов, палитра/слайдеры/HEX-ввод, флаги custom), пресеты/свотчи «Цвет DPT 1» `#0088FF`
+  и «Цвет DPT 2» `#0080FF`, 3D-превью с крестиками; старые JSON/профили совместимы.
+- **«Режим СДВГ» (`da94e40`):** `GameSettings.AdhdMode` (default true), тумблер на «ВИД», `GuidanceModel`/
+  `GuidanceOverlay` — подсказки «куда идти/куда лететь», следующий шаг, маркер/стрелка в хабе и полёте,
+  скрытие в модалках/паузе/посадке/интерьере, заготовка «Отключить ведение за ручки»; `docs/adhd-mode.md`.
+- **Мышь/тач UX (`d143e07`):** клики/hover/колесо/drag/ПКМ/долгий тап в Guide/Pause/Station-панелях/Arcade/
+  Karaoke/WhatsNew/Weekly/сетевых панелях/Market, тач-зоны/жесты; `PointerInteractionModel`/`PointerGestureTracker`;
+  `docs/mouse-touch-ux.md`.
+- **Главное меню (`c9ac05c`):** «Другая планета» удалена; планета крупная/близкая справа (~37% кадра), медленно
+  вращается, атмосфера/облака/терминатор, LowSpec-троттлинг; `docs/menu-planet-view.md`.
+- **Пресеты качества (`7f9e22b`):** «Авто, Potato PC, Easy, Гадалка, High School, DPT Quantum PC2, Steam Deck,
+  Илья Anbernic», RenderScale/FpsLimit/Shadows/Particles/TextureDetail/RamBudgetMb/StarCount/DustDensity/
+  PowerSaving, миграция settings; `docs/world-quality-settings.md`.
+- **Консистентная планета при посадке (`ad717c3`):** единая палитра/identity для 3D-сферы, descent/terrain
+  оверлеев и `SurfaceWorldView` (сиды/небо/сторона дня/рельеф/свет), Ice больше не «серая Луна», затемнение
+  перед 3D-площадкой; `docs/landing-surface-phase1.md` §9.
+- **Проверки:** сборка 0/0; **2316 unit + 33 integration**; headless smoke меню/хаба/полёта exit 0;
+  визуальные прогоны агентами (внешность, редактор, СДВГ, мышь, меню, посадка, настройки).
 
 #### Посадка/поверхность Phase 1 и бесшовный мир (Seamless World) Phase 0 — 2026-12-16
 
