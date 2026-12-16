@@ -119,6 +119,9 @@ public static class CommandCodec
                 obj["cameraYaw"] = surface.Input.CameraYaw;
                 obj["sprint"] = surface.Input.Sprint;
                 obj["jumpPressed"] = surface.Input.JumpPressed;
+                // Красться (присед): поле добавлено для шагов/скорости на поверхности; старые клиенты
+                // без поля декодируются как Sneak=false (обратная совместимость протокола).
+                obj["sneak"] = surface.Input.Sneak;
                 break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
@@ -192,7 +195,8 @@ public static class CommandCodec
                     (double?)obj["moveForward"] ?? 0.0,
                     (double?)obj["cameraYaw"] ?? 0.0,
                     (bool?)obj["sprint"] ?? false,
-                    (bool?)obj["jumpPressed"] ?? false)),
+                    (bool?)obj["jumpPressed"] ?? false,
+                    (bool?)obj["sneak"] ?? false)),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }

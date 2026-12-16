@@ -292,6 +292,10 @@ public static class BindingTable
         Add(InputAction.PhotoMode, Binding.Key(KeyId.F9));
         Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
         Add(InputAction.Inventory, Binding.Key(KeyId.I));
+        // Поверхность планеты: Z — вид, Ctrl — красться, B — покачивание камеры (B занят только рынком/доской).
+        Add(InputAction.SurfaceView, Binding.Key(KeyId.Z));
+        Add(InputAction.SurfaceSneak, Binding.Key(KeyId.Ctrl));
+        Add(InputAction.SurfaceHeadBob, Binding.Key(KeyId.B));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
@@ -386,6 +390,9 @@ public static class BindingTable
         Add(InputAction.FlightPing, Binding.Joy(JoyButtonId.Guide));
         // L3 свободна в полёте (в прогулке по станции/кораблю — бег); прогулка по кораблю доступна только из Flight.
         Add(InputAction.ShipInterior, Binding.Joy(JoyButtonId.LeftStick));
+        // Поверхность планеты: R3 — вид (чат доступен только в полёте/сети), D-вниз — красться.
+        Add(InputAction.SurfaceView, Binding.Joy(JoyButtonId.RightStick));
+        Add(InputAction.SurfaceSneak, Binding.Joy(JoyButtonId.DpadDown));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Axis(JoyAxisId.LeftY, -1, stick));
