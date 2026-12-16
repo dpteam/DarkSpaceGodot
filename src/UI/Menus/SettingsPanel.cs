@@ -85,6 +85,7 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _starsToggle = null!;
     private CheckButton _ps1Toggle = null!;
     private CheckButton _fullscreenToggle = null!;
+    private CheckButton _adhdToggle = null!;
     private Button _closeButton = null!;
     private Label _footerHint = null!;
     private Label _soundHint = null!;
@@ -211,6 +212,9 @@ public partial class SettingsPanel : PanelContainer
         _starsToggle = GetNode<CheckButton>($"{video}/StarsToggle");
         _ps1Toggle = GetNode<CheckButton>($"{video}/Ps1Toggle");
         _fullscreenToggle = GetNode<CheckButton>($"{video}/FullscreenToggle");
+        _adhdToggle = GetNode<CheckButton>($"{video}/AdhdToggle");
+        _adhdToggle.Text = GuidanceTexts.ToggleLabel;
+        _adhdToggle.TooltipText = GuidanceTexts.ToggleTooltip;
         _videoHint = GetNode<Label>($"{video}/VideoHint");
         const string world = pages + "/WorldPage";
         _worldPresetSlider = GetNode<HSlider>($"{world}/PresetRow/PresetSlider");
@@ -357,6 +361,7 @@ public partial class SettingsPanel : PanelContainer
             _pageFocusables[1].Add(_fullscreenToggle);
         }
 
+        _pageFocusables[1].Add(_adhdToggle);
         _pageFocusables[2].Add(_worldPresetSlider);
         _pageFocusables[2].Add(_applyWorldPresetButton);
         foreach (WorldSliderRow row in _worldRows)
@@ -701,6 +706,7 @@ public partial class SettingsPanel : PanelContainer
         _starsToggle.Toggled += OnStarsToggled;
         _ps1Toggle.Toggled += OnPs1Toggled;
         _fullscreenToggle.Toggled += OnFullscreenToggled;
+        _adhdToggle.Toggled += OnAdhdToggled;
         _closeButton.Pressed += OnClosePressed;
 
         _flightProfileButton.Pressed += OnFlightProfilePressed;
@@ -791,6 +797,8 @@ public partial class SettingsPanel : PanelContainer
             {
                 _fullscreenToggle.SetPressedNoSignal(IsFullscreenActive());
             }
+
+            _adhdToggle.SetPressedNoSignal(settings.AdhdMode);
         }
         finally
         {
@@ -1332,6 +1340,18 @@ public partial class SettingsPanel : PanelContainer
         DisplayServer.WindowSetMode(pressed
             ? DisplayServer.WindowMode.Fullscreen
             : DisplayServer.WindowMode.Windowed);
+    }
+
+    private void OnAdhdToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.AdhdMode = pressed;
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
     }
 
     private void OnClosePressed()

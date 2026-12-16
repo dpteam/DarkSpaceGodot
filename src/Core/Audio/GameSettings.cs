@@ -7,7 +7,7 @@ using DarkSpace.Core.UI;
 namespace DarkSpace.Core.Audio;
 
 /// <summary>
-/// Пользовательские настройки игры (звук, графика меню, PS1-эффект, управление, качество мира)
+/// Пользовательские настройки игры (звук, графика меню, PS1-эффект, управление, качество мира, режим СДВГ)
 /// с культурно-независимой JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
@@ -58,6 +58,13 @@ public sealed class GameSettings
     /// <summary>Включены ли редкие космические плазменные события (вистлер/хор/треск).</summary>
     public bool SpacePlasma { get; set; } = true;
 
+    /// <summary>
+    /// «Режим СДВГ» — отключаемое ведение за ручки (подсказки «куда идти / куда лететь»,
+    /// стрелки и следующий шаг в хабе и полёте). По умолчанию включён; старые <c>settings.json</c>
+    /// без поля получают <see langword="true"/>.
+    /// </summary>
+    public bool AdhdMode { get; set; } = true;
+
     /// <summary>Настройки управления (чувствительность, мёртвые зоны, подсказки, вибрация, удержание).</summary>
     public ControlsSettings Controls { get; set; } = new();
 
@@ -81,6 +88,7 @@ public sealed class GameSettings
         UiVolume = UiVolume,
         Muted = Muted,
         SpacePlasma = SpacePlasma,
+        AdhdMode = AdhdMode,
         Controls = Controls?.Clone() ?? new ControlsSettings(),
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
     };

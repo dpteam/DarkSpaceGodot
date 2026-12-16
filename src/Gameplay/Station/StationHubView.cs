@@ -252,6 +252,7 @@ public partial class StationHubView : Node3D
         ProcessMode = ProcessModeEnum.Always;
         SetProcessInput(true);
         EnsureBuilt();
+        SetupGuidanceUi();
         EnsureGuidePanel();
 
         if (!_startedOnce)
@@ -824,6 +825,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        SyncGuidanceVisibility();
         float dt = Mathf.Clamp((float)delta, 0.0f, MaxFrameDelta);
         _elapsed += dt;
 
@@ -858,6 +860,7 @@ public partial class StationHubView : Node3D
             UpdateInteraction(dt);
             HandleRoamActions(dt);
             UpdateHud(dt);
+            UpdateGuidance();
         }
     }
 

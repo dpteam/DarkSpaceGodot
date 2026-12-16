@@ -236,6 +236,7 @@ public partial class SystemFlightView : Node3D
         _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
         Controls.Reset(InputContext.Flight);
         SetupM0Ui();
+        SetupGuidanceUi();
         SetupShipInteriorUi();
 
         _netSession = NetSession.Instance;
@@ -1194,6 +1195,7 @@ public partial class SystemFlightView : Node3D
     public override void _Process(double delta)
     {
         _netClock += delta;
+        SyncGuidanceVisibility();
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
         if (_dockedHubOpen)
@@ -1497,6 +1499,7 @@ public partial class SystemFlightView : Node3D
         UpdatePingMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
         UpdateCuriosities(present);
+        UpdateGuidance(present, currentSnapshot);
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
     }
