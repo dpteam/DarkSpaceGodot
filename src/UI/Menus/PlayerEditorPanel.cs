@@ -65,6 +65,9 @@ public partial class PlayerEditorPanel : Control
     private const float PreviewHeight = 236f;
     private const float ColorPreviewHeight = 188f;
     private const float ColorStudioGap = 6f;
+    private const float AutoRotateToggleWidth = 134f;
+    private const float AutoRotateToggleHeight = 19f;
+    private const float AutoRotateToggleInset = 12f;
     private const float SwatchCell = 11f;
     private const float SwatchWidth = 10f;
     private const float SwatchHeight = 13f;
@@ -116,6 +119,9 @@ public partial class PlayerEditorPanel : Control
     private static readonly Color PreviewBackground = new(0.02f, 0.028f, 0.05f, 1f);
     private static readonly Color PreviewBorder = new(0f, 0.9f, 0.9f, 0.35f);
     private static readonly Color CameraHintColor = new(0f, 0.9f, 0.9f, 0.72f);
+    private static readonly Color ToggleOnBackground = new(0.03f, 0.08f, 0.05f, 0.92f);
+    private static readonly Color ToggleOffBackground = new(0.03f, 0.04f, 0.07f, 0.92f);
+    private static readonly Color ToggleOffColor = new(0.62f, 0.70f, 0.78f, 0.95f);
 
     private readonly record struct RowLayout(PilotEditorParameter? Parameter, int ParameterIndex, string Header, float Top, float Height);
 
@@ -123,6 +129,8 @@ public partial class PlayerEditorPanel : Control
     private readonly PilotAppearance _previewAppearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
     private PilotAppearance _appearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
     private PlayerEditorPreview3D? _preview;
+    private PlayerEditorPanelOverlay? _toggleOverlay;
+    private bool _hoverAutoRotate;
     private bool _previewAppearanceValid;
     private bool _open;
     private int _selectedIndex;
@@ -174,7 +182,11 @@ public partial class PlayerEditorPanel : Control
     /// <summary>Текущая дистанция камеры 3D-превью до цели.</summary>
     public float PreviewDistance => _previewCamera.Distance;
 
-    /// <summary>Включено ли авто-вращение 3D-превью (переключается <c>R</c>/Y или <see cref="TogglePreviewAutoRotate"/>).</summary>
+    /// <summary>
+    /// Включено ли авто-вращение 3D-превью. Единое состояние для видимого тумблера в превью
+    /// (клик мышью/тачем), клавиш <c>T</c>/<c>R</c>, геймпад-кнопок <c>Y</c>/<c>L3</c> и
+    /// <see cref="TogglePreviewAutoRotate"/>; по умолчанию включено.
+    /// </summary>
     public bool PreviewAutoRotate => _previewCamera.AutoRotate;
 
     /// <summary>Построена ли 3D-сцена превью (создаётся лениво при первом открытии панели).</summary>
@@ -219,7 +231,7 @@ public partial class PlayerEditorPanel : Control
         _hexErrorLeft = 0f;
         _cameraLeftHeld = false;
         _cameraRightHeld = false;
-        QueueRedraw();
+        QueueRedrawAll();
         return true;
     }
 
@@ -241,7 +253,7 @@ public partial class PlayerEditorPanel : Control
 
         ApplyAppearanceToStore();
         SyncPreviewAppearance();
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     /// <summary>
@@ -272,7 +284,7 @@ public partial class PlayerEditorPanel : Control
         ApplyAppearanceToStore();
         SyncPreviewAppearance();
         _rgbMode = -1;
-        QueueRedraw();
+        QueueRedrawAll();
         return true;
     }
 
@@ -319,12 +331,17 @@ public partial class PlayerEditorPanel : Control
         UpdatePreviewCamera();
     }
 
-    /// <summary>Переключает авто-вращение 3D-превью и возвращает новое состояние.</summary>
+    /// <summary>
+    /// Переключает авто-вращение 3D-превью (тот же тумблер, что <c>T</c>/<c>R</c>/клик/Y/L3)
+    /// и возвращает новое состояние. Ракурс, наклон и зум не сбрасываются; при выключении
+    /// колобок плавно останавливается на текущем угле.
+    /// </summary>
     /// <returns><see langword="true"/>, если авто-вращение включено.</returns>
     public bool TogglePreviewAutoRotate()
     {
         bool enabled = _previewCamera.ToggleAutoRotate();
-        QueueRedraw();
+        AudioDirector.PlayUi(UiCue.Click, -4f);
+        QueueRedrawAll();
         return enabled;
     }
 
@@ -362,7 +379,7 @@ public partial class PlayerEditorPanel : Control
         EnsurePreview();
         SyncPreviewAppearance(force: true);
         UpdatePreviewCamera();
-        QueueRedraw();
+        QueueRedrawAll();
         UiPortalTransition.Run(this, () =>
         {
             if (!_open)
@@ -377,7 +394,7 @@ public partial class PlayerEditorPanel : Control
             UpdatePreviewCamera();
             _preview?.SetActive(true);
             EnsureSelectionVisible();
-            QueueRedraw();
+            QueueRedrawAll();
         });
     }
 
@@ -416,7 +433,7 @@ public partial class PlayerEditorPanel : Control
             Visible = false;
             _preview?.SetActive(false);
             UiPortalTransition.ReleaseFocusInside(this);
-            QueueRedraw();
+            QueueRedrawAll();
         });
     }
 
@@ -434,7 +451,7 @@ public partial class PlayerEditorPanel : Control
         _dragSlider = -1;
         _selectedIndex = ((_selectedIndex + delta) % count + count) % count;
         EnsureSelectionVisible();
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     /// <summary>Изменяет значение выбранного параметра на шаг (влево/вправо, LB/RB).</summary>
@@ -474,7 +491,7 @@ public partial class PlayerEditorPanel : Control
             SyncPreviewAppearance();
         }
 
-        QueueRedraw();
+        QueueRedrawAll();
         return changed;
     }
 
@@ -519,7 +536,7 @@ public partial class PlayerEditorPanel : Control
             ShowStatus("СЛУЧАЙНЫЙ ОБРАЗ", PsxMenuTheme.Cyan);
         }
 
-        QueueRedraw();
+        QueueRedrawAll();
         return changed;
     }
 
@@ -540,7 +557,7 @@ public partial class PlayerEditorPanel : Control
         }
 
         _scrollPx = next;
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     /// <summary>Немедленно сохраняет текущую внешность в профиль (кнопка «Сохранить»).</summary>
@@ -559,7 +576,7 @@ public partial class PlayerEditorPanel : Control
             ShowStatus("ОШИБКА ЗАПИСИ", ErrorColor);
         }
 
-        QueueRedraw();
+        QueueRedrawAll();
         return saved;
     }
 
@@ -571,7 +588,7 @@ public partial class PlayerEditorPanel : Control
         PlayerProfileStore.Replace(_appearance);
         SyncPreviewAppearance();
         ShowStatus("СБРОШЕНО К ПИЛОТУ", Yellow);
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     /// <inheritdoc />
@@ -599,7 +616,7 @@ public partial class PlayerEditorPanel : Control
             _preview?.SetActive(true);
             _preview?.Advance(_time);
             _preview?.UpdateCamera(_previewCamera);
-            QueueRedraw();
+            QueueRedrawAll();
         }
         else
         {
@@ -626,7 +643,7 @@ public partial class PlayerEditorPanel : Control
             return;
         }
 
-        Key code = key.PhysicalKeycode is Key.Q or Key.E or Key.R ? key.PhysicalKeycode : key.Keycode;
+        Key code = key.PhysicalKeycode is Key.Q or Key.E or Key.R or Key.T ? key.PhysicalKeycode : key.Keycode;
         switch (code)
         {
             case Key.Q:
@@ -638,6 +655,8 @@ public partial class PlayerEditorPanel : Control
                 GetViewport()?.SetInputAsHandled();
                 break;
             case Key.R:
+            case Key.T:
+                // R (как раньше) и T — одна и та же кнопка-тумблер авто-вращения, без двух состояний.
                 if (key.Pressed && !key.Echo)
                 {
                     TogglePreviewAutoRotate();
@@ -739,6 +758,18 @@ public partial class PlayerEditorPanel : Control
         if (overPreview)
         {
             AcceptEvent();
+            if (GetAutoRotateToggleRect(panel).HasPoint(position))
+            {
+                // Клик по видимому тумблеру в углу превью: не начинаем орбиту, только переключаем вращение.
+                if (_hexEditing)
+                {
+                    CommitHexEdit();
+                }
+
+                TogglePreviewAutoRotate();
+                return;
+            }
+
             if (_hexEditing)
             {
                 CommitHexEdit();
@@ -825,7 +856,7 @@ public partial class PlayerEditorPanel : Control
         }
 
         EnsureSelectionVisible();
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     private void BeginOrbitDrag(MouseButton button, Vector2 position)
@@ -835,6 +866,7 @@ public partial class PlayerEditorPanel : Control
         _orbitTravel = 0f;
         _hoverRow = -1;
         _hoverButton = 0;
+        _hoverAutoRotate = false;
     }
 
     private void HandleOrbitDrag(InputEventMouseMotion motion)
@@ -867,7 +899,7 @@ public partial class PlayerEditorPanel : Control
         {
             _dragSlider = -1;
             AcceptEvent();
-            QueueRedraw();
+            QueueRedrawAll();
             return;
         }
 
@@ -905,7 +937,9 @@ public partial class PlayerEditorPanel : Control
             _previewCamera.RotateInput(stickX, -stickY, deltaSeconds);
         }
 
-        bool padAuto = Godot.Input.IsJoyButtonPressed(0, JoyButton.Y);
+        // Y — прежняя кнопка авто-вращения; L3 (нажатие левого стика) — свободная кнопка-дублёр для того же тумблера.
+        bool padAuto = Godot.Input.IsJoyButtonPressed(0, JoyButton.Y)
+            || Godot.Input.IsJoyButtonPressed(0, JoyButton.LeftStick);
         if (padAuto && !_padAutoRotateHeld)
         {
             TogglePreviewAutoRotate();
@@ -938,6 +972,7 @@ public partial class PlayerEditorPanel : Control
         _cameraLeftHeld = false;
         _cameraRightHeld = false;
         _padAutoRotateHeld = false;
+        _hoverAutoRotate = false;
     }
 
     private void ResetColorInteraction()
@@ -987,7 +1022,7 @@ public partial class PlayerEditorPanel : Control
                 UpdateHexPreviewFromBuffer();
             }
 
-            QueueRedraw();
+            QueueRedrawAll();
             GetViewport()?.SetInputAsHandled();
             return;
         }
@@ -1000,7 +1035,7 @@ public partial class PlayerEditorPanel : Control
             {
                 _hexBuffer = filtered;
                 UpdateHexPreviewFromBuffer();
-                QueueRedraw();
+                QueueRedrawAll();
             }
 
             GetViewport()?.SetInputAsHandled();
@@ -1017,7 +1052,7 @@ public partial class PlayerEditorPanel : Control
         {
             _hexBuffer += hexChar;
             UpdateHexPreviewFromBuffer();
-            QueueRedraw();
+            QueueRedrawAll();
         }
 
         GetViewport()?.SetInputAsHandled();
@@ -1114,7 +1149,7 @@ public partial class PlayerEditorPanel : Control
             _ => "ПАЛИТРА",
         };
         ShowStatus(status, PsxMenuTheme.Cyan);
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     private bool ApplyColor(PilotColorSlot slot, PilotColorValue color)
@@ -1131,7 +1166,7 @@ public partial class PlayerEditorPanel : Control
         _rgbMode = -1;
         ApplyAppearanceToStore();
         SyncPreviewAppearance();
-        QueueRedraw();
+        QueueRedrawAll();
         return true;
     }
 
@@ -1225,7 +1260,7 @@ public partial class PlayerEditorPanel : Control
         _appearance.SetColor(slot, current.WithChannel(channel, value, isCustom: true));
         ApplyAppearanceToStore();
         SyncPreviewAppearance();
-        QueueRedraw();
+        QueueRedrawAll();
     }
 
     private bool TryGetSelectedColorSlot(out PilotColorSlot slot)
@@ -1324,6 +1359,12 @@ public partial class PlayerEditorPanel : Control
     private static Color ToColor(PilotColorValue color)
         => new(color.R / 255f, color.G / 255f, color.B / 255f, 1f);
 
+    private void QueueRedrawAll()
+    {
+        QueueRedraw();
+        _toggleOverlay?.QueueRedraw();
+    }
+
     private void EnsurePreview()
     {
         if (_preview is not null)
@@ -1333,6 +1374,15 @@ public partial class PlayerEditorPanel : Control
 
         _preview = new PlayerEditorPreview3D();
         AddChild(_preview.View);
+        _toggleOverlay = new PlayerEditorPanelOverlay
+        {
+            Name = "AutoRotateOverlay",
+            MouseFilter = MouseFilterEnum.Ignore,
+            FocusMode = FocusModeEnum.None,
+            DrawRequested = DrawAutoRotateToggle,
+        };
+        AddChild(_toggleOverlay);
+        _toggleOverlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         UpdatePreviewBounds();
         UpdatePreviewCamera();
     }
@@ -1882,8 +1932,59 @@ public partial class PlayerEditorPanel : Control
     {
         bool gamepad = PromptFormatter.IsGamepad(Controls.HintDevice);
         return gamepad
-            ? "3D-камера: правый стик — вращать/наклон · Y — авто-вращение"
-            : "3D-камера: Q/E или мышь — вращать · колесо — зум · R — авто-вращение";
+            ? "3D-камера: правый стик — вращать/наклон · Y/L3 или тумблер — вращение вкл/выкл"
+            : "3D-камера: Q/E или мышь — вращать · колесо — зум · R/T или тумблер — вращение вкл/выкл";
+    }
+
+    private void DrawAutoRotateToggle(CanvasItem canvas)
+    {
+        Rect2 rect = GetAutoRotateToggleRect(GetPanelRect());
+        bool enabled = _previewCamera.AutoRotate;
+        bool gamepad = PromptFormatter.IsGamepad(Controls.HintDevice);
+        Color border = _hoverAutoRotate ? Yellow : enabled ? PsxMenuTheme.Green : ToggleOffColor;
+        Color background = _hoverAutoRotate
+            ? ButtonHoverBackground
+            : enabled ? ToggleOnBackground : ToggleOffBackground;
+        canvas.DrawRect(rect, background);
+        canvas.DrawRect(rect, border, false, 1f);
+
+        var indicator = new Rect2(rect.Position.X + 5f, rect.Position.Y + 5.5f, 8f, 8f);
+        if (enabled)
+        {
+            canvas.DrawRect(indicator, PsxMenuTheme.Green);
+        }
+        else
+        {
+            canvas.DrawRect(indicator, ToggleOffColor, false, 1f);
+        }
+
+        Font? font = ThemeDB.FallbackFont;
+        if (font is null)
+        {
+            return;
+        }
+
+        string label = enabled ? "ВРАЩЕНИЕ: ВКЛ" : "ВРАЩЕНИЕ: ВЫКЛ";
+        float hotkeyWidth = 15f;
+        float labelX = rect.Position.X + 17f;
+        float labelWidth = MathF.Max(10f, rect.Size.X - 17f - hotkeyWidth - 4f);
+        float baseline = rect.Position.Y + 13.5f;
+        canvas.DrawString(
+            font,
+            new Vector2(labelX, baseline),
+            RunUiFormat.FitSingleLine(font, label, labelWidth, SmallLabelFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SmallLabelFont,
+            enabled ? PsxMenuTheme.Green : SelectedRowText);
+        canvas.DrawString(
+            font,
+            new Vector2(rect.Position.X + rect.Size.X - hotkeyWidth - 4f, baseline),
+            gamepad ? "Y" : "T",
+            HorizontalAlignment.Right,
+            hotkeyWidth,
+            SmallLabelFont,
+            _hoverAutoRotate ? Yellow : PsxMenuTheme.TextDim);
     }
 
     private void DrawButton(Font font, Rect2 rect, string text, Color border, bool hovered, bool primary)
@@ -1973,14 +2074,17 @@ public partial class PlayerEditorPanel : Control
             swatchHover = FindSwatchAt(panel, position);
         }
 
-        int row = button == 0 && studioHover == 0 && swatchHover < 0 ? FindRowAt(position) : -1;
-        if (row != _hoverRow || button != _hoverButton || studioHover != _hoverStudio || swatchHover != _hoverSwatch)
+        bool overToggle = button == 0 && GetAutoRotateToggleRect(panel).HasPoint(position);
+        int row = button == 0 && studioHover == 0 && swatchHover < 0 && !overToggle ? FindRowAt(position) : -1;
+        if (row != _hoverRow || button != _hoverButton || studioHover != _hoverStudio || swatchHover != _hoverSwatch
+            || overToggle != _hoverAutoRotate)
         {
             _hoverRow = row;
             _hoverButton = button;
             _hoverStudio = studioHover;
             _hoverSwatch = swatchHover;
-            QueueRedraw();
+            _hoverAutoRotate = overToggle;
+            QueueRedrawAll();
         }
     }
 
@@ -2106,6 +2210,16 @@ public partial class PlayerEditorPanel : Control
             panel.Position.Y + ContentTopOffset + PreviewTopGap,
             MathF.Max(1f, rightRight - rightX),
             CurrentPreviewHeight);
+    }
+
+    private Rect2 GetAutoRotateToggleRect(Rect2 panel)
+    {
+        Rect2 preview = GetPreviewRect(panel);
+        return new Rect2(
+            preview.Position.X + AutoRotateToggleInset,
+            preview.Position.Y + AutoRotateToggleInset,
+            AutoRotateToggleWidth,
+            AutoRotateToggleHeight);
     }
 
     private static Rect2 GetCloseButtonRect(Rect2 panel)

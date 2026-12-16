@@ -22,6 +22,7 @@ public sealed class PlayerEditorPreviewCameraTests
         Assert.Equal(camera.TargetPitch, camera.Pitch);
         Assert.Equal(camera.TargetDistance, camera.Distance);
         Assert.True(camera.AutoRotate);
+        Assert.True(PilotPreviewCamera.DefaultAutoRotate);
         Assert.InRange(camera.Yaw, -MathF.PI, MathF.PI);
         Assert.InRange(camera.Pitch, PilotPreviewCamera.MinPitch, PilotPreviewCamera.MaxPitch);
         Assert.InRange(camera.Distance, PilotPreviewCamera.MinDistance, PilotPreviewCamera.MaxDistance);
@@ -246,6 +247,130 @@ public sealed class PlayerEditorPreviewCameraTests
         camera.SnapToTarget();
         Assert.Equal(camera.TargetYaw, camera.Yaw);
         Assert.Equal(camera.TargetPitch, camera.Pitch);
+    }
+
+    [Fact]
+    public void AutoRotate_ToggleOff_FreezesTarget_StopsSmoothly_AtFrozenAngle_AndResumes()
+    {
+        var camera = new PilotPreviewCamera();
+        for (int i = 0; i < 10; i++)
+        {
+            camera.Advance(0.05f);
+        }
+
+        float yawBefore = camera.Yaw;
+        float targetBefore = camera.TargetYaw;
+        float leadBefore = MathF.Abs(PilotPreviewCamera.WrapAngleDelta(targetBefore - yawBefore));
+        Assert.True(leadBefore > 0.0f);
+
+        // Тумблер (как и R/T/Y/L3) выключает авто-вращение и не сбрасывает ракурс.
+        Assert.False(camera.ToggleAutoRotate());
+        Assert.False(camera.AutoRotate);
+
+        camera.Advance(0.05f);
+        Assert.Equal(targetBefore, camera.TargetYaw);
+        float firstStep = MathF.Abs(PilotPreviewCamera.WrapAngleDelta(camera.Yaw - yawBefore));
+        Assert.True(firstStep > 0.0f);
+        Assert.True(firstStep < leadBefore, "Камера должна плавно дотормозить к замороженной цели, без рывка на весь остаток.");
+
+        for (int i = 0; i < 60; i++)
+        {
+            camera.Advance(0.05f);
+        }
+
+        Assert.Equal(targetBefore, camera.TargetYaw);
+        Assert.Equal(camera.TargetYaw, camera.Yaw, 0.001f);
+        float stoppedYaw = camera.Yaw;
+        float stoppedPitch = camera.Pitch;
+        float stoppedDistance = camera.Distance;
+
+        // Пока вращение выключено, угол не дрейфует даже на длинных шагах времени.
+        camera.Advance(0.25f);
+        camera.Advance(0.25f);
+        Assert.Equal(stoppedYaw, camera.Yaw, 0.00001f);
+        Assert.Equal(stoppedPitch, camera.Pitch, 0.00001f);
+        Assert.Equal(stoppedDistance, camera.Distance, 0.00001f);
+
+        // Повторное включение продолжает вращение с того же места с прежней медленной скоростью.
+        Assert.True(camera.ToggleAutoRotate());
+        float resumeTarget = camera.TargetYaw;
+        camera.Advance(0.1f);
+        float resumeStep = PilotPreviewCamera.WrapAngleDelta(camera.TargetYaw - resumeTarget);
+        Assert.Equal(PilotPreviewCamera.AutoRotateSpeed * 0.1f, resumeStep, 0.0005f);
+        Assert.True(resumeStep > 0.0f);
+    }
+
+    [Fact]
+    public void AutoRotate_Off_KeepsManualOrbitZoomAndPitch_AndToggleDoesNotResetView()
+    {
+        var camera = new PilotPreviewCamera();
+        camera.SetAutoRotate(false);
+
+        camera.OrbitBy(0.4f, 0.15f);
+        camera.ZoomBy(2.0f);
+        camera.RotateInput(1.0f, -0.5f, 0.1f);
+        for (int i = 0; i < 60; i++)
+        {
+            camera.Advance(0.05f);
+        }
+
+        float yaw = camera.Yaw;
+        float pitch = camera.Pitch;
+        float distance = camera.Distance;
+        Assert.NotEqual(PilotPreviewCamera.DefaultYaw, yaw);
+        Assert.NotEqual(PilotPreviewCamera.DefaultDistance, distance);
+        Assert.NotEqual(0.0f, pitch, 0.0001f);
+
+        // Toggle (R/T/клик/Y) не трогает текущие углы, наклон и дистанцию — ни при выключении, ни при включении.
+        Assert.True(camera.ToggleAutoRotate());
+        Assert.Equal(yaw, camera.Yaw);
+        Assert.Equal(pitch, camera.Pitch);
+        Assert.Equal(distance, camera.Distance);
+
+        Assert.False(camera.ToggleAutoRotate());
+        Assert.Equal(yaw, camera.Yaw);
+        Assert.Equal(pitch, camera.Pitch);
+        Assert.Equal(distance, camera.Distance);
+
+        // Ручная орбита и зум продолжают работать и при выключенном авто-вращении.
+        camera.OrbitBy(0.3f, -0.1f);
+        camera.ZoomBy(-1.0f);
+        for (int i = 0; i < 60; i++)
+        {
+            camera.Advance(0.05f, suspendAutoRotate: true);
+        }
+
+        Assert.NotEqual(yaw, camera.Yaw, 0.001f);
+        Assert.True(camera.Distance > distance);
+        Assert.Equal(camera.TargetYaw, camera.Yaw, 0.001f);
+        Assert.Equal(camera.TargetDistance, camera.Distance, 0.001f);
+    }
+
+    [Fact]
+    public void AutoRotate_ToggleIsSingleSourceOfTruth_ForR_T_ClickAndGamepad()
+    {
+        var camera = new PilotPreviewCamera();
+        Assert.True(camera.AutoRotate);
+
+        // R, T, клик по тумблеру и геймпад-кнопка вызывают один и тот же ToggleAutoRotate:
+        // состояния всегда согласованы, противоположного «второго» флага нет.
+        for (int i = 0; i < 4; i++)
+        {
+            bool before = camera.AutoRotate;
+            bool after = camera.ToggleAutoRotate();
+            Assert.Equal(!before, after);
+            Assert.Equal(after, camera.AutoRotate);
+        }
+
+        camera.SetAutoRotate(false);
+        Assert.False(camera.AutoRotate);
+        Assert.True(camera.ToggleAutoRotate());
+        Assert.True(camera.AutoRotate);
+        camera.SetAutoRotate(true);
+        Assert.False(camera.ToggleAutoRotate());
+        Assert.False(camera.AutoRotate);
+        camera.SetAutoRotate(true);
+        Assert.True(camera.AutoRotate);
     }
 
     [Fact]

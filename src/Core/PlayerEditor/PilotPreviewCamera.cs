@@ -42,7 +42,11 @@ public sealed class PilotPreviewCamera
     public const float DefaultDistance = 4.4f;
 
     /// <summary>Скорость медленного авто-вращения (радиан в секунду, ~31.5°/с).</summary>
+    /// <remarks>Пока авто-вращение выключено тумблером (мышь/<c>T</c>/<c>R</c>/геймпад), шаг равен нулю.</remarks>
     public const float AutoRotateSpeed = 0.55f;
+
+    /// <summary>Состояние авто-вращения по умолчанию при первом открытии панели редактора.</summary>
+    public const bool DefaultAutoRotate = true;
 
     /// <summary>Скорость вращения клавишами Q/E или правым стиком (радиан в секунду).</summary>
     public const float RotateSpeed = 1.8f;
@@ -79,8 +83,12 @@ public sealed class PilotPreviewCamera
     /// <summary>Целевая дистанция (к ней плавно подтягивается <see cref="Distance"/>).</summary>
     public float TargetDistance { get; private set; } = DefaultDistance;
 
-    /// <summary>Включено ли медленное авто-вращение (turntable) вокруг персонажа.</summary>
-    public bool AutoRotate { get; private set; } = true;
+    /// <summary>
+    /// Включено ли медленное авто-вращение (turntable) вокруг персонажа. Единое состояние для
+    /// тумблера в панели, клавиш <c>T</c>/<c>R</c> и кнопки геймпада; выключение замораживает
+    /// <see cref="TargetYaw"/>, и камера плавно останавливается на текущем угле.
+    /// </summary>
+    public bool AutoRotate { get; private set; } = DefaultAutoRotate;
 
     /// <summary>Нормализует угол в диапазон <c>[-π, π)</c>; нечисловые значения дают 0.</summary>
     /// <param name="radians">Угол в радианах.</param>
@@ -205,7 +213,12 @@ public sealed class PilotPreviewCamera
         TargetDistance = ClampDistance(TargetDistance * factor);
     }
 
-    /// <summary>Переключает авто-вращение и возвращает новое состояние.</summary>
+    /// <summary>
+    /// Переключает авто-вращение и возвращает новое состояние. Единственный способ смены
+    /// состояния для тумблера, <c>T</c>, <c>R</c> и геймпад-кнопки — противоположных состояний
+    /// не возникает. Текущие углы, наклон и дистанция не сбрасываются; при выключении
+    /// <see cref="TargetYaw"/> замораживается и <see cref="Advance"/> плавно доводит до него камеру.
+    /// </summary>
     /// <returns><see langword="true"/>, если авто-вращение включено.</returns>
     public bool ToggleAutoRotate()
     {
@@ -213,7 +226,7 @@ public sealed class PilotPreviewCamera
         return AutoRotate;
     }
 
-    /// <summary>Включает или выключает авто-вращение явно.</summary>
+    /// <summary>Включает или выключает авто-вращение явно, не сбрасывая ракурс и зум.</summary>
     /// <param name="enabled">Новое состояние.</param>
     public void SetAutoRotate(bool enabled)
     {
