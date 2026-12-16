@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using DarkSpace.Audio;
@@ -79,6 +80,10 @@ public partial class MainMenu : Control
     private AchievementPanel _achievementsPanel = null!;
     private AchievementToastOverlay _achievementToast = null!;
     private Button _achievementsButton = null!;
+    private Control _menu = null!;
+    private MainMenuLayoutResult _menuLayout = null!;
+    private readonly Dictionary<MainMenuItemId, Button> _menuButtons = new();
+    private readonly Dictionary<MainMenuSection, MenuSectionHeader> _sectionHeaders = new();
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
     private Button _loadButton = null!;
@@ -128,37 +133,23 @@ public partial class MainMenu : Control
 
         _title = GetNode<MenuTitle>("Layout/Title");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
+        _menu = GetNode<Control>("Layout/Menu");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
-        _loadButton = new PsxMenuButton
-        {
-            Name = "LoadButton",
-            Text = MenuContinueLabel.LoadSlots,
-            TooltipText = MenuContinueLabel.LoadSlotsTooltip,
-            CustomMinimumSize = new Vector2(210f, 30f),
-            SizeFlagsHorizontal = SizeFlags.ShrinkBegin,
-        };
-        _loadButton.AddThemeFontSizeOverride("font_size", 14);
-        VBoxContainer menuBox = GetNode<VBoxContainer>("Layout/Menu");
-        menuBox.AddChild(_loadButton);
-        menuBox.MoveChild(_loadButton, _continueButton.GetIndex() + 1);
+        _loadButton = GetNode<Button>("Layout/Menu/LoadButton");
+        _loadButton.Text = MenuContinueLabel.LoadSlots;
+        _loadButton.TooltipText = MenuContinueLabel.LoadSlotsTooltip;
         _multiplayerButton = GetNode<Button>("Layout/Menu/MultiplayerButton");
         _weeklyButton = GetNode<Button>("Layout/Menu/WeeklyButton");
         _playerEditorButton = GetNode<Button>("Layout/Menu/PlayerEditorButton");
-        _achievementsButton = new PsxMenuButton
-        {
-            Name = "AchievementsButton",
-            Text = "Достижения",
-            TooltipText = "Открытые достижения, награды и прогресс пилота",
-            CustomMinimumSize = new Vector2(210f, 30f),
-            SizeFlagsHorizontal = SizeFlags.ShrinkBegin,
-        };
-        _achievementsButton.AddThemeFontSizeOverride("font_size", 14);
-        menuBox.AddThemeConstantOverride("separation", 3);
-        menuBox.AddChild(_achievementsButton);
-        menuBox.MoveChild(_achievementsButton, _playerEditorButton.GetIndex() + 1);
+        _achievementsButton = GetNode<Button>("Layout/Menu/AchievementsButton");
+        _achievementsButton.TooltipText = "Открытые достижения, награды и прогресс пилота";
         _settingsButton = GetNode<Button>("Layout/Menu/SettingsButton");
         _whatsNewButton = GetNode<Button>("Layout/Menu/WhatsNewButton");
         _versionLabel = GetNode<Label>("VersionLabel");
+
+        CreateMenuSectionHeaders();
+        RegisterMenuButtons();
+        ApplyMenuLayout();
 
         string gameVersion = ReadGameVersion();
         _versionLabel.Text = WhatsNewCatalog.VersionBadge(gameVersion);
@@ -248,9 +239,268 @@ public partial class MainMenu : Control
         RefreshBackground();
         Log.Info("MainMenu", "Главное меню загружено.");
 
-        GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
+        FocusDefaultMenuButton();
         ResumePendingLoad();
     }
+
+    /// <summary>
+    /// Создаёт процедурные заголовки смысловых секций («ИГРА», «МИР И ТВОРЧЕСТВО», «СИСТЕМА»)
+    /// и кладёт их в общий слой меню: позиции и размеры задаёт <see cref="MainMenuLayout"/>.
+    /// </summary>
+    private void CreateMenuSectionHeaders()
+    {
+        foreach (MainMenuSection section in Enum.GetValues<MainMenuSection>())
+        {
+            var header = new MenuSectionHeader
+            {
+                Name = $"Section{section}",
+                Title = MainMenuLayout.SectionTitle(section),
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            _menu.AddChild(header);
+            _sectionHeaders[section] = header;
+        }
+    }
+
+    /// <summary>
+    /// Связывает идентификаторы раскладки с реальными кнопками сцены, чтобы применить
+    /// прямоугольники <see cref="MainMenuLayout"/> без поиска узлов по имени на каждый вызов.
+    /// </summary>
+    private void RegisterMenuButtons()
+    {
+        _menuButtons.Clear();
+        _menuButtons[MainMenuItemId.Continue] = _continueButton;
+        _menuButtons[MainMenuItemId.NewGame] = GetNode<Button>("Layout/Menu/NewGameButton");
+        _menuButtons[MainMenuItemId.Load] = _loadButton;
+        _menuButtons[MainMenuItemId.Multiplayer] = _multiplayerButton;
+        _menuButtons[MainMenuItemId.PlayerEditor] = _playerEditorButton;
+        _menuButtons[MainMenuItemId.Achievements] = _achievementsButton;
+        _menuButtons[MainMenuItemId.WeeklyGathering] = _weeklyButton;
+        _menuButtons[MainMenuItemId.WhatsNew] = _whatsNewButton;
+        _menuButtons[MainMenuItemId.Settings] = _settingsButton;
+        _menuButtons[MainMenuItemId.Guide] = GetNode<Button>("Layout/Menu/GuideButton");
+        _menuButtons[MainMenuItemId.Quit] = GetNode<Button>("Layout/Menu/QuitButton");
+    }
+
+    /// <summary>
+    /// Переносит чистую раскладку <see cref="MainMenuLayout"/> в узлы: заголовок, секции,
+    /// прямоугольники и размеры шрифтов кнопок. При нехватке высоты модель уже уплотнила
+    /// размеры, поэтому меню не заезжает на строку подсказок.
+    /// </summary>
+    private void ApplyMenuLayout()
+    {
+        _menuLayout = MainMenuLayout.Compute();
+
+        MainMenuRect title = _menuLayout.TitleRect;
+        _title.Position = new Vector2(title.X, title.Y);
+        _title.Size = new Vector2(title.Width, title.Height);
+
+        foreach (MainMenuSectionLayout section in _menuLayout.Sections)
+        {
+            if (!_sectionHeaders.TryGetValue(section.Section, out MenuSectionHeader? header))
+            {
+                continue;
+            }
+
+            header.Position = new Vector2(section.HeaderRect.X, section.HeaderRect.Y);
+            header.Size = new Vector2(section.HeaderRect.Width, section.HeaderRect.Height);
+            header.FontSize = _menuLayout.SectionFontSize;
+        }
+
+        foreach (MainMenuItemLayout item in _menuLayout.Items)
+        {
+            if (!_menuButtons.TryGetValue(item.Id, out Button? button))
+            {
+                continue;
+            }
+
+            button.Position = new Vector2(item.Rect.X, item.Rect.Y);
+            button.Size = new Vector2(item.Rect.Width, item.Rect.Height);
+            button.AddThemeFontSizeOverride("font_size", _menuLayout.ButtonFontSize);
+        }
+
+        if (!_menuLayout.Fits)
+        {
+            Log.Warning(
+                "MainMenu",
+                $"Список меню не помещается над подсказками: масштаб {_menuLayout.Scale:0.00}, " +
+                $"низ {_menuLayout.MenuBounds.Bottom:0.#} px.");
+        }
+    }
+
+    /// <summary>
+    /// Ставит фокус на первый доступный пункт: «Продолжить», если сохранение есть,
+    /// иначе «Новая игра». Подпись «Продолжить» при этом остаётся честной.
+    /// </summary>
+    private void FocusDefaultMenuButton()
+    {
+        Button target = _continueButton.Disabled
+            ? GetNode<Button>("Layout/Menu/NewGameButton")
+            : _continueButton;
+        target.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
+    /// <summary>
+    /// Обновляет доступность фокуса у кнопок, зависящих от сохранения: недоступный пункт
+    /// не должен ловить фокус клавиатуры/геймпада при проходе по списку.
+    /// </summary>
+    private void RefreshMenuFocusModes()
+    {
+        _continueButton.FocusMode = _continueButton.Disabled
+            ? Control.FocusModeEnum.None
+            : Control.FocusModeEnum.All;
+        _loadButton.FocusMode = _loadButton.Disabled
+            ? Control.FocusModeEnum.None
+            : Control.FocusModeEnum.All;
+    }
+
+    /// <summary>
+    /// Задаёт явные соседи фокуса по геометрии раскладки: стрелки ходят по строкам и колонкам
+    /// сверху вниз, а не «куда ближе» (иначе из левой колонки правая стрелка могла прыгнуть
+    /// на широкую кнопку соседней строки). Недоступные пункты пропускаются; на краях списка
+    /// фокус остаётся на месте.
+    /// </summary>
+    private void RefreshFocusNeighbors()
+    {
+        if (_menuLayout is null)
+        {
+            return;
+        }
+
+        var rows = new List<List<MainMenuItemLayout>>();
+        foreach (MainMenuSectionLayout section in _menuLayout.Sections)
+        {
+            var byRow = new SortedDictionary<int, List<MainMenuItemLayout>>();
+            foreach (MainMenuItemLayout item in section.Items)
+            {
+                if (!byRow.TryGetValue(item.Row, out List<MainMenuItemLayout>? row))
+                {
+                    row = new List<MainMenuItemLayout>(2);
+                    byRow[item.Row] = row;
+                }
+
+                row.Add(item);
+            }
+
+            foreach (List<MainMenuItemLayout> row in byRow.Values)
+            {
+                row.Sort((left, right) => left.Column.CompareTo(right.Column));
+                rows.Add(row);
+            }
+        }
+
+        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+        {
+            List<MainMenuItemLayout> row = rows[rowIndex];
+            for (int columnIndex = 0; columnIndex < row.Count; columnIndex++)
+            {
+                MainMenuItemLayout item = row[columnIndex];
+                if (!_menuButtons.TryGetValue(item.Id, out Button? button))
+                {
+                    continue;
+                }
+
+                Button top = ResolveFocusControl(
+                    button,
+                    FindVerticalNeighbor(rows, rowIndex, columnIndex, -1));
+                Button bottom = ResolveFocusControl(
+                    button,
+                    FindVerticalNeighbor(rows, rowIndex, columnIndex, 1));
+                Button left = ResolveFocusControl(
+                    button,
+                    FindHorizontalNeighbor(row, columnIndex, -1));
+                Button right = ResolveFocusControl(
+                    button,
+                    FindHorizontalNeighbor(row, columnIndex, 1));
+
+                button.FocusNeighborTop = top.GetPath();
+                button.FocusNeighborBottom = bottom.GetPath();
+                button.FocusNeighborLeft = left.GetPath();
+                button.FocusNeighborRight = right.GetPath();
+            }
+        }
+    }
+
+    private MainMenuItemLayout? FindVerticalNeighbor(
+        IReadOnlyList<List<MainMenuItemLayout>> rows,
+        int rowIndex,
+        int columnIndex,
+        int direction)
+    {
+        MainMenuItemLayout current = rows[rowIndex][columnIndex];
+        for (int next = rowIndex + direction; next >= 0 && next < rows.Count; next += direction)
+        {
+            List<MainMenuItemLayout> candidates = EnabledItems(rows[next]);
+            if (candidates.Count == 0)
+            {
+                continue;
+            }
+
+            if (candidates.Count == 1)
+            {
+                return candidates[0];
+            }
+
+            float currentCenter = current.Rect.X + (current.Rect.Width * 0.5f);
+            MainMenuItemLayout best = candidates[0];
+            float bestDistance = float.PositiveInfinity;
+            foreach (MainMenuItemLayout candidate in candidates)
+            {
+                float candidateCenter = candidate.Rect.X + (candidate.Rect.Width * 0.5f);
+                float distance = MathF.Abs(candidateCenter - currentCenter);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = candidate;
+                }
+            }
+
+            return best;
+        }
+
+        return null;
+    }
+
+    private MainMenuItemLayout? FindHorizontalNeighbor(
+        IReadOnlyList<MainMenuItemLayout> row,
+        int columnIndex,
+        int direction)
+    {
+        for (int next = columnIndex + direction; next >= 0 && next < row.Count; next += direction)
+        {
+            MainMenuItemLayout candidate = row[next];
+            if (IsMenuButtonEnabled(candidate.Id))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private List<MainMenuItemLayout> EnabledItems(IReadOnlyList<MainMenuItemLayout> row)
+    {
+        var enabled = new List<MainMenuItemLayout>(row.Count);
+        foreach (MainMenuItemLayout item in row)
+        {
+            if (IsMenuButtonEnabled(item.Id))
+            {
+                enabled.Add(item);
+            }
+        }
+
+        return enabled;
+    }
+
+    private bool IsMenuButtonEnabled(MainMenuItemId id)
+        => _menuButtons.TryGetValue(id, out Button? button)
+            && !button.Disabled
+            && button.FocusMode != Control.FocusModeEnum.None;
+
+    private Button ResolveFocusControl(Button current, MainMenuItemLayout? target)
+        => target is { } item && _menuButtons.TryGetValue(item.Id, out Button? button)
+            ? button
+            : current;
 
     /// <summary>
     /// Применяет сохранённые настройки, влияющие на запуск: PS1-эффект, полноэкранный режим,
@@ -288,7 +538,7 @@ public partial class MainMenu : Control
         _whatsNewButton.Pressed += OnWhatsNew;
         GetNode<Button>("Layout/Menu/QuitButton").Pressed += OnQuitPressed;
 
-        foreach (Node child in GetNode("Layout/Menu").GetChildren())
+        foreach (Node child in _menu.GetChildren())
         {
             if (child is not PsxMenuButton button)
             {
@@ -1311,6 +1561,8 @@ public partial class MainMenu : Control
         _continueButton.Text = MenuContinueLabel.ButtonText(hasSave);
         _continueButton.TooltipText = MenuContinueLabel.Tooltip(hasSave);
         _loadButton.Disabled = !hasSave;
+        RefreshMenuFocusModes();
+        RefreshFocusNeighbors();
     }
 
     /// <summary>Открывает список слотов для загрузки (кнопка «Загрузить»).</summary>
