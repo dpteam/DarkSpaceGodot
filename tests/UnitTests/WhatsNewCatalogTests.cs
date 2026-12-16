@@ -83,7 +83,7 @@ public sealed class WhatsNewCatalogTests
         Assert.Equal(WhatsNewCatalog.DefaultVersion, WhatsNewCatalog.NormalizeVersion(null));
         Assert.Equal(WhatsNewCatalog.DefaultVersion, WhatsNewCatalog.NormalizeVersion("   "));
         Assert.Equal(WhatsNewCatalog.DefaultVersion, WhatsNewCatalog.NormalizeVersion("\t\n"));
-        Assert.Equal("0.2.1-Alpha2", WhatsNewCatalog.NormalizeVersion("  0.2.1-Alpha2  "));
+        Assert.Equal("0.2.2", WhatsNewCatalog.NormalizeVersion("  0.2.2  "));
         Assert.Equal("0.2.1 Alpha2", WhatsNewCatalog.NormalizeVersion("0.2.1\n Alpha2"));
         Assert.Equal("0.2.1 Alpha2", WhatsNewCatalog.NormalizeVersion("0.2.1\0 Alpha2"));
 
@@ -95,9 +95,9 @@ public sealed class WhatsNewCatalogTests
     [Fact]
     public void VersionBadgeAndLabel_UseNormalizedVersion()
     {
-        Assert.Equal("v0.2.1-Alpha2", WhatsNewCatalog.VersionBadge(null));
+        Assert.Equal("v0.2.2", WhatsNewCatalog.VersionBadge(null));
         Assert.Equal("v1.2.3", WhatsNewCatalog.VersionBadge(" 1.2.3 "));
-        Assert.Equal("версия 0.2.1-Alpha2", WhatsNewCatalog.VersionLabel(""));
+        Assert.Equal("версия 0.2.2", WhatsNewCatalog.VersionLabel(""));
     }
 
     [Fact]
