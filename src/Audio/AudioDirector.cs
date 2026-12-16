@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Karaoke;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -70,6 +71,11 @@ public partial class AudioDirector : Node
     private const int SpatialElevationMaxIndex = 8;
     private const int SpatialDistanceMaxIndex = 64;
     private const float VoiceSpatialAzimuthRange = 0.5f;
+    private const int HubVariantSlots = 4;
+    private const float HubStepThrottleSeconds = 0.055f;
+    private const float HubDoorThrottleSeconds = 0.15f;
+    private const float HubKaraokeHitThrottleSeconds = 0.025f;
+    private const float HubKaraokeMissThrottleSeconds = 0.12f;
 
     private static readonly UiCue[] StartupUiCues =
     {
@@ -163,6 +169,9 @@ public partial class AudioDirector : Node
     private readonly AudioStreamPlayer[] _spatialPlayers = new AudioStreamPlayer[SpatialPoolSize];
     private readonly Dictionary<SpatialCacheKey, AudioStreamWav> _spatialCache = new();
     private readonly AudioStreamWav?[,] _hullSpaceEvents = new AudioStreamWav?[3, SpaceEventVariantCount];
+    private readonly float[] _hubLastTime = new float[Enum.GetValues<HubCue>().Length];
+    private readonly AudioStreamWav?[,] _hubStreams = new AudioStreamWav?[Enum.GetValues<HubCue>().Length, HubVariantSlots];
+    private readonly AudioStreamWav?[] _karaokeLoops = new AudioStreamWav?[KaraokeCatalog.SongCount];
     private readonly HrtfSpatializer _hrtf = new(PlatformProfile.LowSpec ? HrtfSettings.LowSpec : HrtfSettings.Headphones);
     private readonly List<AudioStreamPlayer> _allPlayers = new();
 
@@ -172,6 +181,7 @@ public partial class AudioDirector : Node
     private AudioStreamPlayer _portalAbsorbPlayer = null!;
     private AudioStreamPlayer _portalImpactPlayer = null!;
     private AudioStreamPlayer _portalReleasePlayer = null!;
+    private AudioStreamPlayer _karaokePlayer = null!;
     private FadeChannel _portalHold = null!;
     private FadeChannel _menuChannel = null!;
     private FadeChannel _menuPreviewChannel = null!;
@@ -192,6 +202,7 @@ public partial class AudioDirector : Node
     private DeterministicRandom _sfxRng = new(AudioSeeds.SpaceRoot ^ 0x5F0F0UL);
     private DeterministicRandom _spaceSchedulerRng = new(AudioSeeds.SpaceRoot);
     private DeterministicRandom _voiceRng = new(AudioSeeds.UiRoot ^ 0x564F_4943UL);
+    private DeterministicRandom _hubRng = new(AudioSeeds.UiRoot ^ 0x4855_4241UL);
 
     private bool _menuWanted;
     private bool _spaceWanted;
@@ -430,6 +441,37 @@ public partial class AudioDirector : Node
     public static void PlayOneShot(string clipId, float volumeDb = 0f, float pitchScale = 1f)
     {
         Instance?.HandlePlayOneShot(clipId, volumeDb, pitchScale);
+    }
+
+    /// <summary>
+    /// Проигрывает короткий процедурный звук хаба/караоке (шаги, двери, створки шлюза, метроном,
+    /// отклики ритм-игры, аплодисменты). Шаги и двери идут на шину <c>Combat</c> (группа «Эффекты»),
+    /// отклики караоке — на шину <c>UI</c> (группа «Интерфейс»). В headless — no-op.
+    /// </summary>
+    /// <param name="cue">Звук <see cref="HubCue"/>.</param>
+    /// <param name="volumeDb">Дополнительная громкость в dB.</param>
+    /// <param name="pitchScale">Множитель высоты/скорости (1 — норма).</param>
+    /// <param name="variant">Вариант тембра (−1 — выбрать детерминированно; для <see cref="HubCue.StepTile"/> 0..3).</param>
+    public static void PlayHubCue(HubCue cue, float volumeDb = 0f, float pitchScale = 1f, int variant = -1)
+    {
+        Instance?.HandlePlayHubCue(cue, volumeDb, pitchScale, variant);
+    }
+
+    /// <summary>
+    /// Запускает (или переключает) бесшовный луп аккомпанемента песни караоке на шине <c>Menu</c>
+    /// (группа «Музыка / меню»). Луп бейкается лениво при первом запуске песни; в headless — no-op.
+    /// </summary>
+    /// <param name="songIndex">Индекс песни (нормализуется по каталогу).</param>
+    /// <param name="volumeDb">Дополнительная громкость в dB.</param>
+    public static void PlayKaraokeLoop(int songIndex, float volumeDb = 0f)
+    {
+        Instance?.HandlePlayKaraokeLoop(songIndex, volumeDb);
+    }
+
+    /// <summary>Останавливает луп аккомпанемента караоке (если играл). В headless — no-op.</summary>
+    public static void StopKaraokeLoop()
+    {
+        Instance?.HandleStopKaraokeLoop();
     }
 
     /// <summary>Запускает absorb-стем портала и дакинг эмбиента (вызывается на старте перехода).</summary>
@@ -776,6 +818,7 @@ public partial class AudioDirector : Node
         _portalAbsorbPlayer = CreatePlayer("PortalAbsorb", "Portal");
         _portalImpactPlayer = CreatePlayer("PortalImpact", "Portal");
         _portalReleasePlayer = CreatePlayer("PortalRelease", "Portal");
+        _karaokePlayer = CreatePlayer("KaraokeLoop", "Menu");
         _portalHold = new FadeChannel(CreatePlayer("PortalHold", "Portal"));
         _menuChannel = new FadeChannel(CreatePlayer("MenuLoop", "Menu"));
         _menuPreviewChannel = new FadeChannel(CreatePlayer("MenuPreviewLoop", "Menu"));
@@ -1638,6 +1681,108 @@ public partial class AudioDirector : Node
         }
     }
 
+    private static float HubCueThrottleSeconds(HubCue cue) => cue switch
+    {
+        HubCue.StepTile => HubStepThrottleSeconds,
+        HubCue.StepLand => 0.12f,
+        HubCue.DoorOpen or HubCue.DoorClose => HubDoorThrottleSeconds,
+        HubCue.GateOpen or HubCue.GateClose => 0.25f,
+        HubCue.KaraokeHitPerfect or HubCue.KaraokeHitGreat or HubCue.KaraokeHitGood => HubKaraokeHitThrottleSeconds,
+        HubCue.KaraokeMiss => HubKaraokeMissThrottleSeconds,
+        HubCue.KaraokeStart or HubCue.KaraokeCombo => 0.08f,
+        _ => 0f,
+    };
+
+    private static string HubCueBus(HubCue cue) => cue switch
+    {
+        HubCue.StepTile or HubCue.StepLand or HubCue.DoorOpen or HubCue.DoorClose
+            or HubCue.GateOpen or HubCue.GateClose => "Combat",
+        _ => "UI",
+    };
+
+    private void HandlePlayHubCue(HubCue cue, float volumeDb, float pitchScale, int variant)
+    {
+        _cueCount++;
+        if (!IsAvailable || !Enum.IsDefined(cue))
+        {
+            return;
+        }
+
+        int cueIndex = (int)cue;
+        float throttle = HubCueThrottleSeconds(cue);
+        if (throttle > 0f && _time - _hubLastTime[cueIndex] < throttle)
+        {
+            return;
+        }
+
+        _hubLastTime[cueIndex] = _time;
+        int variantCount = HubSynth.VariantCount(cue);
+        int v;
+        if (variant >= 0)
+        {
+            v = variant % variantCount;
+        }
+        else
+        {
+            v = cue == HubCue.StepTile ? _hubRng.NextInt(variantCount) : 0;
+        }
+
+        if (v < 0 || v >= HubVariantSlots)
+        {
+            v = 0;
+        }
+
+        AudioStreamWav? stream = _hubStreams[cueIndex, v];
+        if (stream == null)
+        {
+            int capturedCue = cueIndex;
+            int capturedVariant = v;
+            stream = BakeSyncStream(
+                $"hub_{cue.ToString().ToLowerInvariant()}_{v}",
+                false,
+                () => AudioBank.RenderHub((HubCue)capturedCue, capturedVariant));
+            _hubStreams[cueIndex, v] = stream;
+        }
+
+        PlayOnPool(stream, HubCueBus(cue), volumeDb, pitchScale);
+    }
+
+    private void HandlePlayKaraokeLoop(int songIndex, float volumeDb)
+    {
+        _cueCount++;
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        int index = KaraokeCatalog.NormalizeIndex(songIndex);
+        AudioStreamWav? stream = _karaokeLoops[index];
+        if (stream == null)
+        {
+            int captured = index;
+            stream = BakeSyncStream($"karaoke_loop_{captured}", true, () => AudioBank.RenderKaraokeLoop(captured));
+            _karaokeLoops[index] = stream;
+        }
+
+        _karaokePlayer.Stop();
+        _karaokePlayer.Stream = stream;
+        _karaokePlayer.Bus = "Menu";
+        _karaokePlayer.VolumeDb = float.IsFinite(volumeDb) ? volumeDb : 0f;
+        _karaokePlayer.PitchScale = 1f;
+        _karaokePlayer.Play();
+    }
+
+    private void HandleStopKaraokeLoop()
+    {
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        _karaokePlayer.Stop();
+        _karaokePlayer.Stream = null;
+    }
+
     private void PlayOnPool(AudioStreamWav? stream, string bus, float volumeDb, float pitchScale)
     {
         if (stream == null)
@@ -2081,6 +2226,7 @@ public partial class AudioDirector : Node
             player.Stop();
         }
 
+        _karaokePlayer.Stop();
         float fade = fadeSeconds <= 0f ? 0.02f : fadeSeconds;
         StopLoop(_menuChannel, fade);
         StopLoop(_menuPreviewChannel, fade);

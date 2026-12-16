@@ -70,6 +70,7 @@ public sealed class StationHubController
     private readonly BuffetOrderPanel _buffetPanel;
     private readonly ArcadePanel _arcade;
     private readonly ArcadeMatchPanel _arcadeMatch;
+    private readonly KaraokePanel _karaoke;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
@@ -181,9 +182,14 @@ public sealed class StationHubController
         _uiLayer.AddChild(_arcadeMatch);
         _arcadeMatch.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _karaoke = new KaraokePanel { Name = "HubKaraoke" };
+        _uiLayer.AddChild(_karaoke);
+        _karaoke.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
+        _hub.JukeboxActivated += OnJukeboxActivated;
         _hub.BoardingRequested += OnBoardingRequested;
         _hub.InteractableActivated += OnHubInteractableActivated;
 
@@ -202,6 +208,7 @@ public sealed class StationHubController
         _arcade.Closed += OnArcadeClosed;
         _arcade.MultiplayerRequested += OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed += OnArcadeMatchClosed;
+        _karaoke.Closed += OnKaraokeClosed;
 
         Refresh(force: true);
         ApplyLivingStationToHub();
@@ -438,6 +445,7 @@ public sealed class StationHubController
         _hub.NpcInteracted -= OnNpcInteracted;
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
+        _hub.JukeboxActivated -= OnJukeboxActivated;
         _hub.BoardingRequested -= OnBoardingRequested;
         _hub.InteractableActivated -= OnHubInteractableActivated;
         _dialogue.Closed -= OnDialogueClosed;
@@ -452,6 +460,7 @@ public sealed class StationHubController
         _arcade.Closed -= OnArcadeClosed;
         _arcade.MultiplayerRequested -= OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed -= OnArcadeMatchClosed;
+        _karaoke.Closed -= OnKaraokeClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -473,9 +482,54 @@ public sealed class StationHubController
         }
     }
 
+    private void OnJukeboxActivated()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        OpenKaraoke();
+    }
+
+    private void OpenKaraoke()
+    {
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _karaoke.Open(_worldSeed, _stationName, _systemIndex);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnKaraokeClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
     private void OpenArcade()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen)
         {
             return;
         }
@@ -504,7 +558,7 @@ public sealed class StationHubController
 
     private void OpenArcadeMatch()
     {
-        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen)
+        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen || _karaoke.IsOpen)
         {
             return;
         }
@@ -557,7 +611,8 @@ public sealed class StationHubController
 
     private void OnNpcInteracted(string npcId, string displayName)
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen)
         {
             return;
         }
@@ -667,7 +722,8 @@ public sealed class StationHubController
 
     private void OnMissionTerminal()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen)
         {
             return;
         }
@@ -677,7 +733,8 @@ public sealed class StationHubController
 
     private void OnRefuelKiosk()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen)
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen)
         {
             return;
         }
