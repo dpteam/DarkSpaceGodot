@@ -55,6 +55,14 @@ uniform vec3 col_cloud = vec3(0.72, 0.79, 0.88);
 uniform vec3 col_flake = vec3(0.95, 0.97, 1.0);
 uniform vec3 col_ambient = vec3(0.22, 0.32, 0.50);
 
+// Синхронизация с целевой планетой (задаётся LandingOverlay из LandingVisualIdentity):
+uniform bool fixed_sun = false; // true — солнце задаётся sun_dir (сторона дня площадки), а не автовращением
+uniform vec3 sun_dir = vec3(0.0, 0.25, -0.95); // направление НА солнце в локальном кадре поверхности (x вправо, y вверх, z назад)
+uniform float water_amount : hint_range(0.0, 1.0) = 1.0; // 1 — океанический/ледяной мир, 0 — сухой/каменистый биом
+uniform float cloud_amount : hint_range(0.0, 1.0) = 1.0; // плотность облачного слоя из палитры планеты
+uniform vec3 emissive_color = vec3(0.0); // цвет свечения (лава/токсины/кристаллы)
+uniform float emissive_amount : hint_range(0.0, 2.0) = 0.0;
+
 const float PLANET_RADIUS = 300.0;
 const float SURFACE_OFFSET = 0.8;   // средний рельеф над R=300 (RELIEF_H=1.5 в референсе)
 const float ATMO_SCALE_HEIGHT = 6.0;
@@ -236,6 +244,12 @@ void fragment()
     float orbit_phase = ORBIT_SPEED * anim_time;
     vec3 sun_planar = (fwd * cos(orbit_phase)) + (side * sin(orbit_phase));
     vec3 sun = normalize((sun_planar * 0.95) + (up * 0.25) + (side * 0.14));
+    if (fixed_sun)
+    {
+        // Локальный кадр поверхности: (+X вправо, +Y вверх, +Z назад) — тот же базис, что у
+        // SurfaceAnchor/неба/света 3D-поверхности, поэтому сторона дня совпадает с 3D-сферой.
+        sun = normalize(sun_dir);
+    }
 
     float day_sky = smoothstep(-0.15, 0.35, sun.y);
     float atmo_vis = 1.0 - smoothstep(35.0, 280.0, alt);
@@ -291,7 +305,9 @@ void fragment()
             field = mix(field_far, field_near, near_blend);
         }
 
-        float ice_mask = smoothstep(0.665, 0.745, field);
+        // Для сухих/каменистых биомов (water_amount = 0) маски «льда/суши» шире, а океанические
+        // эффекты (пена, блики, льдины) ослаблены; цвета при этом всегда из палитры планеты.
+        float ice_mask = mix(smoothstep(0.50, 0.72, field), smoothstep(0.665, 0.745, field), water_amount);
         float floe_rim = smoothstep(0.635, 0.680, field) * (1.0 - smoothstep(0.680, 0.765, field));
 
         // --- Снег/лёд и трещины/торосы ---
@@ -338,11 +354,13 @@ void fragment()
         float spec = pow(max(dot(ref_dir, sun), 0.0), 120.0);
         ocean += COL_SUN * spec * 0.85 * near_foam * (0.3 + (0.7 * (1.0 - fres)));
 
-        float foam = smoothstep(0.34, 0.56, (0.5 * (1.0 + wave)) + (0.28 * (sea_detail - 0.5)) + (0.12 * (near_b - 0.5))) * near_foam;
+        float foam = smoothstep(0.34, 0.56, (0.5 * (1.0 + wave)) + (0.28 * (sea_detail - 0.5)) + (0.12 * (near_b - 0.5))) * near_foam * water_amount;
         ocean = mix(ocean, col_foam * ((COL_SUN * (0.3 + 0.55 * dif)) + (col_ambient * (0.35 + (0.35 * day)))), foam * 0.85);
 
         vec3 base = mix(ocean, ice_col, ice_mask);
-        base = mix(base, col_foam * ((COL_SUN * (0.3 + 0.6 * dif)) + (col_ambient * (0.35 + (0.35 * day)))), floe_rim * 0.35);
+        base = mix(base, col_foam * ((COL_SUN * (0.3 + 0.6 * dif)) + (col_ambient * (0.35 + (0.35 * day)))), floe_rim * 0.35 * water_amount);
+        // Собственное свечение биома (лава/токсины/кристаллы) в трещинах и на возвышенностях.
+        base += emissive_color * emissive_amount * (0.18 + (0.82 * crack * ice_mask));
 
         // --- Облачный слой (упрощённый deck(): 1–2 value-noise3 + порог, без 32–64 шагов) ---
         float cloud_vis = smoothstep(5.0, 20.0, alt);
@@ -358,7 +376,7 @@ void fragment()
             }
 
             float cover = smoothstep(0.52, 0.65, cn + (0.10 * (n_large - 0.5)));
-            float cloud_a = cover * cloud_vis * 0.62;
+            float cloud_a = clamp(cover * cloud_vis * 0.62 * (0.35 + (1.25 * cloud_amount)), 0.0, 0.85);
             vec3 cloud_lit = col_cloud * (0.42 + (0.42 * dif) + (0.22 * day)) + (col_air * 0.10 * day);
             base = mix(base, cloud_lit, cloud_a);
         }
@@ -386,7 +404,9 @@ void fragment()
     float blizzard = 1.0 - smoothstep(7.0, 10.5, alt);
     if (blizzard > 0.001)
     {
-        col = descent_blizzard(col, uv, anim_time, blizzard);
+        // Метель — только в светлое время суток площадки (на ночной стороне не светится сама по себе).
+        float surface_day = smoothstep(-0.15, 0.35, sun.y);
+        col = descent_blizzard(col, uv, anim_time, blizzard * (0.15 + (0.85 * surface_day)));
     }
 
     // Экспозиция и гамма как в референсе.

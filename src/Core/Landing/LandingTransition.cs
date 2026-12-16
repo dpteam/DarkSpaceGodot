@@ -95,6 +95,12 @@ public static class LandingTransitionPolicy
     /// <summary>Конец проявления пейзажа касания.</summary>
     public const double DescentTerrainFadeEnd = 0.97;
 
+    /// <summary>
+    /// Начало затемнения пейзажа касания перед переходом в 3D-сцену поверхности (Landed):
+    /// шторка закрывается к прогрессу 1.0, поэтому подмена 2D-пейзажа на 3D-площадку не видна встык.
+    /// </summary>
+    public const double DescentTerrainFadeOutStart = 0.97;
+
     /// <summary>Конец показа 3D-поверхности на старте взлёта (далее шторка в шейдер).</summary>
     public const double TakeoffSurfaceEnd = 0.08;
 
@@ -280,7 +286,7 @@ public static class LandingTransitionPolicy
             true,
             false,
             0.0,
-            0.0,
+            SmoothStep(DescentTerrainFadeOutStart, 1.0, p),
             atmosphere,
             true,
             cancellable);

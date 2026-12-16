@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.Surface;
 using DarkSpace.Gameplay.Visuals;
@@ -93,13 +94,30 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="planet">Данные планеты (тип, сид, температура).</param>
     /// <param name="lowSpec">Щадящий режим рендера (меньше сегментов и шума).</param>
     /// <param name="anchor">Мировой якорь участка (может быть <see langword="null"/> для локального стенда).</param>
-    public void Build(SurfaceLayout layout, PlanetData planet, bool lowSpec, SurfaceAnchor? anchor = null)
+    /// <param name="visual">
+    /// Единый паспорт визуала посадки (палитра/сиды/сторона дня) из <see cref="LandingVisualIdentity"/>;
+    /// если не задан, строится из планеты, участка и якоря тем же детерминированным способом.
+    /// </param>
+    public void Build(
+        SurfaceLayout layout,
+        PlanetData planet,
+        bool lowSpec,
+        SurfaceAnchor? anchor = null,
+        LandingVisualIdentity? visual = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(planet);
         _layout = layout;
         _anchor = anchor;
         _lowSpec = lowSpec;
+        LandingVisualIdentity identity = visual ?? LandingVisualIdentity.Create(
+            planet.Type,
+            planet.Seed,
+            layout.SiteSeed,
+            layout.SiteKind,
+            Vector3D.Zero,
+            anchor,
+            anchor?.BodyIndex ?? -1);
 
         if (_builtRoot != null && IsInstanceValid(_builtRoot))
         {
@@ -118,14 +136,17 @@ public partial class SurfaceWorldView : Node3D
         _builtRoot = new Node3D { Name = "SurfaceScenery" };
         AddChild(_builtRoot);
 
-        PlanetVisuals.Palette palette = PlanetVisuals.For(planet.Type);
-        SurfaceLook look = LookFor(planet.Type, palette);
+        PlanetVisuals.Palette palette = PlanetVisuals.For(identity.Type);
+        SurfaceLook look = LookFor(identity);
         _crystalColor = look.Accent;
-        _sunDirection = SunDirectionFor(layout.SiteSeed);
-        _environment = BuildEnvironment(layout, planet, look);
+        _sunDirection = new Vector3(
+            (float)identity.Sun.LocalDirection.X,
+            (float)identity.Sun.LocalDirection.Y,
+            (float)identity.Sun.LocalDirection.Z);
+        _environment = BuildEnvironment(identity, look);
 
         BuildSun(look);
-        BuildTerrain(layout, look);
+        BuildTerrain(layout, identity, look);
         BuildLiquid(layout, palette);
         BuildPad(look);
         BuildShip(layout);
@@ -367,78 +388,46 @@ public partial class SurfaceWorldView : Node3D
         Color SkyTop,
         Color SkyHorizon,
         Color Fog,
+        Color GroundColor,
+        Color SunColor,
+        Color SunLightColor,
         float StarDensity,
-        float CloudAmount);
+        float CloudAmount,
+        float FogDensity,
+        float AmbientEnergy,
+        float SunLightEnergy);
 
-    private static SurfaceLook LookFor(PlanetType type, PlanetVisuals.Palette palette)
+    /// <summary>
+    /// Преобразует производные цвета поверхности из чистого ядра (<see cref="LandingSurfaceLook"/>)
+    /// в Godot-цвета. Единственный источник цветов — палитра планеты и сторона дня, поэтому
+    /// 3D-поверхность визуально совпадает со снижением и орбитальной сферой.
+    /// </summary>
+    private static SurfaceLook LookFor(LandingVisualIdentity identity)
     {
-        return type switch
-        {
-            PlanetType.Oceanic => new(
-                new Color(0.10f, 0.22f, 0.12f), new Color(0.16f, 0.42f, 0.20f), new Color(0.45f, 0.50f, 0.36f),
-                new Color(0.62f, 0.56f, 0.38f), new Color(0f, 0f, 0f), 0f,
-                new Color(0.14f, 0.36f, 0.70f), new Color(0.62f, 0.79f, 0.93f), new Color(0.62f, 0.78f, 0.92f),
-                0.05f, 0.55f),
-            PlanetType.Jungle => new(
-                new Color(0.06f, 0.18f, 0.09f), new Color(0.10f, 0.36f, 0.14f), new Color(0.40f, 0.52f, 0.26f),
-                new Color(0.26f, 0.34f, 0.16f), new Color(0f, 0f, 0f), 0f,
-                new Color(0.10f, 0.34f, 0.38f), new Color(0.56f, 0.78f, 0.72f), new Color(0.56f, 0.76f, 0.72f),
-                0.05f, 0.50f),
-            PlanetType.Desert => new(
-                new Color(0.42f, 0.26f, 0.14f), new Color(0.72f, 0.55f, 0.30f), new Color(0.88f, 0.78f, 0.55f),
-                new Color(0.50f, 0.32f, 0.18f), new Color(0f, 0f, 0f), 0f,
-                new Color(0.24f, 0.40f, 0.64f), new Color(0.86f, 0.72f, 0.50f), new Color(0.82f, 0.70f, 0.50f),
-                0.12f, 0.12f),
-            PlanetType.Ice => new(
-                new Color(0.24f, 0.36f, 0.52f), new Color(0.56f, 0.70f, 0.85f), new Color(0.94f, 0.97f, 1.0f),
-                new Color(0.42f, 0.60f, 0.84f), new Color(0.35f, 0.55f, 0.85f), 0.15f,
-                new Color(0.18f, 0.34f, 0.62f), new Color(0.80f, 0.88f, 0.96f), new Color(0.78f, 0.86f, 0.95f),
-                0.20f, 0.35f),
-            PlanetType.Volcanic => new(
-                new Color(0.08f, 0.045f, 0.035f), new Color(0.22f, 0.10f, 0.07f), new Color(0.42f, 0.20f, 0.12f),
-                new Color(1.0f, 0.32f, 0.06f), new Color(1.0f, 0.30f, 0.05f), 1.25f,
-                new Color(0.10f, 0.05f, 0.06f), new Color(0.65f, 0.24f, 0.10f), new Color(0.46f, 0.20f, 0.12f),
-                0.32f, 0.45f),
-            PlanetType.Toxic => new(
-                new Color(0.10f, 0.16f, 0.05f), new Color(0.32f, 0.42f, 0.12f), new Color(0.58f, 0.66f, 0.20f),
-                new Color(0.65f, 0.92f, 0.22f), new Color(0.65f, 0.92f, 0.22f), 0.55f,
-                new Color(0.12f, 0.20f, 0.10f), new Color(0.55f, 0.68f, 0.28f), new Color(0.48f, 0.60f, 0.26f),
-                0.10f, 0.50f),
-            PlanetType.Radioactive => new(
-                new Color(0.08f, 0.14f, 0.06f), new Color(0.16f, 0.30f, 0.10f), new Color(0.36f, 0.56f, 0.18f),
-                new Color(0.50f, 1.0f, 0.25f), new Color(0.50f, 1.0f, 0.25f), 0.65f,
-                new Color(0.08f, 0.18f, 0.08f), new Color(0.42f, 0.64f, 0.24f), new Color(0.34f, 0.50f, 0.22f),
-                0.15f, 0.25f),
-            PlanetType.Exotic => new(
-                new Color(0.14f, 0.06f, 0.20f), new Color(0.34f, 0.12f, 0.40f), new Color(0.72f, 0.42f, 0.82f),
-                new Color(0.90f, 0.40f, 1.0f), new Color(0.90f, 0.35f, 1.0f), 0.65f,
-                new Color(0.10f, 0.04f, 0.20f), new Color(0.62f, 0.36f, 0.72f), new Color(0.48f, 0.28f, 0.60f),
-                0.30f, 0.25f),
-            PlanetType.Rocky => new(
-                new Color(0.12f, 0.11f, 0.10f), new Color(0.38f, 0.33f, 0.28f), new Color(0.60f, 0.58f, 0.54f),
-                new Color(0.24f, 0.20f, 0.18f), new Color(0f, 0f, 0f), 0f,
-                new Color(0.012f, 0.018f, 0.045f), new Color(0.16f, 0.22f, 0.34f), new Color(0.18f, 0.23f, 0.34f),
-                0.75f, 0.03f),
-            _ => new(
-                new Color(0.12f, 0.11f, 0.10f), palette.Land, palette.High,
-                new Color(0.24f, 0.20f, 0.18f), new Color(0f, 0f, 0f), 0f,
-                new Color(0.012f, 0.018f, 0.045f), new Color(0.16f, 0.22f, 0.34f), new Color(0.18f, 0.23f, 0.34f),
-                0.75f, 0.03f),
-        };
+        LandingSurfaceLook look = identity.Look;
+        return new SurfaceLook(
+            ToColor(look.Low),
+            ToColor(look.Mid),
+            ToColor(look.High),
+            ToColor(look.Accent),
+            ToColor(look.Emissive),
+            look.EmissiveStrength,
+            ToColor(look.SkyTop),
+            ToColor(look.SkyHorizon),
+            ToColor(look.Fog),
+            ToColor(look.GroundColor),
+            ToColor(look.SunColor),
+            ToColor(look.SunLightColor),
+            look.StarDensity,
+            look.CloudAmount,
+            look.FogDensity,
+            look.AmbientEnergy,
+            look.SunLightEnergy);
     }
 
-    private static Vector3 SunDirectionFor(ulong siteSeed)
-    {
-        double angle = ((siteSeed % 360UL) * Math.PI) / 180.0;
-        float cos = (float)Math.Cos(angle);
-        float sin = (float)Math.Sin(angle);
-        const float x = 0.45f;
-        const float z = -0.65f;
-        Vector3 rotated = new((x * cos) - (z * sin), 0.55f, (x * sin) + (z * cos));
-        return rotated.LengthSquared() > 1e-6f ? rotated.Normalized() : new Vector3(0.45f, 0.55f, -0.65f).Normalized();
-    }
+    private static Color ToColor(RgbColor color) => PlanetVisuals.ToColor(color);
 
-    private Godot.Environment BuildEnvironment(SurfaceLayout layout, PlanetData planet, SurfaceLook look)
+    private Godot.Environment BuildEnvironment(LandingVisualIdentity identity, SurfaceLook look)
     {
         var skyMaterial = new ShaderMaterial
         {
@@ -446,12 +435,12 @@ public partial class SurfaceWorldView : Node3D
         };
         skyMaterial.SetShaderParameter("sky_top", look.SkyTop);
         skyMaterial.SetShaderParameter("sky_horizon", look.SkyHorizon);
-        skyMaterial.SetShaderParameter("ground_color", look.Fog.Darkened(0.35f));
-        skyMaterial.SetShaderParameter("sun_color", new Color(1.0f, 0.93f, 0.78f).Lerp(look.Accent, 0.15f));
+        skyMaterial.SetShaderParameter("ground_color", look.GroundColor);
+        skyMaterial.SetShaderParameter("sun_color", look.SunColor);
         skyMaterial.SetShaderParameter("sun_direction", _sunDirection);
         skyMaterial.SetShaderParameter("star_density", look.StarDensity);
         skyMaterial.SetShaderParameter("cloud_amount", look.CloudAmount);
-        skyMaterial.SetShaderParameter("seed", (float)((layout.SiteSeed % 9973UL) / 9973.0) + ((float)(planet.Seed % 131UL) * 0.01f));
+        skyMaterial.SetShaderParameter("seed", (float)identity.SkySeed01);
         skyMaterial.SetShaderParameter("low_spec", _lowSpec ? 1.0f : 0.0f);
 
         var sky = new Sky
@@ -468,7 +457,7 @@ public partial class SurfaceWorldView : Node3D
             BackgroundColor = look.SkyHorizon,
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = look.SkyHorizon.Lerp(look.SkyTop, 0.35f),
-            AmbientLightEnergy = 0.62f,
+            AmbientLightEnergy = look.AmbientEnergy,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,
         };
     }
@@ -483,8 +472,8 @@ public partial class SurfaceWorldView : Node3D
         var sun = new DirectionalLight3D
         {
             Name = "SurfaceSun",
-            LightColor = new Color(1.0f, 0.94f, 0.84f).Lerp(look.Accent, 0.12f),
-            LightEnergy = 1.35f,
+            LightColor = look.SunLightColor,
+            LightEnergy = look.SunLightEnergy,
             ShadowEnabled = false,
             Visible = true,
         };
@@ -498,7 +487,7 @@ public partial class SurfaceWorldView : Node3D
     // Рельеф, жидкость, площадка
     // ----------------------------------------------------------------------------------------
 
-    private void BuildTerrain(SurfaceLayout layout, SurfaceLook look)
+    private void BuildTerrain(SurfaceLayout layout, LandingVisualIdentity identity, SurfaceLook look)
     {
         if (_builtRoot is null)
         {
@@ -577,8 +566,8 @@ public partial class SurfaceWorldView : Node3D
         material.SetShaderParameter("emissive_color", look.Emissive);
         material.SetShaderParameter("emissive_strength", look.EmissiveStrength);
         material.SetShaderParameter("fog_color", look.Fog);
-        material.SetShaderParameter("fog_density", _lowSpec ? 0.012f : 0.009f);
-        material.SetShaderParameter("seed", (float)((layout.SiteSeed % 1009UL) / 1009.0));
+        material.SetShaderParameter("fog_density", _lowSpec ? look.FogDensity * 1.3f : look.FogDensity);
+        material.SetShaderParameter("seed", (float)identity.TerrainSeed01);
         material.SetShaderParameter("low_spec", _lowSpec ? 1.0f : 0.0f);
 
         var terrain = new MeshInstance3D

@@ -1,4 +1,5 @@
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using Godot;
 
 namespace DarkSpace.UI.Widgets;
@@ -26,43 +27,29 @@ public static class PlanetVisuals
         float Emissive,
         Color EmissiveColor);
 
-    /// <summary>Возвращает палитру для типа планеты.</summary>
-    public static Palette For(PlanetType type) => type switch
+    /// <summary>
+    /// Возвращает палитру для типа планеты. Значения приходят из чистого ядра
+    /// (<see cref="PlanetPalettes.For"/>), чтобы полёт, снижение и поверхность использовали один источник истины.
+    /// </summary>
+    public static Palette For(PlanetType type)
     {
-        PlanetType.Rocky => new(
-            new Color(0.14f, 0.12f, 0.11f), new Color(0.42f, 0.35f, 0.27f), new Color(0.62f, 0.60f, 0.56f),
-            new Color(0.35f, 0.5f, 0.8f), false, false, 0.5f, 0.05f, 0f, new Color(0, 0, 0)),
-        PlanetType.GasGiant => new(
-            new Color(0.30f, 0.20f, 0.12f), new Color(0.78f, 0.62f, 0.40f), new Color(0.92f, 0.86f, 0.72f),
-            new Color(0.7f, 0.5f, 0.3f), false, true, 0.5f, 0.12f, 0f, new Color(0, 0, 0)),
-        PlanetType.Ice => new(
-            new Color(0.10f, 0.18f, 0.30f), new Color(0.72f, 0.82f, 0.92f), new Color(0.95f, 0.98f, 1.0f),
-            new Color(0.6f, 0.8f, 1.0f), false, false, 0.5f, 0.35f, 0f, new Color(0, 0, 0)),
-        PlanetType.Oceanic => new(
-            new Color(0.01f, 0.08f, 0.25f), new Color(0.10f, 0.45f, 0.20f), new Color(0.75f, 0.80f, 0.65f),
-            new Color(0.25f, 0.6f, 1.0f), true, false, 0.62f, 0.30f, 0f, new Color(0, 0, 0)),
-        PlanetType.Volcanic => new(
-            new Color(0.10f, 0.02f, 0.01f), new Color(0.22f, 0.10f, 0.08f), new Color(0.45f, 0.20f, 0.12f),
-            new Color(1.0f, 0.35f, 0.10f), false, false, 0.5f, 0.10f, 1.0f, new Color(1.0f, 0.30f, 0.05f)),
-        PlanetType.Toxic => new(
-            new Color(0.06f, 0.12f, 0.04f), new Color(0.35f, 0.42f, 0.12f), new Color(0.60f, 0.68f, 0.20f),
-            new Color(0.6f, 0.9f, 0.2f), false, false, 0.5f, 0.25f, 0.5f, new Color(0.7f, 0.9f, 0.2f)),
-        PlanetType.Radioactive => new(
-            new Color(0.04f, 0.10f, 0.04f), new Color(0.15f, 0.28f, 0.10f), new Color(0.35f, 0.55f, 0.18f),
-            new Color(0.5f, 1.0f, 0.3f), false, false, 0.5f, 0.12f, 0.8f, new Color(0.5f, 1.0f, 0.25f)),
-        PlanetType.Desert => new(
-            new Color(0.20f, 0.14f, 0.08f), new Color(0.72f, 0.55f, 0.30f), new Color(0.88f, 0.78f, 0.55f),
-            new Color(0.8f, 0.6f, 0.3f), false, false, 0.5f, 0.02f, 0f, new Color(0, 0, 0)),
-        PlanetType.Jungle => new(
-            new Color(0.02f, 0.10f, 0.08f), new Color(0.08f, 0.32f, 0.10f), new Color(0.55f, 0.65f, 0.35f),
-            new Color(0.3f, 0.8f, 0.5f), true, false, 0.55f, 0.28f, 0f, new Color(0, 0, 0)),
-        PlanetType.Exotic => new(
-            new Color(0.10f, 0.02f, 0.16f), new Color(0.35f, 0.10f, 0.42f), new Color(0.75f, 0.45f, 0.85f),
-            new Color(0.8f, 0.4f, 1.0f), false, false, 0.5f, 0.20f, 0.6f, new Color(0.9f, 0.3f, 1.0f)),
-        _ => new(
-            new Color(0.10f, 0.10f, 0.12f), new Color(0.40f, 0.38f, 0.35f), new Color(0.65f, 0.63f, 0.60f),
-            new Color(0.4f, 0.6f, 0.9f), false, false, 0.5f, 0.10f, 0f, new Color(0, 0, 0)),
-    };
+        PlanetPalette palette = PlanetPalettes.For(type);
+        return new Palette(
+            ToColor(palette.Deep),
+            ToColor(palette.Land),
+            ToColor(palette.High),
+            ToColor(palette.Atmosphere),
+            palette.HasWater,
+            palette.GasBands,
+            palette.SeaLevel,
+            palette.Clouds,
+            palette.Emissive,
+            ToColor(palette.EmissiveColor));
+    }
+
+    /// <summary>Конвертирует цвет ядра в Godot <see cref="Color"/> (sRGB-компоненты 1:1).</summary>
+    /// <param name="color">Цвет из чистого ядра.</param>
+    public static Color ToColor(RgbColor color) => new(color.R, color.G, color.B);
 
     /// <summary>Базовый цвет поверхности планеты (для 3D-сферы).</summary>
     public static Color BaseColor(PlanetType type) => For(type).Land;

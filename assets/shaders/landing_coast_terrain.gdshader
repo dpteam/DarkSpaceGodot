@@ -47,6 +47,7 @@ uniform vec3 shore_glow_color = vec3(0.9, 0.2, 0.05);
 uniform vec3 specular_color = vec3(0.8);
 uniform vec3 base_color = vec3(0.1);
 uniform vec3 sky_tint = vec3(1.0);
+uniform vec3 rock_color = vec3(1.0); // Множитель палитры скал (по умолчанию 1 — исходный референс)
 uniform float exposure : hint_range(0.2, 4.0) = 1.0;
 uniform float gamma = 0.4545;
 
@@ -265,7 +266,7 @@ void fragment()
             r += 0.5 * exp(20.0 * dh_hit);
         }
 
-        vec3 col1 = vec3(r * k * k, r * k, r * 0.8);
+        vec3 col1 = rock_color * vec3(r * k * k, r * k, r * 0.8);
 
         // --- Вода (dh < 0.02): отражение, тёплое свечение берега, блик, небо ---
         if (dh_hit < 0.02)

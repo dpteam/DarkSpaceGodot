@@ -67,10 +67,22 @@ public sealed class LandingArchitectureTests
         Assert.InRange(terrainIn.CurtainOpacity01, 0.01, 0.99);
         Assert.Equal(0.0, terrainIn.ShaderProgress01, 12);
 
-        LandingTransitionFrame terrainRest = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.98);
-        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainRest.Mode);
-        Assert.True(terrainRest.TerrainShaderVisible);
-        Assert.Equal(0.0, terrainRest.CurtainOpacity01, 12);
+        // После проявления пейзаж касания затемняется шторкой к Landed: 2D-пейзаж не
+        // сменяется 3D-поверхностью встык (в конце снижения экран уже тёмный).
+        LandingTransitionFrame terrainHold = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.97);
+        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainHold.Mode);
+        Assert.True(terrainHold.TerrainShaderVisible);
+        Assert.Equal(0.0, terrainHold.CurtainOpacity01, 12);
+
+        LandingTransitionFrame terrainFadeOut = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.98);
+        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainFadeOut.Mode);
+        Assert.True(terrainFadeOut.TerrainShaderVisible);
+        Assert.InRange(terrainFadeOut.CurtainOpacity01, 0.01, 0.99);
+
+        LandingTransitionFrame terrainBlack = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 1.0);
+        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainBlack.Mode);
+        Assert.True(terrainBlack.TerrainShaderVisible);
+        Assert.Equal(1.0, terrainBlack.CurtainOpacity01, 12);
 
         // Старое условие непрозрачности оверлея: Descent >= 0.27.
         Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.26).OverlayOpaque);

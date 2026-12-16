@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Surface;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -51,9 +53,11 @@ public partial class LandingOverlay : CanvasLayer
     private ShaderMaterial _descentMaterial = null!;
     private ShaderMaterial _terrainMaterial = null!;
     private string _terrainShaderPath = string.Empty;
-    private PlanetType _terrainType = (PlanetType)(-1);
-    private int _tintedBody = -1;
-    private float _seed;
+    private LandingTerrainVisual _terrainVisual = (LandingTerrainVisual)(-1);
+    private string _visualKey = string.Empty;
+    private LandingVisualIdentity? _identity;
+    private LandingVisualIdentity? _appliedDescentIdentity;
+    private LandingVisualIdentity? _appliedTerrainIdentity;
 
     /// <summary>
     /// Занимает ли оверлей экран полностью в данный момент (3D-сцену полосы P можно скрывать).
@@ -119,6 +123,7 @@ public partial class LandingOverlay : CanvasLayer
 
         SystemBody body = model.Body(landing.BodyIndex);
         PlanetData planet = body.Planet;
+        LandingVisualIdentity identity = ResolveIdentity(planet, body, landing, snapshot.SimTime);
 
         // Все пороги, шторки и режимы перехода вычисляются чистым Core-сервисом.
         LandingTransitionFrame frame = LandingTransitionPolicy.Evaluate(landing);
@@ -145,26 +150,32 @@ public partial class LandingOverlay : CanvasLayer
 
         if (_descentRect.Visible)
         {
-            if (_tintedBody != landing.BodyIndex)
+            if (!ReferenceEquals(_appliedDescentIdentity, identity))
             {
-                _tintedBody = landing.BodyIndex;
-                _seed = (float)(planet.Seed % 100000UL) + ((float)(landing.SiteSeed % 1000UL) * 0.001f);
-                ApplyDescentTint(planet);
+                _appliedDescentIdentity = identity;
+                ApplyDescentVisual(identity);
             }
 
             _descentMaterial.SetShaderParameter("progress", (float)descentProgress);
-            _descentMaterial.SetShaderParameter("seed", _seed);
+            _descentMaterial.SetShaderParameter("seed", (float)identity.OverlaySeed);
             _descentMaterial.SetShaderParameter("resolution", resolution);
             _descentMaterial.SetShaderParameter("quality", ShaderQuality);
         }
 
         if (_terrainRect.Visible)
         {
-            EnsureTerrainMaterial(planet.Type, landing.SiteKind);
+            EnsureTerrainMaterial(identity);
             if (_terrainMaterial is not null)
             {
-                _seed = (float)(planet.Seed % 100000UL) + ((float)(landing.SiteSeed % 1000UL) * 0.001f);
-                _terrainMaterial.SetShaderParameter("seed", _seed);
+                if (!ReferenceEquals(_appliedTerrainIdentity, identity))
+                {
+                    _appliedTerrainIdentity = identity;
+                    ApplyTerrainPalette(_terrainMaterial, identity);
+                }
+
+                // Тот же канонический сид, что и у снижения/3D-поверхности: рисунок рельефа и
+                // палитра не подменяются при касании.
+                _terrainMaterial.SetShaderParameter("seed", (float)identity.OverlaySeed);
                 _terrainMaterial.SetShaderParameter("resolution", resolution);
                 _terrainMaterial.SetShaderParameter("quality", ShaderQuality);
                 _terrainMaterial.SetShaderParameter("speed", TerrainSpeed);
@@ -201,80 +212,207 @@ public partial class LandingOverlay : CanvasLayer
         _heatRect.Visible = false;
     }
 
-    private void EnsureTerrainMaterial(PlanetType type, LandingSiteKind siteKind)
+    /// <summary>
+    /// Возвращает единый паспорт визуала посадки для текущей планеты/площадки. Кэшируется по полному
+    /// ключу (индекс тела, сид и тип планеты, сид/тип площадки), поэтому смена планеты или новая
+    /// посадка на тот же индекс в другой системе не оставляют чужую палитру/сид.
+    /// </summary>
+    private LandingVisualIdentity ResolveIdentity(
+        PlanetData planet,
+        SystemBody body,
+        LandingSnapshot landing,
+        double simTime)
     {
-        string path = TerrainShaderPath(type, siteKind);
-        if (_terrainMaterial is not null && _terrainType == type && _terrainShaderPath == path)
+        string key = string.Join(
+            "|",
+            landing.BodyIndex,
+            planet.Seed,
+            (int)planet.Type,
+            landing.SiteSeed,
+            (int)landing.SiteKind);
+        if (_identity is not null && string.Equals(_visualKey, key, StringComparison.Ordinal))
+        {
+            return _identity;
+        }
+
+        // Позиция центра планеты (звезда в начале координат) задаёт ту же мировую сторону дня,
+        // что видит орбитальная 3D-сфера; проекция на базис площадки синхронизирует солнце/небо.
+        Vector3D bodyPosition = OrbitalMechanics.PositionAt(body.Orbit, simTime);
+        Vector3D worldToSun = bodyPosition.Length > 1e-12 ? bodyPosition * -1.0 : new Vector3D(0.0, 0.0, 1.0);
+        SurfaceAnchor anchor = SurfaceAnchor.Create(landing.BodyIndex, body, bodyPosition, landing);
+        LandingVisualIdentity identity = LandingVisualIdentity.Create(planet, landing, worldToSun, anchor);
+        _identity = identity;
+        _visualKey = key;
+        _appliedDescentIdentity = null;
+        _appliedTerrainIdentity = null;
+        return identity;
+    }
+
+    private void EnsureTerrainMaterial(LandingVisualIdentity identity)
+    {
+        string path = TerrainShaderPath(identity.TerrainVisual);
+        if (_terrainMaterial is not null && _terrainVisual == identity.TerrainVisual && _terrainShaderPath == path)
         {
             return;
         }
 
-        _terrainType = type;
+        _terrainVisual = identity.TerrainVisual;
         _terrainShaderPath = path;
         _terrainMaterial = new ShaderMaterial { Shader = LoadShader(path) };
-        ApplyTerrainVariant(_terrainMaterial, type);
+        _appliedTerrainIdentity = null;
         _terrainRect.Material = _terrainMaterial;
     }
 
-    private void ApplyDescentTint(PlanetData planet)
+    /// <summary>
+    /// Красит шейдер снижения палитрой целевой планеты (тот же <see cref="PlanetPalette"/>, что у
+    /// орбитальной сферы и 3D-поверхности), задаёт биомные параметры и фиксирует сторону дня.
+    /// </summary>
+    private void ApplyDescentVisual(LandingVisualIdentity identity)
     {
-        PlanetVisuals.Palette palette = PlanetVisuals.For(planet.Type);
-        _descentMaterial.SetShaderParameter("col_air", palette.Atmosphere.Lightened(0.08f));
-        _descentMaterial.SetShaderParameter("col_zenith", palette.Atmosphere.Darkened(0.55f));
-        _descentMaterial.SetShaderParameter("col_sea", palette.Deep);
-        _descentMaterial.SetShaderParameter("col_sea_sss", palette.Deep.Lerp(palette.Atmosphere, 0.5f));
-        _descentMaterial.SetShaderParameter("col_ice", palette.Land.Lerp(palette.High, 0.35f));
-        _descentMaterial.SetShaderParameter("col_snow", palette.High);
-        _descentMaterial.SetShaderParameter("col_cloud", palette.Atmosphere.Lerp(Colors.White, 0.55f));
-        _descentMaterial.SetShaderParameter("col_ambient", palette.Atmosphere.Darkened(0.35f));
+        RgbColor deep = identity.Palette.Deep;
+        RgbColor land = identity.Palette.Land;
+        RgbColor high = identity.Palette.High;
+        RgbColor atmosphere = identity.Palette.Atmosphere;
+        Color air = ToColor(atmosphere).Lightened(0.08f);
+        Color deepColor = ToColor(deep);
+        Color landColor = ToColor(land);
+        Color highColor = ToColor(high);
+        _descentMaterial.SetShaderParameter("col_air", air);
+        _descentMaterial.SetShaderParameter("col_zenith", ToColor(atmosphere).Darkened(0.55f));
+        _descentMaterial.SetShaderParameter("col_sea", deepColor);
+        _descentMaterial.SetShaderParameter("col_sea_sss", deepColor.Lerp(air, 0.5f));
+        _descentMaterial.SetShaderParameter("col_ice", landColor.Lerp(highColor, 0.35f));
+        _descentMaterial.SetShaderParameter("col_snow", highColor);
+        _descentMaterial.SetShaderParameter("col_cloud", ToColor(atmosphere).Lerp(Colors.White, 0.55f));
+        _descentMaterial.SetShaderParameter("col_ambient", ToColor(atmosphere).Darkened(0.35f));
+        _descentMaterial.SetShaderParameter("emissive_color", ToColor(identity.Palette.EmissiveColor));
+        _descentMaterial.SetShaderParameter("emissive_amount", identity.Palette.Emissive);
+        _descentMaterial.SetShaderParameter("cloud_amount", Math.Clamp(identity.Palette.Clouds * 1.6f, 0.05f, 1.0f));
+        float waterAmount = identity.Biome switch
+        {
+            LandingBiome.Oceanic or LandingBiome.Jungle => 1.0f,
+            LandingBiome.Ice => 0.55f,
+            _ => 0.0f,
+        };
+        _descentMaterial.SetShaderParameter("water_amount", waterAmount);
+        _descentMaterial.SetShaderParameter("fixed_sun", true);
+        _descentMaterial.SetShaderParameter(
+            "sun_dir",
+            new Vector3(
+                (float)identity.Sun.LocalDirection.X,
+                (float)identity.Sun.LocalDirection.Y,
+                (float)identity.Sun.LocalDirection.Z));
     }
 
-    private static void ApplyTerrainVariant(ShaderMaterial material, PlanetType type)
+    /// <summary>
+    /// Красит выбранный биомный 2D-шейдер касания палитрой и производными цветами той же планеты:
+    /// после снижения продолжается тот же мир (тип/палитра/сид/сторона дня), а не другой биом.
+    /// </summary>
+    private static void ApplyTerrainPalette(ShaderMaterial material, LandingVisualIdentity identity)
     {
-        // Для токсичных и радиоактивных миров перекрашиваем «бесплодный» шейдер в зелёно-жёлтую гамму.
-        switch (type)
+        PlanetPalette p = identity.Palette;
+        LandingSurfaceLook look = identity.Look;
+        float dayLight = 0.35f + (0.65f * (float)identity.Sun.Daylight01);
+        switch (identity.TerrainVisual)
         {
-            case PlanetType.Ice:
-                // Лунный шейдер по умолчанию тёмный; для ледяного мира подсвечиваем светлее и мягче.
+            case LandingTerrainVisual.Coast:
+                material.SetShaderParameter("rock_color", ToColor(p.Land.Lerp(p.High, 0.35f).Lightened(0.10f)));
+                material.SetShaderParameter("sky_tint", ToColor(p.Atmosphere.Lerp(p.High, 0.35f).Lightened(0.15f)));
+                material.SetShaderParameter("shore_glow_color", ToColor(look.Accent));
+                material.SetShaderParameter("specular_color", ToColor(p.High.Lerp(p.Atmosphere, 0.2f)));
+                material.SetShaderParameter("base_color", ToColor(p.Deep.Darkened(0.20f)));
+                material.SetShaderParameter("exposure", dayLight);
+                break;
+
+            case LandingTerrainVisual.Forest:
+                material.SetShaderParameter("sky_zenith_color", ToColor(look.SkyTop));
+                material.SetShaderParameter("sky_horizon_color", ToColor(look.SkyHorizon));
+                material.SetShaderParameter("sun_color", ToColor(look.SunColor));
+                material.SetShaderParameter("sun_glow_color", ToColor(look.SunColor.Lerp(p.Atmosphere, 0.35f)));
+                material.SetShaderParameter("ambient_sky", ToColor(look.SkyTop.Lerp(look.SkyHorizon, 0.45f)));
+                material.SetShaderParameter("ground_green", ToColor(p.Land.Darkened(0.10f)));
+                material.SetShaderParameter("ground_dry", ToColor(p.High.Lerp(p.Land, 0.35f)));
+                material.SetShaderParameter("tree_green", ToColor(p.Land.Darkened(0.30f).Lerp(p.Deep, 0.30f)));
+                material.SetShaderParameter("tree_gold", ToColor(p.High.Lerp(p.Land, 0.30f)));
+                material.SetShaderParameter("water_deep", ToColor(p.Deep));
+                material.SetShaderParameter("foam_color", ToColor(p.High.Lerp(RgbColor.White, 0.25f)));
+                material.SetShaderParameter("cloud_light", ToColor(p.High.Lerp(RgbColor.White, 0.45f)));
+                material.SetShaderParameter("cloud_dark", ToColor(p.Atmosphere.Darkened(0.35f).Lerp(p.Deep, 0.35f)));
+                material.SetShaderParameter("exposure", dayLight);
+                break;
+
+            case LandingTerrainVisual.Red:
+                material.SetShaderParameter("hor_col", ToColor(look.SkyHorizon.Lerp(p.Atmosphere, 0.40f)));
+                material.SetShaderParameter("sky_col", ToColor(p.Atmosphere.Darkened(0.62f).Lerp(p.Deep, 0.30f)));
+                material.SetShaderParameter("sun_col", ToColor(look.SunColor));
+                material.SetShaderParameter("bou_col", ToColor(p.Deep.Lerp(p.Land, 0.50f)));
+                material.SetShaderParameter("cloud_amount", Math.Clamp(p.Clouds * 1.5f, 0.05f, 0.80f));
+                material.SetShaderParameter("exposure", dayLight);
+                break;
+
+            case LandingTerrainVisual.Sand:
+                material.SetShaderParameter("sun_color", ToColor(look.SunColor));
+                material.SetShaderParameter("sun_deep_color", ToColor(look.SunLightColor.Lerp(p.Atmosphere, 0.45f)));
+                material.SetShaderParameter("sand_light", ToColor(p.High));
+                material.SetShaderParameter("sand_dark", ToColor(p.Land.Lerp(p.Deep, 0.25f)));
+                material.SetShaderParameter("sky_horizon", ToColor(look.SkyHorizon));
+                material.SetShaderParameter("sky_zenith", ToColor(look.SkyTop));
+                material.SetShaderParameter("ambient_color", ToColor(look.SkyHorizon.Darkened(0.55f).Lerp(p.Land, 0.20f)));
+                material.SetShaderParameter("fog_color", ToColor(look.Fog));
+                material.SetShaderParameter("exposure", 1.05f * dayLight);
+                break;
+
+            case LandingTerrainVisual.IceMoon:
+                // Лунный raymarch-шейдер — только форма рельефа; цвет/небо задаются ледяной палитрой,
+                // чтобы касание не показывало серую Луну вместо ледяной планеты.
+                material.SetShaderParameter("sun_color", ToColor(p.Land.Lerp(p.Atmosphere, 0.35f)));
+                material.SetShaderParameter("sky_top_color", ToColor(look.SkyTop));
+                material.SetShaderParameter("sky_horizon_color", ToColor(look.SkyHorizon));
                 material.SetShaderParameter("surface_grey", 1.0f);
-                material.SetShaderParameter("exposure", 1.35f);
+                material.SetShaderParameter("exposure", 1.35f * dayLight);
                 material.SetShaderParameter("grain_amount", 0.08f);
                 material.SetShaderParameter("fast_detail", true);
                 break;
 
-            case PlanetType.Toxic:
-                material.SetShaderParameter("rock_color", new Color(0.16f, 0.24f, 0.10f));
-                material.SetShaderParameter("curvature_color", new Color(0.35f, 0.55f, 0.15f));
-                material.SetShaderParameter("fog_color_a", new Color(0.25f, 0.35f, 0.10f));
-                material.SetShaderParameter("fog_color_b", new Color(0.55f, 0.65f, 0.25f));
-                material.SetShaderParameter("sun_color", new Color(0.85f, 0.95f, 0.55f));
-                material.SetShaderParameter("star_color", new Color(0.80f, 1.00f, 0.60f));
+            case LandingTerrainVisual.Mountain:
+                material.SetShaderParameter("rock_light_color", ToColor(p.High.Lerp(p.Land, 0.35f)));
+                material.SetShaderParameter("rock_dark_color", ToColor(p.Deep.Lerp(p.Land, 0.35f)));
+                material.SetShaderParameter("grass_green", ToColor(p.Land.Lerp(p.High, 0.35f)));
+                material.SetShaderParameter("sky_color", ToColor(look.SkyTop));
+                material.SetShaderParameter("sky_horizon_color", ToColor(look.SkyHorizon));
+                material.SetShaderParameter("sun_color", ToColor(look.SunColor));
+                material.SetShaderParameter("fog_color", ToColor(look.Fog));
+                material.SetShaderParameter("cloud_light_color", ToColor(p.High.Lerp(RgbColor.White, 0.35f)));
+                material.SetShaderParameter("cloud_dark_color", ToColor(p.Atmosphere.Darkened(0.35f).Lerp(p.Deep, 0.40f)));
+                material.SetShaderParameter("exposure", dayLight);
                 break;
 
-            case PlanetType.Radioactive:
-                material.SetShaderParameter("rock_color", new Color(0.12f, 0.16f, 0.08f));
-                material.SetShaderParameter("curvature_color", new Color(0.50f, 0.65f, 0.20f));
-                material.SetShaderParameter("fog_color_a", new Color(0.20f, 0.30f, 0.10f));
-                material.SetShaderParameter("fog_color_b", new Color(0.50f, 0.70f, 0.25f));
-                material.SetShaderParameter("sun_color", new Color(0.90f, 1.00f, 0.55f));
-                material.SetShaderParameter("star_color", new Color(0.75f, 1.00f, 0.65f));
+            default:
+                material.SetShaderParameter("rock_color", ToColor(p.Land.Lerp(p.High, 0.25f).Darkened(0.12f)));
+                material.SetShaderParameter("curvature_color", ToColor(p.High.Lerp(p.Atmosphere, 0.35f)));
+                material.SetShaderParameter("ambient_color", ToColor(look.SkyHorizon.Darkened(0.52f).Lerp(p.Deep, 0.35f)));
+                material.SetShaderParameter("backlight_color", ToColor(p.Land.Darkened(0.35f)));
+                material.SetShaderParameter("sun_color", ToColor(look.SunColor.Scaled(1.90f)));
+                material.SetShaderParameter("fog_color_a", ToColor(look.Fog.Darkened(0.20f)));
+                material.SetShaderParameter("fog_color_b", ToColor(look.Fog.Lerp(p.High, 0.35f).Scaled(1.40f)));
+                material.SetShaderParameter("space_color", ToColor(look.SkyTop.Darkened(0.60f)));
+                material.SetShaderParameter("star_color", ToColor(p.High.Lerp(RgbColor.White, 0.30f)));
+                material.SetShaderParameter("exposure", dayLight);
                 break;
         }
     }
 
-    private static string TerrainShaderPath(PlanetType type, LandingSiteKind siteKind) => type switch
+    private static Color ToColor(RgbColor color) => PlanetVisuals.ToColor(color);
+
+    private static string TerrainShaderPath(LandingTerrainVisual visual) => visual switch
     {
-        PlanetType.Oceanic => "res://assets/shaders/landing_coast_terrain.gdshader",
-        PlanetType.Jungle => "res://assets/shaders/landing_forest_terrain.gdshader",
-        PlanetType.Volcanic => "res://assets/shaders/landing_red_terrain.gdshader",
-        PlanetType.Desert => "res://assets/shaders/landing_sand_terrain.gdshader",
-        PlanetType.Rocky => "res://assets/shaders/landing_barren_terrain.gdshader",
-        PlanetType.Ice => "res://assets/shaders/landing_moon_terrain.gdshader",
-        PlanetType.Exotic => "res://assets/shaders/landing_mountain_terrain.gdshader",
-        PlanetType.Toxic or PlanetType.Radioactive => "res://assets/shaders/landing_barren_terrain.gdshader",
-        _ => siteKind == LandingSiteKind.Pad
-            ? "res://assets/shaders/landing_barren_terrain.gdshader"
-            : "res://assets/shaders/landing_barren_terrain.gdshader",
+        LandingTerrainVisual.Coast => "res://assets/shaders/landing_coast_terrain.gdshader",
+        LandingTerrainVisual.Forest => "res://assets/shaders/landing_forest_terrain.gdshader",
+        LandingTerrainVisual.Red => "res://assets/shaders/landing_red_terrain.gdshader",
+        LandingTerrainVisual.Sand => "res://assets/shaders/landing_sand_terrain.gdshader",
+        LandingTerrainVisual.IceMoon => "res://assets/shaders/landing_moon_terrain.gdshader",
+        LandingTerrainVisual.Mountain => "res://assets/shaders/landing_mountain_terrain.gdshader",
+        _ => "res://assets/shaders/landing_barren_terrain.gdshader",
     };
 
     private static ColorRect CreateFullRect(string name, ShaderMaterial? material)

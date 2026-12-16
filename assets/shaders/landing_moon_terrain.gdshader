@@ -73,6 +73,8 @@ uniform bool fast_detail = false; // true — fbm из 2 октав вместо
 uniform float time_override = -1.0; // >=0 — фиксированное время, -1 — TIME*speed
 
 uniform vec3 sun_color = vec3(0.96, 0.98, 1.0); // холодный белый свет Солнца (монохромный)
+uniform vec3 sky_top_color : source_color = vec3(0.0); // зенит неба планеты (0 — чёрный космос референса)
+uniform vec3 sky_horizon_color : source_color = vec3(0.0); // горизонт неба планеты (0 — чёрный космос референса)
 uniform float surface_grey : hint_range(0.0, 2.0) = 0.6; // множитель серого из референса
 uniform float exposure : hint_range(0.2, 4.0) = 1.0;
 uniform float grain_amount : hint_range(0.0, 0.5) = 0.15;
@@ -271,6 +273,12 @@ void fragment()
         vec3 ldir = normalize(cp + vec3(0.0, 0.5, 0.0) - p);
         float dif = max(dot(sn, ldir), 0.0);
         col = sun_color * (surface_grey * dif);
+    }
+    else
+    {
+        // Небо планеты: для ледяного мира — градиент его палитры; при нулевых цветах — чёрный космос.
+        float sky_t = smoothstep(-0.15, 0.65, uv.y);
+        col = mix(sky_horizon_color, sky_top_color, sky_t);
     }
 
     // --- Пост референса ---
