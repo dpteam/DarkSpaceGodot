@@ -34,6 +34,7 @@ public partial class Controls : Node
         InputAction.MissionAbandon,
         InputAction.UiRetryNextRun,
         InputAction.PhotoMode,
+        InputAction.ShipInterior,
     };
 
     private static readonly InputAction[] RepeatableActions =
@@ -626,6 +627,12 @@ public partial class Controls : Node
 
     /// <summary>Подсказка станции.</summary>
     public static string StationHint() => HintOrEmpty(PromptFormatter.StationHint(HintDevice, Ascii));
+
+    /// <summary>Подсказка прогулки внутри корабля.</summary>
+    public static string ShipInteriorHint() => HintOrEmpty(PromptFormatter.ShipInteriorHint(HintDevice, Ascii));
+
+    /// <summary>Подсказка информационной панели интерьера корабля.</summary>
+    public static string ShipInteriorPanelHint() => PromptFormatter.ShipInteriorPanelHint(HintDevice, Ascii);
 
     /// <summary>Подсказка сцены старта.</summary>
     public static string StationLaunchHint() => PromptFormatter.StationLaunchHint(HintDevice, Ascii);

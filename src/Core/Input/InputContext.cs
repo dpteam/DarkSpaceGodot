@@ -22,6 +22,9 @@ public enum InputContext
 
     /// <summary>Фоторежим полёта: свободная камера, фильтры, скриншот (мышь захвачена для обзора).</summary>
     PhotoMode,
+
+    /// <summary>Прогулка внутри корабля: ходьба/бег/прыжок, обзор мышью, взаимодействие (мышь захвачена).</summary>
+    ShipInterior,
 }
 
 /// <summary>Устройство для подсказок/глифов.</summary>
@@ -72,7 +75,7 @@ public static class InputContextRules
     public static PointerMode PointerModeFor(this InputContext context) => context switch
     {
         InputContext.StationRoam or InputContext.Flight or InputContext.FlightLanding
-            or InputContext.PhotoMode => PointerMode.Captured,
+            or InputContext.PhotoMode or InputContext.ShipInterior => PointerMode.Captured,
         _ => PointerMode.Visible,
     };
 
@@ -84,6 +87,7 @@ public static class InputContextRules
         InputContext.Intro or InputContext.StationLaunch => 2,
         InputContext.StationRoam => 3,
         InputContext.Flight => 4,
+        InputContext.ShipInterior => 4,
         InputContext.FlightLanding => 5,
         InputContext.GuideModal or InputContext.StationModal or InputContext.FlightModal => 6,
         InputContext.Palette => 7,

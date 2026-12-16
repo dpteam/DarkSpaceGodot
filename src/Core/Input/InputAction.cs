@@ -95,6 +95,9 @@ public enum InputAction
 
     /// <summary>Фоторежим в полёте (свободный обзор, фильтры, скриншот).</summary>
     PhotoMode,
+
+    /// <summary>Прогулка внутри корабля в полёте/доке (выйти из кокпита и вернуться).</summary>
+    ShipInterior,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -175,6 +178,7 @@ public static class InputActionNames
         InputAction.MapSetTarget => "map_set_target",
         InputAction.FlightPing => "flight_ping",
         InputAction.PhotoMode => "photo_mode",
+        InputAction.ShipInterior => "ship_interior",
         _ => action.ToString().ToLowerInvariant(),
     };
 

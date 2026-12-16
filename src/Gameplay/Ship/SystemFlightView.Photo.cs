@@ -135,7 +135,7 @@ public partial class SystemFlightView
     private void OpenPhotoMode()
     {
         if (_photoOpen || _pauseOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen
-            || _netDisconnected || AnyModalOpen() || _photoOverlay is null)
+            || _netDisconnected || AnyModalOpen() || _photoOverlay is null || ShipInteriorOpen)
         {
             return;
         }

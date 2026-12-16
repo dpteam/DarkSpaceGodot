@@ -290,6 +290,7 @@ public static class BindingTable
         Add(InputAction.EmoteWheel, Binding.Key(KeyId.V));
         Add(InputAction.FlightPing, Binding.Key(KeyId.P));
         Add(InputAction.PhotoMode, Binding.Key(KeyId.F9));
+        Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
@@ -382,6 +383,8 @@ public static class BindingTable
         Add(InputAction.PaletteOpen, Binding.Joy(JoyButtonId.Back));
         Add(InputAction.GuideToggle, Binding.Joy(JoyButtonId.Y));
         Add(InputAction.FlightPing, Binding.Joy(JoyButtonId.Guide));
+        // L3 свободна в полёте (в прогулке по станции/кораблю — бег); прогулка по кораблю доступна только из Flight.
+        Add(InputAction.ShipInterior, Binding.Joy(JoyButtonId.LeftStick));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Axis(JoyAxisId.LeftY, -1, stick));
