@@ -205,7 +205,8 @@
 
 - `dotnet build DarkSpace.sln -v q` — 0 предупреждений / 0 ошибок.
 - `dotnet test tests/UnitTests/UnitTests.csproj` — зелёный (включая `LandingSurfaceTests`,
-  обновлённые `LandingTests`, `CollisionResponseTests` и неизменный golden v8 `e22b0449…`).
+  `LandingArchitectureTests`, обновлённые `LandingTests`, `CollisionResponseTests` и неизменный
+  golden v8 `e22b0449…`).
 - `dotnet test tests/IntegrationTests/IntegrationTests.csproj` — зелёный.
 - Headless smoke главного меню — exit 0.
 - Визуальная проверка в Godot 4.7.1 mono (Windows, `--rendering-method gl_compatibility
@@ -222,6 +223,10 @@
   - дополнительно проверены биомы Ice (по умолчанию), Oceanic (вода/зелёные холмы), Radioactive
     (кислотная атмосфера/эмирация), а также режим `DARKSPACE_LOW_SPEC=1` — все прогоны exit 0,
     без ошибок шейдеров/движка.
+- После архитектурного рефакторинга (вынесение `LandingTransitionPolicy`, `SurfaceAnchor`,
+  `SurfacePresence` в Core) полный визуальный QA-прогон повторён: подход/отмена/вход в атмосферу/
+  снижение/касание/кокпит/прогулка/пауза/прыжок/сбор кристалла/вход в корабль/взлёт/орбита/тяга —
+  exit 0, кадры совпадают с предыдущей проверкой.
 
 ---
 
@@ -246,3 +251,80 @@
 - **Фоторежим и эмоции на поверхности:** фоторежим в `Landed` отключён; колесо эмоций работает
   только в полётном контексте и на поверхности не анимирует колобка.
 - **Звук:** шаги/ветер/атмосфера на поверхности не добавлялись (аудио-подсистемы не трогались).
+
+---
+
+## 8. Ограничения текущей реализации (разделение сцен/оверлеев) и план перехода к бесшовному миру
+
+### 8.1. Что пока разделено
+
+Целевая картина проекта — **единый бесшовный 3D-мир** (космос, планета, поверхность, станция и
+интерьеры в одной сцене, как в No Man's Sky / Elite / SpaceEngine). Phase 1 намеренно **не**
+переписывает мир целиком и сохраняет совместимость с текущей архитектурой, поэтому визуально
+посадка пока использует несколько представлений:
+
+- **`LandingOverlay`** (`CanvasLayer`, layer 0) — полноэкранные 2D-шейдеры `landing_descent.gdshader`
+  и `landing_*_terrain.gdshader` на фазах `Descent` и части `Takeoff` (шторки + шейдер).
+- **`SurfaceWorldView`** (`Node3D` внутри `SystemFlightView`) — локальная 3D-сцена участка
+  в метрах вокруг начала координат (корабль на `(0,0,0)`, нос — в −Z) для `Landed` и первых
+  `0.08` прогресса взлёта. Она **не** размещена в мировых координатах системы и не рендерится
+  одновременно с орбитальной планетой/звёздами.
+- **Переключение видимости:** `SystemFlightView.UpdateScene` прячет звёзды/планеты/станцию/пыль
+  при непрозрачном оверлее или 3D-поверхности и подменяет `WorldEnvironment` (космическое небо ↔
+  небо планеты); `UpdateCamera` переключает камеру между полётной, 3D-кокпитом поверхности и
+  третьим лицом прогулки.
+- **HUD** — отдельные `CanvasLayer`/`Control`-оверлеи (`LandingHudOverlay`, `SurfaceHudOverlay`,
+  существующие `ShipHud`/`RunHudOverlay`/`FlightSystemsOverlay`), которые скрываются/показываются
+  по фазе. Это только представление: мир они не меняют.
+- **Станция, док-хаб и интерьер корабля** остаются отдельными сценами/оверлеями (их делают
+  другие агенты); в этой задаче они не затрагивались.
+
+Практическое следствие: переход «космос → атмосфера → поверхность» сейчас маскируется шторкой
+и подменой окружения/видимости, а не является непрерывным полётом в одной сцене; 3D-участок
+ограничен 150×150 м и не стримится.
+
+### 8.2. Что уже готово к встраиванию в единый мир
+
+Чистые данные, состояние, координаты и точки перехода вынесены из Godot-слоя в `src/Core`:
+
+| Компонент | Что даёт | Как используется сейчас / позже |
+|---|---|---|
+| `Core.Landing.LandingTransitionPolicy` / `LandingTransitionFrame` | `LandingRenderMode` (`Orbital`, `DescentOverlay`, `TerrainOverlay`, `Surface`, `OrbitalReturn`), видимость слоёв, `ShaderProgress01`, `CurtainOpacity01`, `AtmosphereBlend01`, `InputLocked`, `Cancellable`; все пороги шторок/шейдеров в одном месте | Сейчас: `LandingOverlay` и `SystemFlightView` только исполняют кадр политики (магические числа из Gameplay удалены). Позже: `AtmosphereBlend01`/`SurfaceVisible` подаются в атмосферный рендер и стриминг рельефа вместо переключения полноэкранных слоёв |
+| `Core.Surface.SurfaceLayout` / `SurfaceLayoutGenerator` | Локальные метры, `HeightAt`/`WalkableHeight`, границы, коллайдеры, жидкость по типу, 6 POI, сид площадки | Сейчас: строит меш/пропы `SurfaceWorldView`, двигает `SurfaceWalker`. Позже: основа для чанков/стриминга и коллизий в едином мире |
+| `Core.Surface.SurfaceAnchor` | Мировой якорь участка: `Site`, `UpDirection`/`ForwardDirection`/`RightDirection`, `ShipWorldPositionAu`, `HatchWorldPositionAu`, `SpawnWorldPositionAu`, `PoiWorldPositionAu`, `LocalToWorldOffsetAu`/`LocalPointToWorldAu`/`WorldPointToLocalMeters` (локальные метры ↔ AU на орбите планеты) | Создаётся в `SystemFlightView.EnsureSurfaceWorld` из `LandingSnapshot` + `SystemBody` + позиции планеты, передаётся в `SurfaceWorldView.Build` и доступен как `SurfaceWorldView.Anchor`. Позже: позиционирование поверхности/точек/корабля в общей 3D-сцене и сетевые координаты |
+| `Core.Surface.SurfacePresence` | Режим `Cockpit/Walking`, `CameraYaw/Pitch` (с ограничениями), `JumpQueued`, `Walker`, `Exploration`; `EnterWalk/ExitWalk/ApplyLook/QueueJump/FindCandidate/Interact/Step` | Сейчас: `SystemFlightView.Surface` только передаёт ввод и рисует, всё состояние прогулки — в Core. Позже: тот же сервис в общем контроллере мира/интерьера без привязки к `SystemFlightView` |
+| `Core.Surface.SurfaceWalker`, `SurfaceInteraction`, `SurfaceSessionState`, `SurfacePhysics`, `SurfaceHudFormatter` | Движение/прыжок/гравитация типа планеты/коллизии,Interaction и кандидаты, состояние находок, форматы HUD | Не зависят от сцены и оверлеев; переиспользуются как есть |
+| `Core.Landing.LandingPresentation` / `LandingFormat` / `LandingStage` | Стадии, заголовки, подсказки, отмена, форматы HUD; `LandingPhase`/`LandingSnapshot` в ядре по-прежнему единственный источник истины | HUD-оверлеи только отображают `LandingHudState` |
+| `SurfaceWorldView.Anchor` + `SurfaceShader`-параметры | Сцена участка строится из `SurfaceLayout` и палитры типа планеты; шейдеры `surface_terrain.gdshader`/`surface_sky.gdshader` процедурные и параметризуемые | Позже: тот же меш/материалы можно инстанцировать в чанках/якорях единого мира |
+
+### 8.3. План перехода на бесшовный мир (без переписывания ядра)
+
+1. **Единый 3D-мир и якоря.** Ввести общий корневой `Node3D` мира с floating-origin/локальными
+   полосами точности. Разместить `SurfaceWorldView` (или его будущие чанки) в точке
+   `SurfaceAnchor.SiteWorldPositionAu` с базисом из `UpDirection/ForwardDirection/RightDirection`;
+   локальные метры оставить для меша/ходьбы, а `LocalPointToWorldAu`/`WorldPointToLocalMeters`
+   использовать для камеры, корабля, POI и сетевых координат. `SystemFlightView.UpdateScene`
+   перестаёт прятать орбитальные тела и подменять `WorldEnvironment` при `SurfaceVisible`.
+2. **Атмосфера вместо 2D-оверлея.** Заменить `DescentOverlay`/`TerrainOverlay` в `LandingOverlay`
+   на мировые эффекты: небо/дымка/облака/нагрев/пост-эффекты, управляемые
+   `LandingTransitionFrame.AtmosphereBlend01`, `EntryHeat` и `ShaderProgress01`; `CurtainOpacity01`
+   оставить только для маскировки загрузки/стриминга (или убрать после появления чанков).
+   `LandingTransitionPolicy` при этом не меняется — меняется только исполнитель кадра.
+3. **Стриминг рельефа и масштаб.** Расширить `SurfaceLayout.HeightAt`/`PlanetTerrain` до набора
+   чанков/LOD вокруг корабля и игрока (LowSpec — меньше колец/октетов), сохранив чистые функции
+   высоты и коллизий `SurfaceWalker`; площадка и POI остаются детерминированными от `siteSeed`.
+4. **Станция/интерьер/поверхность в одном мире.** Ввести общие якоря для станции, дока и
+   интерьера (по аналогии с `SurfaceAnchor`), перевести `SystemFlightView.Surface`,
+   док-хаб и будущий интерьер на общий контроллер присутствия; `SurfacePresence` и
+   `SurfaceWalker` остаются чистой логикой, `SystemFlightView` — только адаптером ввода/камеры.
+5. **HUD, фото, эмоции, кооп.** HUD продолжает читать `LandingHudState`/`SurfaceHudFormatter` и
+   не зависит от того, оверлей или единый мир; для кооп-присутствия на поверхности добавить
+   сетевой канал (аналог `hub_presence`) с локальными координатами (`SurfaceAnchor` +
+   `SurfacePresence`) и хост-авторитетным состоянием посадки/точек.
+
+### 8.4. Границы этой задачи
+
+В рамках Phase 1 **не** переписывались: бесшовное ядро/атмосфера/экзотика/рендер/качество
+(файлы других агентов), `ROADMAP.md`/`README.md`/`MEMORY.md`/`project.godot`, сеть, хаб,
+меню, аудио, `ShipInterior*`/`SystemFlightView.Interior.cs`. Все изменения Phase 1 локальны
+для посадки/поверхности и подготовлены к поэтапной замене представления на бесшовное.

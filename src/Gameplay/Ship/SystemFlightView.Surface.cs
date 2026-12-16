@@ -6,6 +6,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Landing;
@@ -21,9 +22,6 @@ public partial class SystemFlightView
 {
     private const float SurfaceMouseSensitivity = 0.0024f;
     private const float SurfaceGamepadLookRate = 2.4f;
-    private const float SurfacePitchMin = -0.32f;
-    private const float SurfacePitchMax = 1.05f;
-    private const float SurfacePitchStart = 0.18f;
     private const double SurfaceToastSeconds = 4.0;
     private const double SurfaceDescentPrebuildProgress = 0.85;
 
@@ -32,24 +30,20 @@ public partial class SystemFlightView
     private SurfaceHudOverlay? _surfaceHud;
     private Godot.Environment? _flightSpaceEnvironment;
     private SurfaceLayout? _surfaceLayout;
-    private readonly SurfaceWalker _surfaceWalker = new();
-    private readonly SurfaceSessionState _surfaceSession = new();
-    private bool _surfaceWalking;
+    private SurfaceAnchor? _surfaceAnchor;
+    private readonly SurfacePresence _surfacePresence = new();
     private int _surfaceBodyIndex = -1;
     private ulong _surfaceSiteSeed;
     private PlanetType _surfacePlanetType;
     private double _surfaceGravityG;
-    private double _surfaceCameraYaw;
-    private double _surfaceCameraPitch = SurfacePitchStart;
     private Vector2 _surfaceLookDelta;
-    private bool _surfaceJumpQueued;
     private string _surfaceToast = string.Empty;
     private double _surfaceToastTimer;
     private double _surfaceAnimClock;
     private LandingPhase _lastSeenLandingPhase = LandingPhase.None;
 
     /// <summary>Идёт ли сейчас прогулка колобка по поверхности (вне кокпита).</summary>
-    private bool SurfaceWalking => _surfaceWalking;
+    private bool _surfaceWalking => _surfacePresence.IsWalking;
 
     /// <summary>Создаёт оверлеи посадки/поверхности и 3D-сцену участка (вызывается из <c>_Ready</c>).</summary>
     private void SetupSurfaceUi()
@@ -83,8 +77,10 @@ public partial class SystemFlightView
             return false;
         }
 
-        PlanetData planet = _model.Body(landing.BodyIndex).Planet;
+        SystemBody body = _model.Body(landing.BodyIndex);
+        PlanetData planet = body.Planet;
         bool same = _surfaceLayout is not null
+            && _surfaceAnchor is not null
             && _surfaceBodyIndex == landing.BodyIndex
             && _surfaceSiteSeed == landing.SiteSeed
             && _surfacePlanetType == planet.Type
@@ -102,12 +98,21 @@ public partial class SystemFlightView
                 landing.SurfaceGravityG,
                 landing.SiteSeed,
                 landing.SiteKind);
+            double simTime = _lastPresentSnapshot?.SimTime ?? LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0;
+            _surfaceAnchor = SurfaceAnchor.Create(
+                landing.BodyIndex,
+                body,
+                _model.BodyPosition(landing.BodyIndex, simTime),
+                landing);
             _surfaceBodyIndex = landing.BodyIndex;
             _surfaceSiteSeed = landing.SiteSeed;
             _surfacePlanetType = planet.Type;
             _surfaceGravityG = landing.SurfaceGravityG;
-            _surfaceSession.Clear();
-            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec);
+            _surfacePresence.ResetExploration();
+            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor);
+            Log.Info(
+                "SystemFlightView",
+                $"Поверхность построена: тело {landing.BodyIndex}, площадка {landing.SiteSeed}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.");
         }
 
         return _surfaceLayout is not null;
@@ -176,7 +181,7 @@ public partial class SystemFlightView
             {
                 foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
                 {
-                    _surfaceWorld.SetPoiCollected(point.Id, _surfaceSession.IsCollected(point.Id));
+                    _surfaceWorld.SetPoiCollected(point.Id, _surfacePresence.Exploration.IsCollected(point.Id));
                 }
             }
         }
@@ -184,7 +189,7 @@ public partial class SystemFlightView
         if (_lastSeenLandingPhase == LandingPhase.None && phase == LandingPhase.Descent)
         {
             // Новый заход на посадку: участок исследования сбрасывается, точки снова доступны.
-            _surfaceSession.Clear();
+            _surfacePresence.ResetExploration();
             _surfaceWorld?.ShowAllPoints();
         }
 
@@ -217,14 +222,14 @@ public partial class SystemFlightView
             return;
         }
 
-        _surfaceWalking = true;
+        if (!_surfacePresence.EnterWalk(_surfaceLayout))
+        {
+            return;
+        }
+
         _flightInputSuppressed = false;
         ReleaseFlightControls();
-        _surfaceWalker.Reset(_surfaceLayout);
-        _surfaceCameraYaw = _surfaceLayout.SpawnYawRadians;
-        _surfaceCameraPitch = SurfacePitchStart;
         _surfaceLookDelta = Vector2.Zero;
-        _surfaceJumpQueued = false;
         _surfaceToast = "Вы вышли из корабля. " + SurfaceHudFormatter.Prompt(
             "у люка — вернуться",
             InputAction.UiInteract,
@@ -234,7 +239,7 @@ public partial class SystemFlightView
         _surfaceWorld.ResetWalkCamera();
         foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
         {
-            _surfaceWorld.SetPoiCollected(point.Id, _surfaceSession.IsCollected(point.Id));
+            _surfaceWorld.SetPoiCollected(point.Id, _surfacePresence.Exploration.IsCollected(point.Id));
         }
 
         _surfaceWorld.SetPlayerVisible(true);
@@ -272,13 +277,11 @@ public partial class SystemFlightView
     /// <summary>Возврат в кокпит на поверхности: закрывает прогулку и восстанавливает полётный HUD.</summary>
     private void ExitSurfaceWalk()
     {
-        if (!_surfaceWalking)
+        if (!_surfacePresence.ExitWalk())
         {
             return;
         }
 
-        _surfaceWalking = false;
-        _surfaceJumpQueued = false;
         _surfaceLookDelta = Vector2.Zero;
         _surfaceToast = string.Empty;
         _surfaceToastTimer = 0.0;
@@ -326,11 +329,7 @@ public partial class SystemFlightView
 
         if (Controls.PressedOnce(InputAction.UiInteract))
         {
-            SurfaceInteractTarget? target = SurfaceInteraction.FindCandidate(
-                _surfaceLayout,
-                _surfaceSession,
-                _surfaceWalker.X,
-                _surfaceWalker.Z);
+            SurfaceInteractTarget? target = _surfacePresence.FindCandidate(_surfaceLayout);
             if (target is { } interactTarget)
             {
                 HandleSurfaceInteract(interactTarget);
@@ -340,13 +339,13 @@ public partial class SystemFlightView
             if (Controls.LastDevice != InputDeviceKind.KeyboardMouse)
             {
                 // На геймпаде A вне зоны взаимодействия — прыжок (как в хабе станции).
-                _surfaceJumpQueued = true;
+                _surfacePresence.QueueJump();
             }
         }
 
         if (Controls.PressedOnce(InputAction.Jump))
         {
-            _surfaceJumpQueued = true;
+            _surfacePresence.QueueJump();
         }
     }
 
@@ -359,7 +358,13 @@ public partial class SystemFlightView
             return;
         }
 
-        SurfaceInteractResult result = SurfaceInteraction.Interact(_surfaceLayout, _surfaceSession, target);
+        if (target.Kind == SurfaceInteractKind.Ship)
+        {
+            ExitSurfaceWalk();
+            return;
+        }
+
+        SurfaceInteractResult result = _surfacePresence.Interact(_surfaceLayout, target);
         if (result.EnterShip)
         {
             ExitSurfaceWalk();
@@ -404,9 +409,9 @@ public partial class SystemFlightView
         {
             if (!blocked)
             {
-                _surfaceCameraYaw -= _surfaceLookDelta.X * sensitivity;
+                double yawDelta = -_surfaceLookDelta.X * sensitivity;
                 float pitchDelta = _surfaceLookDelta.Y * sensitivity * (settings.InvertLookY ? -1f : 1f);
-                _surfaceCameraPitch = Mathf.Clamp(_surfaceCameraPitch + pitchDelta, SurfacePitchMin, SurfacePitchMax);
+                _surfacePresence.ApplyLook(yawDelta, pitchDelta);
             }
 
             _surfaceLookDelta = Vector2.Zero;
@@ -422,25 +427,20 @@ public partial class SystemFlightView
                 settings.LookSensitivity,
                 settings.InvertLookY,
                 SurfaceGamepadLookRate);
-            _surfaceCameraYaw -= padLook.YawRate * dt;
-            _surfaceCameraPitch = Mathf.Clamp(
-                _surfaceCameraPitch - ((float)padLook.PitchRate * dt),
-                SurfacePitchMin,
-                SurfacePitchMax);
+            _surfacePresence.ApplyLook(-padLook.YawRate * dt, -padLook.PitchRate * dt);
         }
 
         float rawX = Controls.Axis(InputAction.MoveLeft, InputAction.MoveRight);
         float rawForward = Controls.Axis(InputAction.MoveBack, InputAction.MoveForward);
         StationMove move = FlightInputMath.StationMove(rawX, rawForward, settings);
-        bool jumpPressed = _surfaceJumpQueued;
-        _surfaceJumpQueued = false;
         var input = new SurfaceWalkInput(
             blocked ? 0.0 : move.X,
             blocked ? 0.0 : move.Forward,
-            _surfaceCameraYaw,
+            _surfacePresence.CameraYaw,
             !blocked && Controls.IsPressed(InputAction.Sprint),
-            !blocked && jumpPressed);
-        _surfaceWalker.Step(input, dt, _surfaceLayout, _surfaceSession.CollectedIds);
+            false);
+        _surfacePresence.Step(_surfaceLayout, input, dt);
+        SurfaceWalker walker = _surfacePresence.Walker;
         if (_surfaceToastTimer > 0.0)
         {
             _surfaceToastTimer = Math.Max(0.0, _surfaceToastTimer - delta);
@@ -449,32 +449,28 @@ public partial class SystemFlightView
         _surfaceAnimClock += delta;
         _surfaceWorld.Advance(present.SimTime, delta);
         _surfaceWorld.UpdatePlayer(
-            _surfaceWalker.X,
-            _surfaceWalker.Y,
-            _surfaceWalker.Z,
-            _surfaceWalker.FacingYaw,
-            _surfaceWalker.HorizontalSpeed,
-            _surfaceWalker.Grounded,
-            _surfaceWalker.VelocityY,
+            walker.X,
+            walker.Y,
+            walker.Z,
+            walker.FacingYaw,
+            walker.HorizontalSpeed,
+            walker.Grounded,
+            walker.VelocityY,
             delta);
         _surfaceWorld.ApplyWalkCamera(
             _camera,
-            _surfaceWalker.X,
-            _surfaceWalker.Y,
-            _surfaceWalker.Z,
-            _surfaceCameraYaw,
-            _surfaceCameraPitch,
+            walker.X,
+            walker.Y,
+            walker.Z,
+            _surfacePresence.CameraYaw,
+            _surfacePresence.CameraPitch,
             delta);
         if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
         {
             _flightEnvironment.Environment = _surfaceWorld.Environment;
         }
 
-        SurfaceInteractTarget? target = SurfaceInteraction.FindCandidate(
-            _surfaceLayout,
-            _surfaceSession,
-            _surfaceWalker.X,
-            _surfaceWalker.Z);
+        SurfaceInteractTarget? target = _surfacePresence.FindCandidate(_surfaceLayout);
         UpdateSurfaceHud(present, currentSnapshot, target);
         _landingOverlay.HideOverlay();
         UpdateFlightAudio(currentSnapshot, delta);
@@ -498,6 +494,7 @@ public partial class SystemFlightView
         double temperature = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
             ? _model.Body(landing.BodyIndex).Planet.TemperatureCelsius
             : 0.0;
+        SurfaceWalker walker = _surfacePresence.Walker;
         _surfaceHud.Active = true;
         _surfaceHud.StatusLine = SurfaceHudFormatter.StatusLine(
             planetName,
@@ -505,13 +502,13 @@ public partial class SystemFlightView
             landing.SiteLongitudeDeg,
             landing.SurfaceGravityG,
             temperature,
-            _surfaceWalker.Y,
-            _surfaceWalker.HorizontalSpeed);
+            walker.Y,
+            walker.HorizontalSpeed);
         _surfaceHud.ShiftLine = currentSnapshot.Run.Status == DarkSpace.Core.Simulation.Run.RunStatus.Active
             ? $"СМЕНА #{currentSnapshot.Run.RunIndex + 1} · {SurfaceHudFormatter.TimeRemaining(currentSnapshot.Run.TimeRemainingSeconds)}"
             : "СМЕНА ЗАВЕРШЕНА";
         _surfaceHud.CollectedLine = SurfaceHudFormatter.Collected(
-            _surfaceSession.CollectedCount,
+            _surfacePresence.Exploration.CollectedCount,
             SurfaceInteraction.TotalCollectibles(_surfaceLayout));
         _surfaceHud.PromptLine = target is { } candidate
             ? SurfaceHudFormatter.Prompt(candidate.Prompt, InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
