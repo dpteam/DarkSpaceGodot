@@ -55,10 +55,6 @@ public partial class SettingsPanel : PanelContainer
     [Signal]
     public delegate void Ps1ToggledEventHandler(bool enabled);
 
-    /// <summary>Пользователь запросил другую планету для фона меню.</summary>
-    [Signal]
-    public delegate void RerollRequestedEventHandler();
-
     /// <summary>Панель закрыта пользователем (кнопка «Закрыть» или Esc).</summary>
     [Signal]
     public delegate void ClosedEventHandler();
@@ -88,7 +84,6 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _starsToggle = null!;
     private CheckButton _ps1Toggle = null!;
     private CheckButton _fullscreenToggle = null!;
-    private Button _rerollButton = null!;
     private Button _closeButton = null!;
     private Label _footerHint = null!;
     private Label _soundHint = null!;
@@ -214,7 +209,6 @@ public partial class SettingsPanel : PanelContainer
         _starsToggle = GetNode<CheckButton>($"{video}/StarsToggle");
         _ps1Toggle = GetNode<CheckButton>($"{video}/Ps1Toggle");
         _fullscreenToggle = GetNode<CheckButton>($"{video}/FullscreenToggle");
-        _rerollButton = GetNode<Button>($"{video}/RerollButton");
         _videoHint = GetNode<Label>($"{video}/VideoHint");
         const string world = pages + "/WorldPage";
         _worldPresetSlider = GetNode<HSlider>($"{world}/PresetRow/PresetSlider");
@@ -382,8 +376,6 @@ public partial class SettingsPanel : PanelContainer
         {
             _pageFocusables[1].Add(_fullscreenToggle);
         }
-
-        _pageFocusables[1].Add(_rerollButton);
 
         _pageFocusables[2].Add(_worldPresetSlider);
         _pageFocusables[2].Add(_applyWorldPresetButton);
@@ -727,7 +719,6 @@ public partial class SettingsPanel : PanelContainer
         _starsToggle.Toggled += OnStarsToggled;
         _ps1Toggle.Toggled += OnPs1Toggled;
         _fullscreenToggle.Toggled += OnFullscreenToggled;
-        _rerollButton.Pressed += OnRerollPressed;
         _closeButton.Pressed += OnClosePressed;
 
         _flightProfileButton.Pressed += OnFlightProfilePressed;
@@ -1329,12 +1320,6 @@ public partial class SettingsPanel : PanelContainer
         DisplayServer.WindowSetMode(pressed
             ? DisplayServer.WindowMode.Fullscreen
             : DisplayServer.WindowMode.Windowed);
-    }
-
-    private void OnRerollPressed()
-    {
-        AudioDirector.PlayUi(UiCue.Click);
-        EmitSignal(SignalName.RerollRequested);
     }
 
     private void OnClosePressed()

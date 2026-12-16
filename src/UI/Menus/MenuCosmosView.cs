@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Visuals;
@@ -30,43 +31,7 @@ namespace DarkSpace.UI.Menus;
 /// </remarks>
 public partial class MenuCosmosView : Control
 {
-    /// <summary>Ширина внутреннего рендера: базовое разрешение игры (PS1, 4:3).</summary>
-    private const int RenderWidth = 640;
-
-    /// <summary>Высота внутреннего рендера: базовое разрешение игры (PS1, 4:3).</summary>
-    private const int RenderHeight = 480;
-
-    /// <summary>Вертикальный FOV камеры меню: планета занимает правую половину кадра.</summary>
-    private const float FieldOfView = 62.0f;
-
-    /// <summary>Позиция камеры относительно планеты: чуть выше центра и на ~5 радиусов.</summary>
-    private static readonly Vector3 CameraEye = new(0.0f, 0.30f, 4.90f);
-
-    /// <summary>
-    /// Точка, куда смотрит камера меню. Смещена влево от планеты, поэтому планета
-    /// оказывается справа (как в прежней композиции меню), а слева остаётся место под кнопки.
-    /// </summary>
-    private static readonly Vector3 CameraTarget = new(-1.70f, 0.10f, 0.0f);
-
-    /// <summary>
-    /// Направление от планеты на звезду (мировое пространство): свет слева-сверху-сбоку,
-    /// поэтому в кадре видны и освещённая часть, и терминатор, и тёмный лимб ночной стороны.
-    /// </summary>
-    private static readonly Vector3 SunDirection = new Vector3(-0.82f, 0.34f, 0.30f).Normalized();
-
-    /// <summary>Позиция второй планеты системы в кадре (слева-сверху от героя).</summary>
-    private static readonly Vector3 SecondaryPosition = new(-4.6f, 2.3f, -6.2f);
-
-    /// <summary>Амплитуда медленного покачивания камеры вокруг планеты (радианы).</summary>
-    private const float OrbitYawAmplitude = 0.20f;
-
-    /// <summary>Угловая скорость покачивания камеры, рад/с (полный цикл ≈ 90 с).</summary>
-    private const float OrbitAngularSpeed = 0.07f;
-
-    /// <summary>Угловая скорость вращения поверхности планеты, рад/с (заметно, но не мельтешит).</summary>
-    private const float PlanetSpinSpeed = 0.012f;
-
-    /// <summary>Длительность затемнения при смене планеты («Другая планета»), с.</summary>
+    /// <summary>Длительность затемнения при смене фона (вход в лобби/сетевой мир), с.</summary>
     private const float FadeOutSeconds = 0.18f;
 
     /// <summary>Длительность проявления новой планеты, с.</summary>
@@ -99,6 +64,7 @@ public partial class MenuCosmosView : Control
     private float _skyStarBrightness = SkyStarBrightness;
     private Action? _pendingBuild;
     private float _phase;
+    private double _lowSpecClock;
     private float _curtainAlpha;
     private float _curtainTarget;
     private bool _built;
@@ -123,7 +89,7 @@ public partial class MenuCosmosView : Control
     /// <param name="model">Модель звёздной системы из ядра (планеты, сид, спектральный класс).</param>
     /// <param name="heroBodyIndex">Индекс планеты-героя в кадре.</param>
     /// <param name="animate">
-    /// <see langword="true"/> — смена через затемнение (поведение «Другая планета»);
+    /// <see langword="true"/> — смена через затемнение (вход в лобби/сетевой мир);
     /// <see langword="false"/> — сразу (первый кадр меню или возврат из хаба).
     /// </param>
     public void ShowSystem(StarSystemModel model, int heroBodyIndex, bool animate)
@@ -156,7 +122,14 @@ public partial class MenuCosmosView : Control
 
     /// <summary>Включает или выключает вращение планеты и медленный облёт камеры (настройка «ВИД»).</summary>
     /// <param name="enabled">Вращение включено.</param>
-    public void SetSpinEnabled(bool enabled) => _spinEnabled = enabled;
+    public void SetSpinEnabled(bool enabled)
+    {
+        _spinEnabled = enabled;
+        if (enabled)
+        {
+            RequestLowSpecRender();
+        }
+    }
 
     /// <summary>Включает или выключает звёзды процедурного неба (настройка «ВИД»).</summary>
     /// <param name="enabled">Звёзды включены.</param>
@@ -164,6 +137,7 @@ public partial class MenuCosmosView : Control
     {
         _starsEnabled = enabled;
         ApplyStarField();
+        RequestLowSpecRender();
     }
 
     /// <summary>
@@ -173,12 +147,22 @@ public partial class MenuCosmosView : Control
     public void SetPaused(bool paused)
     {
         _paused = paused;
-        if (_built)
+        if (!_built)
         {
-            _viewport.RenderTargetUpdateMode = paused
-                ? SubViewport.UpdateMode.Disabled
-                : SubViewport.UpdateMode.Always;
+            return;
         }
+
+        if (paused)
+        {
+            _viewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+            return;
+        }
+
+        _lowSpecClock = 0.0;
+        // LowSpec рисует 3D-вид по требованию (~15 кадров/с), обычный профиль — каждый кадр.
+        _viewport.RenderTargetUpdateMode = PlatformProfile.LowSpec
+            ? SubViewport.UpdateMode.Once
+            : SubViewport.UpdateMode.Always;
     }
 
     /// <inheritdoc />
@@ -191,17 +175,47 @@ public partial class MenuCosmosView : Control
 
         UpdateCurtain((float)delta);
 
-        if (_paused || !_spinEnabled)
+        if (_paused)
         {
             return;
         }
 
-        float dt = (float)delta;
-        _phase += dt;
-        float yaw = Mathf.Sin(_phase * OrbitAngularSpeed) * OrbitYawAmplitude;
-        float pitch = Mathf.Sin((_phase * OrbitAngularSpeed * 0.63f) + 1.1f) * 0.025f;
-        _cameraRig.Rotation = new Vector3(pitch, yaw, 0.0f);
+        if (PlatformProfile.LowSpec)
+        {
+            if (_spinEnabled && MenuPlanetComposition.ConsumeLowSpecFrame(ref _lowSpecClock, delta))
+            {
+                _viewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
+            }
 
+            if (!_spinEnabled)
+            {
+                return;
+            }
+
+            AdvanceAnimation(MenuPlanetComposition.SanitizeDelta(delta));
+            return;
+        }
+
+        if (!_spinEnabled)
+        {
+            return;
+        }
+
+        AdvanceAnimation(MenuPlanetComposition.SanitizeDelta(delta));
+    }
+
+    private void AdvanceAnimation(double deltaSeconds)
+    {
+        if (deltaSeconds <= 0.0)
+        {
+            return;
+        }
+
+        _phase = (float)MenuPlanetComposition.AdvancePhase(_phase, deltaSeconds);
+        (double yaw, double pitch) = MenuPlanetComposition.SwayAngles(_phase);
+        _cameraRig.Rotation = new Vector3((float)pitch, (float)yaw, 0.0f);
+
+        float dt = (float)deltaSeconds;
         if (_hero is not null)
         {
             _hero.Advance(dt);
@@ -212,6 +226,17 @@ public partial class MenuCosmosView : Control
             secondary.Advance(dt);
         }
     }
+
+    private void RequestLowSpecRender()
+    {
+        if (_built && !_paused && PlatformProfile.LowSpec)
+        {
+            _lowSpecClock = 0.0;
+            _viewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
+        }
+    }
+
+    private static Vector3 ToGodot(Vector3D value) => new((float)value.X, (float)value.Y, (float)value.Z);
 
     private void EnsureBuilt()
     {
@@ -225,15 +250,17 @@ public partial class MenuCosmosView : Control
         // Внутренний 3D-мир сцены меню: тот же рендер, что в игре, но изолирован от полёта.
         // На слабых ARM-консолях рендерим cosmos в 320×240 (в 4 раза меньше пикселей) и растягиваем
         // nearest-фильтром — в духе PS1 и приемлемый FPS на Mali-G31.
-        int renderWidth = PlatformProfile.LowSpec ? 320 : RenderWidth;
-        int renderHeight = PlatformProfile.LowSpec ? 240 : RenderHeight;
+        int renderWidth = PlatformProfile.LowSpec ? 320 : MenuPlanetComposition.RenderWidth;
+        int renderHeight = PlatformProfile.LowSpec ? 240 : MenuPlanetComposition.RenderHeight;
         _viewport = new SubViewport
         {
             Name = "CosmosViewport",
             Size = new Vector2I(renderWidth, renderHeight),
             OwnWorld3D = true,
             TransparentBg = false,
-            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+            RenderTargetUpdateMode = PlatformProfile.LowSpec
+                ? SubViewport.UpdateMode.Once
+                : SubViewport.UpdateMode.Always,
             Msaa3D = Viewport.Msaa.Disabled,
             ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Disabled,
         };
@@ -261,12 +288,15 @@ public partial class MenuCosmosView : Control
         {
             Name = "CosmosCamera",
             Current = true,
-            Fov = FieldOfView,
+            Fov = MenuPlanetComposition.FieldOfViewDegrees,
             Near = 0.05f,
             Far = 220.0f,
         };
         _cameraRig.AddChild(_camera);
-        _camera.LookAtFromPosition(CameraEye, CameraTarget, Vector3.Up);
+        _camera.LookAtFromPosition(
+            ToGodot(MenuPlanetComposition.CameraEye),
+            ToGodot(MenuPlanetComposition.CameraTarget),
+            Vector3.Up);
 
         var environment = new Godot.Environment
         {
@@ -309,23 +339,31 @@ public partial class MenuCosmosView : Control
 
     /// <summary>
     /// Градиентная затемняющая шторка меню: слева (логотип/кнопки) картинка притемнена сильнее,
-    /// справа планета остаётся яркой.
+    /// затемнение сходит на нет к лимбу планеты, чтобы крупный диск справа оставался ярким.
     /// </summary>
-    private static TextureRect BuildShade() => CreateBackdropShade(0.86f, 0.50f);
+    private static TextureRect BuildShade() => CreateBackdropShade(0.90f, 0.56f, midOffset: 0.48f, clearOffset: 0.68f);
 
     /// <summary>
     /// Создаёт процедурную горизонтальную шторку (слева темнее, справа прозрачно) для фона меню
     /// и панелей сетевой игры — общий вид «живого космоса» за интерфейсом.
     /// </summary>
     /// <param name="leftAlpha">Непрозрачность затемнения у левого края (0..1).</param>
-    /// <param name="midAlpha">Непрозрачность затемнения в середине кадра (0..1).</param>
+    /// <param name="midAlpha">Непрозрачность затемнения в середине градиента (0..1).</param>
+    /// <param name="midOffset">Позиция среднего цвета градиента (0..1); по умолчанию 0.52, как у панелей.</param>
+    /// <param name="clearOffset">Позиция полной прозрачности (0..1); по умолчанию 1.0, как у панелей.</param>
     /// <returns>Растянутый на весь экран <see cref="TextureRect"/> без перехвата ввода.</returns>
-    public static TextureRect CreateBackdropShade(float leftAlpha, float midAlpha)
+    public static TextureRect CreateBackdropShade(
+        float leftAlpha,
+        float midAlpha,
+        float midOffset = 0.52f,
+        float clearOffset = 1.0f)
     {
+        float mid = Mathf.Clamp(midOffset, 0.02f, 0.98f);
+        float clear = Mathf.Clamp(clearOffset, mid + 0.01f, 1.0f);
         Color dark = new(0.008f, 0.010f, 0.022f);
         var gradient = new Gradient
         {
-            Offsets = new[] { 0.0f, 0.52f, 1.0f },
+            Offsets = new[] { 0.0f, mid, clear },
             Colors = new[]
             {
                 dark with { A = Mathf.Clamp(leftAlpha, 0.0f, 1.0f) },
@@ -372,16 +410,27 @@ public partial class MenuCosmosView : Control
         AimStarLight();
 
         // Планета-герой — общий с полётом процедурный вид планеты (тот же шейдер и палитра).
+        // Камера стоит вплотную (1.67 радиуса), планета обрезана краем кадра: видно ~37 % диска.
         SystemBody heroBody = model.Body(heroIndex);
+        Vector3 sunDirection = ToGodot(MenuPlanetComposition.SunDirection);
+        bool ringSystem = MenuPlanetComposition.ShouldShowRings(heroBody.Planet.Type, heroBody.Planet.Seed);
         _hero = ProceduralPlanetView.Create(
             heroBody.Planet.Type,
             heroBody.Planet.Seed,
-            Vector3.Zero,
-            1.0f,
-            SunDirection,
-            new PlanetViewOptions(Quality: PlatformProfile.LowSpec ? 0 : 1, SpinRadiansPerSecond: PlanetSpinSpeed));
+            ToGodot(MenuPlanetComposition.PlanetCenter),
+            (float)MenuPlanetComposition.PlanetRadius,
+            sunDirection,
+            new PlanetViewOptions(
+                Atmosphere: true,
+                RingSystem: ringSystem,
+                Quality: PlatformProfile.LowSpec ? 0 : 1,
+                RadialSegments: PlatformProfile.LowSpec ? 64 : 96,
+                LatitudeRings: PlatformProfile.LowSpec ? 32 : 48,
+                SpinRadiansPerSecond: MenuPlanetComposition.PlanetSpinRadiansPerSecond));
         if (_hero is not null)
         {
+            // Детерминированный разворот по сиду: один и тот же мир показывает одну и ту же сторону.
+            _hero.Surface.Rotation = new Vector3(0.0f, (float)MenuPlanetComposition.InitialSpinAngle(heroBody.Planet.Seed), 0.0f);
             // Тот же оттенок света звезды, что в полёте (для unshaded-шейдеров планет).
             _hero.SurfaceMaterial.SetShaderParameter("light_color", starColor.Lightened(0.2f));
         }
@@ -396,10 +445,13 @@ public partial class MenuCosmosView : Control
             _secondary = ProceduralPlanetView.Create(
                 secondaryBody.Planet.Type,
                 secondaryBody.Planet.Seed,
-                SecondaryPosition,
+                ToGodot(MenuPlanetComposition.SecondaryPosition),
                 secondaryRadius,
-                SunDirection,
-                new PlanetViewOptions(Atmosphere: false, Quality: 0, SpinRadiansPerSecond: 0.004f));
+                sunDirection,
+                new PlanetViewOptions(
+                    Atmosphere: false,
+                    Quality: 0,
+                    SpinRadiansPerSecond: MenuPlanetComposition.SecondarySpinRadiansPerSecond));
             if (_secondary is ProceduralPlanetView secondaryView)
             {
                 secondaryView.SurfaceMaterial.SetShaderParameter("light_color", starColor.Lightened(0.2f));
@@ -428,6 +480,7 @@ public partial class MenuCosmosView : Control
             return;
         }
 
+        RequestLowSpecRender();
         Log.Info(
             "MenuCosmosView",
             $"Фон меню: 3D-система «{system.Name}» ({system.Star}), планета «{heroBody.Planet.Name}» "
@@ -515,8 +568,8 @@ public partial class MenuCosmosView : Control
             Name = "Moon",
             Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 32, Rings = 16 },
             MaterialOverride = material,
-            Scale = Vector3.One * 0.24f,
-            Position = SecondaryPosition,
+            Scale = Vector3.One * MenuPlanetComposition.MoonScale,
+            Position = ToGodot(MenuPlanetComposition.SecondaryPosition),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
     }
@@ -540,8 +593,8 @@ public partial class MenuCosmosView : Control
 
     private void AimStarLight()
     {
-        // DirectionalLight3D светит вдоль -Z: наводим -Z в сторону распространения света (-SunDirection).
-        _starLight.LookAtFromPosition(Vector3.Zero, -SunDirection, Vector3.Up);
+        // DirectionalLight3D светит вдоль -Z: наводим -Z в сторону распространения света (-SunDirection из композиции).
+        _starLight.LookAtFromPosition(Vector3.Zero, -ToGodot(MenuPlanetComposition.SunDirection), Vector3.Up);
     }
 
     private void UpdateCurtain(float delta)
