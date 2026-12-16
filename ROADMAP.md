@@ -254,7 +254,11 @@
 - [x] **Пресеты качества графики:** «Илья Anbernic», «Steam Deck» (ультра с нюансами энергопотребления Linux),
   «DPT Quantum PC2» (ультра), «High School» (высокие), «Гадалка» (средние), «Easy» (низкие),
   «Potato PC» (минимальные) + Auto; настройка всех параметров (мир, LOD, атмосфера, террейн, объекты,
-  частицы, тени, модель/текстуры, ОЗУ-бюджет). *Пресеты и UI готовы (`docs/world-quality-settings.md`); прототип единой сцены уже читает их через `QualityRenderPlan` (`docs/quality-consumers.md`: RenderScale/FPS/тени/звёзды/пыль/облака/LOD/террейн/очередь генерации; `AtmosphereSteps`/часть RAM/частицы — частично), полный перенос на `SystemFlightView`/поверхность — дальше.*
+  частицы, тени, модель/текстуры, ОЗУ-бюджет). *Пресеты и UI готовы (`docs/world-quality-settings.md`); прототип единой сцены читает их через `QualityRenderPlan`
+  (`docs/quality-consumers.md`), а основной полёт — через `FlightRenderQualityPlan` (`docs/flight-quality.md`:
+  RenderScale/FpsLimit/Shadows/StarCount/DustDensity/ObjectDetail/AtmosphereQuality/TextureDetail/Particles/
+  PowerSaving + горячее переключение; LowSpec не теряет вид); не подключены в полёте `AtmosphereSteps`,
+  `MaxActiveObjects`, `LandLod`/`TerrainDetail`; перенос на поверхность/хаб — дальше.*
 - [ ] **Оптимизация ОЗУ/производительности:** бюджеты памяти под Anbernic/слабые ПК, пулы, выгрузка кешей,
   замеры FPS/памяти, тесты на устройстве владельца.
 

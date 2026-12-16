@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **3086 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **3163 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -58,6 +58,10 @@ changelog ниже сохраняются как история и не счит
 - **Карта мироздания Phase 1 UI (`82044d6`):** `UniverseMapPanel` (Вселенная→Скопления→Группы→Галактики→
   Окрестности→Системы), зум/панорама/вращение, 8 слоёв, поиск, hit-test, маршрут/ETA/топливо/риск и отказы,
   вход из карты системы (`Tab`)/«Обзора вселенной»; `docs/universe-map-ui.md`.
+- **Качество в основном полёте (`1ac5686`):** `FlightRenderQualityPlan`/`SystemFlightView.Quality.cs` —
+  RenderScale (3D-буфер 50–100%), FpsLimit, тени/каскады/дальность, StarCount/DustDensity, сегменты сфер
+  планет/атмосфер/станции, октавы текстур, маяки, PowerSaving; горячий опрос настроек раз в 0.5 с;
+  `docs/flight-quality.md`; 77 новых тестов.
 - **Атмосфера в визуале (`48bd60b`):** `LandingAtmosphereLook`/`LandingSurfaceLook.From(..., atmosphere)`/
   `PlanetPalettes.WithAtmosphere` — небо/горизонт/закат/дымка/облака/осадки/опасности из состава атмосферы,
   низкополигональные облака/дождь/пепел в `SurfaceWorldView`, HUD-блок среды; `docs/atmosphere-composition-phase0.md`.
