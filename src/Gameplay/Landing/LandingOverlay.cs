@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.UI.Widgets;
@@ -36,34 +37,10 @@ public partial class LandingOverlay : CanvasLayer
     private const float HeatTintAlpha = 0.22f;
     private const float AlphaEpsilon = 0.004f;
 
-    // Descent (8 с): Approach 0..0.25 → Entry 0.25..0.50 → Descent 0.50..0.8125 → Touchdown 0.8125..1.
-    // Шторка входа в атмосферу: 0.22..0.27 (3D→чёрный), 0.27..0.30 (чёрный→снижение).
-    private const double FadeInStart = 0.22;
-    private const double FadeInSwitch = 0.27;
-    private const double FadeInEnd = 0.30;
-    private const double DescentShaderStart = 0.25;
-    // Шторка перехода к пейзажу: 0.88..0.92 (снижение→чёрный), 0.92..0.97 (чёрный→пейзаж).
-    private const double TerrainFadeStart = 0.88;
-    private const double TerrainSwitch = 0.92;
-    private const double TerrainFadeEnd = 0.97;
-    // Takeoff (4 с): Liftoff 0..0.25, Ascent 0.25..0.625, Exit 0.625..1.
-    // Первые 0.08 прогресса (≈0.32 с) видна 3D-сцена поверхности (корабль отрывается от площадки),
-    // затем шторка 0.08..0.13, снижение прокручивается назад 0.13..0.52 до Progress=1,
-    // шторка 0.52..0.625, проявление 3D-вида планеты на орбите 0.625..0.70.
-    private const double TakeoffSurfaceEnd = 0.08;
-    private const double TakeoffDescentStart = 0.13;
-    private const double TakeoffShaderEnd = 0.625;
-    private const double TakeoffFadeStart = 0.52;
-    private const double TakeoffFadeEnd = 0.70;
+    // Пороги шторок, шейдеров и 3D-поверхности живут в чистом Core:
+    // LandingTransitionPolicy (src/Core/Landing/LandingTransition.cs). Здесь только отрисовка.
 
     private const string DescentShaderPath = "res://assets/shaders/landing_descent.gdshader";
-
-    private enum OverlayMode
-    {
-        Hidden = 0,
-        Descent = 1,
-        Terrain = 2,
-    }
 
     private static readonly Dictionary<string, Shader> ShaderCache = new();
 
@@ -84,13 +61,8 @@ public partial class LandingOverlay : CanvasLayer
     /// </summary>
     /// <param name="phase">Фаза посадки/взлёта.</param>
     /// <param name="progress">Прогресс последовательности [0, 1].</param>
-    public static bool IsOverlayOpaque(LandingPhase phase, double progress) => phase switch
-    {
-        LandingPhase.Descent => progress >= FadeInSwitch,
-        LandingPhase.Landed => false,
-        LandingPhase.Takeoff => progress >= TakeoffDescentStart && progress < TakeoffShaderEnd,
-        _ => false,
-    };
+    public static bool IsOverlayOpaque(LandingPhase phase, double progress)
+        => LandingTransitionPolicy.Evaluate(phase, progress).OverlayOpaque;
 
     /// <summary>
     /// Должна ли быть видна 3D-сцена поверхности: на площадке (<see cref="LandingPhase.Landed"/>)
@@ -99,7 +71,7 @@ public partial class LandingOverlay : CanvasLayer
     /// <param name="phase">Фаза посадки/взлёта.</param>
     /// <param name="progress">Прогресс последовательности [0, 1].</param>
     public static bool ShowsSurfaceWorld(LandingPhase phase, double progress)
-        => phase == LandingPhase.Landed || (phase == LandingPhase.Takeoff && progress < TakeoffSurfaceEnd);
+        => LandingTransitionPolicy.Evaluate(phase, progress).SurfaceVisible;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -147,108 +119,20 @@ public partial class LandingOverlay : CanvasLayer
 
         SystemBody body = model.Body(landing.BodyIndex);
         PlanetData planet = body.Planet;
-        double progress = landing.Progress;
 
-        OverlayMode mode;
-        double curtain = 0.0;
-        double descentProgress = 0.0;
-        double heat = 0.0;
-
-        switch (landing.Phase)
+        // Все пороги, шторки и режимы перехода вычисляются чистым Core-сервисом.
+        LandingTransitionFrame frame = LandingTransitionPolicy.Evaluate(landing);
+        bool showOverlay = frame.DescentShaderVisible || frame.TerrainShaderVisible || frame.CurtainOpacity01 > AlphaEpsilon;
+        if (!showOverlay)
         {
-            case LandingPhase.Descent:
-                heat = Clamp01(landing.EntryHeat);
-                if (progress < FadeInStart)
-                {
-                    HideOverlay();
-                    return;
-                }
-
-                if (progress < FadeInSwitch)
-                {
-                    // 3D-вид планеты плавно закрывается чёрной шторкой.
-                    mode = OverlayMode.Hidden;
-                    curtain = SmoothStep(FadeInStart, FadeInSwitch, progress);
-                }
-                else if (progress < FadeInEnd)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = (progress - DescentShaderStart) / (1.0 - DescentShaderStart);
-                    curtain = 1.0 - SmoothStep(FadeInSwitch, FadeInEnd, progress);
-                }
-                else if (progress < TerrainFadeStart)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = (progress - DescentShaderStart) / (1.0 - DescentShaderStart);
-                }
-                else if (progress < TerrainSwitch)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = (progress - DescentShaderStart) / (1.0 - DescentShaderStart);
-                    curtain = SmoothStep(TerrainFadeStart, TerrainSwitch, progress);
-                }
-                else if (progress < TerrainFadeEnd)
-                {
-                    mode = OverlayMode.Terrain;
-                    curtain = 1.0 - SmoothStep(TerrainSwitch, TerrainFadeEnd, progress);
-                }
-                else
-                {
-                    mode = OverlayMode.Terrain;
-                }
-
-                break;
-
-            case LandingPhase.Landed:
-                // На поверхности показывает настоящая 3D-сцена участка (SurfaceWorldView), а не 2D-пейзаж.
-                HideOverlay();
-                return;
-
-            case LandingPhase.Takeoff:
-                if (progress < TakeoffSurfaceEnd)
-                {
-                    // 3D-поверхность видна позади, плавно закрывается чёрной шторкой.
-                    mode = OverlayMode.Hidden;
-                    curtain = SmoothStep(0.0, TakeoffSurfaceEnd, progress);
-                }
-                else if (progress < TakeoffDescentStart)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = 1.0;
-                    curtain = 1.0 - SmoothStep(TakeoffSurfaceEnd, TakeoffDescentStart, progress);
-                }
-                else if (progress < TakeoffFadeStart)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = 1.0 - ((progress - TakeoffDescentStart) / (TakeoffShaderEnd - TakeoffDescentStart));
-                }
-                else if (progress < TakeoffShaderEnd)
-                {
-                    mode = OverlayMode.Descent;
-                    descentProgress = 1.0 - ((progress - TakeoffDescentStart) / (TakeoffShaderEnd - TakeoffDescentStart));
-                    curtain = SmoothStep(TakeoffFadeStart, TakeoffShaderEnd, progress);
-                }
-                else if (progress < TakeoffFadeEnd)
-                {
-                    // Шторка уходит, открывая 3D-вид планеты в полосе P.
-                    mode = OverlayMode.Hidden;
-                    curtain = 1.0 - SmoothStep(TakeoffShaderEnd, TakeoffFadeEnd, progress);
-                }
-                else
-                {
-                    HideOverlay();
-                    return;
-                }
-
-                break;
-
-            default:
-                HideOverlay();
-                return;
+            // Орбита/подход/поверхность без шейдерного слоя: 3D-мир рисуется напрямую.
+            HideOverlay();
+            return;
         }
 
-        descentProgress = Clamp01(descentProgress);
-        curtain = Clamp01(curtain);
+        double curtain = Clamp01(frame.CurtainOpacity01);
+        double descentProgress = Clamp01(frame.ShaderProgress01);
+        double heat = frame.DescentShaderVisible ? Clamp01(landing.EntryHeat) : 0.0;
         Visible = true;
         float resolutionWidth = (float)GetViewport().GetVisibleRect().Size.X;
         float resolutionHeight = (float)GetViewport().GetVisibleRect().Size.Y;
@@ -256,8 +140,8 @@ public partial class LandingOverlay : CanvasLayer
             resolutionWidth > 1.0f ? resolutionWidth : 640.0f,
             resolutionHeight > 1.0f ? resolutionHeight : 480.0f);
 
-        _descentRect.Visible = mode == OverlayMode.Descent;
-        _terrainRect.Visible = mode == OverlayMode.Terrain;
+        _descentRect.Visible = frame.DescentShaderVisible;
+        _terrainRect.Visible = frame.TerrainShaderVisible;
 
         if (_descentRect.Visible)
         {
@@ -295,7 +179,7 @@ public partial class LandingOverlay : CanvasLayer
         }
 
         float heatAlpha = (float)(Clamp01(heat) * HeatTintAlpha);
-        _heatRect.Visible = mode == OverlayMode.Descent && heatAlpha > AlphaEpsilon;
+        _heatRect.Visible = frame.DescentShaderVisible && heatAlpha > AlphaEpsilon;
         if (_heatRect.Visible)
         {
             _heatRect.Color = new Color(1.0f, 0.42f, 0.12f, heatAlpha);
@@ -423,17 +307,6 @@ public partial class LandingOverlay : CanvasLayer
         }
 
         return shader;
-    }
-
-    private static double SmoothStep(double edge0, double edge1, double value)
-    {
-        if (edge1 <= edge0)
-        {
-            return value >= edge1 ? 1.0 : 0.0;
-        }
-
-        double x = Clamp01((value - edge0) / (edge1 - edge0));
-        return x * x * (3.0 - (2.0 * x));
     }
 
     private static double Clamp01(double value) => value <= 0.0 ? 0.0 : value >= 1.0 ? 1.0 : value;

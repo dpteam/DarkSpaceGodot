@@ -51,6 +51,7 @@ public partial class SurfaceWorldView : Node3D
 
     private Node3D? _builtRoot;
     private SurfaceLayout? _layout;
+    private SurfaceAnchor? _anchor;
     private Godot.Environment? _environment;
     private readonly List<MeshInstance3D> _blinkLights = new();
     private readonly List<(MeshInstance3D Node, float Phase)> _pulseLights = new();
@@ -68,6 +69,13 @@ public partial class SurfaceWorldView : Node3D
     /// <summary>Построенный детерминированный участок поверхности (или <see langword="null"/>).</summary>
     public SurfaceLayout? Layout => _layout;
 
+    /// <summary>
+    /// Мировой якорь участка (локальные метры ↔ AU на орбите планеты). Сцена пока строится
+    /// в локальных координатах вокруг начала координат; якорь хранится для будущего бесшовного
+    /// встраивания в единый 3D-мир (позиционирование по мировым координатам без переписывания логики).
+    /// </summary>
+    public SurfaceAnchor? Anchor => _anchor;
+
     /// <summary>Окружение (небо/свет/туман) для поверхности; подменяется в общем WorldEnvironment полёта.</summary>
     public Godot.Environment? Environment => _environment;
 
@@ -81,11 +89,13 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="layout">Детерминированный участок поверхности.</param>
     /// <param name="planet">Данные планеты (тип, сид, температура).</param>
     /// <param name="lowSpec">Щадящий режим рендера (меньше сегментов и шума).</param>
-    public void Build(SurfaceLayout layout, PlanetData planet, bool lowSpec)
+    /// <param name="anchor">Мировой якорь участка (может быть <see langword="null"/> для локального стенда).</param>
+    public void Build(SurfaceLayout layout, PlanetData planet, bool lowSpec, SurfaceAnchor? anchor = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(planet);
         _layout = layout;
+        _anchor = anchor;
         _lowSpec = lowSpec;
 
         if (_builtRoot != null && IsInstanceValid(_builtRoot))
@@ -131,6 +141,7 @@ public partial class SurfaceWorldView : Node3D
 
         _builtRoot = null;
         _layout = null;
+        _anchor = null;
         _environment = null;
         _blinkLights.Clear();
         _pulseLights.Clear();
