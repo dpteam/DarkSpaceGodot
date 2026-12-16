@@ -136,6 +136,8 @@ public partial class SystemFlightView : Node3D
     private ComputerPanel _computerPanel = null!;
     private GuidePanel _guidePanel = null!;
     private SystemMapOverlay _mapOverlay = null!;
+    private UniverseMapPanel? _universeMap;
+    private bool _universeMapOpen;
     private RunHudOverlay _runHud = null!;
     private MissionPanel _missionPanel = null!;
     private RunSummaryPanel _summaryPanel = null!;
@@ -671,6 +673,17 @@ public partial class SystemFlightView : Node3D
         _palettePanel = new PalettePanel { Name = "CommandPalette", Visible = false };
         _hudLayer.AddChild(_palettePanel);
         _palettePanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        // Карта мироздания: открывается из карты системы (Tab), рисует себя сама и сама читает ввод.
+        var universeMapScene = GD.Load<PackedScene>(UniverseMapPanel.ScenePath);
+        if (universeMapScene is not null)
+        {
+            _universeMap = universeMapScene.Instantiate<UniverseMapPanel>();
+            _universeMap.Name = "UniverseMap";
+            _hudLayer.AddChild(_universeMap);
+            _universeMap.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            _universeMap.CloseRequested += OnUniverseMapCloseRequested;
+        }
 
         // Пауза — верхний слой HUD: при открытии переставляется последней, чтобы быть выше экипажа/чата.
         _pauseMenu = new PauseMenuPanel { Name = "PauseMenu", Visible = false };
@@ -1509,6 +1522,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
+        || _universeMapOpen
         || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
@@ -2098,6 +2112,8 @@ public partial class SystemFlightView : Node3D
         _summaryPanel.Visible = false;
         _marketPanel.Visible = false;
         _mapOverlay.Visible = false;
+        _universeMapOpen = false;
+        _universeMap?.Close();
         _systemsHud.Visible = false;
         _warpEffects.Visible = false;
         if (_curiosityOverlay is not null)
@@ -2524,6 +2540,12 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        if (_universeMapOpen)
+        {
+            // Карта мироздания сама читает ввод и просит закрыться сигналом CloseRequested.
+            return;
+        }
+
         if (_guideOpen)
         {
             HandleGuideCommands();
@@ -2941,9 +2963,16 @@ public partial class SystemFlightView : Node3D
 
     private void HandleMapCommands()
     {
-        bool closeByToggle = Controls.PressedOnce(InputAction.MapToggle)
+        bool keyboardToggle = Controls.PressedOnce(InputAction.MapToggle)
             && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
-        if (closeByToggle || Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
+
+        // Tab в карте системы переключает экран на карту мироздания (обратно — Esc/ПКМ/кнопка «<»).
+        if (keyboardToggle && OpenUniverseMap())
+        {
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
         {
             CloseMapPanel();
             return;
@@ -2991,6 +3020,45 @@ public partial class SystemFlightView : Node3D
                 AudioDirector.PlayUi(UiCue.Confirm);
             }
         }
+    }
+
+    /// <summary>
+    /// Открывает карту мироздания поверх карты системы (Tab). Возвращает <see langword="false"/>,
+    /// если панель недоступна — тогда карта системы продолжает работать как раньше.
+    /// </summary>
+    private bool OpenUniverseMap()
+    {
+        if (_universeMap is null || _universeMapOpen)
+        {
+            return false;
+        }
+
+        _universeMapOpen = true;
+        _mapOverlay.Visible = false;
+        _universeMap.Open(GameContext.GetOrCreate().WorldSeed, _galaxyIndex, _systemIndex);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+        return true;
+    }
+
+    /// <summary>Закрывает карту мироздания: возврат в карту системы, если она была открыта, иначе в полёт.</summary>
+    private void OnUniverseMapCloseRequested()
+    {
+        if (!_universeMapOpen)
+        {
+            return;
+        }
+
+        _universeMapOpen = false;
+        _universeMap?.Close();
+        if (_mapOpen)
+        {
+            _mapOverlay.Visible = true;
+        }
+
+        // Тот же Esc/крестовина не должен в том же кадре закрыть и карту системы.
+        Controls.RequireRelease(InputAction.UiBack);
+        Controls.RequireRelease(InputAction.UiPause);
+        AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
     private void OpenGuidePanel()
