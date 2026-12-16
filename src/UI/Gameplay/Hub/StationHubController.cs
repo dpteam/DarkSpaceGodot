@@ -313,6 +313,9 @@ public sealed class StationHubController
 
         _statusLine = BuildStatusLine(snapshot);
         _objective = BuildObjective(snapshot);
+        bool hasActiveMission = snapshot?.Mission is not null;
+        bool hasOffers = snapshot is not null ? snapshot.MissionOffers.Count > 0 : _model is not null;
+        _hub.SetGuidanceContext(_dockedMode, hasActiveMission, _pendingOffer is not null, hasOffers);
         string contractText = string.Empty;
         Color contractColor = RunUiFormat.Green;
 

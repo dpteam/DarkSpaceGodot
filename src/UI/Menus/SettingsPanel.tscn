@@ -331,6 +331,13 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "Полноэкранный режим"
 
+[node name="AdhdToggle" type="CheckButton" parent="Center/Frame/Content/Pages/VideoPage"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+tooltip_text = "Вести за ручки: стрелки и подсказки «куда идти и куда лететь» в хабе и полёте."
+button_pressed = true
+text = "Режим СДВГ (подсказки)"
+
 [node name="RerollButton" type="Button" parent="Center/Frame/Content/Pages/VideoPage"]
 custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
