@@ -747,7 +747,7 @@ public sealed class WorldQualitySettingsTests
     [Fact]
     public void EffectiveFormulas_AreDerivedFromFields()
     {
-        WorldQualitySettings settings = WorldQualityPresets.Get(WorldQualityPreset.Gadalka).Values;
+        WorldQualitySettings settings = WorldQualityPresets.Get(WorldQualityPreset.Gadalka).Values.Clone();
 
         Assert.Equal(1.0, settings.LandLodFactor, 5);
         Assert.Equal(1.0, settings.ObjectDistanceScale, 5);
