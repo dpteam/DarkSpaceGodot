@@ -33,7 +33,8 @@ public partial class SettingsPanel : PanelContainer
     private const int TabCount = 4;
     private const float DiagnosticsStatusSeconds = 2.5f;
     private const int PresetCount = 4;
-    private const int WorldPresetIndexMax = (int)WorldQualityPreset.Ultra;
+
+    private static readonly int WorldPresetIndexMax = WorldQualityPresets.MaxTier;
 
     private static readonly Color PanelBackground = new(0.03f, 0.05f, 0.08f, 0.94f);
     private static readonly Color PanelBorder = new(0.0f, 0.9f, 1.0f, 1.0f);
@@ -115,6 +116,7 @@ public partial class SettingsPanel : PanelContainer
     private Button _applyWorldPresetButton = null!;
     private Label _worldStatus = null!;
     private Label _worldHint = null!;
+    private CheckButton _worldPowerSavingToggle = null!;
 
     // Вкладка «Управление»
     private Button _flightProfileButton = null!;
@@ -223,67 +225,29 @@ public partial class SettingsPanel : PanelContainer
         _worldStatus = GetNode<Label>($"{world}/WorldActionsRow/WorldStatus");
         _worldHint = GetNode<Label>($"{world}/WorldHint");
 
+        _worldPowerSavingToggle = GetNode<CheckButton>($"{world}/WorldColumns/WorldRight/PowerSavingToggle");
+
         _worldRows.Clear();
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/GenerationSpeedRow/GenerationSpeedSlider"),
-            GetNode<Label>($"{world}/GenerationSpeedRow/GenerationSpeedValue"),
-            s => s.GenerationSpeed,
-            (s, v) => s.GenerationSpeed = v,
-            PercentText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/GenerationRateRow/GenerationRateSlider"),
-            GetNode<Label>($"{world}/GenerationRateRow/GenerationRateValue"),
-            s => s.GenerationRate,
-            (s, v) => s.GenerationRate = v,
-            RateText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/StreamingBudgetRow/StreamingBudgetSlider"),
-            GetNode<Label>($"{world}/StreamingBudgetRow/StreamingBudgetValue"),
-            s => s.StreamingBudget,
-            (s, v) => s.StreamingBudget = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/LandLodRow/LandLodSlider"),
-            GetNode<Label>($"{world}/LandLodRow/LandLodValue"),
-            s => s.LandLod,
-            (s, v) => s.LandLod = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/ObjectDetailRow/ObjectDetailSlider"),
-            GetNode<Label>($"{world}/ObjectDetailRow/ObjectDetailValue"),
-            s => s.ObjectDetail,
-            (s, v) => s.ObjectDetail = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/ObjectDistanceRow/ObjectDistanceSlider"),
-            GetNode<Label>($"{world}/ObjectDistanceRow/ObjectDistanceValue"),
-            s => s.ObjectDistance,
-            (s, v) => s.ObjectDistance = v,
-            PercentText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/AtmosphereQualityRow/AtmosphereQualitySlider"),
-            GetNode<Label>($"{world}/AtmosphereQualityRow/AtmosphereQualityValue"),
-            s => s.AtmosphereQuality,
-            (s, v) => s.AtmosphereQuality = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/TerrainDetailRow/TerrainDetailSlider"),
-            GetNode<Label>($"{world}/TerrainDetailRow/TerrainDetailValue"),
-            s => s.TerrainDetail,
-            (s, v) => s.TerrainDetail = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/MaxActiveObjectsRow/MaxActiveObjectsSlider"),
-            GetNode<Label>($"{world}/MaxActiveObjectsRow/MaxActiveObjectsValue"),
-            s => s.MaxActiveObjects,
-            (s, v) => s.MaxActiveObjects = v,
-            IntText));
-        _worldRows.Add(new WorldSliderRow(
-            GetNode<HSlider>($"{world}/ChunkBudgetRow/ChunkBudgetSlider"),
-            GetNode<Label>($"{world}/ChunkBudgetRow/ChunkBudgetValue"),
-            s => s.ChunkBudget,
-            (s, v) => s.ChunkBudget = v,
-            IntText));
+        const string worldLeft = world + "/WorldColumns/WorldLeft";
+        const string worldRight = world + "/WorldColumns/WorldRight";
+        AddWorldSlider(worldLeft, "RenderScaleRow", s => s.RenderScale, (s, v) => s.RenderScale = v, PercentText);
+        AddWorldSlider(worldLeft, "FpsLimitRow", s => s.FpsLimit, (s, v) => s.FpsLimit = v, FpsText);
+        AddWorldSlider(worldLeft, "ShadowsRow", s => s.Shadows, (s, v) => s.Shadows = v, IntText);
+        AddWorldSlider(worldLeft, "ParticlesRow", s => s.Particles, (s, v) => s.Particles = v, IntText);
+        AddWorldSlider(worldLeft, "TextureDetailRow", s => s.TextureDetail, (s, v) => s.TextureDetail = v, IntText);
+        AddWorldSlider(worldLeft, "GenerationSpeedRow", s => s.GenerationSpeed, (s, v) => s.GenerationSpeed = v, PercentText);
+        AddWorldSlider(worldLeft, "GenerationRateRow", s => s.GenerationRate, (s, v) => s.GenerationRate = v, RateText);
+        AddWorldSlider(worldLeft, "StreamingBudgetRow", s => s.StreamingBudget, (s, v) => s.StreamingBudget = v, IntText);
+        AddWorldSlider(worldLeft, "LandLodRow", s => s.LandLod, (s, v) => s.LandLod = v, IntText);
+        AddWorldSlider(worldRight, "ObjectDetailRow", s => s.ObjectDetail, (s, v) => s.ObjectDetail = v, IntText);
+        AddWorldSlider(worldRight, "ObjectDistanceRow", s => s.ObjectDistance, (s, v) => s.ObjectDistance = v, PercentText);
+        AddWorldSlider(worldRight, "AtmosphereQualityRow", s => s.AtmosphereQuality, (s, v) => s.AtmosphereQuality = v, IntText);
+        AddWorldSlider(worldRight, "TerrainDetailRow", s => s.TerrainDetail, (s, v) => s.TerrainDetail = v, IntText);
+        AddWorldSlider(worldRight, "MaxActiveObjectsRow", s => s.MaxActiveObjects, (s, v) => s.MaxActiveObjects = v, IntText);
+        AddWorldSlider(worldRight, "ChunkBudgetRow", s => s.ChunkBudget, (s, v) => s.ChunkBudget = v, IntText);
+        AddWorldSlider(worldRight, "RamBudgetMbRow", s => s.RamBudgetMb, (s, v) => s.RamBudgetMb = v, MbText);
+        AddWorldSlider(worldRight, "StarCountRow", s => s.StarCount, (s, v) => s.StarCount = v, IntText);
+        AddWorldSlider(worldRight, "DustDensityRow", s => s.DustDensity, (s, v) => s.DustDensity = v, IntText);
 
         _closeButton = GetNode<Button>($"{content}/Footer/CloseButton");
         _footerHint = GetNode<Label>($"{content}/Footer/FooterHint");
@@ -347,6 +311,22 @@ public partial class SettingsPanel : PanelContainer
         SwitchTab(0, focus: false);
     }
 
+    private void AddWorldSlider(
+        string columnPath,
+        string rowName,
+        Func<WorldQualitySettings, int> getter,
+        Action<WorldQualitySettings, int> setter,
+        Func<int, string> format)
+    {
+        string stem = rowName.EndsWith("Row", StringComparison.Ordinal) ? rowName[..^3] : rowName;
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{columnPath}/{rowName}/{stem}Slider"),
+            GetNode<Label>($"{columnPath}/{rowName}/{stem}Value"),
+            getter,
+            setter,
+            format));
+    }
+
     private void SetupPageFocusables()
     {
         foreach (Button presetButton in _presetButtons)
@@ -391,6 +371,8 @@ public partial class SettingsPanel : PanelContainer
         {
             _pageFocusables[2].Add(row.Slider);
         }
+
+        _pageFocusables[2].Add(_worldPowerSavingToggle);
 
         _pageFocusables[3].Add(_flightProfileButton);
         _pageFocusables[3].Add(_hintLayoutSlider);
@@ -748,6 +730,7 @@ public partial class SettingsPanel : PanelContainer
 
         _worldPresetSlider.ValueChanged += OnWorldPresetChanged;
         _applyWorldPresetButton.Pressed += OnApplyWorldPresetPressed;
+        _worldPowerSavingToggle.Toggled += OnWorldPowerSavingToggled;
         foreach (WorldSliderRow row in _worldRows)
         {
             WorldSliderRow captured = row;
@@ -880,6 +863,7 @@ public partial class SettingsPanel : PanelContainer
                 row.ValueLabel.Text = row.Format(value);
             }
 
+            _worldPowerSavingToggle.SetPressedNoSignal(world.PowerSaving);
             UpdateWorldStatus();
         }
         finally
@@ -967,6 +951,28 @@ public partial class SettingsPanel : PanelContainer
         AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
     }
 
+    private void OnWorldPowerSavingToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        if (world.Preset == WorldQualityPreset.Auto)
+        {
+            WorldQualitySettings effective = world.Resolve(PlatformProfile.LowSpec);
+            world.CopyFrom(effective);
+            world.Preset = WorldQualityPresets.ResolvePreset(WorldQualityPreset.Auto, PlatformProfile.LowSpec);
+        }
+
+        world.PowerSaving = pressed;
+        world.Normalize();
+        SaveWorldQualityChange();
+        SyncWorldFromSettings();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
     private static void SaveWorldQualityChange()
     {
         SettingsStore.MarkDirty();
@@ -980,6 +986,12 @@ public partial class SettingsPanel : PanelContainer
     private static string RateText(int value) => value.ToString(CultureInfo.InvariantCulture) + "/с";
 
     private static string IntText(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string FpsText(int value) => value <= 0
+        ? "Без лимита"
+        : value.ToString(CultureInfo.InvariantCulture) + " FPS";
+
+    private static string MbText(int value) => value.ToString(CultureInfo.InvariantCulture) + " МБ";
 
     private void UpdateFlightProfileButton(FlightProfile profile)
     {

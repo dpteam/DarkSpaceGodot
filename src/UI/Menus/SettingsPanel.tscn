@@ -353,7 +353,7 @@ theme_override_constants/separation = 1
 layout_mode = 2
 theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
 theme_override_font_sizes/font_size = 13
-text = "КАЧЕСТВО МИРА"
+text = "КАЧЕСТВО МИРА И ГРАФИКИ"
 
 [node name="PresetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
 custom_minimum_size = Vector2(0, 20)
@@ -361,7 +361,7 @@ layout_mode = 2
 theme_override_constants/separation = 4
 
 [node name="PresetLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/PresetRow"]
-custom_minimum_size = Vector2(200, 0)
+custom_minimum_size = Vector2(180, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Пресет качества"
@@ -372,15 +372,15 @@ custom_minimum_size = Vector2(140, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-max_value = 5.0
+max_value = 7.0
 step = 1.0
 
 [node name="PresetValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/PresetRow"]
-custom_minimum_size = Vector2(210, 0)
+custom_minimum_size = Vector2(220, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.49, 0.99, 0, 1)
 theme_override_font_sizes/font_size = 11
-text = "Авто (Высокое)"
+text = "Авто (High School)"
 horizontal_alignment = 2
 vertical_alignment = 1
 
@@ -389,7 +389,7 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="ApplyPresetButton" type="Button" parent="Center/Frame/Content/Pages/WorldPage/WorldActionsRow"]
-custom_minimum_size = Vector2(220, 24)
+custom_minimum_size = Vector2(200, 24)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Применить пресет"
@@ -402,18 +402,173 @@ theme_override_font_sizes/font_size = 10
 text = "Пресет: Авто"
 vertical_alignment = 1
 
-[node name="GenerationSpeedRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="WorldColumns" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 10
 
-[node name="GenerationSpeedLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/GenerationSpeedRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="WorldLeft" type="VBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 1
+
+[node name="RenderScaleRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="RenderScaleLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/RenderScaleRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Масштаб рендера"
+vertical_alignment = 1
+
+[node name="RenderScaleSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/RenderScaleRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 50.0
+max_value = 100.0
+step = 5.0
+value = 100.0
+
+[node name="RenderScaleValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/RenderScaleRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "100%"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="FpsLimitRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="FpsLimitLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/FpsLimitRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Лимит FPS"
+vertical_alignment = 1
+
+[node name="FpsLimitSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/FpsLimitRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.0
+max_value = 240.0
+step = 10.0
+value = 120.0
+
+[node name="FpsLimitValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/FpsLimitRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "120 FPS"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="ShadowsRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ShadowsLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ShadowsRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Тени"
+vertical_alignment = 1
+
+[node name="ShadowsSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ShadowsRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.0
+max_value = 3.0
+step = 1.0
+value = 2.0
+
+[node name="ShadowsValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ShadowsRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "2"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="ParticlesRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ParticlesLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ParticlesRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Частицы"
+vertical_alignment = 1
+
+[node name="ParticlesSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ParticlesRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.0
+max_value = 3.0
+step = 1.0
+value = 2.0
+
+[node name="ParticlesValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/ParticlesRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "2"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="TextureDetailRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="TextureDetailLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/TextureDetailRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Текстуры"
+vertical_alignment = 1
+
+[node name="TextureDetailSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/TextureDetailRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.0
+max_value = 3.0
+step = 1.0
+value = 2.0
+
+[node name="TextureDetailValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/TextureDetailRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "2"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="GenerationSpeedRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="GenerationSpeedLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationSpeedRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Скорость генерации"
+vertical_alignment = 1
 
-[node name="GenerationSpeedSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/GenerationSpeedRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="GenerationSpeedSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationSpeedRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -422,25 +577,27 @@ max_value = 200.0
 step = 5.0
 value = 150.0
 
-[node name="GenerationSpeedValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/GenerationSpeedRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="GenerationSpeedValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationSpeedRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "150%"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="GenerationRateRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="GenerationRateRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="GenerationRateLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/GenerationRateRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="GenerationRateLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationRateRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Темп генерации"
+vertical_alignment = 1
 
-[node name="GenerationRateSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/GenerationRateRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="GenerationRateSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationRateRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -449,25 +606,27 @@ max_value = 32.0
 step = 1.0
 value = 10.0
 
-[node name="GenerationRateValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/GenerationRateRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="GenerationRateValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/GenerationRateRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "10/с"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="StreamingBudgetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="StreamingBudgetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="StreamingBudgetLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/StreamingBudgetRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="StreamingBudgetLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/StreamingBudgetRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Бюджет стриминга"
+vertical_alignment = 1
 
-[node name="StreamingBudgetSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/StreamingBudgetRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="StreamingBudgetSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/StreamingBudgetRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -476,77 +635,90 @@ max_value = 256.0
 step = 4.0
 value = 96.0
 
-[node name="StreamingBudgetValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/StreamingBudgetRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="StreamingBudgetValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/StreamingBudgetRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "96"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="LandLodRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="LandLodRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="LandLodLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/LandLodRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="LandLodLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/LandLodRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Land LOD (рельеф)"
+vertical_alignment = 1
 
-[node name="LandLodSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/LandLodRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="LandLodSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/LandLodRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
+min_value = 0.0
 max_value = 4.0
 step = 1.0
 value = 3.0
 
-[node name="LandLodValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/LandLodRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="LandLodValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldLeft/LandLodRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "3"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="ObjectDetailRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="WorldRight" type="VBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns"]
 layout_mode = 2
-theme_override_constants/separation = 8
+size_flags_horizontal = 3
+theme_override_constants/separation = 1
 
-[node name="ObjectDetailLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ObjectDetailRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="ObjectDetailRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ObjectDetailLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDetailRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Детализация объектов"
+vertical_alignment = 1
 
-[node name="ObjectDetailSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/ObjectDetailRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="ObjectDetailSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDetailRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
+min_value = 0.0
 max_value = 3.0
 step = 1.0
 value = 3.0
 
-[node name="ObjectDetailValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ObjectDetailRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="ObjectDetailValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDetailRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "3"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="ObjectDistanceRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="ObjectDistanceRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="ObjectDistanceLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ObjectDistanceRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="ObjectDistanceLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDistanceRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Дальность объектов"
+vertical_alignment = 1
 
-[node name="ObjectDistanceSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/ObjectDistanceRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="ObjectDistanceSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDistanceRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -555,77 +727,85 @@ max_value = 200.0
 step = 5.0
 value = 150.0
 
-[node name="ObjectDistanceValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ObjectDistanceRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="ObjectDistanceValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ObjectDistanceRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "150%"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="AtmosphereQualityRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="AtmosphereQualityRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="AtmosphereQualityLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/AtmosphereQualityRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="AtmosphereQualityLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/AtmosphereQualityRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Детализация атмосферы"
+vertical_alignment = 1
 
-[node name="AtmosphereQualitySlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/AtmosphereQualityRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="AtmosphereQualitySlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/AtmosphereQualityRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
+min_value = 0.0
 max_value = 3.0
 step = 1.0
 value = 2.0
 
-[node name="AtmosphereQualityValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/AtmosphereQualityRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="AtmosphereQualityValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/AtmosphereQualityRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "2"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="TerrainDetailRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="TerrainDetailRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="TerrainDetailLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/TerrainDetailRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="TerrainDetailLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/TerrainDetailRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Детализация террейна"
+vertical_alignment = 1
 
-[node name="TerrainDetailSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/TerrainDetailRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="TerrainDetailSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/TerrainDetailRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
+min_value = 0.0
 max_value = 3.0
 step = 1.0
 value = 2.0
 
-[node name="TerrainDetailValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/TerrainDetailRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="TerrainDetailValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/TerrainDetailRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "2"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="MaxActiveObjectsRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="MaxActiveObjectsRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="MaxActiveObjectsLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/MaxActiveObjectsRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="MaxActiveObjectsLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/MaxActiveObjectsRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "Лимит активных объектов"
+text = "Лимит объектов"
+vertical_alignment = 1
 
-[node name="MaxActiveObjectsSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/MaxActiveObjectsRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="MaxActiveObjectsSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/MaxActiveObjectsRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -634,25 +814,27 @@ max_value = 2048.0
 step = 8.0
 value = 256.0
 
-[node name="MaxActiveObjectsValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/MaxActiveObjectsRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="MaxActiveObjectsValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/MaxActiveObjectsRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "256"
 horizontal_alignment = 2
+vertical_alignment = 1
 
-[node name="ChunkBudgetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage"]
+[node name="ChunkBudgetRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
-[node name="ChunkBudgetLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ChunkBudgetRow"]
-custom_minimum_size = Vector2(220, 0)
+[node name="ChunkBudgetLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ChunkBudgetRow"]
+custom_minimum_size = Vector2(118, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Лимит чанков"
+vertical_alignment = 1
 
-[node name="ChunkBudgetSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/ChunkBudgetRow"]
-custom_minimum_size = Vector2(160, 0)
+[node name="ChunkBudgetSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ChunkBudgetRow"]
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -661,18 +843,111 @@ max_value = 32.0
 step = 1.0
 value = 16.0
 
-[node name="ChunkBudgetValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/ChunkBudgetRow"]
-custom_minimum_size = Vector2(70, 0)
+[node name="ChunkBudgetValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/ChunkBudgetRow"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = "16"
 horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="RamBudgetMbRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="RamBudgetMbLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/RamBudgetMbRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Бюджет ОЗУ"
+vertical_alignment = 1
+
+[node name="RamBudgetMbSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/RamBudgetMbRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 32.0
+max_value = 4096.0
+step = 16.0
+value = 512.0
+
+[node name="RamBudgetMbValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/RamBudgetMbRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "512 МБ"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="StarCountRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="StarCountLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/StarCountRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Звёзды неба"
+vertical_alignment = 1
+
+[node name="StarCountSlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/StarCountRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 100.0
+max_value = 2000.0
+step = 50.0
+value = 800.0
+
+[node name="StarCountValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/StarCountRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "800"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="DustDensityRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="DustDensityLabel" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/DustDensityRow"]
+custom_minimum_size = Vector2(118, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Плотность пыли"
+vertical_alignment = 1
+
+[node name="DustDensitySlider" type="HSlider" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/DustDensityRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.0
+max_value = 3.0
+step = 1.0
+value = 2.0
+
+[node name="DustDensityValue" type="Label" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight/DustDensityRow"]
+custom_minimum_size = Vector2(54, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "2"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="PowerSavingToggle" type="CheckButton" parent="Center/Frame/Content/Pages/WorldPage/WorldColumns/WorldRight"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "Энергосбережение"
 
 [node name="WorldHint" type="Label" parent="Center/Frame/Content/Pages/WorldPage"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
 theme_override_font_sizes/font_size = 10
-text = "↑/↓ — выбор · ←/→ — значение · Enter — переключить"
+text = "↑/↓ — выбор · ←/→ — значение · Enter — применить"
 
 [node name="ControlsPage" type="HBoxContainer" parent="Center/Frame/Content/Pages"]
 visible = false

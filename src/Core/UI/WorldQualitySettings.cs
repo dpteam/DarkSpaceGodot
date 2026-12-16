@@ -6,47 +6,63 @@ using System.Text.Json.Serialization;
 namespace DarkSpace.Core.UI;
 
 /// <summary>
-/// Пресет качества мира (аналог настроек качества генерации в SpaceEngine).
-/// <see cref="Auto"/> выбирает <see cref="LowSpec"/> на слабых устройствах и <see cref="High"/> на остальных.
+/// Пресет качества мира и графики (аналог настроек качества генерации в SpaceEngine).
+/// <see cref="Auto"/> выбирает <see cref="IlyaAnbernic"/> на слабых портативках (LowSpec)
+/// и <see cref="HighSchool"/> на остальных устройствах.
 /// </summary>
+/// <remarks>
+/// Числовые значения 1..5 намеренно совпадают с прежними tier-значениями старой схемы
+/// (<c>LowSpec→PotatoPc</c>, <c>Low→Easy</c>, <c>Medium→Gadalka</c>, <c>High→HighSchool</c>,
+/// <c>Ultra→DptQuantumPc2</c>), чтобы старые <c>settings.json</c> читались без сброса выбора.
+/// </remarks>
 public enum WorldQualityPreset
 {
     /// <summary>Автовыбор по профилю устройства (<c>PlatformProfile.LowSpec</c>).</summary>
     Auto = 0,
 
-    /// <summary>Минимум для слабых ПК и Anbernic H700 / Mali-G31 (LowSpec).</summary>
-    LowSpec = 1,
+    /// <summary>Минимум для очень слабых ПК: всё на нижней границе, минимальный бюджет ОЗУ.</summary>
+    PotatoPc = 1,
 
     /// <summary>Низкое качество: слабые ПК и встроенная графика.</summary>
-    Low = 2,
+    Easy = 2,
 
     /// <summary>Среднее качество: сбалансированный режим.</summary>
-    Medium = 3,
+    Gadalka = 3,
 
     /// <summary>Высокое качество: обычный ПК (выбор <see cref="Auto"/> вне LowSpec).</summary>
-    High = 4,
+    HighSchool = 4,
 
-    /// <summary>Ультра: максимум детализации и бюджетов.</summary>
-    Ultra = 5,
+    /// <summary>Ультра/максимум детализации и бюджетов для мощного ПК.</summary>
+    DptQuantumPc2 = 5,
+
+    /// <summary>Ультра-качество с нюансами энергопотребления Linux/Steam Deck (лимит FPS, экономная генерация).</summary>
+    SteamDeck = 6,
+
+    /// <summary>Сбалансированный handheld-профиль для Anbernic H700 / Mali-G31 (LowSpec-поведение).</summary>
+    IlyaAnbernic = 7,
 }
 
 /// <summary>
-/// Настройки качества бесшовного мира и процедурной генерации (скорость/бюджеты генерации и стриминга,
-/// Land LOD, детализация объектов/атмосфер/террейна, лимиты активных объектов и чанков).
+/// Настройки качества бесшовного мира, графики и процедурной генерации (скорость/бюджеты генерации
+/// и стриминга, Land LOD, детализация объектов/атмосфер/террейна/текстур, лимиты активных объектов
+/// и чанков, масштаб рендера, лимит FPS, тени, частицы, звёзды/пыль, бюджет ОЗУ и энергосбережение).
 /// </summary>
 /// <remarks>
 /// Чистая модель без Godot: сериализуется вложенным свойством <c>worldQuality</c> в
 /// <c>user://settings.json</c> (camelCase, инвариантная культура). Поле <see cref="Preset"/>
 /// хранится в JSON под ключом <c>tier</c>, чтобы не путаться с пресетами громкости звука.
 /// Все числовые поля — целые в фиксированных диапазонах; <see cref="Normalize"/> зажимает
-/// выход за диапазон, чинит неизвестные enum/версию. Ручки применяет UI-слой, а рендер/симуляция
-/// читают эффективные значения через <see cref="Resolve"/> (учитывая <c>PlatformProfile.LowSpec</c>)
-/// или <see cref="WorldQualityPresets"/>.
+/// выход за диапазон, чинит неизвестные enum/версию и мигрирует старую схему версии 1.
+/// Ручки применяет UI-слой, а рендер/симуляция читают эффективные значения через
+/// <see cref="Resolve"/> (учитывая <c>PlatformProfile.LowSpec</c>) или <see cref="WorldQualityPresets"/>.
 /// </remarks>
 public sealed class WorldQualitySettings
 {
-    /// <summary>Текущая версия схемы JSON.</summary>
-    public const int CurrentVersion = 1;
+    /// <summary>Текущая версия схемы JSON (2 — добавлены графика/тени/частицы/ОЗУ/энергосбережение).</summary>
+    public const int CurrentVersion = 2;
+
+    /// <summary>Версия прежней схемы, для которой выполняется миграция новых полей по <c>tier</c>.</summary>
+    public const int LegacyVersion = 1;
 
     /// <summary>Минимальная скорость генерации, %.</summary>
     public const int MinGenerationSpeed = 50;
@@ -54,7 +70,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальная скорость генерации, %.</summary>
     public const int MaxGenerationSpeed = 200;
 
-    /// <summary>Скорость генерации по умолчанию (High), %.</summary>
+    /// <summary>Скорость генерации по умолчанию (High School), %.</summary>
     public const int DefaultGenerationSpeed = 150;
 
     /// <summary>Минимальный базовый темп генерации, чанков/с.</summary>
@@ -63,7 +79,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальный базовый темп генерации, чанков/с.</summary>
     public const int MaxGenerationRate = 32;
 
-    /// <summary>Базовый темп генерации по умолчанию (High), чанков/с.</summary>
+    /// <summary>Базовый темп генерации по умолчанию (High School), чанков/с.</summary>
     public const int DefaultGenerationRate = 10;
 
     /// <summary>Минимальный бюджет стриминга, условных единиц на тик.</summary>
@@ -72,7 +88,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальный бюджет стриминга, условных единиц на тик.</summary>
     public const int MaxStreamingBudget = 256;
 
-    /// <summary>Бюджет стриминга по умолчанию (High).</summary>
+    /// <summary>Бюджет стриминга по умолчанию (High School).</summary>
     public const int DefaultStreamingBudget = 96;
 
     /// <summary>Минимальный Land LOD (самый грубый рельеф).</summary>
@@ -81,7 +97,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальный Land LOD (самый детальный рельеф).</summary>
     public const int MaxLandLod = 4;
 
-    /// <summary>Land LOD по умолчанию (High).</summary>
+    /// <summary>Land LOD по умолчанию (High School).</summary>
     public const int DefaultLandLod = 3;
 
     /// <summary>Минимальная детализация объектов.</summary>
@@ -90,7 +106,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальная детализация объектов.</summary>
     public const int MaxObjectDetail = 3;
 
-    /// <summary>Детализация объектов по умолчанию (High).</summary>
+    /// <summary>Детализация объектов по умолчанию (High School).</summary>
     public const int DefaultObjectDetail = 3;
 
     /// <summary>Минимальная дальность отрисовки объектов, %.</summary>
@@ -99,7 +115,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальная дальность отрисовки объектов, %.</summary>
     public const int MaxObjectDistance = 200;
 
-    /// <summary>Дальность объектов по умолчанию (High), %.</summary>
+    /// <summary>Дальность объектов по умолчанию (High School), %.</summary>
     public const int DefaultObjectDistance = 150;
 
     /// <summary>Минимальное качество атмосферы.</summary>
@@ -108,7 +124,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальное качество атмосферы.</summary>
     public const int MaxAtmosphereQuality = 3;
 
-    /// <summary>Качество атмосферы по умолчанию (High).</summary>
+    /// <summary>Качество атмосферы по умолчанию (High School).</summary>
     public const int DefaultAtmosphereQuality = 2;
 
     /// <summary>Минимальная детализация террейна.</summary>
@@ -117,7 +133,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальная детализация террейна.</summary>
     public const int MaxTerrainDetail = 3;
 
-    /// <summary>Детализация террейна по умолчанию (High).</summary>
+    /// <summary>Детализация террейна по умолчанию (High School).</summary>
     public const int DefaultTerrainDetail = 2;
 
     /// <summary>Минимальный лимит активных объектов мира.</summary>
@@ -126,7 +142,7 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальный лимит активных объектов мира.</summary>
     public const int MaxMaxActiveObjects = 2048;
 
-    /// <summary>Лимит активных объектов по умолчанию (High).</summary>
+    /// <summary>Лимит активных объектов по умолчанию (High School).</summary>
     public const int DefaultMaxActiveObjects = 256;
 
     /// <summary>Минимальный лимит одновременно генерируемых чанков.</summary>
@@ -135,8 +151,83 @@ public sealed class WorldQualitySettings
     /// <summary>Максимальный лимит одновременно генерируемых чанков.</summary>
     public const int MaxChunkBudget = 32;
 
-    /// <summary>Лимит чанков по умолчанию (High).</summary>
+    /// <summary>Лимит чанков по умолчанию (High School).</summary>
     public const int DefaultChunkBudget = 16;
+
+    /// <summary>Минимальный масштаб рендера, %.</summary>
+    public const int MinRenderScale = 50;
+
+    /// <summary>Максимальный масштаб рендера, %.</summary>
+    public const int MaxRenderScale = 100;
+
+    /// <summary>Масштаб рендера по умолчанию (High School), %.</summary>
+    public const int DefaultRenderScale = 100;
+
+    /// <summary>Минимальный лимит FPS (0 — без ограничения).</summary>
+    public const int MinFpsLimit = 0;
+
+    /// <summary>Максимальный лимит FPS.</summary>
+    public const int MaxFpsLimit = 240;
+
+    /// <summary>Лимит FPS по умолчанию (High School).</summary>
+    public const int DefaultFpsLimit = 120;
+
+    /// <summary>Минимальный уровень теней (0 — выключены).</summary>
+    public const int MinShadows = 0;
+
+    /// <summary>Максимальный уровень теней.</summary>
+    public const int MaxShadows = 3;
+
+    /// <summary>Уровень теней по умолчанию (High School).</summary>
+    public const int DefaultShadows = 2;
+
+    /// <summary>Минимальная плотность частиц/пыли (0 — выключены).</summary>
+    public const int MinParticles = 0;
+
+    /// <summary>Максимальная плотность частиц/пыли.</summary>
+    public const int MaxParticles = 3;
+
+    /// <summary>Плотность частиц по умолчанию (High School).</summary>
+    public const int DefaultParticles = 2;
+
+    /// <summary>Минимальный бюджет ОЗУ под кэши/стриминг, МБ.</summary>
+    public const int MinRamBudgetMb = 32;
+
+    /// <summary>Максимальный бюджет ОЗУ под кэши/стриминг, МБ.</summary>
+    public const int MaxRamBudgetMb = 4096;
+
+    /// <summary>Бюджет ОЗУ по умолчанию (High School), МБ.</summary>
+    public const int DefaultRamBudgetMb = 512;
+
+    /// <summary>Минимальное число звёзд неба.</summary>
+    public const int MinStarCount = 100;
+
+    /// <summary>Максимальное число звёзд неба.</summary>
+    public const int MaxStarCount = 2000;
+
+    /// <summary>Число звёзд неба по умолчанию (High School).</summary>
+    public const int DefaultStarCount = 800;
+
+    /// <summary>Минимальная плотность космической пыли (0 — выключена).</summary>
+    public const int MinDustDensity = 0;
+
+    /// <summary>Максимальная плотность космической пыли.</summary>
+    public const int MaxDustDensity = 3;
+
+    /// <summary>Плотность пыли по умолчанию (High School).</summary>
+    public const int DefaultDustDensity = 2;
+
+    /// <summary>Минимальная детализация текстур.</summary>
+    public const int MinTextureDetail = 0;
+
+    /// <summary>Максимальная детализация текстур.</summary>
+    public const int MaxTextureDetail = 3;
+
+    /// <summary>Детализация текстур по умолчанию (High School).</summary>
+    public const int DefaultTextureDetail = 2;
+
+    /// <summary>Энергосбережение по умолчанию (выключено).</summary>
+    public const bool DefaultPowerSaving = false;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -147,11 +238,11 @@ public sealed class WorldQualitySettings
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
     };
 
-    /// <summary>Версия схемы настроек качества мира (1 — текущая).</summary>
+    /// <summary>Версия схемы настроек качества мира (2 — текущая).</summary>
     public int Version { get; set; } = CurrentVersion;
 
     /// <summary>
-    /// Выбранный пресет качества. В JSON хранится под ключом <c>tier</c> (число 0..5).
+    /// Выбранный пресет качества. В JSON хранится под ключом <c>tier</c> (число 0..7).
     /// </summary>
     [JsonPropertyName("tier")]
     public WorldQualityPreset Preset { get; set; } = WorldQualityPreset.Auto;
@@ -186,6 +277,33 @@ public sealed class WorldQualitySettings
     /// <summary>Лимит чанков в работе/очереди (1..32).</summary>
     public int ChunkBudget { get; set; } = DefaultChunkBudget;
 
+    /// <summary>Масштаб рендера, % (50..100): разрешение 3D-кадра относительно окна.</summary>
+    public int RenderScale { get; set; } = DefaultRenderScale;
+
+    /// <summary>Лимит FPS (0..240); 0 — без ограничения.</summary>
+    public int FpsLimit { get; set; } = DefaultFpsLimit;
+
+    /// <summary>Уровень теней (0..3): 0 — выключены, 3 — максимум.</summary>
+    public int Shadows { get; set; } = DefaultShadows;
+
+    /// <summary>Плотность частиц/эффектов (0..3): 0 — выключены.</summary>
+    public int Particles { get; set; } = DefaultParticles;
+
+    /// <summary>Бюджет ОЗУ на кэши/стриминг, МБ (32..4096).</summary>
+    public int RamBudgetMb { get; set; } = DefaultRamBudgetMb;
+
+    /// <summary>Число звёзд неба (100..2000).</summary>
+    public int StarCount { get; set; } = DefaultStarCount;
+
+    /// <summary>Плотность космической пыли/эффектов (0..3).</summary>
+    public int DustDensity { get; set; } = DefaultDustDensity;
+
+    /// <summary>Детализация текстур/материалов (0..3).</summary>
+    public int TextureDetail { get; set; } = DefaultTextureDetail;
+
+    /// <summary>Энергосбережение для портативок/Steam Deck: экономные фоновые обновления.</summary>
+    public bool PowerSaving { get; set; } = DefaultPowerSaving;
+
     /// <summary>Множитель детализации рельефа: 0→0.25, 1→0.5, 2→1.0, 3→1.5, 4→2.0.</summary>
     [JsonIgnore]
     public double LandLodFactor => LandLod switch
@@ -200,6 +318,18 @@ public sealed class WorldQualitySettings
     /// <summary>Множитель дальности объектов (0.25..2.0), то есть <see cref="ObjectDistance"/> / 100.</summary>
     [JsonIgnore]
     public double ObjectDistanceScale => Clamp(ObjectDistance, MinObjectDistance, MaxObjectDistance) / 100.0;
+
+    /// <summary>Множитель масштаба рендера (0.5..1.0), то есть <see cref="RenderScale"/> / 100.</summary>
+    [JsonIgnore]
+    public double RenderScaleFactor => Clamp(RenderScale, MinRenderScale, MaxRenderScale) / 100.0;
+
+    /// <summary>true, если лимит FPS задан (не 0 — без ограничения).</summary>
+    [JsonIgnore]
+    public bool HasFpsLimit => Clamp(FpsLimit, MinFpsLimit, MaxFpsLimit) > 0;
+
+    /// <summary>Эффективный лимит FPS: 0 — без ограничения, иначе зажатое значение 1..240.</summary>
+    [JsonIgnore]
+    public int EffectiveFpsLimit => Clamp(FpsLimit, MinFpsLimit, MaxFpsLimit);
 
     /// <summary>Эффективный темп генерации, чанков/с: <c>GenerationRate × GenerationSpeed / 100</c>.</summary>
     [JsonIgnore]
@@ -221,6 +351,10 @@ public sealed class WorldQualitySettings
     [JsonIgnore]
     public int AtmosphereSteps => AtmoSteps(Clamp(AtmosphereQuality, MinAtmosphereQuality, MaxAtmosphereQuality));
 
+    /// <summary>Относительная плотность частиц: <c>Particles / 3.0</c> (0..1).</summary>
+    [JsonIgnore]
+    public double ParticleDensity => Clamp(Particles, MinParticles, MaxParticles) / 3.0;
+
     /// <summary>Возвращает глубокую копию настроек качества мира.</summary>
     public WorldQualitySettings Clone() => new()
     {
@@ -236,6 +370,15 @@ public sealed class WorldQualitySettings
         TerrainDetail = TerrainDetail,
         MaxActiveObjects = MaxActiveObjects,
         ChunkBudget = ChunkBudget,
+        RenderScale = RenderScale,
+        FpsLimit = FpsLimit,
+        Shadows = Shadows,
+        Particles = Particles,
+        RamBudgetMb = RamBudgetMb,
+        StarCount = StarCount,
+        DustDensity = DustDensity,
+        TextureDetail = TextureDetail,
+        PowerSaving = PowerSaving,
     };
 
     /// <summary>Копирует все поля (включая пресет и версию) из других настроек.</summary>
@@ -255,15 +398,35 @@ public sealed class WorldQualitySettings
         TerrainDetail = other.TerrainDetail;
         MaxActiveObjects = other.MaxActiveObjects;
         ChunkBudget = other.ChunkBudget;
+        RenderScale = other.RenderScale;
+        FpsLimit = other.FpsLimit;
+        Shadows = other.Shadows;
+        Particles = other.Particles;
+        RamBudgetMb = other.RamBudgetMb;
+        StarCount = other.StarCount;
+        DustDensity = other.DustDensity;
+        TextureDetail = other.TextureDetail;
+        PowerSaving = other.PowerSaving;
     }
 
     /// <summary>
     /// Приводит значения к допустимым диапазонам: неизвестная версия/пресет сбрасываются,
     /// целые поля зажимаются в свои диапазоны (битые значения из JSON не роняют игру).
+    /// Старая схема версии 1 мигрирует: новые поля заполняются по <c>tier</c>, старые сохраняются.
     /// </summary>
     public void Normalize()
     {
+        bool legacy = false;
         if (Version < 1 || Version > CurrentVersion)
+        {
+            Version = CurrentVersion;
+        }
+        else if (Version == LegacyVersion && CurrentVersion > LegacyVersion)
+        {
+            Version = CurrentVersion;
+            legacy = true;
+        }
+        else
         {
             Version = CurrentVersion;
         }
@@ -283,10 +446,23 @@ public sealed class WorldQualitySettings
         TerrainDetail = Clamp(TerrainDetail, MinTerrainDetail, MaxTerrainDetail);
         MaxActiveObjects = Clamp(MaxActiveObjects, MinMaxActiveObjects, MaxMaxActiveObjects);
         ChunkBudget = Clamp(ChunkBudget, MinChunkBudget, MaxChunkBudget);
+        RenderScale = Clamp(RenderScale, MinRenderScale, MaxRenderScale);
+        FpsLimit = Clamp(FpsLimit, MinFpsLimit, MaxFpsLimit);
+        Shadows = Clamp(Shadows, MinShadows, MaxShadows);
+        Particles = Clamp(Particles, MinParticles, MaxParticles);
+        RamBudgetMb = Clamp(RamBudgetMb, MinRamBudgetMb, MaxRamBudgetMb);
+        StarCount = Clamp(StarCount, MinStarCount, MaxStarCount);
+        DustDensity = Clamp(DustDensity, MinDustDensity, MaxDustDensity);
+        TextureDetail = Clamp(TextureDetail, MinTextureDetail, MaxTextureDetail);
+
+        if (legacy)
+        {
+            ApplyLegacyDefaults();
+        }
     }
 
     /// <summary>
-    /// Применяет пресет: заполняет все числовые поля каноническими значениями.
+    /// Применяет пресет: заполняет все поля каноническими значениями.
     /// Для <see cref="WorldQualityPreset.Auto"/> поля получают значения авто-выбора для устройства
     /// (<paramref name="lowSpec"/>), а выбранный пресет остаётся <see cref="WorldQualityPreset.Auto"/>.
     /// </summary>
@@ -304,7 +480,7 @@ public sealed class WorldQualitySettings
     }
 
     /// <summary>
-    /// Определяет пресет по текущим числовым значениям (без учёта поля <see cref="Preset"/>).
+    /// Определяет пресет по текущим значениям всех полей (без учёта поля <see cref="Preset"/>).
     /// </summary>
     /// <returns>Совпавший конкретный пресет либо <see langword="null"/>, если значения изменены вручную.</returns>
     public WorldQualityPreset? DetectPreset()
@@ -323,8 +499,8 @@ public sealed class WorldQualitySettings
     /// <summary>
     /// Возвращает эффективные настройки для устройства: нормализованная копия, в которой
     /// <see cref="WorldQualityPreset.Auto"/> с каноническими значениями превращается в
-    /// <see cref="WorldQualityPreset.LowSpec"/> при <paramref name="lowSpec"/> = true
-    /// и в <see cref="WorldQualityPreset.High"/> иначе (с соответствующим конкретным <see cref="Preset"/>).
+    /// <see cref="WorldQualityPreset.IlyaAnbernic"/> при <paramref name="lowSpec"/> = true
+    /// и в <see cref="WorldQualityPreset.HighSchool"/> иначе (с соответствующим конкретным <see cref="Preset"/>).
     /// Ручные значения при Auto сохраняются.
     /// </summary>
     /// <param name="lowSpec">true — профиль слабого устройства (<c>PlatformProfile.LowSpec</c>).</param>
@@ -389,6 +565,73 @@ public sealed class WorldQualitySettings
         2 => 16,
         _ => 24,
     };
+
+    /// <summary>
+    /// Заполняет поля, появившиеся в схеме версии 2, каноническими значениями пресета из <c>tier</c>
+    /// старой схемы (старые 10 числовых полей при этом не перезаписываются).
+    /// </summary>
+    private void ApplyLegacyDefaults()
+    {
+        WorldQualityPreset templatePreset = Preset == WorldQualityPreset.Auto
+            ? WorldQualityPreset.HighSchool
+            : Preset;
+        WorldQualitySettings template = WorldQualityPresets.Get(templatePreset).Values;
+        if (Preset != WorldQualityPreset.Auto && MatchesLegacyCanonical(Preset))
+        {
+            // Старый канонический пресет обновляем до нового эталона (LowSpec→Potato PC, Ultra→DPT Quantum PC2).
+            CopyFrom(template);
+            Version = CurrentVersion;
+            return;
+        }
+
+        RenderScale = template.RenderScale;
+        FpsLimit = template.FpsLimit;
+        Shadows = template.Shadows;
+        Particles = template.Particles;
+        RamBudgetMb = template.RamBudgetMb;
+        StarCount = template.StarCount;
+        DustDensity = template.DustDensity;
+        TextureDetail = template.TextureDetail;
+        PowerSaving = template.PowerSaving;
+    }
+
+    private bool MatchesLegacyCanonical(WorldQualityPreset preset)
+    {
+        // Эталонные значения прежних пресетов схемы версии 1 (LowSpec..Ultra, tier 1..5).
+        return preset switch
+        {
+            WorldQualityPreset.PotatoPc => MatchesLegacy(50, 1, 12, 0, 0, 25, 0, 0, 24, 1),
+            WorldQualityPreset.Easy => MatchesLegacy(75, 3, 24, 1, 1, 50, 1, 1, 48, 4),
+            WorldQualityPreset.Gadalka => MatchesLegacy(100, 6, 48, 2, 2, 100, 1, 2, 128, 8),
+            WorldQualityPreset.HighSchool => MatchesLegacy(150, 10, 96, 3, 3, 150, 2, 2, 256, 16),
+            WorldQualityPreset.DptQuantumPc2 => MatchesLegacy(200, 16, 192, 4, 3, 200, 3, 3, 512, 32),
+            _ => false,
+        };
+    }
+
+    private bool MatchesLegacy(
+        int generationSpeed,
+        int generationRate,
+        int streamingBudget,
+        int landLod,
+        int objectDetail,
+        int objectDistance,
+        int atmosphereQuality,
+        int terrainDetail,
+        int maxActiveObjects,
+        int chunkBudget)
+    {
+        return GenerationSpeed == generationSpeed
+            && GenerationRate == generationRate
+            && StreamingBudget == streamingBudget
+            && LandLod == landLod
+            && ObjectDetail == objectDetail
+            && ObjectDistance == objectDistance
+            && AtmosphereQuality == atmosphereQuality
+            && TerrainDetail == terrainDetail
+            && MaxActiveObjects == maxActiveObjects
+            && ChunkBudget == chunkBudget;
+    }
 }
 
 /// <summary>Канонические значения одного пресета качества мира.</summary>
@@ -407,24 +650,32 @@ public sealed record WorldQualityPresetInfo(
 /// </summary>
 public static class WorldQualityPresets
 {
-    /// <summary>Конкретные пресеты (без <see cref="WorldQualityPreset.Auto"/>) в порядке возрастания качества.</summary>
+    /// <summary>Конкретные пресеты (без <see cref="WorldQualityPreset.Auto"/>) в порядке роста качества.</summary>
+    /// <remarks>
+    /// <see cref="WorldQualityPreset.SteamDeck"/> стоит перед <see cref="WorldQualityPreset.DptQuantumPc2"/>:
+    /// у него ультра-детализация, но экономнее фоновая генерация и включён лимит FPS/энергосбережение.
+    /// </remarks>
     public static readonly IReadOnlyList<WorldQualityPreset> ConcretePresets = new[]
     {
-        WorldQualityPreset.LowSpec,
-        WorldQualityPreset.Low,
-        WorldQualityPreset.Medium,
-        WorldQualityPreset.High,
-        WorldQualityPreset.Ultra,
+        WorldQualityPreset.PotatoPc,
+        WorldQualityPreset.IlyaAnbernic,
+        WorldQualityPreset.Easy,
+        WorldQualityPreset.Gadalka,
+        WorldQualityPreset.HighSchool,
+        WorldQualityPreset.SteamDeck,
+        WorldQualityPreset.DptQuantumPc2,
     };
 
     private static readonly WorldQualityPreset[] CycleOrder =
     {
         WorldQualityPreset.Auto,
-        WorldQualityPreset.LowSpec,
-        WorldQualityPreset.Low,
-        WorldQualityPreset.Medium,
-        WorldQualityPreset.High,
-        WorldQualityPreset.Ultra,
+        WorldQualityPreset.PotatoPc,
+        WorldQualityPreset.IlyaAnbernic,
+        WorldQualityPreset.Easy,
+        WorldQualityPreset.Gadalka,
+        WorldQualityPreset.HighSchool,
+        WorldQualityPreset.SteamDeck,
+        WorldQualityPreset.DptQuantumPc2,
     };
 
     private static readonly WorldQualityPresetInfo[] Infos =
@@ -432,37 +683,66 @@ public static class WorldQualityPresets
         new(
             WorldQualityPreset.Auto,
             "Авто",
-            "LowSpec на слабых ПК, Высокое на остальных",
-            CreateValues(WorldQualityPreset.High)),
+            "Илья Anbernic на портативках (LowSpec), High School на ПК",
+            CreateValues(WorldQualityPreset.HighSchool)),
         new(
-            WorldQualityPreset.LowSpec,
-            "LowSpec",
-            "Минимум для слабых ПК и H700/Mali-G31",
-            CreateValues(WorldQualityPreset.LowSpec)),
+            WorldQualityPreset.PotatoPc,
+            "Potato PC",
+            "Самый минимум: LOD 0, 1 чанк, без теней/частиц, ОЗУ 32 МБ",
+            CreateValues(WorldQualityPreset.PotatoPc)),
         new(
-            WorldQualityPreset.Low,
-            "Низкое",
-            "Слабые ПК и встроенная графика",
-            CreateValues(WorldQualityPreset.Low)),
+            WorldQualityPreset.IlyaAnbernic,
+            "Илья Anbernic",
+            "Handheld Anbernic/H700: масштаб 50%, 30 FPS, LowSpec, ОЗУ 48 МБ",
+            CreateValues(WorldQualityPreset.IlyaAnbernic)),
         new(
-            WorldQualityPreset.Medium,
-            "Среднее",
-            "Сбалансированное качество",
-            CreateValues(WorldQualityPreset.Medium)),
+            WorldQualityPreset.Easy,
+            "Easy",
+            "Низкое качество: слабые ПК и встроенная графика",
+            CreateValues(WorldQualityPreset.Easy)),
         new(
-            WorldQualityPreset.High,
-            "Высокое",
-            "Обычный ПК: полная детализация",
-            CreateValues(WorldQualityPreset.High)),
+            WorldQualityPreset.Gadalka,
+            "Гадалка",
+            "Среднее качество: сбалансированный режим",
+            CreateValues(WorldQualityPreset.Gadalka)),
         new(
-            WorldQualityPreset.Ultra,
-            "Ультра",
-            "Максимум детализации и бюджетов",
-            CreateValues(WorldQualityPreset.Ultra)),
+            WorldQualityPreset.HighSchool,
+            "High School",
+            "Высокое качество: обычный ПК, полная детализация",
+            CreateValues(WorldQualityPreset.HighSchool)),
+        new(
+            WorldQualityPreset.SteamDeck,
+            "Steam Deck",
+            "Ультра-качество с энергосбережением, лимитом 40 FPS и запасом ОЗУ 1 ГБ",
+            CreateValues(WorldQualityPreset.SteamDeck)),
+        new(
+            WorldQualityPreset.DptQuantumPc2,
+            "DPT Quantum PC2",
+            "Ультра/максимум: все бюджеты и детализация по максимуму",
+            CreateValues(WorldQualityPreset.DptQuantumPc2)),
     };
 
     /// <summary>Все пресеты в порядке цикла интерфейса (включая <see cref="WorldQualityPreset.Auto"/>).</summary>
     public static IReadOnlyList<WorldQualityPresetInfo> All => Infos;
+
+    /// <summary>Максимальное числовое значение tier (для ползунка пресета в UI).</summary>
+    public static int MaxTier
+    {
+        get
+        {
+            int max = 0;
+            foreach (WorldQualityPresetInfo info in Infos)
+            {
+                int value = (int)info.Id;
+                if (value > max)
+                {
+                    max = value;
+                }
+            }
+
+            return max;
+        }
+    }
 
     /// <summary>Возвращает описание пресета (неизвестный id даёт «Авто»).</summary>
     /// <param name="preset">Идентификатор пресета.</param>
@@ -487,7 +767,7 @@ public static class WorldQualityPresets
     {
         if (preset == WorldQualityPreset.Auto || !Enum.IsDefined(preset))
         {
-            return lowSpec ? WorldQualityPreset.LowSpec : WorldQualityPreset.High;
+            return lowSpec ? WorldQualityPreset.IlyaAnbernic : WorldQualityPreset.HighSchool;
         }
 
         return preset;
@@ -526,10 +806,10 @@ public static class WorldQualityPresets
         return CycleOrder[((index + step) % count + count) % count];
     }
 
-    /// <summary>Сравнивает числовые поля двух настроек качества (без поля пресета).</summary>
+    /// <summary>Сравнивает все числовые поля и флаги двух настроек качества (без поля пресета).</summary>
     /// <param name="left">Первые настройки.</param>
     /// <param name="right">Вторые настройки.</param>
-    /// <returns><see langword="true"/>, если все числовые поля совпадают.</returns>
+    /// <returns><see langword="true"/>, если все значения совпадают.</returns>
     public static bool Matches(WorldQualitySettings left, WorldQualitySettings right)
     {
         ArgumentNullException.ThrowIfNull(left);
@@ -543,30 +823,72 @@ public static class WorldQualityPresets
             && left.AtmosphereQuality == right.AtmosphereQuality
             && left.TerrainDetail == right.TerrainDetail
             && left.MaxActiveObjects == right.MaxActiveObjects
-            && left.ChunkBudget == right.ChunkBudget;
+            && left.ChunkBudget == right.ChunkBudget
+            && left.RenderScale == right.RenderScale
+            && left.FpsLimit == right.FpsLimit
+            && left.Shadows == right.Shadows
+            && left.Particles == right.Particles
+            && left.RamBudgetMb == right.RamBudgetMb
+            && left.StarCount == right.StarCount
+            && left.DustDensity == right.DustDensity
+            && left.TextureDetail == right.TextureDetail
+            && left.PowerSaving == right.PowerSaving;
     }
 
     private static WorldQualitySettings CreateValues(WorldQualityPreset preset) => preset switch
     {
-        WorldQualityPreset.LowSpec => new WorldQualitySettings
+        WorldQualityPreset.PotatoPc => new WorldQualitySettings
         {
             Version = WorldQualitySettings.CurrentVersion,
-            Preset = WorldQualityPreset.LowSpec,
+            Preset = WorldQualityPreset.PotatoPc,
             GenerationSpeed = 50,
             GenerationRate = 1,
-            StreamingBudget = 12,
+            StreamingBudget = 8,
             LandLod = 0,
             ObjectDetail = 0,
             ObjectDistance = 25,
             AtmosphereQuality = 0,
             TerrainDetail = 0,
-            MaxActiveObjects = 24,
+            MaxActiveObjects = 16,
             ChunkBudget = 1,
+            RenderScale = 50,
+            FpsLimit = 30,
+            Shadows = 0,
+            Particles = 0,
+            RamBudgetMb = 32,
+            StarCount = 100,
+            DustDensity = 0,
+            TextureDetail = 0,
+            PowerSaving = false,
         },
-        WorldQualityPreset.Low => new WorldQualitySettings
+        WorldQualityPreset.IlyaAnbernic => new WorldQualitySettings
         {
             Version = WorldQualitySettings.CurrentVersion,
-            Preset = WorldQualityPreset.Low,
+            Preset = WorldQualityPreset.IlyaAnbernic,
+            GenerationSpeed = 50,
+            GenerationRate = 1,
+            StreamingBudget = 16,
+            LandLod = 0,
+            ObjectDetail = 0,
+            ObjectDistance = 35,
+            AtmosphereQuality = 0,
+            TerrainDetail = 0,
+            MaxActiveObjects = 32,
+            ChunkBudget = 2,
+            RenderScale = 50,
+            FpsLimit = 30,
+            Shadows = 0,
+            Particles = 0,
+            RamBudgetMb = 48,
+            StarCount = 150,
+            DustDensity = 0,
+            TextureDetail = 0,
+            PowerSaving = true,
+        },
+        WorldQualityPreset.Easy => new WorldQualitySettings
+        {
+            Version = WorldQualitySettings.CurrentVersion,
+            Preset = WorldQualityPreset.Easy,
             GenerationSpeed = 75,
             GenerationRate = 3,
             StreamingBudget = 24,
@@ -577,11 +899,20 @@ public static class WorldQualityPresets
             TerrainDetail = 1,
             MaxActiveObjects = 48,
             ChunkBudget = 4,
+            RenderScale = 70,
+            FpsLimit = 60,
+            Shadows = 1,
+            Particles = 1,
+            RamBudgetMb = 64,
+            StarCount = 250,
+            DustDensity = 1,
+            TextureDetail = 1,
+            PowerSaving = false,
         },
-        WorldQualityPreset.Medium => new WorldQualitySettings
+        WorldQualityPreset.Gadalka => new WorldQualitySettings
         {
             Version = WorldQualitySettings.CurrentVersion,
-            Preset = WorldQualityPreset.Medium,
+            Preset = WorldQualityPreset.Gadalka,
             GenerationSpeed = 100,
             GenerationRate = 6,
             StreamingBudget = 48,
@@ -592,11 +923,20 @@ public static class WorldQualityPresets
             TerrainDetail = 2,
             MaxActiveObjects = 128,
             ChunkBudget = 8,
+            RenderScale = 80,
+            FpsLimit = 60,
+            Shadows = 1,
+            Particles = 1,
+            RamBudgetMb = 128,
+            StarCount = 400,
+            DustDensity = 1,
+            TextureDetail = 1,
+            PowerSaving = false,
         },
-        WorldQualityPreset.High => new WorldQualitySettings
+        WorldQualityPreset.HighSchool => new WorldQualitySettings
         {
             Version = WorldQualitySettings.CurrentVersion,
-            Preset = WorldQualityPreset.High,
+            Preset = WorldQualityPreset.HighSchool,
             GenerationSpeed = WorldQualitySettings.DefaultGenerationSpeed,
             GenerationRate = WorldQualitySettings.DefaultGenerationRate,
             StreamingBudget = WorldQualitySettings.DefaultStreamingBudget,
@@ -607,21 +947,63 @@ public static class WorldQualityPresets
             TerrainDetail = WorldQualitySettings.DefaultTerrainDetail,
             MaxActiveObjects = WorldQualitySettings.DefaultMaxActiveObjects,
             ChunkBudget = WorldQualitySettings.DefaultChunkBudget,
+            RenderScale = WorldQualitySettings.DefaultRenderScale,
+            FpsLimit = WorldQualitySettings.DefaultFpsLimit,
+            Shadows = WorldQualitySettings.DefaultShadows,
+            Particles = WorldQualitySettings.DefaultParticles,
+            RamBudgetMb = WorldQualitySettings.DefaultRamBudgetMb,
+            StarCount = WorldQualitySettings.DefaultStarCount,
+            DustDensity = WorldQualitySettings.DefaultDustDensity,
+            TextureDetail = WorldQualitySettings.DefaultTextureDetail,
+            PowerSaving = WorldQualitySettings.DefaultPowerSaving,
+        },
+        WorldQualityPreset.SteamDeck => new WorldQualitySettings
+        {
+            Version = WorldQualitySettings.CurrentVersion,
+            Preset = WorldQualityPreset.SteamDeck,
+            GenerationSpeed = 175,
+            GenerationRate = 14,
+            StreamingBudget = 160,
+            LandLod = 4,
+            ObjectDetail = 3,
+            ObjectDistance = 180,
+            AtmosphereQuality = 3,
+            TerrainDetail = 3,
+            MaxActiveObjects = 384,
+            ChunkBudget = 24,
+            RenderScale = 100,
+            FpsLimit = 40,
+            Shadows = 3,
+            Particles = 2,
+            RamBudgetMb = 1024,
+            StarCount = 1500,
+            DustDensity = 2,
+            TextureDetail = 3,
+            PowerSaving = true,
         },
         _ => new WorldQualitySettings
         {
             Version = WorldQualitySettings.CurrentVersion,
-            Preset = WorldQualityPreset.Ultra,
+            Preset = WorldQualityPreset.DptQuantumPc2,
             GenerationSpeed = 200,
-            GenerationRate = 16,
-            StreamingBudget = 192,
+            GenerationRate = 32,
+            StreamingBudget = 256,
             LandLod = 4,
             ObjectDetail = 3,
             ObjectDistance = 200,
             AtmosphereQuality = 3,
             TerrainDetail = 3,
-            MaxActiveObjects = 512,
+            MaxActiveObjects = 2048,
             ChunkBudget = 32,
+            RenderScale = 100,
+            FpsLimit = 0,
+            Shadows = 3,
+            Particles = 3,
+            RamBudgetMb = 4096,
+            StarCount = 2000,
+            DustDensity = 3,
+            TextureDetail = 3,
+            PowerSaving = false,
         },
     };
 }
