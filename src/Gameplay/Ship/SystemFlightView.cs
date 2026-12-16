@@ -1820,7 +1820,8 @@ public partial class SystemFlightView : Node3D
                     SendCommand(new BarOrderCommand(1, _commandSequence++, request.ItemId, request.Takeaway));
                 }
             },
-            wantedLine: WantedHubLine);
+            wantedLine: WantedHubLine,
+            saveBridge: CreateHubSaveBridge());
 
         UpdateFlightAudio(latest, 0.0);
         Log.Info(

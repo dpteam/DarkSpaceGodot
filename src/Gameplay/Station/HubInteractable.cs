@@ -1,3 +1,4 @@
+using DarkSpace.Core.Data.Save;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -30,6 +31,13 @@ public enum HubInteractableKind
 
     /// <summary>Терминал верфи/гаража в кубрике (событие <c>ShipyardTerminalActivated</c>, id <c>shipyard_terminal</c>).</summary>
     ShipyardTerminal,
+
+    /// <summary>
+    /// Точка сохранения (событие <c>SavePointActivated</c>): «тихий угол» в храме
+    /// (<c>save_altar</c>), терминал сохранения в зале (<c>save_terminal</c>) и койка в кубрике
+    /// (<c>save_bunk</c>). Подпись зависит от крестика пилота (см. <c>SaveSitePolicy</c>).
+    /// </summary>
+    SavePoint,
 }
 
 /// <summary>
@@ -37,7 +45,8 @@ public enum HubInteractableKind
 /// </summary>
 /// <remarks>
 /// <para>Стабильные <see cref="Id"/>: <c>mission_terminal</c>, <c>refuel_kiosk</c>, <c>boarding_gate</c>,
-/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>shipyard_terminal</c>, а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
+/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>shipyard_terminal</c>, точки сохранения <c>save_altar</c>/
+/// <c>save_terminal</c>/<c>save_bunk</c>, а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
 /// <para>Каталог NPC (<see cref="NpcId"/> / <see cref="DisplayName"/>): <c>clerk</c> «Клерк контрактов»,
 /// <c>monk</c> «Монах-бухгалтер», <c>confessor</c> «Отец-Настоятель», <c>bartender</c> «Бармен»,
 /// <c>engineer</c> «Инженер-снабженец», <c>passenger</c> «Пассажир с чемоданом».</para>
@@ -51,7 +60,17 @@ public sealed class HubInteractable
     public HubInteractableKind Kind { get; init; }
 
     /// <summary>Текст подсказки без клавиши, например «Терминал контрактов» или «Беседовать: монах-бухгалтер».</summary>
-    public string Label { get; init; } = string.Empty;
+    /// <remarks>
+    /// Подпись точки сохранения зависит от крестика пилота («Тихий груз» / «чёрный ящик»), поэтому
+    /// она может обновляться на лету (<see cref="StationHubView"/> перечитывает её после смены профиля).
+    /// </remarks>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Тип точки сохранения для <see cref="HubInteractableKind.SavePoint"/>
+    /// (<see cref="SaveSiteKind.None"/> — обычный интерактив).
+    /// </summary>
+    public SaveSiteKind Site { get; init; }
 
     /// <summary>Идентификатор NPC из каталога (только для <see cref="HubInteractableKind.Npc"/>).</summary>
     public string NpcId { get; init; } = string.Empty;

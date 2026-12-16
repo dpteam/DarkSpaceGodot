@@ -61,6 +61,10 @@ public partial class StationHubView
         new("refuel", new Vector3(15.15f, 0.0f, 9.45f), Mathf.Pi),
         new("gate", new Vector3(10.6f, 0.0f, -1.1f), -Mathf.Pi * 0.5f),
         new("airlock", new Vector3(12.9f, 0.0f, -0.5f), -Mathf.Pi * 0.5f),
+        // Точки сохранения: «тихий угол» в храме, терминал в зале, койка в кубрике.
+        new("save_altar", new Vector3(-8.12f, 0.0f, 9.15f), Mathf.Pi * 0.5f),
+        new("save_terminal", new Vector3(-1.0f, 0.0f, 3.52f), Mathf.Pi),
+        new("save_bunk", new Vector3(13.18f, 0.0f, 7.55f), Mathf.Pi * 0.5f),
     };
 
     private CharacterBody3D _player = null!;
@@ -150,6 +154,8 @@ public partial class StationHubView
 
         PlayerProfileStore.EnsureLoaded();
         int revision = PlayerProfileStore.Revision;
+        // Подписи точек сохранения зависят от крестика: обновляем их до раннего выхода по ревизии.
+        ApplySaveSiteLabels();
         if (!force && revision == _playerLookRevision)
         {
             return;

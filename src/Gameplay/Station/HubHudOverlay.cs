@@ -61,6 +61,12 @@ public partial class HubHudOverlay : Control
     /// <summary>Прозрачность промпта 0..1.</summary>
     public float PromptAlpha { get; set; }
 
+    /// <summary>Короткая строка-тост над промптом (например, «ТИХИЙ ГРУЗ СНЯТ · СВЕЧА ГОРИТ»).</summary>
+    public string BannerText { get; set; } = string.Empty;
+
+    /// <summary>Прозрачность строки-тоста 0..1 (0 — не показывать).</summary>
+    public float BannerAlpha { get; set; }
+
     /// <summary>Прогресс удержания для выхода в меню 0..1 (0 — не показывать).</summary>
     public float HoldProgress { get; set; }
 
@@ -176,7 +182,29 @@ public partial class HubHudOverlay : Control
             DrawTopHintBar(font, HintText, HintAlpha);
             DrawPrompt(font);
             DrawHold(font);
+            DrawBanner(font);
         }
+    }
+
+    /// <summary>Тост-настроение после точки сохранения: узкая плашка над промптом.</summary>
+    private void DrawBanner(Font font)
+    {
+        float alpha = BannerAlpha;
+        if (alpha <= 0.01f || string.IsNullOrEmpty(BannerText))
+        {
+            return;
+        }
+
+        const int fontSize = 10;
+        float textWidth = font.GetStringSize(BannerText, HorizontalAlignment.Left, -1.0f, fontSize).X;
+        float barWidth = Mathf.Min(600.0f, Mathf.Ceil((textWidth + 24.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round((640.0f - barWidth) * 0.5f);
+        // Выше промпта и панели ведения «режима СДВГ», чтобы тост не перекрывал подсказку шага.
+        const float y = 296.0f;
+        DrawRect(new Rect2(x, y, barWidth, 18.0f), new Color(0.012f, 0.02f, 0.045f, 0.82f * alpha));
+        DrawRect(new Rect2(x, y, barWidth, 1.0f), WithA(ColAmber, 0.62f * alpha));
+        DrawRect(new Rect2(x, y + 17.0f, barWidth, 1.0f), WithA(ColCyan, 0.35f * alpha));
+        DrawTextCentered(font, 320.0f, y + 13.0f, BannerText, fontSize, WithA(ColAmber, alpha), shadow: true);
     }
 
     private void DrawHold(Font font)
