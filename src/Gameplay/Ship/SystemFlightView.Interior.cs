@@ -22,10 +22,13 @@ namespace DarkSpace.Gameplay.Ship;
 public partial class SystemFlightView
 {
     private const int ShipInteriorLayerIndex = 12;
+    private const int ShipInteriorPauseLayerIndex = 31;
 
     private CanvasLayer? _interiorLayer;
     private ShipInteriorOverlay? _interiorOverlay;
     private ShipInteriorView? _interiorView;
+    private CanvasLayer? _interiorPauseLayer;
+    private PauseMenuPanel? _interiorPauseMenu;
     private bool _interiorOpen;
     private readonly ShipInteriorModel _interiorModel = new();
     private float _interiorPromptBlend;
@@ -48,6 +51,8 @@ public partial class SystemFlightView
         _interiorView = null;
         _interiorLayer = null;
         _interiorOverlay = null;
+        _interiorPauseLayer = null;
+        _interiorPauseMenu = null;
     }
 
     /// <summary>Создаёт отдельный CanvasLayer и PS1-оверлей интерьера (скрыт до входа в прогулку).</summary>
@@ -66,6 +71,156 @@ public partial class SystemFlightView
         _interiorLayer = layer;
         _interiorOverlay = overlay;
     }
+
+    /// <summary>
+    /// Лениво создаёт отдельный слой паузы поверх интерьера (Layer 31 — выше HUD интерьера 12,
+    /// ниже портала/PS1; HUD полёта скрыт, поэтому панель паузы не может жить в _hudLayer).
+    /// </summary>
+    private void EnsureShipInteriorPauseUi()
+    {
+        if (_interiorPauseLayer != null || _interiorPauseMenu != null)
+        {
+            return;
+        }
+
+        var layer = new CanvasLayer { Name = "ShipInteriorPauseLayer", Layer = ShipInteriorPauseLayerIndex };
+        AddChild(layer);
+        var panel = new PauseMenuPanel { Name = "ShipInteriorPauseMenu", Visible = false };
+        layer.AddChild(panel);
+        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        panel.ResumeRequested += OnShipInteriorPauseResumeRequested;
+        panel.LeaveRequested += OnShipInteriorPauseLeaveRequested;
+        panel.FinishRunRequested += OnShipInteriorPauseFinishRunRequested;
+        _interiorPauseLayer = layer;
+        _interiorPauseMenu = panel;
+    }
+
+    /// <summary>
+    /// Открывает паузу поверх прогулки по кораблю (Esc/B/Start/тач-назад): блокирует ввод интерьера,
+    /// поднимает <see cref="InputContext.Pause"/> (мышь видна) и показывает PS1-панель паузы.
+    /// В одиночной игре симуляция замирает в <see cref="ProcessShipInterior"/>; в сети продолжается.
+    /// </summary>
+    private void OpenShipInteriorPause()
+    {
+        if (!_interiorOpen || _interiorModel.PauseOpen || _leaving || _warp.IsTransitioning)
+        {
+            return;
+        }
+
+        if (_interiorModel.PanelOpen)
+        {
+            CloseShipInteriorPanel(playSound: false);
+        }
+
+        EnsureShipInteriorPauseUi();
+        if (!_interiorModel.OpenPause())
+        {
+            return;
+        }
+
+        _interiorView?.SetInputBlocked(true);
+        bool runActive = (LatestSnapshot ?? _currSnapshot)?.Run.Status == RunStatus.Active;
+        _interiorPauseMenu!.Open(PauseMenuModeForNet, PauseSessionInfo(), runActive);
+        Controls.Push(InputContext.Pause);
+        _interiorPromptBlend = 0f;
+        _interiorToastBlend = 0f;
+        if (_interiorOverlay != null)
+        {
+            _interiorOverlay.HintText = string.Empty;
+            _interiorOverlay.PromptAlpha = 0f;
+            _interiorOverlay.ToastAlpha = 0f;
+            _interiorOverlay.QueueRedraw();
+        }
+
+        Log.Info("SystemFlightView", $"Пауза в интерьере корабля открыта (режим сети: {_netMode}).");
+    }
+
+    /// <summary>Закрывает паузу интерьера и возвращает управление прогулке (мышь снова захвачена).</summary>
+    /// <param name="playSound">Проигрывать ли звук закрытия панели.</param>
+    private void CloseShipInteriorPause(bool playSound = true)
+    {
+        if (!_interiorModel.PauseOpen)
+        {
+            return;
+        }
+
+        _interiorModel.ClosePause();
+        _interiorPauseMenu?.Close(playSound);
+        if (Controls.In(InputContext.Pause))
+        {
+            // Смена контекста взводит release-гейт: зажатый Esc не откроет паузу снова и не выйдет из корабля.
+            Controls.Pop(InputContext.Pause);
+        }
+
+        if (_netMode == NetSessionMode.Off)
+        {
+            _accumulator = 0.0;
+        }
+
+        if (_interiorOpen && _interiorView != null)
+        {
+            _interiorView.SetInputBlocked(false);
+        }
+    }
+
+    private void OnShipInteriorPauseResumeRequested()
+    {
+        if (!_interiorModel.PauseOpen)
+        {
+            return;
+        }
+
+        CloseShipInteriorPause();
+        Log.Info("SystemFlightView", "Пауза в интерьере корабля закрыта: возврат в прогулку.");
+    }
+
+    private void OnShipInteriorPauseLeaveRequested(PauseLeaveKind kind)
+    {
+        if (_leaving)
+        {
+            return;
+        }
+
+        if (kind == PauseLeaveKind.Quit)
+        {
+            RequestQuit();
+            return;
+        }
+
+        // «В меню» / сетевая очистка: снимаем паузу и интерьер, дальше существующий LeaveToMenu.
+        CloseShipInteriorPause(playSound: false);
+        CloseShipInterior(playSound: false, fadeToFlight: false);
+        LeaveToMenu();
+    }
+
+    private void OnShipInteriorPauseFinishRunRequested()
+    {
+        if (_leaving || _netMode == NetSessionMode.Client)
+        {
+            return;
+        }
+
+        SimulationSnapshot? latest = LatestSnapshot ?? _currSnapshot;
+        if (latest is null || latest.Run.Status != RunStatus.Active)
+        {
+            CloseShipInteriorPause();
+            return;
+        }
+
+        CloseShipInteriorPause(playSound: false);
+        SendCommand(new AbandonRunCommand(1, _commandSequence++));
+        Log.Info("SystemFlightView", "Смена завершается досрочно из паузы интерьера (AbandonRunCommand).");
+    }
+
+    /// <summary>Строит контекстный фон интерьера из текущей модели системы и снимка корабля.</summary>
+    private ShipInteriorBackdrop BuildShipInteriorBackdrop(SimulationSnapshot snapshot)
+        => ShipInteriorBackdropBuilder.Build(
+            _model,
+            snapshot.Position,
+            snapshot.Orientation,
+            snapshot.SimTime,
+            snapshot.DockedStation,
+            snapshot.StationName);
 
     /// <summary>Лениво создаёт и строит 3D-интерьер (сид мира влияет на небо и планету за окном).</summary>
     private ShipInteriorView EnsureShipInteriorView()
@@ -151,6 +306,7 @@ public partial class SystemFlightView
             AddChild(view);
         }
 
+        view.UpdateSpaceContext(BuildShipInteriorBackdrop(latest));
         view.UpdateDockState(latest.DockedStation);
         view.Activate();
 
@@ -185,6 +341,7 @@ public partial class SystemFlightView
         }
 
         CloseShipInteriorPanel(playSound: false);
+        CloseShipInteriorPause(playSound: false);
         _interiorOpen = false;
         _interiorModel.Close();
 
@@ -266,6 +423,13 @@ public partial class SystemFlightView
     /// <param name="delta">Шаг кадра, секунды.</param>
     private void ProcessShipInterior(double delta)
     {
+        // В одиночной игре пауза поверх интерьера замораживает мир/таймеры, как пауза полёта и дока.
+        // В сети симуляция обязана продолжаться (хост тикает, клиент принимает снимки).
+        if (_interiorModel.PauseOpen && _netMode == NetSessionMode.Off)
+        {
+            return;
+        }
+
         _interiorModel.Tick(delta);
         StepShipInteriorSimulation(delta);
 
@@ -283,7 +447,15 @@ public partial class SystemFlightView
         }
 
         ShipInteriorView view = EnsureShipInteriorView();
+        view.UpdateSpaceContext(BuildShipInteriorBackdrop(latest));
         view.UpdateDockState(latest.DockedStation);
+        if (_interiorModel.PauseOpen)
+        {
+            // Сетевая пауза: локальный ввод/подсказки заморожены, но снимки и звук идут.
+            UpdateFlightAudio(latest, delta);
+            return;
+        }
+
         HandleShipInteriorInput(latest, (float)Math.Clamp(delta, 0.0, 0.1));
         UpdateShipInteriorOverlay(latest, (float)Math.Clamp(delta, 0.0, 0.1));
         UpdateFlightAudio(latest, delta);
@@ -333,8 +505,22 @@ public partial class SystemFlightView
             return;
         }
 
-        if (Controls.PressedOnce(InputAction.UiPause) || Controls.PressedOnce(InputAction.UiBack)
-            || Controls.PressedOnce(InputAction.ShipInterior))
+        // Esc/B/Start/тач-назад — пауза (не выход из корабля); K/L3 — возврат в кокпит.
+        ShipInteriorInputCommand command = ShipInteriorInputPolicy.Resolve(
+            panelOpen: false,
+            pauseOpen: _interiorModel.PauseOpen,
+            uiPausePressed: Controls.PressedOnce(InputAction.UiPause),
+            uiBackPressed: Controls.PressedOnce(InputAction.UiBack),
+            uiConfirmPressed: false,
+            uiInteractPressed: false,
+            shipInteriorPressed: Controls.PressedOnce(InputAction.ShipInterior));
+        if (command == ShipInteriorInputCommand.OpenPause)
+        {
+            OpenShipInteriorPause();
+            return;
+        }
+
+        if (command == ShipInteriorInputCommand.ExitCockpit)
         {
             CloseShipInterior();
             return;
@@ -365,8 +551,15 @@ public partial class SystemFlightView
     /// <summary>Ввод открытой информационной панели: прокрутка и закрытие (клавиатура/геймпад; мышь — в <see cref="_Input"/>).</summary>
     private void HandleShipInteriorPanelInput()
     {
-        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause)
-            || Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
+        ShipInteriorInputCommand command = ShipInteriorInputPolicy.Resolve(
+            panelOpen: true,
+            pauseOpen: false,
+            uiPausePressed: Controls.PressedOnce(InputAction.UiPause),
+            uiBackPressed: Controls.PressedOnce(InputAction.UiBack),
+            uiConfirmPressed: Controls.PressedOnce(InputAction.UiConfirm),
+            uiInteractPressed: Controls.PressedOnce(InputAction.UiInteract),
+            shipInteriorPressed: false);
+        if (command == ShipInteriorInputCommand.ClosePanel)
         {
             CloseShipInteriorPanel();
             return;
@@ -522,6 +715,27 @@ public partial class SystemFlightView
 
         overlay.OverlayAlpha = (float)_interiorModel.RestFade;
         overlay.QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _Notification(int what)
+    {
+        // Аппаратная «назад» на тач-устройствах ведёт себя как Esc: панель → закрыть, иначе пауза, не выход.
+        if (what == NotificationWMGoBackRequest && _interiorOpen)
+        {
+            if (_interiorModel.PanelOpen)
+            {
+                CloseShipInteriorPanel();
+            }
+            else if (_interiorModel.PauseOpen)
+            {
+                CloseShipInteriorPause();
+            }
+            else if (Controls.In(InputContext.ShipInterior))
+            {
+                OpenShipInteriorPause();
+            }
+        }
     }
 
     /// <inheritdoc />

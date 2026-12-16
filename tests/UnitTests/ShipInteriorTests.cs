@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Inventory;
 using DarkSpace.Core.ShipInterior;
 using DarkSpace.Core.Systems.Economy;
+using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Systems.Physics;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
@@ -351,9 +355,232 @@ public sealed class ShipInteriorTests
             string hint = PromptFormatter.ShipInteriorHint(device);
             Assert.False(string.IsNullOrWhiteSpace(hint));
             Assert.DoesNotContain("{", hint);
+            Assert.Contains("пауза", hint);
             string panelHint = PromptFormatter.ShipInteriorPanelHint(device);
             Assert.False(string.IsNullOrWhiteSpace(panelHint));
             Assert.DoesNotContain("{", panelHint);
         }
+    }
+
+    [Fact]
+    public void Model_Pause_BlocksDoubleOpenAndClosesPanel_AndResetsOnClose()
+    {
+        var model = new ShipInteriorModel();
+        Assert.False(model.OpenPause());
+        Assert.False(model.PauseOpen);
+
+        model.Open();
+        Assert.False(model.PauseOpen);
+        Assert.True(model.OpenPause());
+        Assert.True(model.PauseOpen);
+        Assert.False(model.OpenPause());
+
+        model.ClosePause();
+        Assert.False(model.PauseOpen);
+        model.OpenPanel(new ShipInteriorPanel("ПАНЕЛЬ", new[] { "строка" }));
+        Assert.True(model.PanelOpen);
+        Assert.True(model.OpenPause());
+        Assert.True(model.PauseOpen);
+        Assert.False(model.PanelOpen);
+        Assert.Null(model.Panel);
+
+        model.Close();
+        Assert.False(model.PauseOpen);
+        Assert.False(model.IsOpen);
+    }
+
+    [Fact]
+    public void InputPolicy_EscAndBackOpenPause_KExits_AndPanelClosesFirst()
+    {
+        Assert.Equal(
+            ShipInteriorInputCommand.OpenPause,
+            ShipInteriorInputPolicy.Resolve(false, false, uiPausePressed: true, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: false));
+        Assert.Equal(
+            ShipInteriorInputCommand.OpenPause,
+            ShipInteriorInputPolicy.Resolve(false, false, uiPausePressed: false, uiBackPressed: true, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: false));
+
+        // K/L3 выходит в кокпит, а Esc/Back в том же кадре всё равно важнее выхода.
+        Assert.Equal(
+            ShipInteriorInputCommand.ExitCockpit,
+            ShipInteriorInputPolicy.Resolve(false, false, uiPausePressed: false, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: true));
+        Assert.Equal(
+            ShipInteriorInputCommand.OpenPause,
+            ShipInteriorInputPolicy.Resolve(false, false, uiPausePressed: true, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: true));
+
+        // Открытая панель первым Esc/подтверждением закрывается, а не открывает паузу и не выкидывает из корабля.
+        Assert.Equal(
+            ShipInteriorInputCommand.ClosePanel,
+            ShipInteriorInputPolicy.Resolve(true, false, uiPausePressed: true, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: false));
+        Assert.Equal(
+            ShipInteriorInputCommand.ClosePanel,
+            ShipInteriorInputPolicy.Resolve(true, false, uiPausePressed: false, uiBackPressed: false, uiConfirmPressed: true, uiInteractPressed: false, shipInteriorPressed: false));
+        Assert.Equal(
+            ShipInteriorInputCommand.None,
+            ShipInteriorInputPolicy.Resolve(true, false, uiPausePressed: false, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: true));
+
+        // Под паузой интерьерный ввод не срабатывает.
+        Assert.Equal(
+            ShipInteriorInputCommand.None,
+            ShipInteriorInputPolicy.Resolve(false, true, uiPausePressed: true, uiBackPressed: true, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: true));
+        Assert.Equal(
+            ShipInteriorInputCommand.None,
+            ShipInteriorInputPolicy.Resolve(false, false, uiPausePressed: false, uiBackPressed: false, uiConfirmPressed: false, uiInteractPressed: false, shipInteriorPressed: false));
+    }
+
+    [Fact]
+    public void Decor_LayoutHasCleanSignsAndDoorsForEveryRoom()
+    {
+        IReadOnlyList<string> errors = ShipInteriorDecorCatalog.ValidateLayout();
+        Assert.True(errors.Count == 0, string.Join("; ", errors));
+
+        Assert.Equal(5, ShipInteriorDecorCatalog.Doorways.Count);
+        Assert.Equal(5, ShipInteriorDecorCatalog.Doorways.Select(d => d.Id).Distinct().Count());
+        foreach (ShipInteriorRoom room in ShipInteriorCatalog.Rooms)
+        {
+            Assert.NotEmpty(ShipInteriorDecorCatalog.DoorwaysForRoom(room.Id));
+        }
+
+        Assert.Equal(5, ShipInteriorDecorCatalog.DoorwaysForRoom("corridor").Count);
+        foreach (string roomId in new[] { "cockpit", "crew_quarters", "cargo_hold", "engineering", "airlock" })
+        {
+            Assert.Contains(ShipInteriorDecorCatalog.Doorways, d => d.FromRoomId == roomId || d.ToRoomId == roomId);
+        }
+
+        foreach (ShipInteriorDoorway doorway in ShipInteriorDecorCatalog.Doorways)
+        {
+            Assert.True(doorway.OpeningMax > doorway.OpeningMin + 1.2f, doorway.Id);
+            Assert.True(doorway.OpeningTop >= 2.0f, doorway.Id);
+            Assert.True(doorway.LeafWidth > 0.2f, doorway.Id);
+            Assert.Equal(3, ShipInteriorDecorCatalog.FrameBounds(doorway).Count);
+            ShipInteriorBounds leafA = ShipInteriorDecorCatalog.LeafBounds(doorway, positiveSide: false);
+            ShipInteriorBounds leafB = ShipInteriorDecorCatalog.LeafBounds(doorway, positiveSide: true);
+            Assert.False(leafA.Intersects(leafB));
+        }
+
+        Assert.NotEmpty(ShipInteriorDecorCatalog.Labels);
+        Assert.NotEmpty(ShipInteriorDecorCatalog.Lines);
+        foreach (ShipInteriorLabel label in ShipInteriorDecorCatalog.Labels)
+        {
+            ShipInteriorBounds labelBounds = ShipInteriorDecorCatalog.LabelBounds(label);
+            foreach (ShipInteriorLine line in ShipInteriorDecorCatalog.Lines)
+            {
+                Assert.False(labelBounds.Intersects(ShipInteriorDecorCatalog.LineBounds(line)), $"{label.Id} × {line.Id}");
+            }
+        }
+
+        Assert.Contains(ShipInteriorDecorCatalog.Labels, l => l.Text == "КОКПИТ");
+        Assert.Contains(ShipInteriorDecorCatalog.Labels, l => l.Text == "КУБРИК");
+        Assert.Contains(ShipInteriorDecorCatalog.Labels, l => l.Text == "ТРЮМ");
+        Assert.Contains(ShipInteriorDecorCatalog.Labels, l => l.Text.Contains("РЕАКТОР", StringComparison.Ordinal));
+        Assert.Contains(ShipInteriorDecorCatalog.Labels, l => l.Text == "ШЛЮЗ");
+    }
+
+    private static StarSystemModel FindSystem(ulong worldSeed, Func<StarSystemModel, bool> predicate)
+    {
+        GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
+        for (int s = 0; s < galaxy.StarCount; s++)
+        {
+            StarSystemModel model = StarSystemModel.Create(galaxy, s);
+            if (predicate(model))
+            {
+                return model;
+            }
+        }
+
+        throw new InvalidOperationException("Подходящая система не найдена.");
+    }
+
+    [Fact]
+    public void BackdropBuilder_ContextDependsOnShipPosition_DifferentPlanetAndDeepSpace()
+    {
+        StarSystemModel model = FindSystem(0x1A2B3CUL, m => m.BodyCount >= 2);
+        SystemBody bodyA = model.Body(0);
+        SystemBody bodyB = model.Body(1);
+        const double time = 0.0;
+
+        // Корабль в локальной зоне планеты A: главное тело — A, направление на неё из позиции корабля.
+        Vector3D posA = model.BodyPosition(0, time) + new Vector3D(bodyA.Radius * 2.5, 0.0, 0.0);
+        ShipInteriorBackdrop contextA = ShipInteriorBackdropBuilder.Build(model, posA, Quaternion.Identity, time, dockedStation: false, stationName: null);
+        Assert.Equal(ShipInteriorBackdropMode.OrbitingPlanet, contextA.Mode);
+        Assert.NotNull(contextA.PrimaryBody);
+        Assert.Equal(0, contextA.PrimaryBody!.BodyIndex);
+        Assert.Equal(bodyA.Planet.Type, contextA.PrimaryBody.Type);
+        Assert.Equal(bodyA.Planet.Seed, contextA.PrimaryBody.Seed);
+        Assert.True(contextA.PrimaryBody.AngularRadiusRadians > 0.05);
+        Assert.True(contextA.PrimaryBody.Direction.Right < -0.9);
+        Assert.True(Math.Abs(contextA.PrimaryBody.Direction.Length - 1.0) < 1e-9);
+
+        // Та же система, но корабль у планеты B (с другой стороны/осью): видна именно B, диск/сид/тип другие.
+        Vector3D posB = model.BodyPosition(1, time) + new Vector3D(0.0, 0.0, bodyB.Radius * 2.5);
+        ShipInteriorBackdrop contextB = ShipInteriorBackdropBuilder.Build(model, posB, Quaternion.Identity, time, dockedStation: false, stationName: null);
+        Assert.Equal(ShipInteriorBackdropMode.OrbitingPlanet, contextB.Mode);
+        Assert.NotNull(contextB.PrimaryBody);
+        Assert.Equal(1, contextB.PrimaryBody!.BodyIndex);
+        Assert.Equal(bodyB.Planet.Type, contextB.PrimaryBody.Type);
+        Assert.Equal(bodyB.Planet.Seed, contextB.PrimaryBody.Seed);
+        Assert.True(contextB.PrimaryBody.AngularRadiusRadians > 0.05);
+
+        // Вдали от всех тел (пустота): нет крупной планеты, режим DeepSpace, звёзды/далёкие тела не подменяются A.
+        Vector3D far = new(45.0, 30.0, 20.0);
+        ShipInteriorBackdrop deep = ShipInteriorBackdropBuilder.Build(model, far, Quaternion.Identity, time, dockedStation: false, stationName: null);
+        Assert.Equal(ShipInteriorBackdropMode.DeepSpace, deep.Mode);
+        Assert.Null(deep.PrimaryBody);
+        Assert.Equal(-1, deep.PrimaryBodyIndex);
+        Assert.True(deep.SecondaryBodies.Count <= ShipInteriorBackdropBuilder.MaxSecondaryBodies);
+        Assert.NotEqual(contextA.PrimaryBody.Direction, contextB.PrimaryBody.Direction);
+        Assert.True(contextA.StarVisible);
+    }
+
+    [Fact]
+    public void BackdropBuilder_DockedStation_ShowsStationAndHostPlanet()
+    {
+        StarSystemModel model = FindSystem(0x1A2B3CUL, m => m.HasStation && m.BodyCount >= 1);
+        StationData station = model.Station!;
+        const double time = 0.0;
+        Vector3D stationPos = model.StationPosition(time);
+        Vector3D outward = new Vector3D(1.0, 0.0, 0.0);
+        Vector3D shipPos = stationPos + (outward * model.StationDockRadius);
+        Quaternion orientation = Quaternion.FromToRotation(ShipAxes.Forward, outward);
+
+        ShipInteriorBackdrop docked = ShipInteriorBackdropBuilder.Build(model, shipPos, orientation, time, dockedStation: true, stationName: "Тихая Пристань");
+        Assert.Equal(ShipInteriorBackdropMode.DockedStation, docked.Mode);
+        Assert.True(docked.StationVisible);
+        Assert.Equal("Тихая Пристань", docked.StationName);
+        Assert.True(docked.StationDistanceKm > 2.0 && docked.StationDistanceKm < 2.5);
+        Assert.True(docked.StationAngularRadiusRadians > 0.5);
+        Assert.NotNull(docked.PrimaryBody);
+        Assert.Equal(station.HostBodyIndex, docked.PrimaryBody!.BodyIndex);
+        SystemBody host = model.Body(station.HostBodyIndex);
+        Assert.Equal(host.Planet.Type, docked.PrimaryBody.Type);
+        Assert.Equal(host.Planet.Seed, docked.PrimaryBody.Seed);
+        Assert.True(docked.PrimaryBody.IsPrimary);
+        Assert.True(Math.Abs(docked.StationDirection.Length - 1.0) < 1e-9);
+
+        // Без дока у той же точки станция не считается доком (но остаётся видимой вплотную).
+        ShipInteriorBackdrop near = ShipInteriorBackdropBuilder.Build(model, shipPos, orientation, time, dockedStation: false, stationName: null);
+        Assert.NotEqual(ShipInteriorBackdropMode.DockedStation, near.Mode);
+        Assert.True(near.StationVisible);
+    }
+
+    [Fact]
+    public void BackdropDirection_FromWorld_MapsCoreAxesToInteriorAxes()
+    {
+        ShipInteriorDirection forward = ShipInteriorDirection.FromWorld(Quaternion.Identity, new Vector3D(0.0, -1.0, 0.0));
+        Assert.Equal(0.0, forward.Right, 9);
+        Assert.Equal(0.0, forward.Up, 9);
+        Assert.Equal(1.0, forward.Forward, 9);
+
+        ShipInteriorDirection up = ShipInteriorDirection.FromWorld(Quaternion.Identity, new Vector3D(0.0, 0.0, 1.0));
+        Assert.Equal(1.0, up.Up, 9);
+
+        ShipInteriorDirection right = ShipInteriorDirection.FromWorld(Quaternion.Identity, new Vector3D(1.0, 0.0, 0.0));
+        Assert.Equal(1.0, right.Right, 9);
+
+        // Поворот корабля на 90° вокруг мировой вертикали меняет локальное направление на планету.
+        Quaternion yaw = Quaternion.FromAxisAngle(ShipAxes.Up, Math.PI * 0.5);
+        ShipInteriorDirection rotated = ShipInteriorDirection.FromWorld(yaw, new Vector3D(0.0, -1.0, 0.0));
+        Assert.True(Math.Abs(rotated.Length - 1.0) < 1e-9);
+        Assert.True(Math.Abs(rotated.Forward) < 1e-6);
+        Assert.True(Math.Abs(Math.Abs(rotated.Right) - 1.0) < 1e-6);
     }
 }
