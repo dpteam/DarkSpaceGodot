@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="3163 unit + 44 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="3182 unit + 44 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 3163 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
+| **Проверки** | 3182 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
 | **Версия** | 0.2.2 (`v0.2.2`) |
 | **Статус** | активная разработка; ветка одна — `main` |
 
@@ -185,7 +185,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 3163 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 3182 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -484,6 +484,7 @@ flowchart LR
 | [`docs/atmosphere-transition-phase0.md`](docs/atmosphere-transition-phase0.md) | Phase 0 | непрерывная атмосфера/вход/нагрев, magma burn-up, газовые гиганты, траектория/второй круг |
 | [`docs/exotic-physics-phase0.md`](docs/exotic-physics-phase0.md) | Phase 0 | физика ЧД/пульсаров/магнетаров/газовых гигантов/активных звёзд, приливы/радиация/диск/лучи |
 | [`docs/seamless-flight-phase1a.md`](docs/seamless-flight-phase1a.md) | Phase 1A | якоря/floating origin/LOD/стриминг/качество в `SystemFlightView` (`SeamlessFlightRig`, `SeamlessQualityBinding`) |
+| [`docs/storm-clouds-orbital.md`](docs/storm-clouds-orbital.md) | Phase 1 | облака на сфере по химии атмосферы, циклоны, тени облаков, молнии на ночной стороне, тиры Low/Spec…Ultra |
 | [`docs/flight-quality.md`](docs/flight-quality.md) | реализовано | пресеты качества в основном полёте: RenderScale/FPS/тени/звёзды/пыль/сферы/текстуры/маяки + горячее переключение |
 | [`docs/quality-consumers.md`](docs/quality-consumers.md) | реализовано | пресеты качества → рендер прототипа единой сцены (`QualityRenderPlan`, `SeamlessSystemView`) |
 | [`docs/cosmic-lighting-phase0.md`](docs/cosmic-lighting-phase0.md) | Phase 0 | космическое освещение: звёзды O..M/ЧД/бинарные, затмения, отражённый свет, атмосфера/сумерки, JSON |
