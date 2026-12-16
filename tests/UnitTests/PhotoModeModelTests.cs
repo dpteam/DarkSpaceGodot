@@ -274,11 +274,12 @@ public class PhotoModeModelTests
     }
 
     [Fact]
-    public void PhotoModeAction_HasF9BindingAndInputContextRules()
+    public void PhotoModeAction_HasF10BindingAndInputContextRules()
     {
+        // F9 занят быстрой загрузкой: фоторежим переехал на F10 (см. docs/save-slots.md).
         IReadOnlyList<Binding> bindings = BindingTable.GetDeviceDefaults(InputDeviceKind.KeyboardMouse, InputAction.PhotoMode);
-        Assert.Contains(bindings, b => b.Device == BindingDevice.Keyboard && b.Code == (int)KeyId.F9 && b.IsPhysical);
-        Assert.Null(BindingTable.FindConflict(InputAction.PhotoMode, Binding.Key(KeyId.F9)));
+        Assert.Contains(bindings, b => b.Device == BindingDevice.Keyboard && b.Code == (int)KeyId.F10 && b.IsPhysical);
+        Assert.Null(BindingTable.FindConflict(InputAction.PhotoMode, Binding.Key(KeyId.F10)));
         Assert.Equal("photo_mode", InputAction.PhotoMode.ToActionName());
         Assert.True(InputActionNames.TryParseActionName("photo_mode", out InputAction parsed));
         Assert.Equal(InputAction.PhotoMode, parsed);
@@ -289,7 +290,7 @@ public class PhotoModeModelTests
         Assert.True(InputContext.PhotoMode.IsModal());
         Assert.Equal(PointerMode.Captured, InputContext.PhotoMode.PointerModeFor());
         Assert.True(InputContext.PhotoMode.Priority() > InputContext.Pause.Priority());
-        Assert.Equal("[F9]", PromptFormatter.Prompt(InputAction.PhotoMode, InputDeviceKind.KeyboardMouse));
+        Assert.Equal("[F10]", PromptFormatter.Prompt(InputAction.PhotoMode, InputDeviceKind.KeyboardMouse));
         Assert.Equal("фоторежим", PromptFormatter.ActionName(InputAction.PhotoMode));
 
         foreach (InputDeviceKind device in Enum.GetValues<InputDeviceKind>())
@@ -311,7 +312,7 @@ public class PhotoModeModelTests
         }
 
         string compact = PromptFormatter.FlightHelpCompact(InputDeviceKind.KeyboardMouse);
-        Assert.Contains("[F9]", compact);
+        Assert.Contains("[F10]", compact);
         Assert.True(compact.Split('\n').All(line => line.Length <= 220));
     }
 }

@@ -60,7 +60,9 @@ public enum KeyId
     Kp4,
     QuoteLeft,
     V,
+    F5,
     F9,
+    F10,
     K,
     I,
 }

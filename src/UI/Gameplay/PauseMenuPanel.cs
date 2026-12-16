@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Law;
 using DarkSpace.Core.UI;
@@ -92,13 +93,18 @@ public partial class PauseMenuPanel : Control
     private const float SessionBaselineOffset = 71f;
     private const float HeaderLineOffset = 82f;
     private const float ItemsTopOffset = 94f;
-    private const float ItemHeight = 34f;
-    private const float ItemGap = 5f;
+    private const float ItemHeight = 30f;
+    private const float ItemGap = 4f;
     private const float ItemInsetX = 20f;
     private const float ItemLabelInsetX = 24f;
-    private const float ItemBaselineOffset = 22f;
-    private const float DescriptionGap = 10f;
-    private const float FooterBlockHeight = 72f;
+    private const float ItemBaselineOffset = 20f;
+
+    /// <summary>Отступ строки описания от низа списка пунктов.</summary>
+    private const float DescriptionGapFromItems = 16f;
+
+    /// <summary>Резерв под линию и текст футера под строкой описания.</summary>
+    private const float FooterReserve = 70f;
+
     private const float FooterLineFromBottom = 36f;
     private const float FooterBaselineFromBottom = 16f;
 
@@ -135,6 +141,8 @@ public partial class PauseMenuPanel : Control
     private enum PauseItem
     {
         Continue,
+        SaveAction,
+        LoadAction,
         Settings,
         Guide,
         Wanted,
@@ -189,6 +197,8 @@ public partial class PauseMenuPanel : Control
 
     /// <summary>Игрок нажал отладочное правонарушение на экране «Розыск».</summary>
     public event Action<WantedPlayerAction>? WantedActionRequested;
+    private SaveSlotsPanel? _slots;
+    private SaveDecision _saveDecision = SaveDecision.Allow;
 
     /// <summary>
     /// Панель открыта логически (сразу после <c>Open</c>; во время портального
@@ -196,8 +206,9 @@ public partial class PauseMenuPanel : Control
     /// </summary>
     public bool IsOpen => _open;
 
-    /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или «Розыск»).</summary>
-    public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false) || (_wantedPanel?.IsOpen ?? false);
+    /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или слоты).</summary>
+    public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false)
+        || (_wantedPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false);
 
     /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
     public event Action? ResumeRequested;
@@ -210,6 +221,70 @@ public partial class PauseMenuPanel : Control
     /// (в одиночной игре или на хосте) и показывает «Полётный лист».
     /// </summary>
     public event Action? FinishRunRequested;
+
+    /// <summary>
+    /// Игрок выбрал «Сохранить»/«Загрузить»: вид полёта открывает панель слотов с актуальными
+    /// метаданными и политикой записи.
+    /// </summary>
+    public event Action<SaveSlotsMode>? SlotMenuRequested;
+
+    /// <summary>Игрок выбрал слот в панели слотов (запись или загрузка — зависит от режима).</summary>
+    public event Action<SaveSlotId>? SlotChosen;
+
+    /// <summary>Панель слотов открыта поверх паузы (ввод принадлежит ей).</summary>
+    public bool SlotsOpen => _slots?.IsOpen ?? false;
+
+    /// <summary>
+    /// Разрешение политики сохранений на момент открытия паузы: причина отказа видна в пункте
+    /// «Сохранить», а панель слотов показывает её же.
+    /// </summary>
+    public SaveDecision SaveBlockDecision
+    {
+        get => _saveDecision;
+        set => _saveDecision = value;
+    }
+
+    /// <summary>
+    /// Открывает вложенную панель слотов (запись/чтение) с готовыми метаданными.
+    /// </summary>
+    /// <param name="mode">Запись или чтение.</param>
+    /// <param name="slots">Метаданные слотов в порядке отображения.</param>
+    /// <param name="decision">Политика записи; по умолчанию — текущая (<see cref="SaveBlockDecision"/>).</param>
+    /// <param name="selected">Слот, на котором стоит курсор.</param>
+    /// <param name="note">Строка-подсказка для футера панели.</param>
+    public void OpenSlots(
+        SaveSlotsMode mode,
+        IReadOnlyList<SaveSlotMetadata> slots,
+        SaveDecision? decision = null,
+        SaveSlotId? selected = null,
+        string? note = null)
+    {
+        EnsureSlots();
+        if (_slots is null)
+        {
+            return;
+        }
+
+        _slots.Open(mode, slots, decision ?? _saveDecision, selected);
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            _slots.SetNote(note);
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>Обновляет список слотов в открытой панели.</summary>
+    /// <param name="slots">Новые метаданные.</param>
+    public void UpdateSlots(IReadOnlyList<SaveSlotMetadata> slots) => _slots?.SetSlots(slots);
+
+    /// <summary>Показывает результат записи/ошибку в футере панели слотов.</summary>
+    /// <param name="note">Текст (пустая строка убирает подсказку).</param>
+    public void SetSlotNote(string note) => _slots?.SetNote(note);
+
+    /// <summary>Блокирует панель слотов на время файловой операции.</summary>
+    /// <param name="busy">Идёт запись/чтение.</param>
+    public void SetSlotsBusy(bool busy) => _slots?.SetBusy(busy);
 
     /// <inheritdoc />
     public override void _Ready()
@@ -284,6 +359,7 @@ public partial class PauseMenuPanel : Control
         _confirmPending = false;
         _confirmHover = -1;
         _touch.Reset();
+        _slots?.Close();
         _open = true;
         AudioDirector.PlayUi(UiCue.PanelOpen);
         QueueRedraw();
@@ -364,8 +440,9 @@ public partial class PauseMenuPanel : Control
             return;
         }
 
-        // Настройки, путеводитель и экран розыска — модальные дочерние оверлеи: их ввод обрабатывают они сами.
-        if (_settings is { IsOpen: true } || _guide is { IsOpen: true } || _wantedPanel is { IsOpen: true })
+        // Настройки, путеводитель и слоты — модальные дочерние оверлеи: их ввод обрабатывают они сами.
+        if (_settings is { IsOpen: true } || _guide is { IsOpen: true }
+            || _wantedPanel is { IsOpen: true } || _slots is { IsOpen: true })
         {
             _touch.Reset();
             if (_guide is { IsOpen: true })
@@ -612,6 +689,12 @@ public partial class PauseMenuPanel : Control
     /// <inheritdoc />
     public override void _Draw()
     {
+        // Пока открыта панель слотов, она рисует собственный затемнённый кадр — пауза не дублируется.
+        if (_slots is { IsOpen: true })
+        {
+            return;
+        }
+
         Font font = ThemeDB.FallbackFont;
         if (font is null)
         {
@@ -801,19 +884,16 @@ public partial class PauseMenuPanel : Control
         QueueRedraw();
     }
 
-    /// <summary>Высота панели считается по числу пунктов: пункт «Розыск» появляется в рейсе.</summary>
-    private float CurrentPanelHeight
-    {
-        get
-        {
-            int count = Math.Max(1, _items.Count);
-            return ItemsTopOffset + (count * (ItemHeight + ItemGap)) + DescriptionGap + FooterBlockHeight;
-        }
-    }
+    private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
 
-    /// <summary>Базовая линия описания выбранного пункта: сразу под последним пунктом списка.</summary>
-    private float DescriptionBaseline
-        => ItemsTopOffset + (_items.Count * (ItemHeight + ItemGap)) + DescriptionGap;
+    /// <summary>Высота списка пунктов (растёт с новыми пунктами: сохранение/загрузка).</summary>
+    private float ItemsHeight => _items.Count * (ItemHeight + ItemGap);
+
+    /// <summary>Строка описания выбранного пункта под списком.</summary>
+    private float DescriptionBaseline => ItemsTopOffset + ItemsHeight + DescriptionGapFromItems;
+
+    /// <summary>Высота панели считается по числу пунктов, чтобы ничего не вылезало за 480 px.</summary>
+    private float CurrentPanelHeight => Math.Min(DescriptionBaseline + FooterReserve, 460f);
 
     private Rect2 GetPanelRect(Vector2 size) => new(
         (size.X - PanelWidth) * 0.5f,
@@ -895,6 +975,16 @@ public partial class PauseMenuPanel : Control
                 ResumeRequested?.Invoke();
                 break;
 
+            case PauseItem.SaveAction:
+                AudioDirector.PlayUi(UiCue.Click);
+                SlotMenuRequested?.Invoke(SaveSlotsMode.Save);
+                break;
+
+            case PauseItem.LoadAction:
+                AudioDirector.PlayUi(UiCue.Click);
+                SlotMenuRequested?.Invoke(SaveSlotsMode.Load);
+                break;
+
             case PauseItem.Settings:
                 OpenSettings();
                 break;
@@ -941,13 +1031,18 @@ public partial class PauseMenuPanel : Control
     {
         _items.Clear();
         _items.Add(PauseItem.Continue);
+        if (!IsStationHub)
+        {
+            _items.Add(PauseItem.SaveAction);
+            _items.Add(PauseItem.LoadAction);
+        }
+
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
         if (_wanted is not null)
         {
             _items.Add(PauseItem.Wanted);
         }
-
         if (_runActive && !IsStationHub)
         {
             _items.Add(PauseItem.FinishRun);
@@ -960,9 +1055,13 @@ public partial class PauseMenuPanel : Control
     private string ItemLabel(PauseItem item) => item switch
     {
         PauseItem.Continue => "Продолжить",
+        PauseItem.SaveAction => _mode == PauseMenuMode.Client
+            ? "Сохранить (только хост)"
+            : "Сохранить",
+        PauseItem.LoadAction => _mode == PauseMenuMode.Single ? "Загрузить" : "Загрузить (только одиночная)",
         PauseItem.Settings => "Настройки",
         PauseItem.Guide => "Путеводитель",
-        PauseItem.Wanted => WantedLabel(),
+        PauseItem.Wanted => "Розыск",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Завершить смену сейчас (только хост)"
             : "Завершить смену сейчас",
@@ -985,6 +1084,12 @@ public partial class PauseMenuPanel : Control
         PauseItem.Continue => IsStationHub
             ? "Вернуться на станцию — мышь снова захвачена."
             : "Вернуться в полёт — мышь снова захвачена.",
+        PauseItem.SaveAction => _saveDecision.Allowed
+            ? "Ручные слоты и быстрое сохранение (F5)."
+            : "Сохранить сейчас нельзя: " + _saveDecision.Message,
+        PauseItem.LoadAction => _mode == PauseMenuMode.Single
+            ? "Ручные, быстрые и автосохранения (F9 — быстрая загрузка)."
+            : "Загрузка мира — только в одиночной игре: мир принадлежит хосту.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
         PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
@@ -1020,8 +1125,10 @@ public partial class PauseMenuPanel : Control
 
         return item switch
         {
-            PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
+            PauseItem.SaveAction => !_saveDecision.Allowed ? RunUiFormat.TextDim : RunUiFormat.Cyan,
+            PauseItem.LoadAction => _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.TextDim,
             PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
+            PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
             PauseItem.Quit => RunUiFormat.TextDim,
             _ => RunUiFormat.TextMain,
@@ -1204,6 +1311,29 @@ public partial class PauseMenuPanel : Control
             IsStationHub && !_stationRun ? "Прогресс станции не сохраняется." : "Прогресс смены не сохраняется."),
     };
 
+    private void EnsureSlots()
+    {
+        if (_slots is not null)
+        {
+            return;
+        }
+
+        _slots = new SaveSlotsPanel { Name = "PauseSaveSlots", Visible = false };
+        AddChild(_slots);
+        _slots.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _slots.CloseRequested += OnSlotsCloseRequested;
+        _slots.SlotActivated += OnSlotActivated;
+    }
+
+    private void OnSlotsCloseRequested()
+    {
+        _slots?.Close();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        QueueRedraw();
+    }
+
+    private void OnSlotActivated(SaveSlotId slot) => SlotChosen?.Invoke(slot);
+
     private void OpenSettings()
     {
         EnsureSettings();
@@ -1331,6 +1461,32 @@ public partial class PauseMenuPanel : Control
         QueueRedraw();
     }
 
+    private void CloseSubpanels()
+    {
+        if (_settings is { IsOpen: true })
+        {
+            _settings.Close();
+            if (Controls.In(InputContext.MenuModal))
+            {
+                Controls.Pop(InputContext.MenuModal);
+            }
+        }
+
+        if (_slots is { IsOpen: true })
+        {
+            _slots.Close();
+        }
+
+        if (_wantedPanel is { IsOpen: true })
+        {
+            CloseWanted();
+        }
+
+        if (_guide is { IsOpen: true })
+        {
+            CloseGuide();
+        }
+    }
     /// <summary>
     /// Открывает экран «Розыск»: модель строится из сессии розыска (или из хоста через
     /// <see cref="Wanted"/>), ввод уходит в панель, полёт остаётся заблокированным.
@@ -1415,25 +1571,4 @@ public partial class PauseMenuPanel : Control
             : "Розыск: нет";
     }
 
-    private void CloseSubpanels()
-    {
-        if (_settings is { IsOpen: true })
-        {
-            _settings.Close();
-            if (Controls.In(InputContext.MenuModal))
-            {
-                Controls.Pop(InputContext.MenuModal);
-            }
-        }
-
-        if (_guide is { IsOpen: true })
-        {
-            CloseGuide();
-        }
-
-        if (_wantedPanel is { IsOpen: true })
-        {
-            CloseWanted();
-        }
-    }
 }

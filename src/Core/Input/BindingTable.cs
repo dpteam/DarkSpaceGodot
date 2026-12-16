@@ -289,7 +289,10 @@ public static class BindingTable
         Add(InputAction.GuideToggle, Binding.Key(KeyId.H), Binding.Key(KeyId.F1));
         Add(InputAction.EmoteWheel, Binding.Key(KeyId.V));
         Add(InputAction.FlightPing, Binding.Key(KeyId.P));
-        Add(InputAction.PhotoMode, Binding.Key(KeyId.F9));
+        Add(InputAction.PhotoMode, Binding.Key(KeyId.F10));
+        // F5/F9 — быстрое сохранение/загрузка; фоторежим переехал на F10, чтобы F9 был однозначным.
+        Add(InputAction.QuickSave, Binding.Key(KeyId.F5));
+        Add(InputAction.QuickLoad, Binding.Key(KeyId.F9));
         Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
         Add(InputAction.Inventory, Binding.Key(KeyId.I));
         // Поверхность планеты: Z — вид, Ctrl — красться, B — покачивание камеры (B занят только рынком/доской).

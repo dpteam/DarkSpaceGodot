@@ -167,6 +167,108 @@ public sealed class SaveManager
         }
     }
 
+    /// <summary>Полный путь к файлу слота внутри каталога сохранений.</summary>
+    /// <param name="slot">Слот сохранения.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Слот некорректен.</exception>
+    public string SlotPath(SaveSlotId slot) => Path.Combine(BaseDirectory, slot.FileName);
+
+    /// <summary>Каталог бэкапов конкретного слота (<c>backups/&lt;имя слота&gt;</c>).</summary>
+    /// <param name="slot">Слот сохранения.</param>
+    public string SlotBackupDirectory(SaveSlotId slot)
+        => Path.Combine(BackupDirectory, Path.GetFileNameWithoutExtension(slot.FileName));
+
+    /// <summary>
+    /// Атомарно записывает сохранение в слот: бэкап прежнего файла, временный файл, замена.
+    /// </summary>
+    /// <param name="slot">Слот назначения (ручной, авто, быстрое или прежний файл).</param>
+    /// <param name="save">Состояние игры.</param>
+    /// <remarks>
+    /// В отличие от <see cref="SaveAsync"/> файл слота живёт отдельно, а его бэкапы лежат в
+    /// собственном подкаталоге — ротация автосейвов не вытесняет бэкапы ручных слотов.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">Если <paramref name="save"/> равен <see langword="null"/>.</exception>
+    public async Task SaveToSlotAsync(SaveSlotId slot, SaveGame save)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+        Directory.CreateDirectory(BaseDirectory);
+
+        string path = SlotPath(slot);
+        string backupDirectory = SlotBackupDirectory(slot);
+        if (File.Exists(path))
+        {
+            await _backupManager.CreateBackupAsync(path, backupDirectory).ConfigureAwait(false);
+        }
+
+        save.Metadata.SavedAtUtc = DateTimeOffset.UtcNow;
+        string json = SaveSerializer.ToJson(save);
+
+        string tempPath = Path.Combine(BaseDirectory, Path.GetFileNameWithoutExtension(slot.FileName) + ".tmp.json");
+        await File.WriteAllTextAsync(tempPath, json).ConfigureAwait(false);
+
+        // Атомарная замена файла слота.
+        File.Move(tempPath, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// Читает слот, при повреждении откатываясь к бэкапам этого слота.
+    /// </summary>
+    /// <param name="slot">Слот сохранения.</param>
+    /// <returns>Результат загрузки со статусом, сохранением и источником.</returns>
+    public async Task<SaveLoadResult> LoadFromSlotAsync(SaveSlotId slot)
+    {
+        string path = SlotPath(slot);
+        if (!File.Exists(path))
+        {
+            return new SaveLoadResult(SaveLoadStatus.NotFound, null, null, null);
+        }
+
+        string? lastError = null;
+        try
+        {
+            if (await TryLoadFileAsync(path).ConfigureAwait(false) is { } primary)
+            {
+                return new SaveLoadResult(SaveLoadStatus.Loaded, primary, path, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            lastError = ex.Message;
+        }
+
+        foreach (string backup in _backupManager.ListBackups(SlotBackupDirectory(slot)))
+        {
+            try
+            {
+                if (await TryLoadFileAsync(backup).ConfigureAwait(false) is { } recovered)
+                {
+                    string json = SaveSerializer.ToJson(recovered);
+                    await File.WriteAllTextAsync(path, json).ConfigureAwait(false);
+                    return new SaveLoadResult(SaveLoadStatus.Recovered, recovered, backup, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+            }
+        }
+
+        return new SaveLoadResult(
+            SaveLoadStatus.AllFailed,
+            null,
+            null,
+            lastError ?? "Слот сохранения повреждён, бэкапов нет.");
+    }
+
+    /// <summary>
+    /// Архивирует прежний мир (<c>savegame.json</c>) перед первой записью новой игры.
+    /// </summary>
+    /// <returns>Путь к архиву или <see langword="null"/>, если архивировать нечего.</returns>
+    public Task<string?> ArchivePreviousWorldAsync()
+    {
+        string archive = Path.Combine(BaseDirectory, PreviousWorldsDirectoryName);
+        return _backupManager.CreateBackupAsync(SavePath, archive);
+    }
+
     private static async Task<SaveGame?> TryLoadFileAsync(string path)
     {
         string json = await File.ReadAllTextAsync(path).ConfigureAwait(false);

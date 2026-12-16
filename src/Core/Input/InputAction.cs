@@ -96,6 +96,12 @@ public enum InputAction
     /// <summary>Фоторежим в полёте (свободный обзор, фильтры, скриншот).</summary>
     PhotoMode,
 
+    /// <summary>Быстрое сохранение в отдельный слот (только в мирной одиночной ситуации).</summary>
+    QuickSave,
+
+    /// <summary>Быстрая загрузка последнего быстрого/свежего сохранения.</summary>
+    QuickLoad,
+
     /// <summary>Прогулка внутри корабля в полёте/доке (выйти из кокпита и вернуться).</summary>
     ShipInterior,
 
@@ -190,6 +196,8 @@ public static class InputActionNames
         InputAction.MapSetTarget => "map_set_target",
         InputAction.FlightPing => "flight_ping",
         InputAction.PhotoMode => "photo_mode",
+        InputAction.QuickSave => "quick_save",
+        InputAction.QuickLoad => "quick_load",
         InputAction.ShipInterior => "ship_interior",
         InputAction.Inventory => "inventory",
         InputAction.SurfaceView => "surface_view",
