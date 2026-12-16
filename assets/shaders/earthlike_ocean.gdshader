@@ -132,8 +132,11 @@ uniform float cloud_twist : hint_range(0.0, 3.0) = 1.1;      // сила зак�
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);            // МИРОВОЕ направление на звезду (как в planet_surface)
 uniform vec3 sun2_direction = vec3(0.0, 0.0, -1.0);          // второе солнце (двойные системы), МИРОВОЕ направление
 uniform float sun2_strength : hint_range(0.0, 2.0) = 0.0;    // 0 — второе солнце выключено
+uniform vec3 sun2_color : source_color = vec3(1.0, 1.0, 1.0); // цвет второго солнца (RenderLightPlan)
 uniform vec3 light_color : source_color = vec3(1.00, 0.94, 0.84);    // тёплый цвет света (ref sunCol тёплый)
+uniform float light_energy : hint_range(0.0, 4.0) = 1.0;     // относительная энергия звезды (RenderLightPlan)
 uniform float ambient : hint_range(0.0, 0.5) = 0.05;         // ambient floor (ночная сторона)
+uniform float terminator_softness : hint_range(0.25, 3.0) = 1.0; // >1 — широкий терминатор (LowSpec)
 uniform float diffuse : hint_range(0.0, 2.0) = 0.95;         // сила диффузного света
 
 // --- Океан: волны, блики, закатный отблеск ---
@@ -329,10 +332,14 @@ void fragment()
     float s2 = max(sun2_strength, 0.0);
     float ndl2 = dot(world_normal, sun2);
     // Мягкий терминатор: 85 % ламберта + 15 % сглаженной ступени у границы.
-    float dif = (max(ndl, 0.0) * 0.85) + (smoothstep(-0.18, 0.22, ndl) * 0.15);
-    float dif2 = ((max(ndl2, 0.0) * 0.85) + (smoothstep(-0.18, 0.22, ndl2) * 0.15)) * s2;
-    float light = ambient + (diffuse * (dif + dif2));
+    // terminator_softness > 1 расширяет переход для LowSpec (один источник, без второго солнца).
+    float soft = max(terminator_softness, 0.25);
+    float dif = (max(ndl, 0.0) * 0.85) + (smoothstep(-0.18 * soft, 0.22 * soft, ndl) * 0.15);
+    float dif2 = ((max(ndl2, 0.0) * 0.85) + (smoothstep(-0.18 * soft, 0.22 * soft, ndl2) * 0.15)) * s2;
+    float energy = max(light_energy, 0.0);
+    float light = ambient + (diffuse * dif * energy);
     vec3 color = surface * light_color * light;
+    color += surface * sun2_color * (diffuse * dif2 * energy);
 
     // --- Отражения и блики океана ---
     float ndv = clamp(dot(world_normal, view_dir), 0.0, 1.0);
@@ -359,7 +366,7 @@ void fragment()
         float r2 = clamp(dot(refl, sun2), 0.0, 1.0);
         float glint2 = (pow(r2, specular_power) * fres_gain) + (pow(r2, halo_pow) * 0.10);
         glint2 *= smoothstep(-0.08, 0.08, ndl2);
-        color += light_color * (specular_strength * s2 * water * glint2);
+        color += sun2_color * (specular_strength * s2 * water * glint2);
     }
 
     // «Закатный взгляд» (ref: glance = saturate(dot(refNorm, sunDir) * saturate(sunDir.z - 0.65))):
@@ -374,7 +381,7 @@ void fragment()
     // --- Атмосфера: френелевское рассеяние у кромки диска ---
     // ref: atmosphereDensity = 1.45 + normal.z (normal.z = ndv), цвет
     // (0.075, 0.35, 0.99) * 0.45. Днём кайма ярче, на ночной стороне тусклее.
-    float day = smoothstep(-0.22, 0.30, ndl + (max(ndl2, 0.0) * 0.5 * s2));
+    float day = smoothstep(-0.22 * soft, 0.30 * soft, ndl + (max(ndl2, 0.0) * 0.5 * s2));
     vec3 atmo = atmosphere_color * atmosphere_strength;
     float rim = pow(fres, rim_power) * (1.20 + (0.60 * ndv));
     color += atmo * rim * (0.30 + (0.70 * day));

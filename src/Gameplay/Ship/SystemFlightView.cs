@@ -265,6 +265,7 @@ public partial class SystemFlightView : Node3D
         BuildScene();
         BuildStardust();
         ApplyFlightQuality(_flightQuality, rebuildGeometry: false, announce: false);
+        SetupCosmicLighting();
         SetupCuriosities();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
@@ -2023,6 +2024,11 @@ public partial class SystemFlightView : Node3D
         }
 
         _sunLight.Visible = visible;
+        if (_secondarySunLight is not null)
+        {
+            _secondarySunLight.Visible = false;
+        }
+
         for (int i = 0; i < _planetNodes.Count; i++)
         {
             _planetNodes[i].Visible = visible;
@@ -4082,6 +4088,11 @@ public partial class SystemFlightView : Node3D
             }
 
             _sunLight.Visible = false;
+            if (_secondarySunLight is not null)
+            {
+                _secondarySunLight.Visible = false;
+            }
+
             for (int i = 0; i < _planetNodes.Count; i++)
             {
                 _planetNodes[i].Visible = false;
@@ -4104,6 +4115,11 @@ public partial class SystemFlightView : Node3D
             }
 
             _sunLight.Visible = false;
+            if (_secondarySunLight is not null)
+            {
+                _secondarySunLight.Visible = false;
+            }
+
             for (int i = 0; i < _planetNodes.Count; i++)
             {
                 _planetNodes[i].Visible = false;
@@ -4113,6 +4129,7 @@ public partial class SystemFlightView : Node3D
             _dustNode.Visible = false;
             UpdateCuriosityScene(s, FlightRenderBand.Landing, 1.0, true, false);
             ShowSurfaceScene(s, delta);
+            UpdateSurfaceCosmicLighting(s);
             return;
         }
 
@@ -4258,6 +4275,7 @@ public partial class SystemFlightView : Node3D
 
         UpdateFlightDockedShip(s, stationVisible);
         UpdateCuriosityScene(s, band, unitsPerAu, false, orbitBand);
+        UpdateCosmicLighting(s, delta, band, planetBand);
     }
 
     private void UpdateCamera(SimulationSnapshot s, double delta)

@@ -43,6 +43,8 @@ uniform float roughness : hint_range(0.0, 1.0) = 0.92;
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);
 // Дополнительный оттенок дневного света (обычно совпадает с цветом звезды; по умолчанию белый).
 uniform vec3 light_color : source_color = vec3(1.0, 1.0, 1.0);
+// >1 — широкий терминатор для LowSpec (дневной множитель сглаживается без смены сценового света).
+uniform float terminator_softness : hint_range(0.25, 3.0) = 1.0;
 
 varying vec3 object_pos;
 
@@ -170,7 +172,10 @@ void fragment()
     vec3 world_normal = normalize(model_basis * n_local);
     vec3 world_geo = normalize(model_basis * n);
     vec3 sun = normalize(sun_direction + vec3(1e-6));
-    float daylight = clamp(dot(world_geo, sun) * 0.5 + 0.5, 0.0, 1.0);
+    float soft = max(terminator_softness, 0.25);
+    float sun_dot = dot(world_geo, sun);
+    float daylight = clamp(sun_dot * 0.5 + 0.5, 0.0, 1.0);
+    daylight = mix(daylight, smoothstep(-0.30 * soft, 0.30 * soft, sun_dot), clamp(soft - 1.0, 0.0, 1.0));
 
     ALBEDO = base_color * light_color * mix(0.82, 1.08, daylight);
     METALLIC = 0.0;

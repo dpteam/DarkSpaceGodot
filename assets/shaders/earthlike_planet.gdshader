@@ -110,8 +110,13 @@ uniform float cloud_threshold : hint_range(0.3, 0.8) = 0.55; // нижняя г�
 
 // --- Свет и атмосфера ---
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);            // МИРОВОЕ направление на звезду (как в planet_surface)
+uniform vec3 sun2_direction = vec3(0.0, 0.0, -1.0);          // второе солнце (кратные системы), МИРОВОЕ направление
+uniform float sun2_strength : hint_range(0.0, 2.0) = 0.0;    // 0 — второе солнце выключено
+uniform vec3 sun2_color : source_color = vec3(1.0, 1.0, 1.0); // цвет второго солнца
 uniform vec3 light_color : source_color = vec3(1.0, 1.0, 1.0);      // оттенок света звезды
+uniform float light_energy : hint_range(0.0, 4.0) = 1.0;     // относительная энергия звезды
 uniform float ambient : hint_range(0.0, 0.5) = 0.03;         // подсветка ночной стороны (ref: 0.03)
+uniform float terminator_softness : hint_range(0.25, 3.0) = 1.0; // >1 — широкий терминатор (LowSpec)
 uniform float diffuse : hint_range(0.0, 2.0) = 0.75;         // сила диффуза (ref: 0.75)
 uniform float specular_power : hint_range(4.0, 256.0) = 64.0; // степень блика океана (ref: 64.0)
 uniform float specular_strength : hint_range(0.0, 4.0) = 1.0; // яркость блика океана (ref: 1.0)
@@ -299,9 +304,19 @@ void fragment()
     surface = mix(surface, cloud_color, cloud_alpha);
 
     // --- Освещение (порт нижней части doit) ---
-    float dif = max(dot(world_normal, sun), 0.0);
-    float light = ambient + (diffuse * dif);
+    vec3 sun2 = normalize(sun2_direction + vec3(1e-6));
+    float s2 = max(sun2_strength, 0.0);
+    float soft = max(terminator_softness, 0.25);
+    float ndl = dot(world_normal, sun);
+    float ndl2 = dot(world_normal, sun2);
+    float dif = max(ndl, 0.0);
+    // При terminator_softness = 1 кривая прежняя; LowSpec расширяет переход к ночи.
+    float soft_mix = clamp(soft - 1.0, 0.0, 1.0);
+    dif = mix(dif, (max(ndl, 0.0) * 0.75) + (smoothstep(-0.20 * soft, 0.24 * soft, ndl) * 0.25), soft_mix);
+    float energy = max(light_energy, 0.0);
+    float light = ambient + (diffuse * dif * energy);
     vec3 color = surface * light_color * light;
+    color += surface * sun2_color * (diffuse * max(ndl2, 0.0) * s2 * energy);
 
     // Френель по кромке диска: ref fre = 1 - clamp(nor.z, 0, 1), где nor.z —
     // проекция нормали на направление к камере (ось Z камеры).

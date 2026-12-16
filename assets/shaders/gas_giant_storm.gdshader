@@ -111,8 +111,13 @@ uniform vec3 color_storm : source_color = vec3(0.50, 0.27, 0.16);
 uniform vec3 atmosphere_color : source_color = vec3(0.70, 0.60, 0.50);
 
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);
+uniform vec3 sun2_direction = vec3(0.0, 0.0, -1.0);
+uniform float sun2_strength : hint_range(0.0, 2.0) = 0.0;
+uniform vec3 sun2_color : source_color = vec3(1.0, 1.0, 1.0);
 uniform vec3 light_color : source_color = vec3(1.0, 0.96, 0.90);
+uniform float light_energy : hint_range(0.0, 4.0) = 1.0;
 uniform float ambient : hint_range(0.0, 1.0) = 0.07;
+uniform float terminator_softness : hint_range(0.25, 3.0) = 1.0;
 uniform float fresnel_power : hint_range(0.5, 8.0) = 3.0;
 uniform float fresnel_strength : hint_range(0.0, 2.0) = 1.0;
 uniform float limb_glow : hint_range(0.0, 2.0) = 0.25;
@@ -215,18 +220,23 @@ void fragment()
 
     // --- Освещение (порт doLighting/light референса) -------------------------
     float ndl = dot(world_normal, sun);
+    vec3 sun2 = normalize(sun2_direction + vec3(1e-6));
+    float s2 = max(sun2_strength, 0.0);
+    float ndl2 = dot(world_normal, sun2);
     float ndv = clamp(dot(world_normal, view), 0.0, 1.0);
 
     // Мягкий терминатор с лёгким «дыханием» (ref: степень от cos(iTime*0.1+1)).
     float wobble = cos((anim_time * 0.1) + 1.0);
-    float soft = GG_TERMINATOR_SOFT + (0.06 * terminator_animation * wobble);
+    float soft = (GG_TERMINATOR_SOFT + (0.06 * terminator_animation * wobble)) * max(terminator_softness, 0.25);
     float diffuse = clamp((ndl + soft) / (1.0 + soft), 0.0, 1.0);
-    float light_amount = ambient + ((1.0 - ambient) * diffuse);
+    float energy = max(light_energy, 0.0);
+    float light_amount = ambient + ((1.0 - ambient) * diffuse * energy);
 
     // Экранный градиент ref (fragColor *= texCoord.x*2) не портируется;
     // вместо него — лёгкое затемнение у полюсов против стягивания координат.
     float polar = 1.0 - (polar_darkening * smoothstep(0.72, 1.0, abs(n_obj.y)));
     vec3 lit = surface * light_color * light_amount * polar;
+    lit += surface * sun2_color * ((1.0 - ambient) * max(ndl2, 0.0) * s2 * energy) * polar;
 
     // --- Френелевская атмосфера (ref: pow(dis/radius, 3) ≈ pow(1 - ndv, 3)) ---
     float rim = pow(1.0 - ndv, fresnel_power);

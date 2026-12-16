@@ -4,6 +4,7 @@ using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Atmosphere.Storms;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
+using DarkSpace.Core.Lighting;
 using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.PlanetsExtra;
 using DarkSpace.Core.Simulation;
@@ -124,6 +125,8 @@ public partial class SurfaceWorldView : Node3D
     private SurfaceAnchor? _anchor;
     private Godot.Environment? _environment;
     private ShaderMaterial? _skyMaterial;
+    private DirectionalLight3D? _surfaceSun;
+    private RenderPlanetLighting _lastCosmicLighting;
     private ShaderMaterial? _terrainMaterial;
     private Node3D? _shipNode;
     private readonly List<MeshInstance3D> _blinkLights = new();
@@ -270,6 +273,7 @@ public partial class SurfaceWorldView : Node3D
             (float)identity.Sun.LocalDirection.X,
             (float)identity.Sun.LocalDirection.Y,
             (float)identity.Sun.LocalDirection.Z);
+        _lastCosmicLighting = default;
         _atmosphereSeed = identity.VisualSeed;
         _stormProfile = StormModel.Derive(identity.Atmosphere, identity.VisualSeed);
         _environment = BuildEnvironment(identity, look);
@@ -312,9 +316,11 @@ public partial class SurfaceWorldView : Node3D
         _anchor = null;
         _environment = null;
         _skyMaterial = null;
+        _surfaceSun = null;
         _terrainMaterial = null;
         _shipNode = null;
         _hasLook = false;
+        _lastCosmicLighting = default;
         _surfaceCamera01 = 0.0;
         _blinkLights.Clear();
         _pulseLights.Clear();
@@ -858,6 +864,9 @@ public partial class SurfaceWorldView : Node3D
 
     private static Color ToColor(RgbColor color) => PlanetVisuals.ToColor(color);
 
+    /// <summary>Линейный цвет ядра освещения → Godot <see cref="Color"/> (display-referred 1:1, как остальные шейдеры).</summary>
+    private static Color ToColor(LightingRgb color) => new((float)color.R, (float)color.G, (float)color.B);
+
     private Godot.Environment BuildEnvironment(LandingVisualIdentity identity, SurfaceLook look)
     {
         var skyMaterial = new ShaderMaterial
@@ -925,7 +934,55 @@ public partial class SurfaceWorldView : Node3D
         Vector3 up = Mathf.Abs(target.Y) > 0.98f ? Vector3.Right : Vector3.Up;
         sun.LookAtFromPosition(Vector3.Zero, target, up);
         _builtRoot.AddChild(sun);
+        _surfaceSun = sun;
     }
+
+    /// <summary>
+    /// Согласует солнце/небо/ambient поверхности с космической моделью освещения
+    /// (<see cref="RenderPlanetLighting"/>): цвет звезды, её относительная энергия, закатный
+    /// оттенок сумерек и ночная подсветка. Направление дня и локальные лавовые источники не
+    /// меняются — их уже задаёт <see cref="LandingVisualIdentity"/>.
+    /// </summary>
+    /// <param name="plan">План освещения поверхности из чистого ядра.</param>
+    public void ApplyCosmicLighting(in RenderPlanetLighting plan)
+    {
+        _lastCosmicLighting = plan;
+        if (!_hasLook || _builtRoot is null || plan.Primary is not { } primary)
+        {
+            return;
+        }
+
+        Color starColor = ToColor(primary.Color);
+        float energyRatio = Mathf.Clamp(
+            (float)(primary.Energy / RenderLightPlan.ReferenceStarEnergy),
+            0.25f,
+            1.75f);
+        if (_surfaceSun is not null && IsInstanceValid(_surfaceSun))
+        {
+            _surfaceSun.LightColor = _look.SunLightColor.Lerp(starColor, 0.40f);
+            _surfaceSun.LightEnergy = Mathf.Clamp(_look.SunLightEnergy * energyRatio, 0.05f, 2.8f);
+        }
+
+        if (_environment is not null)
+        {
+            Color baselineAmbient = _look.SkyHorizon.Lerp(_look.SkyTop, 0.35f);
+            _environment.AmbientLightColor = baselineAmbient.Lerp(starColor, 0.12f);
+            _environment.AmbientLightEnergy = _look.AmbientEnergy
+                * Mathf.Clamp(0.75f + (0.25f * energyRatio), 0.60f, 1.20f);
+        }
+
+        if (_skyMaterial is not null)
+        {
+            _skyMaterial.SetShaderParameter("sun_color", _look.SunColor.Lerp(starColor, 0.45f));
+            float twilight = Mathf.Clamp((float)plan.Twilight01, 0.0f, 1.0f);
+            Color sunset = ToColor(plan.SunsetColor);
+            _skyMaterial.SetShaderParameter("sky_horizon", _look.SkyHorizon.Lerp(sunset, 0.18f * twilight));
+            _skyMaterial.SetShaderParameter("sky_top", _look.SkyTop.Lerp(sunset, 0.06f * twilight));
+        }
+    }
+
+    /// <summary>Последний применённый план космического освещения поверхности (для QA/HUD).</summary>
+    public RenderPlanetLighting LastCosmicLighting => _lastCosmicLighting;
 
     // ----------------------------------------------------------------------------------------
     // Атмосфера: низкополигональные облака и осадки (без текстур/частиц, LowSpec — меньше объектов)
