@@ -147,6 +147,47 @@ public static class StructureGenerator
         return result;
     }
 
+    /// <summary>
+    /// Создаёт локальный экземпляр структуры для посадочного участка поверхности без мировых индексов.
+    /// </summary>
+    /// <remarks>
+    /// Используется представлением поверхности: возвращает полноценный <see cref="StructureInstance"/>
+    /// из того же каталога и с тем же лутом, что и <see cref="GenerateForBody"/>, но координаты
+    /// (широта/долгота/направление) не участвуют в размещении на участке — их задаёт
+    /// <c>SurfaceSettlementPlanner</c>. Результат детерминирован от <paramref name="seed"/>,
+    /// биома и необязательного предпочтительного типа.
+    /// </remarks>
+    /// <param name="biome">Тип планеты (биом).</param>
+    /// <param name="seed">Детерминированный сид находки.</param>
+    /// <param name="slot">Номер слота на участке (влияет на лут и обозначение).</param>
+    /// <param name="preferredKind">Предпочтительный тип (например, заледеневшая руина на льду).</param>
+    /// <returns>Экземпляр структуры или <see langword="null"/> для несажаемого биома.</returns>
+    public static StructureInstance? CreateSurfaceSite(
+        PlanetType biome,
+        ulong seed,
+        int slot = 0,
+        StructureKind? preferredKind = null)
+    {
+        if (!EnvironmentTable.IsLandable(biome) || slot < 0)
+        {
+            return null;
+        }
+
+        StructureDefinition? definition = PickSurfaceDefinition(seed, biome, preferredKind);
+        if (definition is null)
+        {
+            return null;
+        }
+
+        ulong id = PlanetsExtraSeeds.For(
+            seed,
+            PlanetsExtraDomain.Structure,
+            0UL,
+            PlanetsExtraSeeds.PurposeStructureIdentity,
+            slot);
+        return CreateInstance(definition, 0, 0, 0, biome, slot, seed, id);
+    }
+
     /// <summary>Возвращает единичное направление от центра планеты по широте и долготе.</summary>
     /// <param name="latitudeDeg">Широта, градусы.</param>
     /// <param name="longitudeDeg">Долгота, градусы.</param>
@@ -159,6 +200,49 @@ public static class StructureGenerator
             cosLatitude * Math.Cos(longitude),
             cosLatitude * Math.Sin(longitude),
             Math.Sin(latitude));
+    }
+
+    private static StructureDefinition? PickSurfaceDefinition(
+        ulong seed,
+        PlanetType biome,
+        StructureKind? preferredKind)
+    {
+        int totalWeight = 0;
+        for (int i = 0; i < StructureCatalog.Structures.Count; i++)
+        {
+            StructureDefinition definition = StructureCatalog.Structures[i];
+            if (StructureCatalog.SupportsBiome(definition, biome)
+                && (!preferredKind.HasValue || definition.Kind == preferredKind.Value))
+            {
+                totalWeight += definition.Weight;
+            }
+        }
+
+        if (totalWeight <= 0)
+        {
+            return preferredKind.HasValue
+                ? PickSurfaceDefinition(seed, biome, null)
+                : null;
+        }
+
+        int roll = (int)(seed % (ulong)totalWeight);
+        for (int i = 0; i < StructureCatalog.Structures.Count; i++)
+        {
+            StructureDefinition definition = StructureCatalog.Structures[i];
+            if (!StructureCatalog.SupportsBiome(definition, biome)
+                || (preferredKind.HasValue && definition.Kind != preferredKind.Value))
+            {
+                continue;
+            }
+
+            roll -= definition.Weight;
+            if (roll < 0)
+            {
+                return definition;
+            }
+        }
+
+        return null;
     }
 
     private static StructureDefinition? PickWeighted(

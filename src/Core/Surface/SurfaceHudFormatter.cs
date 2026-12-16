@@ -105,4 +105,32 @@ public static class SurfaceHudFormatter
             + " · " + LandingFormat.Gravity(gravityInEarthG) + "\n"
             + Temperature(temperatureCelsius) + " · высота " + LandingFormat.AltitudeMeters(heightMeters)
             + " · " + SpeedMetersPerSecond(speedMetersPerSecond);
+
+    /// <summary>
+    /// Строка ближайшей руины/поселения: «РУИНЫ: Заледеневшая руина · 62 м · не осмотрено».
+    /// </summary>
+    /// <param name="feature">Крупный объект участка.</param>
+    /// <param name="walkerX">Координата X колобка, метры.</param>
+    /// <param name="walkerZ">Координата Z колобка, метры.</param>
+    /// <param name="status">Локальный статус осмотра.</param>
+    public static string FeatureLine(
+        SurfaceFeature feature,
+        double walkerX,
+        double walkerZ,
+        SurfaceFeatureStatus status)
+    {
+        ArgumentNullException.ThrowIfNull(feature);
+        string kind = feature.IsSettlement ? "ПОСЕЛЕНИЕ" : "РУИНЫ";
+        double dx = feature.X - (double.IsFinite(walkerX) ? walkerX : feature.X);
+        double dz = feature.Z - (double.IsFinite(walkerZ) ? walkerZ : feature.Z);
+        double distance = Math.Sqrt((dx * dx) + (dz * dz));
+        string distanceText = distance.ToString("0", CultureInfo.InvariantCulture) + " м";
+        string statusText = status switch
+        {
+            SurfaceFeatureStatus.Looted => "разграблено",
+            SurfaceFeatureStatus.Inspected or SurfaceFeatureStatus.Contacted => "осмотрено",
+            _ => "не осмотрено",
+        };
+        return kind + ": " + feature.TypeTitle + " · " + distanceText + " · " + statusText;
+    }
 }

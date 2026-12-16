@@ -4,6 +4,7 @@ using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.PlayerEditor;
+using DarkSpace.Core.PlanetsExtra;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
 using DarkSpace.Gameplay.Visuals;
@@ -81,6 +82,14 @@ public partial class SurfaceWorldView : Node3D
         public Label3D? Label;
     }
 
+    private sealed class FeatureNode
+    {
+        public SurfaceFeature Feature = null!;
+        public Node3D Root = null!;
+        public Label3D? Label;
+        public MeshInstance3D? Marker;
+    }
+
     private sealed class StepPuff
     {
         public MeshInstance3D Node = null!;
@@ -121,6 +130,8 @@ public partial class SurfaceWorldView : Node3D
     private readonly List<(OmniLight3D Light, float Phase, float Energy)> _lavaLights = new();
     private readonly List<(MeshInstance3D Node, float Phase, float Cycle, float Height, float Drift, Vector3 Base)> _embers = new();
     private readonly Dictionary<string, PoiNode> _poiNodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FeatureNode> _featureNodes = new(StringComparer.Ordinal);
+    private readonly List<(MeshInstance3D Node, float Phase)> _featureMarkers = new();
     private Node3D? _playerRoot;
     private PlayerRig? _playerRig;
     private int _playerLookRevision = -1;
@@ -217,6 +228,8 @@ public partial class SurfaceWorldView : Node3D
         _lavaLights.Clear();
         _embers.Clear();
         _poiNodes.Clear();
+        _featureNodes.Clear();
+        _featureMarkers.Clear();
         _skyMaterial = null;
         _terrainMaterial = null;
         _shipNode = null;
@@ -253,6 +266,7 @@ public partial class SurfaceWorldView : Node3D
         BuildPad(look);
         BuildShip(layout);
         BuildPoints(layout, look);
+        BuildFeatures(layout, look);
         BuildPlayerRig();
         BuildStepPuffs(look);
         ApplyTransition(LandingTransitionPolicy.Evaluate(LandingPhase.Landed, 1.0));
@@ -290,6 +304,8 @@ public partial class SurfaceWorldView : Node3D
         _lavaLights.Clear();
         _embers.Clear();
         _poiNodes.Clear();
+        _featureNodes.Clear();
+        _featureMarkers.Clear();
         _playerRoot = null;
         _playerRig = null;
         _puffs.Clear();
@@ -459,6 +475,19 @@ public partial class SurfaceWorldView : Node3D
             node.Scale = Vector3.One * pulse;
         }
 
+        // Маркеры руин/поселений: мягкая пульсация, чтобы объект было видно на фоне рельефа.
+        for (int i = 0; i < _featureMarkers.Count; i++)
+        {
+            (MeshInstance3D marker, float phase) = _featureMarkers[i];
+            if (!IsInstanceValid(marker))
+            {
+                continue;
+            }
+
+            float pulse = 0.78f + (0.22f * Mathf.Sin((_animTime * 2.1f) + phase));
+            marker.Scale = Vector3.One * pulse;
+        }
+
         // Лава: неровное мерцание локального света и поднимающиеся искры/угольки (детерминированно от времени).
         for (int i = 0; i < _lavaLights.Count; i++)
         {
@@ -534,7 +563,7 @@ public partial class SurfaceWorldView : Node3D
         }
     }
 
-    /// <summary>Возвращает видимыми все интерактивные точки (новая посадка/новая смена).</summary>
+    /// <summary>Возвращает видимыми все интерактивные точки и маркеры объектов (новая посадка/смена).</summary>
     public void ShowAllPoints()
     {
         foreach (PoiNode node in _poiNodes.Values)
@@ -543,6 +572,46 @@ public partial class SurfaceWorldView : Node3D
             {
                 node.Root.Visible = true;
             }
+        }
+
+        foreach (FeatureNode node in _featureNodes.Values)
+        {
+            if (IsInstanceValid(node.Root))
+            {
+                node.Root.Visible = true;
+            }
+
+            if (node.Marker is not null && IsInstanceValid(node.Marker))
+            {
+                node.Marker.Visible = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Обновляет маркер и подпись крупного объекта по локальному статусу осмотра:
+    /// разграбленная/посещённая руина тускнеет, маркер лута скрывается.
+    /// </summary>
+    /// <param name="id">Идентификатор объекта.</param>
+    /// <param name="status">Локальный статус осмотра.</param>
+    public void SetFeatureStatus(string id, SurfaceFeatureStatus status)
+    {
+        if (!_featureNodes.TryGetValue(id, out FeatureNode? node) || !IsInstanceValid(node.Root))
+        {
+            return;
+        }
+
+        bool dimmed = status is SurfaceFeatureStatus.Looted or SurfaceFeatureStatus.Contacted;
+        if (node.Label is not null && IsInstanceValid(node.Label))
+        {
+            node.Label.Modulate = dimmed
+                ? new Color(0.68f, 0.76f, 0.86f)
+                : new Color(1.0f, 0.92f, 0.72f);
+        }
+
+        if (node.Marker is not null && IsInstanceValid(node.Marker))
+        {
+            node.Marker.Visible = status != SurfaceFeatureStatus.Looted;
         }
     }
 
@@ -1621,6 +1690,645 @@ public partial class SurfaceWorldView : Node3D
             _poiNodes[point.Id] = new PoiNode { Point = point, Root = root, Label = label };
         }
     }
+
+    // ----------------------------------------------------------------------------------------
+    // Руины и поселения (крупные объекты участка)
+    // ----------------------------------------------------------------------------------------
+
+    private void BuildFeatures(SurfaceLayout layout, SurfaceLook look)
+    {
+        if (_builtRoot is null || layout.Features.Count == 0)
+        {
+            return;
+        }
+
+        var featureRoot = new Node3D { Name = "SurfaceFeatures" };
+        _builtRoot.AddChild(featureRoot);
+        StandardMaterial3D ruinMarker = Unshaded(new Color(1.0f, 0.72f, 0.28f));
+        StandardMaterial3D settlementMarker = Unshaded(new Color(0.34f, 0.94f, 1.0f));
+
+        foreach (SurfaceFeature feature in layout.Features)
+        {
+            var root = new Node3D
+            {
+                Name = $"Feature_{feature.Id}",
+                Position = new Vector3(
+                    (float)feature.X,
+                    (float)feature.GroundHeightMeters,
+                    (float)feature.Z),
+            };
+            featureRoot.AddChild(root);
+
+            if (feature.IsSettlement)
+            {
+                BuildSettlementFeature(root, feature, look);
+            }
+            else
+            {
+                BuildRuinFeature(root, feature, look);
+            }
+
+            StandardMaterial3D markerMaterial = feature.IsSettlement ? settlementMarker : ruinMarker;
+            MeshInstance3D marker = AddFeatureMarker(root, feature, markerMaterial);
+
+            var label = new Label3D
+            {
+                Name = "FeatureLabel",
+                Text = feature.Title + "\n" + feature.TypeTitle,
+                FontSize = 34,
+                PixelSize = 0.0110f,
+                Modulate = feature.IsSettlement
+                    ? new Color(0.72f, 0.98f, 1.0f)
+                    : new Color(1.0f, 0.92f, 0.72f),
+                OutlineSize = 9,
+                OutlineModulate = new Color(0.02f, 0.03f, 0.06f, 0.95f),
+                Shaded = false,
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Position = new Vector3(0.0f, (float)feature.MarkerHeightMeters + 0.55f, 0.0f),
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,
+            };
+            root.AddChild(label);
+            _featureNodes[feature.Id] = new FeatureNode
+            {
+                Feature = feature,
+                Root = root,
+                Label = label,
+                Marker = marker,
+            };
+        }
+    }
+
+    private void BuildRuinFeature(Node3D root, SurfaceFeature feature, SurfaceLook look)
+    {
+        float f = (float)feature.FootprintMeters;
+        float h = Mathf.Clamp((float)feature.HeightMeters, 3.0f, 12.0f);
+        int variant = feature.VisualVariant;
+        StructureKind kind = feature.Structure?.Kind ?? StructureKind.AbandonedBuilding;
+
+        Color stoneTint = look.Mid.Lerp(new Color(0.56f, 0.54f, 0.50f), 0.45f);
+        Color accentTint = look.Accent;
+        Material stone = Lit(stoneTint);
+        Material dark = Lit(stoneTint.Darkened(0.35f));
+        Material trim = Lit(stoneTint.Lightened(0.18f));
+
+        switch (kind)
+        {
+            case StructureKind.FrozenRuin:
+            {
+                var ice = new Color(0.50f, 0.72f, 0.90f);
+                stone = Lit(ice.Lerp(new Color(0.24f, 0.42f, 0.62f), 0.45f));
+                dark = Lit(new Color(0.14f, 0.26f, 0.44f));
+                trim = Lit(new Color(0.80f, 0.94f, 1.0f));
+                accentTint = new Color(0.68f, 0.94f, 1.0f);
+                AddRuinShell(root, f, h, stone, dark, trim, variant);
+                StandardMaterial3D crystal = CrystalMaterial(accentTint, accentTint * 1.8f);
+                for (int i = 0; i < 4; i++)
+                {
+                    float angle = (Mathf.Tau * i / 4.0f) + 0.4f;
+                    AddCrystalShard(
+                        root,
+                        crystal,
+                        new Vector3(Mathf.Cos(angle) * f * 0.72f, 0.55f + (i * 0.08f), Mathf.Sin(angle) * f * 0.72f),
+                        1.1f + (i * 0.22f),
+                        new Vector3(10.0f, i * 25.0f, -6.0f));
+                    AddMesh(
+                        root,
+                        $"IceBlock{i}",
+                        new BoxMesh { Size = new Vector3(f * 0.42f, 0.35f + (i * 0.12f), f * 0.30f) },
+                        trim,
+                        new Vector3(Mathf.Cos(angle + 0.6f) * f * 0.5f, 0.18f, Mathf.Sin(angle + 0.6f) * f * 0.5f),
+                        new Vector3(0.0f, i * 17.0f, i % 2 == 0 ? 4.0f : -5.0f));
+                }
+
+                break;
+            }
+
+            case StructureKind.BurntRuin:
+            {
+                stone = Lit(new Color(0.27f, 0.24f, 0.22f));
+                dark = Lit(new Color(0.14f, 0.12f, 0.11f));
+                trim = Unshaded(new Color(1.0f, 0.46f, 0.14f));
+                accentTint = new Color(1.0f, 0.42f, 0.12f);
+                AddRuinShell(root, f, h, stone, dark, trim, variant);
+                for (int i = 0; i < 5; i++)
+                {
+                    float angle = (Mathf.Tau * i / 5.0f) + 0.7f;
+                    AddBox(
+                        root,
+                        $"CharredBeam{i}",
+                        new Vector3(Mathf.Cos(angle) * f * 0.75f, 0.24f, Mathf.Sin(angle) * f * 0.75f),
+                        new Vector3(0.16f, 0.48f, f * 0.9f),
+                        dark,
+                        new Vector3(56.0f, Mathf.RadToDeg(angle), 8.0f));
+                }
+
+                MeshInstance3D embers = AddMesh(
+                    root,
+                    "BurntEmbers",
+                    new SphereMesh { Radius = 0.22f, Height = 0.44f, RadialSegments = 6, Rings = 3 },
+                    trim,
+                    new Vector3(0.0f, 0.18f, 0.0f));
+                _pulseLights.Add((embers, 1.7f));
+                AddFeatureGlow(root, new Color(1.0f, 0.44f, 0.16f), 1.4f, 9.0f, new Vector3(0.0f, 0.6f, 0.0f));
+                break;
+            }
+
+            case StructureKind.OvergrownRuin:
+            {
+                stone = Lit(new Color(0.44f, 0.48f, 0.40f));
+                dark = Lit(new Color(0.24f, 0.30f, 0.24f));
+                trim = Lit(new Color(0.28f, 0.62f, 0.30f));
+                accentTint = new Color(0.42f, 0.86f, 0.42f);
+                AddRuinShell(root, f, h, stone, dark, trim, variant);
+                StandardMaterial3D moss = Lit(new Color(0.24f, 0.58f, 0.26f));
+                for (int i = 0; i < 5; i++)
+                {
+                    float side = i % 2 == 0 ? -1.0f : 1.0f;
+                    AddBox(
+                        root,
+                        $"Vine{i}",
+                        new Vector3(side * f * (0.22f + ((i % 3) * 0.18f)), h * 0.28f, -f * 0.38f),
+                        new Vector3(0.16f, h * (0.34f + ((i % 3) * 0.10f)), 0.10f),
+                        moss);
+                }
+
+                for (int i = 0; i < 7; i++)
+                {
+                    float angle = (Mathf.Tau * i / 7.0f) + 0.3f;
+                    float radius = f * (0.46f + ((i % 3) * 0.11f));
+                    AddMesh(
+                        root,
+                        $"Foliage{i}",
+                        new SphereMesh { Radius = 0.34f + ((i % 3) * 0.12f), Height = 0.9f, RadialSegments = 6, Rings = 3 },
+                        moss,
+                        new Vector3(Mathf.Cos(angle) * radius, 0.42f + ((i % 2) * 0.28f), Mathf.Sin(angle) * radius)).Scale = new Vector3(1.0f, 0.7f, 1.0f);
+                }
+
+                break;
+            }
+
+            case StructureKind.Mine:
+            {
+                stone = Lit(new Color(0.34f, 0.30f, 0.26f));
+                dark = Lit(new Color(0.08f, 0.07f, 0.06f));
+                trim = Lit(new Color(0.48f, 0.42f, 0.30f));
+                AddMesh(
+                    root,
+                    "MineShaft",
+                    new CylinderMesh { TopRadius = f * 0.52f, BottomRadius = f * 0.62f, Height = 0.10f, RadialSegments = 8, Rings = 1 },
+                    dark,
+                    new Vector3(0.0f, 0.06f, 0.0f));
+                AddBox(root, "MineLegA", new Vector3(-f * 0.42f, h * 0.38f, 0.0f), new Vector3(0.22f, h * 0.76f, 0.24f), trim, new Vector3(0.0f, 0.0f, 11.0f));
+                AddBox(root, "MineLegB", new Vector3(f * 0.42f, h * 0.38f, 0.0f), new Vector3(0.22f, h * 0.76f, 0.24f), trim, new Vector3(0.0f, 0.0f, -11.0f));
+                AddBox(root, "MineBeam", new Vector3(0.0f, h * 0.74f, 0.0f), new Vector3(f * 1.05f, 0.20f, 0.30f), stone);
+                AddMesh(
+                    root,
+                    "MineWheel",
+                    new TorusMesh { InnerRadius = f * 0.18f, OuterRadius = f * 0.26f, Rings = 10, RingSegments = 4 },
+                    dark,
+                    new Vector3(0.0f, h * 0.86f, 0.0f),
+                    new Vector3(90.0f, 0.0f, 0.0f));
+                AddBox(root, "MineCart", new Vector3(f * 0.55f, 0.28f, f * 0.45f), new Vector3(0.9f, 0.55f, 0.7f), stone);
+                AddBox(root, "MineRail", new Vector3(0.0f, 0.04f, f * 0.65f), new Vector3(0.18f, 0.05f, f * 1.0f), dark);
+                break;
+            }
+
+            case StructureKind.Crater:
+            {
+                stone = Lit(look.Low.Lerp(new Color(0.34f, 0.30f, 0.28f), 0.4f));
+                dark = Lit(new Color(0.08f, 0.07f, 0.07f));
+                AddMesh(
+                    root,
+                    "CraterBowl",
+                    new CylinderMesh { TopRadius = f * 0.72f, BottomRadius = f * 0.52f, Height = 0.10f, RadialSegments = 10, Rings = 1 },
+                    dark,
+                    new Vector3(0.0f, 0.06f, 0.0f));
+                for (int i = 0; i < 9; i++)
+                {
+                    float angle = (Mathf.Tau * i / 9.0f) + 0.2f;
+                    float radius = f * (0.72f + ((i % 3) * 0.09f));
+                    AddMesh(
+                        root,
+                        $"CraterRock{i}",
+                        new SphereMesh { Radius = 0.42f + ((i % 3) * 0.14f), Height = 0.85f, RadialSegments = 6, Rings = 3 },
+                        i % 2 == 0 ? stone : dark,
+                        new Vector3(Mathf.Cos(angle) * radius, 0.22f, Mathf.Sin(angle) * radius)).Scale = new Vector3(1.0f, 0.62f, 1.0f);
+                }
+
+                break;
+            }
+
+            case StructureKind.Wreckage:
+            {
+                stone = Lit(new Color(0.30f, 0.34f, 0.40f));
+                dark = Lit(new Color(0.12f, 0.14f, 0.18f));
+                trim = Unshaded(new Color(1.0f, 0.52f, 0.18f));
+                for (int i = 0; i < 8; i++)
+                {
+                    float angle = (Mathf.Tau * i / 8.0f) + 0.5f;
+                    float radius = f * (0.22f + ((i % 4) * 0.18f));
+                    AddBox(
+                        root,
+                        $"WreckPanel{i}",
+                        new Vector3(Mathf.Cos(angle) * radius, 0.20f + ((i % 2) * 0.18f), Mathf.Sin(angle) * radius),
+                        new Vector3(1.2f + (i * 0.14f), 0.12f, 0.7f),
+                        i % 3 == 0 ? trim : stone,
+                        new Vector3(8.0f * i, Mathf.RadToDeg(angle), 13.0f * (i % 2)));
+                }
+
+                AddCylinder(root, "WreckStrut", new Vector3(0.0f, 0.55f, 0.0f), 0.08f, 0.12f, 1.1f, dark, new Vector3(0.0f, 0.0f, 62.0f), 6);
+                break;
+            }
+
+            case StructureKind.Beacon:
+            {
+                stone = Lit(new Color(0.30f, 0.34f, 0.42f));
+                dark = Lit(new Color(0.12f, 0.14f, 0.20f));
+                trim = Unshaded(new Color(1.0f, 0.74f, 0.30f));
+                AddCylinder(root, "BeaconMast", new Vector3(0.0f, h * 0.5f, 0.0f), 0.10f, 0.16f, h, stone, null, 6);
+                for (int i = 0; i < 3; i++)
+                {
+                    AddBox(
+                        root,
+                        $"BeaconPanel{i}",
+                        new Vector3(Mathf.Cos(i * 2.09f) * 0.45f, h * (0.34f + (i * 0.18f)), Mathf.Sin(i * 2.09f) * 0.45f),
+                        new Vector3(0.62f, 0.42f, 0.12f),
+                        dark,
+                        new Vector3(0.0f, Mathf.RadToDeg(i * 2.09f), 0.0f));
+                }
+
+                MeshInstance3D lamp = AddMesh(
+                    root,
+                    "BeaconLamp",
+                    new SphereMesh { Radius = 0.32f, Height = 0.64f, RadialSegments = 7, Rings = 3 },
+                    trim,
+                    new Vector3(0.0f, h + 0.12f, 0.0f));
+                _blinkLights.Add(lamp);
+                AddFeatureGlow(root, new Color(1.0f, 0.72f, 0.30f), 1.6f, 14.0f, new Vector3(0.0f, h, 0.0f));
+                break;
+            }
+
+            case StructureKind.Temple:
+            {
+                stone = Lit(new Color(0.62f, 0.54f, 0.38f));
+                dark = Lit(new Color(0.34f, 0.28f, 0.20f));
+                trim = Lit(new Color(0.78f, 0.64f, 0.34f), 0.15f);
+                AddBox(root, "TempleStep0", new Vector3(0.0f, 0.08f, 0.0f), new Vector3(f * 1.7f, 0.16f, f * 1.45f), stone);
+                AddBox(root, "TempleStep1", new Vector3(0.0f, 0.26f, -f * 0.08f), new Vector3(f * 1.45f, 0.20f, f * 1.2f), stone);
+                for (int i = 0; i < 6; i++)
+                {
+                    float angle = (Mathf.Tau * i / 6.0f) + 0.25f;
+                    AddCylinder(
+                        root,
+                        $"TempleColumn{i}",
+                        new Vector3(Mathf.Cos(angle) * f * 0.55f, h * 0.42f, Mathf.Sin(angle) * f * 0.55f),
+                        0.18f,
+                        0.24f,
+                        h * 0.82f,
+                        trim,
+                        null,
+                        7);
+                }
+
+                AddBox(root, "TempleRoof", new Vector3(0.0f, h * 0.88f, 0.0f), new Vector3(f * 1.35f, 0.28f, f * 1.2f), dark, new Vector3(0.0f, 0.0f, 4.0f));
+                AddBox(root, "TempleAltar", new Vector3(0.0f, 0.62f, f * 0.18f), new Vector3(1.1f, 0.7f, 0.9f), stone);
+                AddMesh(
+                    root,
+                    "TempleRelic",
+                    new BoxMesh { Size = new Vector3(0.35f, 0.45f, 0.35f) },
+                    Unshaded(new Color(0.95f, 0.78f, 0.32f)),
+                    new Vector3(0.0f, 1.15f, f * 0.18f),
+                    new Vector3(0.0f, 30.0f, 0.0f));
+                break;
+            }
+
+            case StructureKind.Laboratory:
+            {
+                stone = Lit(new Color(0.70f, 0.74f, 0.78f));
+                dark = Lit(new Color(0.28f, 0.34f, 0.42f));
+                trim = Unshaded(new Color(0.30f, 0.92f, 1.0f));
+                AddBox(root, "LabModuleA", new Vector3(-f * 0.28f, h * 0.26f, 0.0f), new Vector3(f * 0.85f, h * 0.52f, f * 0.9f), stone);
+                AddBox(root, "LabModuleB", new Vector3(f * 0.38f, h * 0.18f, f * 0.18f), new Vector3(f * 0.55f, h * 0.36f, f * 0.62f), dark);
+                AddCylinder(root, "LabTank", new Vector3(f * 0.42f, h * 0.45f, -f * 0.38f), f * 0.18f, f * 0.18f, h * 0.55f, trim, null, 7);
+                AddCylinder(root, "LabAntenna", new Vector3(-f * 0.28f, h * 0.72f, 0.0f), 0.04f, 0.06f, h * 0.36f, trim, null, 5);
+                MeshInstance3D labBlink = AddMesh(
+                    root,
+                    "LabBlink",
+                    new SphereMesh { Radius = 0.14f, Height = 0.28f, RadialSegments = 5, Rings = 2 },
+                    trim,
+                    new Vector3(-f * 0.28f, h * 0.92f, 0.0f));
+                _blinkLights.Add(labBlink);
+                break;
+            }
+
+            case StructureKind.Outpost:
+            {
+                stone = Lit(new Color(0.36f, 0.38f, 0.31f));
+                dark = Lit(new Color(0.18f, 0.20f, 0.16f));
+                trim = Unshaded(new Color(1.0f, 0.48f, 0.22f));
+                AddBox(root, "OutpostBunker", new Vector3(0.0f, h * 0.22f, 0.0f), new Vector3(f * 1.1f, h * 0.44f, f * 0.9f), stone);
+                AddBox(root, "OutpostTower", new Vector3(f * 0.45f, h * 0.62f, -f * 0.18f), new Vector3(0.48f, h * 0.9f, 0.48f), dark);
+                AddBox(root, "OutpostDeck", new Vector3(f * 0.45f, h * 0.86f, -f * 0.18f), new Vector3(1.0f, 0.16f, 1.0f), stone);
+                AddCylinder(root, "OutpostAntenna", new Vector3(f * 0.45f, h * 1.02f, -f * 0.18f), 0.035f, 0.05f, h * 0.34f, trim, null, 5);
+                AddBox(root, "OutpostBarrier", new Vector3(-f * 0.18f, 0.32f, f * 0.72f), new Vector3(f * 0.8f, 0.22f, 0.22f), dark, new Vector3(0.0f, 0.0f, 7.0f));
+                break;
+            }
+
+            case StructureKind.Vault:
+            {
+                stone = Lit(new Color(0.26f, 0.30f, 0.36f));
+                dark = Lit(new Color(0.08f, 0.10f, 0.14f));
+                trim = Unshaded(new Color(0.42f, 0.90f, 1.0f));
+                AddBox(root, "VaultBody", new Vector3(0.0f, h * 0.32f, 0.0f), new Vector3(f * 1.15f, h * 0.64f, f * 0.8f), stone);
+                AddBox(root, "VaultDoor", new Vector3(0.0f, h * 0.30f, f * 0.42f), new Vector3(f * 0.55f, h * 0.46f, 0.16f), dark);
+                AddBox(root, "VaultFrameL", new Vector3(-f * 0.34f, h * 0.32f, f * 0.45f), new Vector3(0.18f, h * 0.60f, 0.24f), trim);
+                AddBox(root, "VaultFrameR", new Vector3(f * 0.34f, h * 0.32f, f * 0.45f), new Vector3(0.18f, h * 0.60f, 0.24f), trim);
+                AddBox(root, "VaultLamp", new Vector3(0.0f, h * 0.58f, f * 0.50f), new Vector3(0.28f, 0.12f, 0.06f), trim);
+                break;
+            }
+
+            default:
+            {
+                AddRuinShell(root, f, h, stone, dark, trim, variant);
+                break;
+            }
+        }
+    }
+
+    private void BuildSettlementFeature(Node3D root, SurfaceFeature feature, SurfaceLook look)
+    {
+        float f = (float)feature.FootprintMeters;
+        float h = Mathf.Clamp((float)feature.HeightMeters, 3.0f, 11.0f);
+        int variant = feature.VisualVariant;
+        SettlementKind kind = feature.Settlement?.Kind ?? SettlementKind.RuinedSettlement;
+
+        switch (kind)
+        {
+            case SettlementKind.Tribal:
+            {
+                Material hut = Lit(new Color(0.46f, 0.36f, 0.24f));
+                Material roof = Lit(new Color(0.58f, 0.44f, 0.24f));
+                Material rope = Lit(new Color(0.70f, 0.62f, 0.42f));
+                Material fire = Unshaded(new Color(1.0f, 0.58f, 0.18f));
+                for (int i = 0; i < 3; i++)
+                {
+                    float angle = (Mathf.Tau * i / 3.0f) + 0.35f;
+                    Vector3 position = new(Mathf.Cos(angle) * f * 0.58f, 0.0f, Mathf.Sin(angle) * f * 0.58f);
+                    AddCylinder(root, $"HutBody{i}", position + new Vector3(0.0f, 0.85f, 0.0f), f * 0.30f, f * 0.34f, 1.7f, hut, null, 7);
+                    AddMesh(
+                        root,
+                        $"HutRoof{i}",
+                        new CylinderMesh { TopRadius = 0.04f, BottomRadius = f * 0.42f, Height = 1.25f, RadialSegments = 7, Rings = 1 },
+                        roof,
+                        position + new Vector3(0.0f, 2.32f, 0.0f));
+                }
+
+                AddCylinder(root, "Totem", new Vector3(0.0f, 1.35f, -f * 0.25f), 0.10f, 0.14f, 2.7f, rope, null, 5);
+                AddMesh(
+                    root,
+                    "TotemHead",
+                    new SphereMesh { Radius = 0.30f, Height = 0.52f, RadialSegments = 6, Rings = 3 },
+                    roof,
+                    new Vector3(0.0f, 2.8f, -f * 0.25f));
+                MeshInstance3D flame = AddMesh(
+                    root,
+                    "CampFire",
+                    new SphereMesh { Radius = 0.26f, Height = 0.56f, RadialSegments = 6, Rings = 3 },
+                    fire,
+                    new Vector3(0.0f, 0.30f, 0.0f));
+                _pulseLights.Add((flame, 0.5f));
+                AddFeatureGlow(root, new Color(1.0f, 0.58f, 0.18f), 1.1f, 10.0f, new Vector3(0.0f, 0.5f, 0.0f));
+                break;
+            }
+
+            case SettlementKind.DomeHabitat:
+            {
+                Material baseMaterial = Lit(new Color(0.34f, 0.38f, 0.46f));
+                Material glass = GlassMaterial(new Color(0.22f, 0.66f, 0.90f));
+                Material trim = Unshaded(new Color(0.52f, 0.96f, 1.0f));
+                for (int i = 0; i < 2; i++)
+                {
+                    float angle = i * Mathf.Pi;
+                    Vector3 position = new(Mathf.Cos(angle) * f * 0.38f, 0.0f, Mathf.Sin(angle) * f * 0.38f);
+                    AddCylinder(root, $"DomeBase{i}", position + new Vector3(0.0f, 0.22f, 0.0f), f * 0.5f, f * 0.55f, 0.44f, baseMaterial, null, 8);
+                    MeshInstance3D dome = AddMesh(
+                        root,
+                        $"DomeGlass{i}",
+                        new SphereMesh { Radius = f * 0.48f, Height = f * 0.95f, RadialSegments = 10, Rings = 5 },
+                        glass,
+                        position + new Vector3(0.0f, 0.44f, 0.0f));
+                    dome.Scale = new Vector3(1.0f, 0.72f, 1.0f);
+                    AddCylinder(root, $"DomeConnector{i}", position + new Vector3(0.0f, 0.46f, 0.0f), 0.16f, 0.16f, f * 0.7f, trim, null, 5);
+                }
+
+                AddBox(root, "DomeSolarA", new Vector3(-f * 0.62f, 0.55f, f * 0.18f), new Vector3(1.6f, 0.08f, 0.9f), trim, new Vector3(0.0f, 0.0f, -28.0f));
+                AddBox(root, "DomeSolarB", new Vector3(f * 0.62f, 0.55f, -f * 0.18f), new Vector3(1.6f, 0.08f, 0.9f), trim, new Vector3(0.0f, 0.0f, 28.0f));
+                AddFeatureGlow(root, new Color(0.44f, 0.92f, 1.0f), 1.2f, 13.0f, new Vector3(0.0f, 0.8f, 0.0f));
+                break;
+            }
+
+            case SettlementKind.RuinedSettlement:
+            {
+                Material stone = Lit(new Color(0.34f, 0.32f, 0.30f));
+                Material dark = Lit(new Color(0.16f, 0.15f, 0.14f));
+                Material glass = Unshaded(new Color(0.52f, 0.66f, 0.72f));
+                for (int i = 0; i < 5; i++)
+                {
+                    float angle = (Mathf.Tau * i / 5.0f) + 0.2f;
+                    float radius = f * (0.25f + ((i % 3) * 0.19f));
+                    float height = 1.8f + ((i % 4) * 1.15f);
+                    AddBox(
+                        root,
+                        $"GhostTower{i}",
+                        new Vector3(Mathf.Cos(angle) * radius, height * 0.5f, Mathf.Sin(angle) * radius),
+                        new Vector3(0.9f + ((i % 2) * 0.35f), height, 0.9f),
+                        i % 2 == 0 ? stone : dark,
+                        new Vector3(0.0f, Mathf.RadToDeg(angle), (i % 3) * 7.0f));
+                    AddBox(
+                        root,
+                        $"GhostWindow{i}",
+                        new Vector3(Mathf.Cos(angle) * radius, height * 0.66f, Mathf.Sin(angle) * radius),
+                        new Vector3(0.34f, 0.24f, 0.05f),
+                        glass,
+                        new Vector3(0.0f, Mathf.RadToDeg(angle), 0.0f));
+                }
+
+                for (int i = 0; i < 6; i++)
+                {
+                    float angle = (Mathf.Tau * i / 6.0f) + 0.9f;
+                    AddMesh(
+                        root,
+                        $"GhostRubble{i}",
+                        new SphereMesh { Radius = 0.30f + ((i % 3) * 0.10f), Height = 0.6f, RadialSegments = 5, Rings = 2 },
+                        stone,
+                        new Vector3(Mathf.Cos(angle) * f * 0.7f, 0.18f, Mathf.Sin(angle) * f * 0.7f)).Scale = new Vector3(1.0f, 0.6f, 1.0f);
+                }
+
+                break;
+            }
+
+            case SettlementKind.FloatingCity:
+            {
+                Material platform = Lit(new Color(0.34f, 0.38f, 0.46f));
+                Material glow = Unshaded(new Color(0.44f, 0.90f, 1.0f));
+                AddCylinder(root, "FloatPlatform", new Vector3(0.0f, h * 0.7f, 0.0f), f * 0.72f, f * 0.60f, 0.45f, platform, null, 10);
+                for (int i = 0; i < 3; i++)
+                {
+                    float angle = (Mathf.Tau * i / 3.0f) + 0.4f;
+                    AddBox(
+                        root,
+                        $"FloatTower{i}",
+                        new Vector3(Mathf.Cos(angle) * f * 0.32f, h * 0.7f + 1.1f, Mathf.Sin(angle) * f * 0.32f),
+                        new Vector3(0.8f, 2.2f, 0.8f),
+                        platform);
+                    AddMesh(
+                        root,
+                        $"FloatGlow{i}",
+                        new SphereMesh { Radius = 0.18f, Height = 0.36f, RadialSegments = 6, Rings = 2 },
+                        glow,
+                        new Vector3(Mathf.Cos(angle) * f * 0.32f, h * 0.7f + 2.3f, Mathf.Sin(angle) * f * 0.32f));
+                }
+
+                AddCylinder(root, "FloatBeam", new Vector3(0.0f, h * 0.35f, 0.0f), 0.22f, 0.30f, h * 0.7f, glow, null, 6);
+                break;
+            }
+
+            default:
+            {
+                Material tower = Lit(new Color(0.42f, 0.46f, 0.54f));
+                Material dark = Lit(new Color(0.20f, 0.24f, 0.30f));
+                Material windows = Unshaded(new Color(0.52f, 0.94f, 1.0f));
+                int towers = kind == SettlementKind.SpacerMegacity ? 5 : 4;
+                for (int i = 0; i < towers; i++)
+                {
+                    float angle = (Mathf.Tau * i / towers) + (variant * 0.18f);
+                    float radius = f * (0.20f + ((i % 3) * 0.16f));
+                    float height = h * (0.46f + ((i % 3) * 0.18f)) + 1.2f;
+                    AddBuildTower(
+                        root,
+                        $"CityTower{i}",
+                        new Vector3(Mathf.Cos(angle) * radius, 0.0f, Mathf.Sin(angle) * radius),
+                        new Vector3(1.0f + ((i % 2) * 0.35f), height, 1.0f + ((i % 2) * 0.35f)),
+                        i % 2 == 0 ? tower : dark,
+                        windows,
+                        2 + (i % 3));
+                }
+
+                AddCylinder(root, "CityAntenna", new Vector3(0.0f, h * 0.62f, 0.0f), 0.05f, 0.08f, h * 0.55f, windows, null, 5);
+                AddBox(root, "CityPad", new Vector3(f * 0.62f, 0.12f, -f * 0.55f), new Vector3(f * 0.9f, 0.14f, f * 0.6f), dark);
+                AddFeatureGlow(root, new Color(0.46f, 0.92f, 1.0f), 1.0f, 12.0f, new Vector3(0.0f, h * 0.5f, 0.0f));
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Общая низкополигональная оболочка руины: три стены, колонны, капители и арка.
+    /// </summary>
+    private static void AddRuinShell(
+        Node3D root,
+        float footprint,
+        float height,
+        Material stone,
+        Material dark,
+        Material trim,
+        int variant)
+    {
+        float f = footprint;
+        float h = height;
+        AddBox(root, "RuinWallLeft", new Vector3(-f * 0.40f, h * 0.24f, -f * 0.55f), new Vector3(f * 0.58f, h * 0.48f, 0.35f), stone);
+        AddBox(root, "RuinWallRight", new Vector3(f * 0.40f, h * 0.20f, -f * 0.55f), new Vector3(f * 0.58f, h * 0.40f, 0.35f), stone);
+        AddBox(root, "RuinWallB", new Vector3(f * 0.55f, h * 0.24f, 0.0f), new Vector3(0.35f, h * 0.48f, f * 1.18f), stone);
+        AddBox(root, "RuinWallC", new Vector3(-f * 0.52f, h * 0.18f, f * 0.26f), new Vector3(0.35f, h * 0.36f, f * 0.92f), dark);
+
+        int columns = 3 + (variant % 3);
+        for (int i = 0; i < columns; i++)
+        {
+            float angle = (Mathf.Tau * i / columns) + (variant * 0.31f);
+            var position = new Vector3(Mathf.Cos(angle) * f * 0.64f, h * 0.40f, Mathf.Sin(angle) * f * 0.64f);
+            AddCylinder(root, $"RuinColumn{i}", position, 0.16f, 0.22f, h * 0.80f, stone, null, 6);
+            AddBox(root, $"RuinCapital{i}", position + new Vector3(0.0f, h * 0.42f, 0.0f), new Vector3(0.56f, 0.18f, 0.56f), trim);
+        }
+
+        AddBox(root, "RuinArchTop", new Vector3(0.0f, h * 0.72f, -f * 0.55f), new Vector3(f * 1.0f, 0.22f, 0.42f), dark);
+        AddBox(root, "RuinArchLeft", new Vector3(-f * 0.44f, h * 0.36f, -f * 0.55f), new Vector3(0.28f, h * 0.72f, 0.42f), stone);
+        AddBox(root, "RuinArchRight", new Vector3(f * 0.44f, h * 0.36f, -f * 0.55f), new Vector3(0.28f, h * 0.72f, 0.42f), stone);
+    }
+
+    private static void AddBuildTower(
+        Node3D root,
+        string name,
+        Vector3 basePosition,
+        Vector3 size,
+        Material body,
+        Material windows,
+        int floors)
+    {
+        AddBox(root, name, basePosition + new Vector3(0.0f, size.Y * 0.5f, 0.0f), size, body);
+        for (int i = 0; i < floors; i++)
+        {
+            float y = 0.55f + ((size.Y - 1.0f) * i / Mathf.Max(1, floors));
+            AddBox(
+                root,
+                name + "Win" + i,
+                basePosition + new Vector3(0.0f, y, (size.Z * 0.5f) + 0.02f),
+                new Vector3(size.X * 0.62f, 0.14f, 0.04f),
+                windows);
+        }
+    }
+
+    private MeshInstance3D AddFeatureMarker(Node3D root, SurfaceFeature feature, Material material)
+    {
+        float f = (float)feature.FootprintMeters;
+        float markerHeight = Mathf.Max(3.5f, (float)feature.MarkerHeightMeters);
+        AddMesh(
+            root,
+            "FeatureRing",
+            new TorusMesh { InnerRadius = f + 0.55f, OuterRadius = f + 0.76f, Rings = 14, RingSegments = 4 },
+            material,
+            new Vector3(0.0f, 0.06f, 0.0f));
+        AddCylinder(root, "FeaturePole", new Vector3(0.0f, markerHeight * 0.5f, 0.0f), 0.035f, 0.045f, markerHeight, material, null, 5);
+        MeshInstance3D marker = AddMesh(
+            root,
+            "FeatureMarker",
+            new SphereMesh { Radius = 0.22f, Height = 0.44f, RadialSegments = 6, Rings = 3 },
+            material,
+            new Vector3(0.0f, markerHeight, 0.0f));
+        _featureMarkers.Add((marker, (float)feature.X * 0.07f));
+        return marker;
+    }
+
+    private void AddFeatureGlow(Node3D root, Color color, float energy, float range, Vector3 position)
+    {
+        if (_lowSpec)
+        {
+            return;
+        }
+
+        root.AddChild(new OmniLight3D
+        {
+            Name = "FeatureGlow",
+            LightColor = color,
+            LightEnergy = energy,
+            OmniRange = range,
+            OmniAttenuation = 1.5f,
+            Position = position,
+            ShadowEnabled = false,
+        });
+    }
+
+    private static StandardMaterial3D GlassMaterial(Color color) => new()
+    {
+        AlbedoColor = new Color(color.R, color.G, color.B, 0.72f),
+        Roughness = 0.30f,
+        Metallic = 0.15f,
+        MetallicSpecular = 0.4f,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        EmissionEnabled = true,
+        Emission = color,
+        EmissionEnergyMultiplier = 0.85f,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel,
+    };
 
     private void BuildStepPuffs(SurfaceLook look)
     {

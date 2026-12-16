@@ -33,6 +33,7 @@ public partial class SystemFlightView
     private SurfaceLayout? _surfaceLayout;
     private SurfaceAnchor? _surfaceAnchor;
     private readonly SurfacePresence _surfacePresence = new();
+    private readonly SurfaceFeatureSession _surfaceFeatures = new();
     private readonly SurfaceCameraModel _surfaceCamera = new();
     private readonly SurfaceFootstepTracker _surfaceFootsteps = new();
     private readonly SurfaceStealthModel _surfaceStealth = new();
@@ -114,7 +115,8 @@ public partial class SystemFlightView
                 planet.Type,
                 landing.SurfaceGravityG,
                 landing.SiteSeed,
-                landing.SiteKind);
+                landing.SiteKind,
+                planet.HasLife);
             double simTime = _lastPresentSnapshot?.SimTime ?? LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0;
             Vector3D bodyPosition = _model.BodyPosition(landing.BodyIndex, simTime);
             _surfaceAnchor = SurfaceAnchor.Create(
@@ -133,6 +135,7 @@ public partial class SystemFlightView
             _surfaceGravityG = landing.SurfaceGravityG;
             _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
+            _surfaceFeatures.Reset();
             _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor, _surfaceVisual);
             LandingAtmosphereLook atmosphere = _surfaceVisual.Atmosphere;
             Log.Info(
@@ -213,6 +216,11 @@ public partial class SystemFlightView
                 {
                     _surfaceWorld.SetPoiCollected(point.Id, _surfacePresence.Exploration.IsCollected(point.Id));
                 }
+
+                foreach (SurfaceFeature feature in _surfaceLayout.Features)
+                {
+                    _surfaceWorld.SetFeatureStatus(feature.Id, _surfaceFeatures.StatusOf(feature.Id));
+                }
             }
         }
 
@@ -221,6 +229,7 @@ public partial class SystemFlightView
             // Маска уже собранных точек придёт из симуляции при касании.
             _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
+            _surfaceFeatures.Reset();
             _surfaceWorld?.ShowAllPoints();
         }
 
@@ -364,6 +373,11 @@ public partial class SystemFlightView
         foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
         {
             _surfaceWorld.SetPoiCollected(point.Id, _surfacePresence.Exploration.IsCollected(point.Id));
+        }
+
+        foreach (SurfaceFeature feature in _surfaceLayout.Features)
+        {
+            _surfaceWorld.SetFeatureStatus(feature.Id, _surfaceFeatures.StatusOf(feature.Id));
         }
 
         _surfaceWorld.SetPlayerVisible(true);
@@ -521,6 +535,12 @@ public partial class SystemFlightView
             return;
         }
 
+        if (target.Kind == SurfaceInteractKind.Feature)
+        {
+            HandleSurfaceFeature(target.Id);
+            return;
+        }
+
         if (target.Collectible)
         {
             SendExpeditionAction(ExpeditionAction.Collect, SurfacePointIndex(target.Id));
@@ -532,6 +552,46 @@ public partial class SystemFlightView
         _surfaceToastTimer = SurfaceToastSeconds;
         AudioDirector.PlayUi(UiCue.MapPing, -4f);
         Controls.Vibrate(0.15f, 0.10f, 0.08f);
+    }
+
+    /// <summary>
+    /// Осматривает руину или вступает в контакт с поселением: локальный статус, реплики,
+    /// журнал находок и тост. Снимок мира не меняется.
+    /// </summary>
+    /// <param name="featureId">Идентификатор крупного объекта.</param>
+    private void HandleSurfaceFeature(string featureId)
+    {
+        if (_surfaceLayout is null)
+        {
+            return;
+        }
+
+        SurfaceFeature? feature = null;
+        for (int i = 0; i < _surfaceLayout.Features.Count; i++)
+        {
+            if (_surfaceLayout.Features[i].Id == featureId)
+            {
+                feature = _surfaceLayout.Features[i];
+                break;
+            }
+        }
+
+        if (feature is null)
+        {
+            return;
+        }
+
+        SurfaceFeatureInteraction result = _surfaceFeatures.Interact(feature);
+        _surfaceWorld?.SetFeatureStatus(feature.Id, _surfaceFeatures.StatusOf(feature.Id));
+        _surfaceToast = result.Message;
+        _surfaceToastTimer = SurfaceToastSeconds;
+        AudioDirector.PlayUi(
+            result.FirstVisit || result.LootedNow ? UiCue.Confirm : UiCue.MapPing,
+            -4f);
+        Controls.Vibrate(0.15f, 0.10f, 0.08f);
+        Log.Info(
+            "SystemFlightView",
+            $"Объект {feature.TypeId} «{feature.Title}»: статус {_surfaceFeatures.StatusOf(feature.Id)}, репутация {_surfaceFeatures.ReputationPermille}‰.");
     }
 
     /// <summary>Добавляет движение мыши в накопленный обзор прогулки (вместо импульса полёта).</summary>
@@ -736,6 +796,29 @@ public partial class SystemFlightView
         _surfaceHud.CollectedLine = SurfaceHudFormatter.Collected(
             _surfacePresence.Exploration.CollectedCount,
             SurfaceInteraction.TotalCollectibles(_surfaceLayout));
+        SurfaceFeature? nearestFeature = null;
+        double nearestFeatureDistance = double.MaxValue;
+        for (int i = 0; i < _surfaceLayout.Features.Count; i++)
+        {
+            SurfaceFeature feature = _surfaceLayout.Features[i];
+            double dx = feature.X - walker.X;
+            double dz = feature.Z - walker.Z;
+            double distance = (dx * dx) + (dz * dz);
+            if (distance < nearestFeatureDistance)
+            {
+                nearestFeatureDistance = distance;
+                nearestFeature = feature;
+            }
+        }
+
+        _surfaceHud.FeatureLine = nearestFeature is null
+            ? string.Empty
+            : SurfaceHudFormatter.FeatureLine(
+                nearestFeature,
+                walker.X,
+                walker.Z,
+                _surfaceFeatures.StatusOf(nearestFeature.Id));
+        _surfaceHud.JournalLine = _surfaceFeatures.LastJournalEntry;
         _surfaceHud.PromptLine = target is { } candidate
             ? SurfaceHudFormatter.Prompt(DescribeTarget(candidate), InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
             : string.Empty;

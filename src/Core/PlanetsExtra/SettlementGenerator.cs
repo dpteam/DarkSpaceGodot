@@ -184,6 +184,63 @@ public static class SettlementGenerator
         return result;
     }
 
+    /// <summary>
+    /// Создаёт локальный экземпляр поселения для посадочного участка поверхности.
+    /// </summary>
+    /// <remarks>
+    /// Отличается от <see cref="GenerateForBody"/> только входом: мировые индексы не нужны,
+    /// размещение на участке задаёт <c>SurfaceSettlementPlanner</c>. Орбитальные, астероидные
+    /// и летающие города исключены — это наземный контакт. Тип выбирается среди совместимых
+    /// с биомом и наличием жизни; <paramref name="preferredKind"/> задаёт желаемый уровень
+    /// (племена/город/купол/руины), но при несовместимости берётся любой подходящий.
+    /// Результат детерминирован от <paramref name="seed"/> и условий тела.
+    /// </remarks>
+    /// <param name="biome">Тип планеты (биом).</param>
+    /// <param name="hasLife">Есть ли на планете жизнь.</param>
+    /// <param name="hasAsteroidBelt">Есть ли пояс астероидов (для совместимости каталога).</param>
+    /// <param name="seed">Детерминированный сид поселения и реакции.</param>
+    /// <param name="slot">Номер слота на участке.</param>
+    /// <param name="preferredKind">Предпочтительный тип поселения.</param>
+    /// <returns>Экземпляр поселения или <see langword="null"/>, если нет совместимого типа.</returns>
+    public static SettlementInstance? CreateSurfaceSite(
+        PlanetType biome,
+        bool hasLife,
+        bool hasAsteroidBelt,
+        ulong seed,
+        int slot = 0,
+        SettlementKind? preferredKind = null)
+    {
+        if (slot < 0 || !EnvironmentTable.IsLandable(biome))
+        {
+            return null;
+        }
+
+        SettlementKindDefinition? definition = PickSurfaceDefinition(
+            seed,
+            biome,
+            hasLife,
+            hasAsteroidBelt,
+            preferredKind);
+        if (definition is null)
+        {
+            return null;
+        }
+
+        ulong reactionHash = PlanetsExtraSeeds.For(
+            seed,
+            PlanetsExtraDomain.Settlement,
+            0UL,
+            PlanetsExtraSeeds.PurposeSettlementReaction,
+            slot);
+        ulong id = PlanetsExtraSeeds.For(
+            seed,
+            PlanetsExtraDomain.Settlement,
+            0UL,
+            PlanetsExtraSeeds.PurposeSettlementIdentity,
+            slot);
+        return CreateInstance(definition, 0, 0, 0, biome, slot, seed, id, reactionHash);
+    }
+
     /// <summary>Проверяет совместимость типа поселения с условиями тела.</summary>
     /// <param name="definition">Описание типа поселения.</param>
     /// <param name="biome">Тип планеты.</param>
@@ -241,6 +298,56 @@ public static class SettlementGenerator
         SettlementTechLevel.Architect => (500_000_000L, 2_000_000_000_000L),
         _ => (50L, 50_000L),
     };
+
+    private static SettlementKindDefinition? PickSurfaceDefinition(
+        ulong seed,
+        PlanetType biome,
+        bool hasLife,
+        bool hasAsteroidBelt,
+        SettlementKind? preferredKind)
+    {
+        int totalWeight = 0;
+        for (int i = 0; i < SettlementCatalog.Kinds.Count; i++)
+        {
+            SettlementKindDefinition definition = SettlementCatalog.Kinds[i];
+            if (IsSurfaceSettlement(definition)
+                && (!preferredKind.HasValue || definition.Kind == preferredKind.Value)
+                && IsCompatible(definition, biome, hasLife, hasAsteroidBelt))
+            {
+                totalWeight += definition.Weight;
+            }
+        }
+
+        if (totalWeight <= 0)
+        {
+            return preferredKind.HasValue
+                ? PickSurfaceDefinition(seed, biome, hasLife, hasAsteroidBelt, null)
+                : null;
+        }
+
+        int roll = (int)(seed % (ulong)totalWeight);
+        for (int i = 0; i < SettlementCatalog.Kinds.Count; i++)
+        {
+            SettlementKindDefinition definition = SettlementCatalog.Kinds[i];
+            if (!IsSurfaceSettlement(definition)
+                || (preferredKind.HasValue && definition.Kind != preferredKind.Value)
+                || !IsCompatible(definition, biome, hasLife, hasAsteroidBelt))
+            {
+                continue;
+            }
+
+            roll -= definition.Weight;
+            if (roll < 0)
+            {
+                return definition;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsSurfaceSettlement(SettlementKindDefinition definition)
+        => !definition.IsOrbital && !definition.RequiresGasGiant && !definition.RequiresAsteroidBelt;
 
     private static bool ContainsBiome(SettlementKindDefinition definition, PlanetType biome)
     {

@@ -11,6 +11,9 @@ public enum SurfaceInteractKind
 
     /// <summary>Интерактивная точка участка (кристалл, валун, ящик, маяк).</summary>
     PointOfInterest = 1,
+
+    /// <summary>Крупный объект участка: руина или поселение.</summary>
+    Feature = 2,
 }
 
 /// <summary>Кандидат взаимодействия, выбранный для игрока.</summary>
@@ -161,10 +164,38 @@ public static class SurfaceInteraction
                 point.Collectible);
         }
 
+        for (int i = 0; i < layout.Features.Count; i++)
+        {
+            SurfaceFeature feature = layout.Features[i];
+            double dx = x - feature.X;
+            double dz = z - feature.Z;
+            double distance = Math.Sqrt((dx * dx) + (dz * dz));
+            if (distance > feature.InteractRadius || distance >= bestDistance)
+            {
+                continue;
+            }
+
+            bestDistance = distance;
+            best = new SurfaceInteractTarget(
+                SurfaceInteractKind.Feature,
+                feature.Id,
+                SurfacePoiKind.Beacon,
+                feature.X,
+                feature.Z,
+                feature.Title,
+                feature.Prompt,
+                feature.Description,
+                false);
+        }
+
         return best;
     }
 
-    /// <summary>Применяет взаимодействие: корабль — сигнал входа; точка — сбор/осмотр и текст результата.</summary>
+    /// <summary>
+    /// Применяет взаимодействие: корабль — сигнал входа; точка — сбор/осмотр; крупный объект —
+    /// отметка осмотра. Полный сценарий руин/поселений (лут, реплики, журнал) ведёт
+    /// <see cref="SurfaceFeatureSession"/> в представлении.
+    /// </summary>
     /// <param name="layout">Участок поверхности.</param>
     /// <param name="state">Состояние исследования (изменяется).</param>
     /// <param name="target">Выбранная цель.</param>
@@ -178,6 +209,14 @@ public static class SurfaceInteraction
         if (target.Kind == SurfaceInteractKind.Ship)
         {
             return new SurfaceInteractResult(true, false, false, string.Empty);
+        }
+
+        if (target.Kind == SurfaceInteractKind.Feature)
+        {
+            bool firstFeature = state.MarkInspected(target.Id);
+            return firstFeature
+                ? new SurfaceInteractResult(false, false, true, target.Message)
+                : new SurfaceInteractResult(false, false, false, "Здесь уже всё осмотрено.");
         }
 
         if (target.Collectible)

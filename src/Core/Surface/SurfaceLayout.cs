@@ -70,7 +70,8 @@ public sealed class SurfaceLayout
         ulong siteSeed,
         LandingSiteKind siteKind,
         SurfaceLiquid liquid,
-        IReadOnlyList<SurfacePointOfInterest> points)
+        IReadOnlyList<SurfacePointOfInterest> points,
+        IReadOnlyList<SurfaceFeature>? features = null)
     {
         PlanetSeed = planetSeed;
         PlanetType = planetType;
@@ -79,6 +80,7 @@ public sealed class SurfaceLayout
         SiteKind = siteKind;
         Liquid = liquid;
         Points = points;
+        Features = features ?? Array.Empty<SurfaceFeature>();
         _heightSeed = DarkSpace.Core.Utils.SeedHelper.Combine(siteSeed, "surface-height-v1");
     }
 
@@ -147,6 +149,12 @@ public sealed class SurfaceLayout
 
     /// <summary>Детерминированный список интерактивных точек на участке.</summary>
     public IReadOnlyList<SurfacePointOfInterest> Points { get; }
+
+    /// <summary>
+    /// Крупные объекты участка (руины и поселения), детерминированно расставленные вокруг площадки.
+    /// Не входят в счётчик «Находки n/5» и не меняют существующие <see cref="Points"/>.
+    /// </summary>
+    public IReadOnlyList<SurfaceFeature> Features { get; }
 
     /// <summary>Максимальная координата ходьбы по модулю (полуразмер минус запас), метры.</summary>
     public double WalkableLimitMeters => HalfExtentMeters - WalkableMarginMeters;
@@ -324,6 +332,49 @@ public sealed class SurfaceLayout
 
             x = point.X + (nx * minDistance);
             z = point.Z + (nz * minDistance);
+            double inward = (velocityX * nx) + (velocityZ * nz);
+            if (inward < 0.0)
+            {
+                velocityX -= inward * nx;
+                velocityZ -= inward * nz;
+            }
+        }
+
+        // Крупные объекты (руины/поселения) — окружности вокруг центра застройки. Статус осмотра
+        // не убирает коллизию: стены и купола остаются на месте даже после лута.
+        for (int i = 0; i < Features.Count; i++)
+        {
+            SurfaceFeature feature = Features[i];
+            if (feature.CollisionRadius <= 0.0)
+            {
+                continue;
+            }
+
+            double minDistance = feature.CollisionRadius + radius;
+            double dx = x - feature.X;
+            double dz = z - feature.Z;
+            double distanceSquared = (dx * dx) + (dz * dz);
+            if (distanceSquared >= minDistance * minDistance)
+            {
+                continue;
+            }
+
+            double distance = Math.Sqrt(distanceSquared);
+            double nx;
+            double nz;
+            if (distance > 1e-9)
+            {
+                nx = dx / distance;
+                nz = dz / distance;
+            }
+            else
+            {
+                nx = 1.0;
+                nz = 0.0;
+            }
+
+            x = feature.X + (nx * minDistance);
+            z = feature.Z + (nz * minDistance);
             double inward = (velocityX * nx) + (velocityZ * nz);
             if (inward < 0.0)
             {
