@@ -66,6 +66,9 @@ public static class PromptFormatter
                 InputAction.PhotoMode => "F9",
                 InputAction.ShipInterior => "K",
                 InputAction.Inventory => "I",
+                InputAction.SurfaceView => "Z",
+                InputAction.SurfaceSneak => "Ctrl",
+                InputAction.SurfaceHeadBob => "B",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -156,6 +159,9 @@ public static class PromptFormatter
                     InputAction.PhotoMode => "—",
                     InputAction.ShipInterior => "L3",
                     InputAction.Inventory => "—",
+                    InputAction.SurfaceView => "R3",
+                    InputAction.SurfaceSneak => "D↓",
+                    InputAction.SurfaceHeadBob => "—",
                     _ => "?",
                 };
             }
@@ -197,6 +203,9 @@ public static class PromptFormatter
                 InputAction.PhotoMode => "—",
                 InputAction.ShipInterior => "L3",
                 InputAction.Inventory => "—",
+                InputAction.SurfaceView => "R3",
+                InputAction.SurfaceSneak => "D↓",
+                InputAction.SurfaceHeadBob => "—",
                 _ => "?",
             };
         }
@@ -239,6 +248,9 @@ public static class PromptFormatter
             InputAction.PhotoMode => "—",
             InputAction.ShipInterior => "L3",
             InputAction.Inventory => "—",
+            InputAction.SurfaceView => "R3",
+            InputAction.SurfaceSneak => "D↓",
+            InputAction.SurfaceHeadBob => "—",
             _ => "?",
         };
     }
@@ -320,6 +332,9 @@ public static class PromptFormatter
         InputAction.GuideBackToList => "назад к списку",
         InputAction.MapSetTarget => "назначить цель",
         InputAction.FlightChat => "сетевой чат",
+        InputAction.SurfaceView => "вид (1-е/3-е лицо)",
+        InputAction.SurfaceSneak => "красться",
+        InputAction.SurfaceHeadBob => "покачивание камеры",
         _ => action.ToString(),
     };
 
@@ -691,6 +706,9 @@ public static class PromptFormatter
             ["ping"] = InputAction.FlightPing,
             ["photo"] = InputAction.PhotoMode,
             ["interior"] = InputAction.ShipInterior,
+            ["view"] = InputAction.SurfaceView,
+            ["sneak"] = InputAction.SurfaceSneak,
+            ["headbob"] = InputAction.SurfaceHeadBob,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

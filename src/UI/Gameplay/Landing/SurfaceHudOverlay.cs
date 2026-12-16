@@ -60,6 +60,15 @@ public partial class SurfaceHudOverlay : Control
     /// <summary>Нижняя подсказка управления.</summary>
     public string HintLine { get; set; } = string.Empty;
 
+    /// <summary>Строка режима обзора/скрытности («ВИД: 1-е лицо · КРАДЁШСЯ · шум 4 м · лёд»).</summary>
+    public string StealthLine { get; set; } = string.Empty;
+
+    /// <summary>Крадётся ли игрок (подсветка индикатора шума).</summary>
+    public bool Sneaking { get; set; }
+
+    /// <summary>Тяжесть дыхания 0..1 (при усталости индикатор становится тревожным).</summary>
+    public float Breath01 { get; set; }
+
     /// <summary>Фаза пульсации прицела/промпта (секунды).</summary>
     public float PulseTime { get; set; }
 
@@ -101,6 +110,7 @@ public partial class SurfaceHudOverlay : Control
         }
 
         DrawStatus(font);
+        DrawStealth(font);
         DrawTopRight(font);
         if (Expedition is { Outside: true } expedition && Site is not null)
         {
@@ -149,6 +159,34 @@ public partial class SurfaceHudOverlay : Control
         if (!string.IsNullOrEmpty(CollectedLine))
         {
             DrawTextRight(font, 630.0f, 37.0f, CollectedLine, 9, ColCyanBright);
+        }
+    }
+
+    /// <summary>
+    /// Индикатор режима: вид (1-е/3-е лицо), «крадёшься», радиус слышимости шагов и грунт.
+    /// При усталости полоса шума краснеет — игрок слышит собственное дыхание.
+    /// </summary>
+    private void DrawStealth(Font font)
+    {
+        if (string.IsNullOrEmpty(StealthLine))
+        {
+            return;
+        }
+
+        float width = font.GetStringSize(StealthLine, HorizontalAlignment.Left, -1.0f, 8).X;
+        float boxW = Mathf.Ceil((width + 16.0f) * 0.5f) * 2.0f;
+        float breath = Mathf.Clamp(Breath01, 0.0f, 1.0f);
+        Color accent = Sneaking ? ColCyanBright : ColAmber;
+        Color border = Sneaking ? WithA(ColCyan, 0.55f) : WithA(ColAmber, 0.45f);
+        DrawRect(new Rect2(8.0f, 66.0f, boxW, 15.0f), new Color(0.012f, 0.02f, 0.045f, 0.60f));
+        DrawRect(new Rect2(8.0f, 66.0f, boxW, 1.0f), border);
+        DrawText(font, 15.0f, 77.0f, StealthLine, 8, Sneaking ? accent : ColHudText);
+        if (breath > 0.35f)
+        {
+            // Дыхание: короткая полоса под индикатором, только когда действительно выдохся.
+            float fill = boxW * Mathf.Clamp((breath - 0.35f) / 0.65f, 0.0f, 1.0f);
+            DrawRect(new Rect2(8.0f, 82.0f, boxW, 2.0f), WithA(ColAmber, 0.20f));
+            DrawRect(new Rect2(8.0f, 82.0f, fill, 2.0f), WithA(ColAmber, 0.85f));
         }
     }
 

@@ -59,13 +59,29 @@ public static class SurfaceHudFormatter
     {
         if (device == InputDeviceKind.KeyboardMouse)
         {
-            return "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Esc — пауза";
+            return "WASD — идти · Shift — бег · Ctrl — красться · Space — прыжок · Z — вид · E — действие · Esc — пауза";
         }
 
         return PromptFormatter.Format(
-            "{move_forward} — идти · {sprint} — бег · {interact} — взаимодействие/прыжок · {pause} — пауза",
+            "{move_forward} — идти · {sprint} — бег · {sneak} — красться · {interact} — взаимодействие · {view} — вид · {pause} — пауза",
             device,
             asciiOnly);
+    }
+
+    /// <summary>
+    /// Строка режима обзора и скрытности: «ВИД: 1-е лицо · КРАДЁШСЯ · шум 4 м · лёд».
+    /// </summary>
+    /// <param name="firstPerson">Включено ли первое лицо.</param>
+    /// <param name="sneaking">Крадётся ли игрок.</param>
+    /// <param name="audibleRadiusMeters">Радиус слышимости шагов, метры.</param>
+    /// <param name="ground">Тип грунта под ногами.</param>
+    public static string StealthLine(bool firstPerson, bool sneaking, double audibleRadiusMeters, SurfaceGroundKind ground)
+    {
+        string view = firstPerson ? "ВИД: 1-е лицо" : "ВИД: 3-е лицо";
+        string mode = sneaking ? "КРАДЁШЬСЯ" : "ИДЁШЬ";
+        double radius = double.IsFinite(audibleRadiusMeters) ? Math.Max(0.0, audibleRadiusMeters) : 0.0;
+        string noise = "шум " + radius.ToString("0", CultureInfo.InvariantCulture) + " м";
+        return view + " · " + mode + " · " + noise + " · " + SurfaceGroundModel.Title(ground);
     }
 
     /// <summary>Строка состояния поверхности: планета, координаты, гравитация, температура, высота.</summary>

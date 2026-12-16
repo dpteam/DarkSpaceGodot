@@ -9,12 +9,17 @@ namespace DarkSpace.Core.Surface;
 /// <param name="CameraYaw">Рыскание камеры, радианы (вперёд = (−sin, −cos) по XZ).</param>
 /// <param name="Sprint">Бежит ли игрок.</param>
 /// <param name="JumpPressed">Нажат ли прыжок на этом шаге.</param>
+/// <param name="Sneak">
+/// Крадётся ли игрок (присед): скорость ниже ходьбы, шаг тише. Бег и присед взаимоисключающи —
+/// при обоих флагах приоритет у приседа.
+/// </param>
 public readonly record struct SurfaceWalkInput(
     double MoveX,
     double MoveForward,
     double CameraYaw,
     bool Sprint,
-    bool JumpPressed);
+    bool JumpPressed,
+    bool Sneak = false);
 
 /// <summary>
 /// Чистый детерминированный контроллер прогулки по рельефу участка: разгон/трение, прыжок с
@@ -31,6 +36,9 @@ public sealed class SurfaceWalker
 
     /// <summary>Скорость бега, м/с.</summary>
     public const double SprintSpeed = 5.8;
+
+    /// <summary>Скорость крадущейся ходьбы (присед), м/с.</summary>
+    public const double SneakSpeed = 1.55;
 
     /// <summary>Ускорение на земле, м/с².</summary>
     public const double GroundAcceleration = 22.0;
@@ -142,7 +150,9 @@ public sealed class SurfaceWalker
             wishZ /= wishMagnitude;
         }
 
-        double targetSpeed = input.Sprint ? SprintSpeed : WalkSpeed;
+        double targetSpeed = input.Sneak
+            ? SneakSpeed
+            : input.Sprint ? SprintSpeed : WalkSpeed;
         double targetVx = wishX * targetSpeed;
         double targetVz = wishZ * targetSpeed;
         bool hasInput = wishMagnitude > 1e-4;

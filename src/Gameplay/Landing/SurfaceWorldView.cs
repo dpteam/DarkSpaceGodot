@@ -27,10 +27,18 @@ public partial class SurfaceWorldView : Node3D
 {
     private const float ShipGroundOffset = 0.44f;
     private const float PlayerPivotHeight = 1.30f;
+    private const float PlayerCrouchPivotDrop = 0.16f;
     private const float PlayerCameraDistance = 3.3f;
     private const float PlayerCameraMinDistance = 0.85f;
     private const float PlayerCameraShoulder = 0.34f;
     private const float PlayerWalkBlendSpeed = 3.4f;
+    private const float FirstPersonForwardOffset = 0.10f;
+    private const float ThirdPersonFov = 68.0f;
+    private const float FirstPersonFov = 76.0f;
+    private const float ThirdPersonNear = 0.10f;
+    private const float FirstPersonNear = 0.04f;
+    private const int StepPuffPoolSize = 8;
+    private const float StepPuffSeconds = 0.55f;
     private const int TerrainSegments = 60;
     private const int TerrainSegmentsLowSpec = 34;
     private const float TerrainNormalEpsilon = 1.2f;
@@ -63,6 +71,15 @@ public partial class SurfaceWorldView : Node3D
         public Label3D? Label;
     }
 
+    private sealed class StepPuff
+    {
+        public MeshInstance3D Node = null!;
+        public Vector3 Origin;
+        public Vector3 Drift;
+        public float Scale;
+        public float Life;
+    }
+
     private Node3D? _builtRoot;
     private SurfaceLayout? _layout;
     private SurfaceAnchor? _anchor;
@@ -88,6 +105,20 @@ public partial class SurfaceWorldView : Node3D
     private Vector3 _sunDirection = new(0.45f, 0.55f, -0.65f);
     private Color _crystalColor = new(0.45f, 0.92f, 1.0f);
     private float _cameraDistance = PlayerCameraDistance;
+    private bool _playerVisibleRequested;
+    private float _crouchBlend;
+    private SurfaceFootstepAudio? _footstepAudio;
+    private readonly List<StepPuff> _puffs = new();
+    private readonly Dictionary<SurfaceGroundKind, StandardMaterial3D> _puffMaterials = new();
+    private int _puffIndex;
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        // Звук шагов создаётся один раз на всю жизнь сцены участка (в headless — self-disabled).
+        _footstepAudio = new SurfaceFootstepAudio { Name = "SurfaceFootstepAudio" };
+        AddChild(_footstepAudio);
+    }
 
     /// <summary>Построенный детерминированный участок поверхности (или <see langword="null"/>).</summary>
     public SurfaceLayout? Layout => _layout;
@@ -154,6 +185,10 @@ public partial class SurfaceWorldView : Node3D
         _shipNode = null;
         _playerRoot = null;
         _playerRig = null;
+        _puffs.Clear();
+        _puffMaterials.Clear();
+        _puffIndex = 0;
+        _crouchBlend = 0.0f;
         _walkPhase = 0f;
         _moveBlend = 0f;
         _surfaceCamera01 = 0.0;
@@ -178,6 +213,7 @@ public partial class SurfaceWorldView : Node3D
         BuildShip(layout);
         BuildPoints(layout, look);
         BuildPlayerRig();
+        BuildStepPuffs(look);
         ApplyTransition(LandingTransitionPolicy.Evaluate(LandingPhase.Landed, 1.0));
         PlayerProfileStore.Changed -= OnPlayerProfileChanged;
         PlayerProfileStore.Changed += OnPlayerProfileChanged;
@@ -215,6 +251,9 @@ public partial class SurfaceWorldView : Node3D
         _poiNodes.Clear();
         _playerRoot = null;
         _playerRig = null;
+        _puffs.Clear();
+        _puffMaterials.Clear();
+        _crouchBlend = 0.0f;
     }
 
     /// <summary>
@@ -262,10 +301,41 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="visible">Видимость.</param>
     public void SetPlayerVisible(bool visible)
     {
+        _playerVisibleRequested = visible;
         if (_playerRoot != null && IsInstanceValid(_playerRoot))
         {
             _playerRoot.Visible = visible;
         }
+    }
+
+    /// <summary>Проигрывает процедурный шаг по грунту и рисует пыль/брызги/искры у ноги.</summary>
+    /// <param name="x">Координата X колобка, метры.</param>
+    /// <param name="y">Высота колобка, метры.</param>
+    /// <param name="z">Координата Z колобка, метры.</param>
+    /// <param name="facingYaw">Разворот модели, радианы (направление разлёта пыли).</param>
+    /// <param name="step">Событие шага из <see cref="SurfaceFootstepTracker"/>.</param>
+    public void PlayStep(double x, double y, double z, double facingYaw, in SurfaceStepEvent step)
+    {
+        _footstepAudio?.PlayStep(step);
+        if (step.IsLanding)
+        {
+            return;
+        }
+
+        SpawnStepPuff(x, y, z, facingYaw, step.Ground, step.Variant, step.Sprinting);
+    }
+
+    /// <summary>Проигрывает тяжёлый вдох скафандра.</summary>
+    /// <param name="intensity">Тяжесть дыхания 0..1.</param>
+    public void PlayBreath(float intensity)
+    {
+        _footstepAudio?.PlayBreath(intensity);
+    }
+
+    /// <summary>Глушит шаги/дыхание (пауза, выход из прогулки, сводка).</summary>
+    public void StopSurfaceAudio()
+    {
+        _footstepAudio?.StopAll();
     }
 
     /// <summary>Обновляет позицию и процедурную анимацию колобка.</summary>
@@ -277,6 +347,7 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="grounded">Стоит ли на поверхности.</param>
     /// <param name="verticalVelocity">Вертикальная скорость, м/с.</param>
     /// <param name="deltaSeconds">Шаг кадра, секунды.</param>
+    /// <param name="crouch01">Доля приседа 0..1 (красться): поза ниже, шаги короче.</param>
     public void UpdatePlayer(
         double x,
         double y,
@@ -285,7 +356,8 @@ public partial class SurfaceWorldView : Node3D
         double horizontalSpeed,
         bool grounded,
         double verticalVelocity,
-        double deltaSeconds)
+        double deltaSeconds,
+        double crouch01 = 0.0)
     {
         if (_playerRoot == null || _playerRig == null || !IsInstanceValid(_playerRoot))
         {
@@ -298,6 +370,8 @@ public partial class SurfaceWorldView : Node3D
         float targetBlend = Mathf.Clamp((float)horizontalSpeed / PlayerWalkBlendSpeed, 0.0f, 1.35f);
         _moveBlend = Mathf.Lerp(_moveBlend, targetBlend, 1.0f - Mathf.Exp(-14.0f * dt));
         _walkPhase += (float)horizontalSpeed * dt * 3.4f;
+        float crouch = float.IsFinite((float)crouch01) ? Mathf.Clamp((float)crouch01, 0.0f, 1.0f) : 0.0f;
+        _crouchBlend = Mathf.Lerp(_crouchBlend, crouch, 1.0f - Mathf.Exp(-16.0f * dt));
         PosePlayer(grounded, (float)verticalVelocity);
     }
 
@@ -362,6 +436,35 @@ public partial class SurfaceWorldView : Node3D
             ember.Scale = Vector3.One * Mathf.Max(0.05f, size);
             ember.Visible = size > 0.06f;
         }
+
+        AdvanceStepPuffs((float)Math.Max(0.0, deltaSeconds));
+    }
+
+    /// <summary>Двигает и гасит пыль/брызги/искры от шагов (короткая процедурная анимация).</summary>
+    /// <param name="dt">Шаг кадра, секунды.</param>
+    private void AdvanceStepPuffs(float dt)
+    {
+        for (int i = 0; i < _puffs.Count; i++)
+        {
+            StepPuff puff = _puffs[i];
+            if (!IsInstanceValid(puff.Node))
+            {
+                continue;
+            }
+
+            if (puff.Life <= 0.0f)
+            {
+                puff.Node.Visible = false;
+                continue;
+            }
+
+            puff.Life = Mathf.Max(0.0f, puff.Life - dt);
+            float t = 1.0f - (puff.Life / StepPuffSeconds);
+            puff.Node.Position = puff.Origin + (puff.Drift * t) + (Vector3.Up * 0.28f * t * t);
+            float scale = puff.Scale * (0.7f + (0.8f * t)) * Mathf.Clamp(1.0f - ((t - 0.55f) / 0.45f), 0.0f, 1.0f);
+            puff.Node.Scale = Vector3.One * Mathf.Max(0.001f, scale);
+            puff.Node.Visible = puff.Life > 0.0f;
+        }
     }
 
     /// <summary>Скрывает/показывает собранную интерактивную точку.</summary>
@@ -420,8 +523,10 @@ public partial class SurfaceWorldView : Node3D
     }
 
     /// <summary>
-    /// Ставит камеру от третьего лица за колобком по рысканию/тангажу камеры; камера не опускается
-    /// ниже рельефа и плавно поджимается, если упирается в склон.
+    /// Ставит камеру прогулки по чистому кадру <see cref="SurfaceCameraModel"/>: третье лицо за
+    /// плечом (камера не опускается ниже рельефа и поджимается к склону) или первое лицо из визора,
+    /// с плавным переходом между ними, приседом и покачиванием (head bob). Модель колобка в первом
+    /// лице скрывается, чтобы визор и шлем не перекрывали обзор.
     /// </summary>
     /// <param name="camera">Камера полёта.</param>
     /// <param name="x">Координата X колобка, метры.</param>
@@ -429,6 +534,7 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="z">Координата Z колобка, метры.</param>
     /// <param name="yaw">Рыскание камеры, радианы.</param>
     /// <param name="pitch">Наклон камеры (положительный — смотрит вниз), радианы.</param>
+    /// <param name="pose">Кадр камеры (высота глаз, присед, переход вида, покачивание).</param>
     /// <param name="deltaSeconds">Шаг кадра, секунды.</param>
     public void ApplyWalkCamera(
         Camera3D camera,
@@ -437,6 +543,7 @@ public partial class SurfaceWorldView : Node3D
         double z,
         double yaw,
         double pitch,
+        in SurfaceCameraPose pose,
         double deltaSeconds)
     {
         ArgumentNullException.ThrowIfNull(camera);
@@ -445,16 +552,18 @@ public partial class SurfaceWorldView : Node3D
         float cosPitch = Mathf.Cos(fPitch);
         float sinPitch = Mathf.Sin(fPitch);
         Vector3 forward = new(-Mathf.Sin(fYaw) * cosPitch, -sinPitch, -Mathf.Cos(fYaw) * cosPitch);
-        forward = forward.Normalized();
+        forward = forward.LengthSquared() > 1e-8f ? forward.Normalized() : new Vector3(0.0f, 0.0f, -1.0f);
         Vector3 right = new(Mathf.Cos(fYaw), 0.0f, -Mathf.Sin(fYaw));
-        Vector3 pivot = new((float)x, (float)y + PlayerPivotHeight, (float)z);
+        float dt = Mathf.Clamp((float)deltaSeconds, 0.0f, 0.05f);
+        float crouch = Mathf.Clamp((float)pose.Crouch01, 0.0f, 1.0f);
+
+        // Третье лицо: плечо + поджатие к рельефу (как в хабе станции).
+        Vector3 pivot = new((float)x, (float)y + PlayerPivotHeight - (PlayerCrouchPivotDrop * crouch), (float)z);
         Vector3 target = pivot + (right * PlayerCameraShoulder);
         Vector3 desired = target - (forward * PlayerCameraDistance);
-
         float allowed = PlayerCameraDistance;
         if (_layout != null)
         {
-            // Та же логика, что у стен в хабе: не даём камере уйти под рельеф по лучу от плеча.
             const int steps = 6;
             for (int i = 1; i <= steps; i++)
             {
@@ -470,24 +579,55 @@ public partial class SurfaceWorldView : Node3D
             }
         }
 
-        float dt = Mathf.Clamp((float)deltaSeconds, 0.0f, 0.05f);
         _cameraDistance = allowed < _cameraDistance
             ? allowed
             : Mathf.Lerp(_cameraDistance, allowed, 1.0f - Mathf.Exp(-6.0f * dt));
-        Vector3 position = target - (forward * _cameraDistance);
+        Vector3 thirdPerson = target - (forward * _cameraDistance);
         if (_layout != null)
         {
-            float groundAtCamera = (float)_layout.WalkableHeight(position.X, position.Z) + 0.32f;
-            if (position.Y < groundAtCamera)
+            float groundAtCamera = (float)_layout.WalkableHeight(thirdPerson.X, thirdPerson.Z) + 0.32f;
+            if (thirdPerson.Y < groundAtCamera)
             {
-                position.Y = groundAtCamera;
+                thirdPerson.Y = groundAtCamera;
             }
         }
 
-        camera.GlobalTransform = new Transform3D(Basis.LookingAt(forward, Vector3.Up), position);
-        camera.Fov = 68.0f;
-        camera.Near = 0.10f;
+        // Первое лицо: глаза в визоре, небольшой вынос вперёд и покачивание от скорости.
+        var eyeBase = new Vector3((float)x, (float)y + (float)pose.EyeHeightMeters, (float)z);
+        Vector3 eye = eyeBase
+            + (forward * FirstPersonForwardOffset)
+            + (Vector3.Up * (float)pose.BobVerticalMeters)
+            + (right * (float)pose.BobLateralMeters);
+        if (_layout != null)
+        {
+            float groundAtEye = (float)_layout.WalkableHeight(eye.X, eye.Z) + 0.20f;
+            if (eye.Y < groundAtEye)
+            {
+                eye.Y = groundAtEye;
+            }
+        }
+
+        // Покачивание головы слегка переносится и на третье лицо (меньше: камера дальше от головы).
+        Vector3 bobbed = thirdPerson + (Vector3.Up * (float)(pose.BobVerticalMeters * 0.45))
+            + (right * (float)(pose.BobLateralMeters * 0.45));
+        float blend = Mathf.Clamp((float)pose.ViewBlend01, 0.0f, 1.0f);
+        float eased = blend * blend * (3.0f - (2.0f * blend));
+        Vector3 position = bobbed.Lerp(eye, eased);
+
+        Basis thirdBasis = Basis.LookingAt(forward, Vector3.Up);
+        Basis firstBasis = thirdBasis.Rotated(forward, (float)pose.BobRollRadians);
+        Quaternion rotation = thirdBasis.GetRotationQuaternion()
+            .Slerp(firstBasis.GetRotationQuaternion(), eased);
+        camera.GlobalTransform = new Transform3D(new Basis(rotation), position);
+        camera.Fov = Mathf.Lerp(ThirdPersonFov, FirstPersonFov, eased);
+        camera.Near = Mathf.Lerp(ThirdPersonNear, FirstPersonNear, eased);
         camera.Far = SurfaceFarPlane;
+
+        if (_playerRoot != null && IsInstanceValid(_playerRoot))
+        {
+            // В первом лице модель заслоняет визор: прячем её, как только вид почти переключился.
+            _playerRoot.Visible = _playerVisibleRequested && !pose.IsFirstPersonView;
+        }
     }
 
     /// <summary>Сбрасывает сглаживание камеры прогулки (при входе в режим).</summary>
@@ -1119,6 +1259,84 @@ public partial class SurfaceWorldView : Node3D
         }
     }
 
+    private void BuildStepPuffs(SurfaceLook look)
+    {
+        if (_builtRoot is null)
+        {
+            return;
+        }
+
+        var puffRoot = new Node3D { Name = "StepPuffs" };
+        _builtRoot.AddChild(puffRoot);
+        _puffs.Clear();
+        _puffIndex = 0;
+        int pool = _lowSpec ? 4 : StepPuffPoolSize;
+        for (int i = 0; i < pool; i++)
+        {
+            var node = new MeshInstance3D
+            {
+                Name = $"StepPuff{i}",
+                Mesh = new SphereMesh { Radius = 0.5f, Height = 1.0f, RadialSegments = 5, Rings = 2 },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Visible = false,
+            };
+            puffRoot.AddChild(node);
+            _puffs.Add(new StepPuff { Node = node });
+        }
+
+        _puffMaterials.Clear();
+        foreach (SurfaceGroundKind kind in Enum.GetValues<SurfaceGroundKind>())
+        {
+            _puffMaterials[kind] = Unshaded(PuffColor(kind, look));
+        }
+    }
+
+    /// <summary>Цвет пыли/брызг/искр для грунта: берётся из палитры биома, а не из констант.</summary>
+    private static Color PuffColor(SurfaceGroundKind kind, SurfaceLook look) => kind switch
+    {
+        SurfaceGroundKind.Sand => look.High.Lerp(new Color(0.85f, 0.76f, 0.52f), 0.55f),
+        SurfaceGroundKind.Ice => new Color(0.86f, 0.94f, 1.0f),
+        SurfaceGroundKind.Grass => look.Mid.Lerp(new Color(0.45f, 0.78f, 0.36f), 0.45f),
+        SurfaceGroundKind.Water => look.Low.Lerp(new Color(0.82f, 0.92f, 1.0f), 0.60f),
+        SurfaceGroundKind.Metal => new Color(1.0f, 0.82f, 0.42f),
+        SurfaceGroundKind.Lava => look.Emissive.Lightened(0.35f),
+        SurfaceGroundKind.Acid => look.Emissive.Lightened(0.15f),
+        _ => look.High.Lerp(new Color(0.62f, 0.58f, 0.54f), 0.55f),
+    };
+
+    private void SpawnStepPuff(
+        double x,
+        double y,
+        double z,
+        double facingYaw,
+        SurfaceGroundKind ground,
+        int variant,
+        bool sprinting)
+    {
+        if (_puffs.Count == 0 || !_puffMaterials.TryGetValue(ground, out StandardMaterial3D? material))
+        {
+            return;
+        }
+
+        StepPuff puff = _puffs[_puffIndex % _puffs.Count];
+        _puffIndex++;
+        // Разлёт — назад-вбок от носка: пыль уходит за идущим, брызги/искры взлетают выше.
+        float side = (variant % 2 == 0) ? 1.0f : -1.0f;
+        Vector3 back = new(-Mathf.Sin((float)facingYaw), 0.0f, -Mathf.Cos((float)facingYaw));
+        Vector3 lateral = new(Mathf.Cos((float)facingYaw), 0.0f, -Mathf.Sin((float)facingYaw));
+        bool splash = SurfaceGroundModel.IsSplash(ground);
+        float spread = (float)SurfaceGroundModel.LoudnessFactor(ground);
+        float drift = (sprinting ? 0.42f : 0.26f) * spread;
+        puff.Origin = new Vector3((float)x, (float)y + 0.04f, (float)z) + (back * 0.18f);
+        puff.Drift = (back * drift) + (lateral * (0.12f * side)) + (Vector3.Up * (splash ? 0.9f : 0.18f));
+        puff.Scale = (sprinting ? 0.20f : 0.15f) * (splash ? 0.85f : 1.0f) * (0.85f + (0.1f * variant));
+        puff.Life = StepPuffSeconds;
+        puff.Node.MaterialOverride = material;
+        puff.Node.Position = puff.Origin;
+        puff.Node.Scale = Vector3.One * puff.Scale;
+        puff.Node.Visible = true;
+    }
+
     private void BuildPlayerRig()
     {
         if (_builtRoot is null)
@@ -1266,6 +1484,23 @@ public partial class SurfaceWorldView : Node3D
 
         bool lightOn = Mathf.Sin(time * 6.5f) > -0.25f;
         rig.AntennaLight.Scale = lightOn ? Vector3.One : new Vector3(1.0f, 0.35f, 1.0f);
+
+        if (_crouchBlend > 0.01f)
+        {
+            // Присед: корпус ниже, ноги короче (шаг мелкий), руки чуть вперёд — «крадётся».
+            float c = Mathf.Clamp(_crouchBlend, 0.0f, 1.0f);
+            rig.Torso.Position -= new Vector3(0.0f, 0.16f * c, 0.0f);
+            rig.Torso.Rotation = new Vector3(rig.Torso.Rotation.X + (0.16f * c), rig.Torso.Rotation.Y, rig.Torso.Rotation.Z);
+            rig.LegL.Scale = new Vector3(1.0f, 1.0f - (0.38f * c), 1.0f);
+            rig.LegR.Scale = rig.LegL.Scale;
+            rig.ArmL.Rotation = new Vector3(rig.ArmL.Rotation.X - (0.22f * c), rig.ArmL.Rotation.Y, rig.ArmL.Rotation.Z);
+            rig.ArmR.Rotation = new Vector3(rig.ArmR.Rotation.X - (0.22f * c), rig.ArmR.Rotation.Y, rig.ArmR.Rotation.Z);
+        }
+        else
+        {
+            rig.LegL.Scale = Vector3.One;
+            rig.LegR.Scale = Vector3.One;
+        }
     }
 
     // ----------------------------------------------------------------------------------------

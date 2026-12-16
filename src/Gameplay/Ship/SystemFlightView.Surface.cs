@@ -33,6 +33,14 @@ public partial class SystemFlightView
     private SurfaceLayout? _surfaceLayout;
     private SurfaceAnchor? _surfaceAnchor;
     private readonly SurfacePresence _surfacePresence = new();
+    private readonly SurfaceCameraModel _surfaceCamera = new();
+    private readonly SurfaceFootstepTracker _surfaceFootsteps = new();
+    private readonly SurfaceStealthModel _surfaceStealth = new();
+    private readonly SurfaceStaminaModel _surfaceStamina = new();
+    private SurfaceGroundKind _surfaceGround = SurfaceGroundKind.Stone;
+    private double _surfaceFallSpeed;
+    private double _surfaceBreathTimer;
+    private bool _surfaceSneaking;
     private int _surfaceBodyIndex = -1;
     private ulong _surfacePlanetSeed;
     private ulong _surfaceSiteSeed;
@@ -331,11 +339,19 @@ public partial class SystemFlightView
         _flightInputSuppressed = false;
         ReleaseFlightControls();
         _surfaceLookDelta = Vector2.Zero;
-        _surfaceToast = "Вы вышли из корабля. " + SurfaceHudFormatter.Prompt(
-            "у люка — вернуться",
-            InputAction.UiInteract,
-            Controls.HintDevice,
-            Controls.AsciiFallback);
+        _surfaceFootsteps.Reset();
+        _surfaceStealth.Reset();
+        _surfaceStamina.Reset();
+        _surfaceCamera.SnapToMode();
+        _surfaceFallSpeed = 0.0;
+        _surfaceBreathTimer = 0.0;
+        _surfaceSneaking = false;
+        _surfaceGround = SurfaceGroundKind.Stone;
+        _surfaceWorld.StopSurfaceAudio();
+        _surfaceToast = "Вы вышли из корабля. "
+            + SurfaceHudFormatter.Prompt("у люка — вернуться", InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
+            + " · " + SurfaceHudFormatter.Prompt("вид", InputAction.SurfaceView, Controls.HintDevice, Controls.AsciiFallback)
+            + " · " + SurfaceHudFormatter.Prompt("покачивание", InputAction.SurfaceHeadBob, Controls.HintDevice, Controls.AsciiFallback);
         _surfaceToastTimer = SurfaceToastSeconds;
         _surfaceWorld.ResetWalkCamera();
         foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
@@ -387,7 +403,9 @@ public partial class SystemFlightView
         _lastWalkInput = default;
         _surfaceToast = string.Empty;
         _surfaceToastTimer = 0.0;
+        _surfaceSneaking = false;
         _surfaceWorld?.SetPlayerVisible(false);
+        _surfaceWorld?.StopSurfaceAudio();
         if (_surfaceHud is not null)
         {
             _surfaceHud.Active = false;
@@ -422,6 +440,20 @@ public partial class SystemFlightView
             return;
         }
 
+        if (Controls.PressedOnce(InputAction.SurfaceView))
+        {
+            ToggleSurfaceView();
+        }
+
+        if (Controls.PressedOnce(InputAction.SurfaceHeadBob))
+        {
+            _surfaceCamera.HeadBobEnabled = !_surfaceCamera.HeadBobEnabled;
+            _surfaceToast = _surfaceCamera.HeadBobEnabled
+                ? "Покачивание камеры включено."
+                : "Покачивание камеры выключено.";
+            _surfaceToastTimer = 2.0;
+        }
+
         if (Controls.PressedOnce(InputAction.FlightLand))
         {
             _surfaceToast = "Сначала вернитесь в корабль: "
@@ -449,6 +481,22 @@ public partial class SystemFlightView
         {
             _surfacePresence.QueueJump();
         }
+    }
+
+    /// <summary>Переключает вид прогулки между первым и третьим лицом и сообщает об этом в HUD.</summary>
+    private void ToggleSurfaceView()
+    {
+        _surfaceCamera.ToggleView();
+        bool firstPerson = _surfaceCamera.Mode == SurfaceViewMode.FirstPerson;
+        _surfaceToast = (firstPerson ? "Вид: первое лицо" : "Вид: третье лицо")
+            + " · " + SurfaceHudFormatter.Prompt(
+                firstPerson ? "третье лицо" : "первое лицо",
+                InputAction.SurfaceView,
+                Controls.HintDevice,
+                Controls.AsciiFallback);
+        _surfaceToastTimer = 2.0;
+        Controls.Vibrate(0.12f, 0.06f, 0.06f);
+        Log.Info("SystemFlightView", $"Вид прогулки переключён: {_surfaceCamera.Mode}.");
     }
 
     /// <summary>Применяет взаимодействие с кораблём или точкой участка и показывает уведомление.</summary>
@@ -530,12 +578,16 @@ public partial class SystemFlightView
         float rawX = Controls.Axis(InputAction.MoveLeft, InputAction.MoveRight);
         float rawForward = Controls.Axis(InputAction.MoveBack, InputAction.MoveForward);
         StationMove move = FlightInputMath.StationMove(rawX, rawForward, settings);
+        // Красться — удержание Ctrl/Down (контекст поверхности): бег и присед взаимоисключающи.
+        bool sneaking = !blocked && Controls.IsPressed(InputAction.SurfaceSneak);
+        _surfaceSneaking = sneaking;
         var input = new SurfaceWalkInput(
             blocked ? 0.0 : move.X,
             blocked ? 0.0 : move.Forward,
             _surfacePresence.CameraYaw,
-            !blocked && Controls.IsPressed(InputAction.Sprint),
-            !blocked && _surfacePresence.JumpQueued);
+            !blocked && !sneaking && Controls.IsPressed(InputAction.Sprint),
+            !blocked && _surfacePresence.JumpQueued,
+            sneaking);
         _surfacePresence.JumpQueued = false;
         SendWalkInput(input);
         WalkerSnapshot walker = present.Expedition.Walker;
@@ -545,7 +597,9 @@ public partial class SystemFlightView
         }
 
         _surfaceAnimClock += delta;
+        UpdateSurfaceMotion(walker, delta, blocked);
         _surfaceWorld.Advance(present.SimTime, delta);
+        SurfaceCameraPose pose = _surfaceCamera.Pose();
         _surfaceWorld.UpdatePlayer(
             walker.X,
             walker.Y,
@@ -554,7 +608,8 @@ public partial class SystemFlightView
             walker.HorizontalSpeed,
             walker.Grounded,
             walker.VelocityY,
-            delta);
+            delta,
+            pose.Crouch01);
         _surfaceWorld.ApplyWalkCamera(
             _camera,
             walker.X,
@@ -562,6 +617,7 @@ public partial class SystemFlightView
             walker.Z,
             _surfacePresence.CameraYaw,
             _surfacePresence.CameraPitch,
+            pose,
             delta);
         if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
         {
@@ -572,6 +628,63 @@ public partial class SystemFlightView
         UpdateSurfaceHud(present, currentSnapshot, target);
         _landingOverlay.HideOverlay();
         UpdateFlightAudio(currentSnapshot, delta);
+    }
+
+    /// <summary>
+    /// Продвигает камеру, шум/дыхание и звук шагов прогулки от текущей позы колобка: тип грунта,
+    /// первое/третье лицо, присед, шаги по поверхности и тяжёлый вдох при усталости.
+    /// </summary>
+    /// <param name="walker">Поза пилота на участке из снимка.</param>
+    /// <param name="delta">Шаг кадра, секунды.</param>
+    /// <param name="blocked">Открыто ли модальное окно/пауза (движение и звук стоят).</param>
+    private void UpdateSurfaceMotion(WalkerSnapshot walker, double delta, bool blocked)
+    {
+        if (_surfaceLayout is null || _surfaceWorld is null)
+        {
+            return;
+        }
+
+        float dt = (float)Math.Clamp(delta, 0.0, SurfaceWalker.MaxStepSeconds);
+        _surfaceGround = SurfaceGroundModel.KindAt(_surfaceLayout, walker.X, walker.Z);
+        if (!walker.Grounded)
+        {
+            _surfaceFallSpeed = Math.Min(_surfaceFallSpeed, walker.VelocityY);
+        }
+
+        _surfaceCamera.Advance(delta, walker.HorizontalSpeed, walker.Grounded, _surfaceSneaking);
+        _surfaceStealth.Advance(delta, walker.HorizontalSpeed, walker.Grounded, _surfaceSneaking, _surfaceGround);
+        _surfaceStamina.Advance(delta, walker.HorizontalSpeed, walker.Grounded, _surfaceSneaking);
+
+        if (blocked)
+        {
+            // На паузе/в модальном окне шаги не считаем и не копим дистанцию.
+            _surfaceFootsteps.Reset();
+            return;
+        }
+
+        if (_surfaceFootsteps.Update(
+                dt,
+                (float)walker.HorizontalSpeed,
+                walker.Grounded,
+                (float)_surfaceFallSpeed,
+                _surfaceSneaking,
+                _surfaceGround,
+                out SurfaceStepEvent step))
+        {
+            _surfaceWorld.PlayStep(walker.X, walker.Y, walker.Z, walker.FacingYaw, step);
+        }
+
+        if (walker.Grounded)
+        {
+            _surfaceFallSpeed = 0.0;
+        }
+
+        _surfaceBreathTimer -= delta;
+        if (_surfaceStamina.IsWinded && _surfaceBreathTimer <= 0.0)
+        {
+            _surfaceWorld.PlayBreath((float)_surfaceStamina.Breath01);
+            _surfaceBreathTimer = _surfaceStamina.BreathIntervalSeconds;
+        }
     }
 
     /// <summary>Обновляет HUD прогулки по поверхности (координаты, таймер смены, находки, промпт, уведомление).</summary>
@@ -619,6 +732,13 @@ public partial class SystemFlightView
             ? SurfaceHudFormatter.Prompt(DescribeTarget(candidate), InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
             : string.Empty;
         _surfaceHud.HintLine = SurfaceHudFormatter.ControlsHint(Controls.HintDevice, Controls.AsciiFallback);
+        _surfaceHud.StealthLine = SurfaceHudFormatter.StealthLine(
+            _surfaceCamera.Mode == SurfaceViewMode.FirstPerson,
+            _surfaceSneaking,
+            _surfaceStealth.AudibleRadiusMeters,
+            _surfaceGround);
+        _surfaceHud.Sneaking = _surfaceSneaking;
+        _surfaceHud.Breath01 = (float)_surfaceStamina.Breath01;
         _surfaceHud.Toast = _surfaceToast;
         _surfaceHud.ToastAlpha = _surfaceToastTimer <= 0.0
             ? 0f
@@ -684,5 +804,6 @@ public partial class SystemFlightView
         }
 
         _surfaceWorld?.SetPlayerVisible(false);
+        _surfaceWorld?.StopSurfaceAudio();
     }
 }

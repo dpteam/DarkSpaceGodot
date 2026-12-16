@@ -161,7 +161,8 @@ public class InputBindingTableTests
     {
         InputAction? conflict = BindingTable.FindConflict(InputAction.FlightCascade, Binding.Key(KeyId.X));
         Assert.Equal(InputAction.FlightSupercruise, conflict);
-        Assert.Null(BindingTable.FindConflict(InputAction.FlightCascade, Binding.Key(KeyId.Z)));
+        // Z теперь занят переключением вида на поверхности, поэтому свободную привязку берём из мыши.
+        Assert.Null(BindingTable.FindConflict(InputAction.FlightCascade, Binding.Mouse(MouseButtonId.Middle)));
     }
 
     private static void AssertPhysicalKey(InputAction action, params KeyId[] keys)

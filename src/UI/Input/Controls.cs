@@ -36,6 +36,9 @@ public partial class Controls : Node
         InputAction.PhotoMode,
         InputAction.ShipInterior,
         InputAction.Inventory,
+        InputAction.SurfaceView,
+        InputAction.SurfaceSneak,
+        InputAction.SurfaceHeadBob,
     };
 
     private static readonly InputAction[] RepeatableActions =

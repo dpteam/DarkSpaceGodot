@@ -101,6 +101,15 @@ public enum InputAction
 
     /// <summary>Личный рюкзак, склад корабля и изготовление предметов.</summary>
     Inventory,
+
+    /// <summary>Переключение вида от первого/третьего лица в прогулке по поверхности.</summary>
+    SurfaceView,
+
+    /// <summary>Красться (присед) в прогулке по поверхности: тише, медленнее, ниже камера.</summary>
+    SurfaceSneak,
+
+    /// <summary>Включить/выключить покачивание камеры (head bob) в прогулке по поверхности.</summary>
+    SurfaceHeadBob,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -183,6 +192,9 @@ public static class InputActionNames
         InputAction.PhotoMode => "photo_mode",
         InputAction.ShipInterior => "ship_interior",
         InputAction.Inventory => "inventory",
+        InputAction.SurfaceView => "surface_view",
+        InputAction.SurfaceSneak => "surface_sneak",
+        InputAction.SurfaceHeadBob => "surface_head_bob",
         _ => action.ToString().ToLowerInvariant(),
     };
 
