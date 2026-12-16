@@ -389,7 +389,7 @@ MaxEnergy, Effect, Description`. Правила стаков: ресурсы —
 
 > **Обновление 2026-12-16 (Phase 1).** Пункты 1–4 ниже уже сделаны: модуль подключён к
 > `WorldSimulation`/`SimulationSnapshot`/`SnapshotDigest` (схема **v9**, golden
-> `8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff`), появились команды
+> `7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee`), появились команды
 > `ExpeditionCommand`/`SurfaceMoveCommand` с кодеком и политикой ролей, панель рюкзака `I`
 > с быстрыми слотами и HUD скафандра, а `ExpeditionSaveState` вошёл в `SaveGame` v2 с миграцией.
 > Что осталось — роверы, оружие/броня, боевые правила, климатическая модель, экран смерти:
@@ -453,7 +453,7 @@ MaxEnergy, Effect, Description`. Правила стаков: ресурсы —
 - `ExpeditionSnapshot` (рюкзак, склад, быстрые слоты, инструмент, скафандр, прогулка, среда, маска
   добычи, `Revision`) стало полем `SimulationSnapshot.Expedition`; digest — **v9**
   (`darkspace-snapshot-v9`, 12 знаков), reviewed golden
-  `8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff`.
+  `7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee`.
 - Команды `ExpeditionCommand` (10 действий) и `SurfaceMoveCommand` проходят через `CommandCodec`,
   `NetCommandHelper` и `RolePolicy` (роль Пилот), UI шлёт только намерения.
 - Сбор узлов (`SurfaceYield`): биомный бросок по `(тип, siteSeed, index)`, тир инструмента и режим,

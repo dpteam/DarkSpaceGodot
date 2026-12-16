@@ -29,7 +29,7 @@
    (порог урона 30), температура тела, погода и токсины площадки. Ноль здоровья — fail-forward
    эвакуация в медотсек с потерей 25–50 % добычи; трюм при этом цел.
 6. **Снимок/digest:** `SimulationSnapshot.Expedition`, схема `darkspace-snapshot-v9`,
-   reviewed golden `8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff`.
+   reviewed golden `7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee`.
 7. **Сохранения:** `SaveGame.CurrentVersion = 2`, `ExpeditionSaveState` (инвентарь + выработка узлов),
    миграция v1 → v2, автосейв при возврате на борт и при выходе из игры (только одиночная игра).
 8. **Сеть:** команды `Expedition` и `SurfaceMove` в кодеке и в политике ролей; у клиента без прав
@@ -236,7 +236,7 @@ ExpeditionSnapshot в SimulationSnapshot.Expedition → UI, MessageCodec, Snapsh
 - Reviewed golden реплея (`SimulationReplayTests.EliteFlight_MatchesReviewedGolden`):
 
 ```text
-8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff
+7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee
 ```
 
 > Это тот же полётный сценарий, что в v5…v8: физика, топливо и позиция не изменились. Сменились

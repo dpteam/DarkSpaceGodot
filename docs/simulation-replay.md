@@ -221,7 +221,7 @@ state hash.
 Hash v9:
 
 ```text
-8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff
+7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee
 ```
 
 > Hash v9 пересчитан и проверен вручную после добавления поля вылазки `Expedition` (схема
