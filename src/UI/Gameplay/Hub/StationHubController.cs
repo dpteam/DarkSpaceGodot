@@ -684,6 +684,11 @@ public sealed class StationHubController
             return;
         }
 
+        if (_arcade.Snake.Won)
+        {
+            Achievements.Apply(svc => svc.RecordArcadeWin(1, 0));
+        }
+
         Controls.Pop(InputContext.StationModal);
         if (_hub.IsPlaying)
         {
@@ -1238,6 +1243,7 @@ public sealed class StationHubController
 
         _buffetPanel.UpdateState(GameContext.HubCredits, GameContext.HubBuffet, notice, false);
         AudioDirector.PlayUi(UiCue.Confirm, -2f);
+        Achievements.Apply(svc => svc.RecordBuffetVisit(1, 0));
         Refresh(force: true);
     }
 

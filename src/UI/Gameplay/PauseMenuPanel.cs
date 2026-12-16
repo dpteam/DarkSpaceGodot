@@ -145,6 +145,7 @@ public partial class PauseMenuPanel : Control
         LoadAction,
         Settings,
         Guide,
+        Achievements,
         Wanted,
         FinishRun,
         Leave,
@@ -168,6 +169,7 @@ public partial class PauseMenuPanel : Control
     private SettingsPanel? _settings;
     private GuidePanel? _guide;
     private WantedPanel? _wantedPanel;
+    private AchievementPanel? _achievementsPanel;
     private WantedSession? _wanted;
 
     /// <summary>
@@ -208,7 +210,7 @@ public partial class PauseMenuPanel : Control
 
     /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или слоты).</summary>
     public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false)
-        || (_wantedPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false);
+        || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false);
 
     /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
     public event Action? ResumeRequested;
@@ -442,7 +444,7 @@ public partial class PauseMenuPanel : Control
 
         // Настройки, путеводитель и слоты — модальные дочерние оверлеи: их ввод обрабатывают они сами.
         if (_settings is { IsOpen: true } || _guide is { IsOpen: true }
-            || _wantedPanel is { IsOpen: true } || _slots is { IsOpen: true })
+            || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true } || _slots is { IsOpen: true })
         {
             _touch.Reset();
             if (_guide is { IsOpen: true })
@@ -886,8 +888,14 @@ public partial class PauseMenuPanel : Control
 
     private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
 
+    /// <summary>Шаг строки списка: при 10+ пунктах уплотняется, чтобы панель влезала в 480 px.</summary>
+    private float ItemStride => _items.Count > 9 ? 28f : ItemHeight + ItemGap;
+
+    /// <summary>Высота прямоугольника пункта (уплотняется вместе с шагом).</summary>
+    private float ItemBoxHeight => _items.Count > 9 ? 25f : ItemHeight;
+
     /// <summary>Высота списка пунктов (растёт с новыми пунктами: сохранение/загрузка).</summary>
-    private float ItemsHeight => _items.Count * (ItemHeight + ItemGap);
+    private float ItemsHeight => _items.Count * ItemStride;
 
     /// <summary>Строка описания выбранного пункта под списком.</summary>
     private float DescriptionBaseline => ItemsTopOffset + ItemsHeight + DescriptionGapFromItems;
@@ -910,8 +918,8 @@ public partial class PauseMenuPanel : Control
         }
 
         Rect2 panel = GetPanelRect(size);
-        float top = panel.Position.Y + ItemsTopOffset + (index * (ItemHeight + ItemGap));
-        return new Rect2(panel.Position.X + ItemInsetX, top, panel.Size.X - (ItemInsetX * 2f), ItemHeight);
+        float top = panel.Position.Y + ItemsTopOffset + (index * ItemStride);
+        return new Rect2(panel.Position.X + ItemInsetX, top, panel.Size.X - (ItemInsetX * 2f), ItemBoxHeight);
     }
 
     private Rect2 GetConfirmRect(bool yes)
@@ -993,6 +1001,10 @@ public partial class PauseMenuPanel : Control
                 OpenGuide();
                 break;
 
+            case PauseItem.Achievements:
+                OpenAchievements();
+                break;
+
             case PauseItem.Wanted:
                 OpenWanted();
                 break;
@@ -1039,6 +1051,7 @@ public partial class PauseMenuPanel : Control
 
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
+        _items.Add(PauseItem.Achievements);
         if (_wanted is not null)
         {
             _items.Add(PauseItem.Wanted);
@@ -1061,6 +1074,7 @@ public partial class PauseMenuPanel : Control
         PauseItem.LoadAction => _mode == PauseMenuMode.Single ? "Загрузить" : "Загрузить (только одиночная)",
         PauseItem.Settings => "Настройки",
         PauseItem.Guide => "Путеводитель",
+        PauseItem.Achievements => "Достижения",
         PauseItem.Wanted => "Розыск",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Завершить смену сейчас (только хост)"
@@ -1092,6 +1106,7 @@ public partial class PauseMenuPanel : Control
             : "Загрузка мира — только в одиночной игре: мир принадлежит хосту.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
+        PauseItem.Achievements => "Открытые достижения, награды и прогресс пилота.",
         PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Только хост может завершить смену в сетевой игре."
@@ -1127,6 +1142,7 @@ public partial class PauseMenuPanel : Control
         {
             PauseItem.SaveAction => !_saveDecision.Allowed ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.LoadAction => _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.TextDim,
+            PauseItem.Achievements => RunUiFormat.Cyan,
             PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
             PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
@@ -1150,9 +1166,10 @@ public partial class PauseMenuPanel : Control
                     RunUiFormat.Green);
             }
 
+            float baseline = _items.Count > 9 ? 18f : ItemBaselineOffset;
             DrawString(
                 font,
-                new Vector2(rect.Position.X + 10f, rect.Position.Y + ItemBaselineOffset),
+                new Vector2(rect.Position.X + 10f, rect.Position.Y + baseline),
                 selected ? "▸" : " ",
                 HorizontalAlignment.Left,
                 -1f,
@@ -1160,7 +1177,7 @@ public partial class PauseMenuPanel : Control
                 RunUiFormat.Green);
             DrawString(
                 font,
-                new Vector2(rect.Position.X + ItemLabelInsetX, rect.Position.Y + ItemBaselineOffset),
+                new Vector2(rect.Position.X + ItemLabelInsetX, rect.Position.Y + baseline),
                 RunUiFormat.FitSingleLine(font, ItemLabel(_items[i]), rect.Size.X - ItemLabelInsetX - 10f, ItemFontSize),
                 HorizontalAlignment.Left,
                 -1f,
@@ -1482,6 +1499,11 @@ public partial class PauseMenuPanel : Control
             CloseWanted();
         }
 
+        if (_achievementsPanel is { IsOpen: true })
+        {
+            CloseAchievements();
+        }
+
         if (_guide is { IsOpen: true })
         {
             CloseGuide();
@@ -1554,6 +1576,50 @@ public partial class PauseMenuPanel : Control
         }
 
         AudioDirector.PlayUi(UiCue.PanelClose);
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// Открывает экран «Достижения» поверх паузы: ввод уходит в панель, полёт остаётся заблокированным.
+    /// </summary>
+    private void OpenAchievements()
+    {
+        EnsureAchievementsPanel();
+        if (_achievementsPanel is null)
+        {
+            return;
+        }
+
+        _achievementsPanel.Open();
+        Controls.Push(InputContext.MenuModal);
+    }
+
+    private void EnsureAchievementsPanel()
+    {
+        if (_achievementsPanel is not null)
+        {
+            return;
+        }
+
+        _achievementsPanel = new AchievementPanel { Name = "PauseAchievements" };
+        AddChild(_achievementsPanel);
+        _achievementsPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _achievementsPanel.CloseRequested += CloseAchievements;
+    }
+
+    private void CloseAchievements()
+    {
+        if (_achievementsPanel is not { IsOpen: true })
+        {
+            return;
+        }
+
+        _achievementsPanel.Close();
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+
         QueueRedraw();
     }
 

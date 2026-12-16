@@ -450,6 +450,10 @@ public partial class SystemFlightView
         if (IsInsideTree() && _photoOpen && _photoOverlay is not null && serial == _photoCaptureSerial)
         {
             _photoOverlay.EndCapture(ok, message);
+            if (ok)
+            {
+                RecordAchievementPhoto();
+            }
         }
     }
 
