@@ -251,6 +251,8 @@ public partial class SystemFlightView : Node3D
         }
 
         Controls.SetFlightMode(CurrentFlightMode);
+        // Розыск Phase 1: локальная сессия после выбора системы/сети (сид и юрисдикция уже известны).
+        InitializeWanted();
         _lastHelpText = Controls.FlightHelpCompact();
         _help.Text = _lastHelpText;
         SetupSeamlessWorld();
@@ -1286,6 +1288,9 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        // Розыск идёт по тем же игровым секундам, что и мир (на паузе в одиночной игре часы стоят).
+        AdvanceWanted(delta);
+
         // Выход в главное меню с корня полёта/«Полётного листа»: Esc на клавиатуре — сразу (легаси),
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
         // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
@@ -1489,6 +1494,8 @@ public partial class SystemFlightView : Node3D
             _lastHelpText = helpText;
             _help.Text = helpText;
         }
+
+        UpdateWantedHud(delta);
 
         _warpEffects.UpdateEffect(currentSnapshot, delta);
         _summaryPanel.Snapshot = currentSnapshot;
@@ -1695,6 +1702,8 @@ public partial class SystemFlightView : Node3D
 
         _hubController?.Refresh();
         UpdateHubPresence(delta);
+        AdvanceWanted(delta);
+        UpdateWantedHud(delta);
         if (_currSnapshot is { } current)
         {
             UpdateFlightAudio(current, delta);
@@ -1796,7 +1805,8 @@ public partial class SystemFlightView : Node3D
                 {
                     SendCommand(new BarOrderCommand(1, _commandSequence++, request.ItemId, request.Takeaway));
                 }
-            });
+            },
+            wantedLine: WantedHubLine);
 
         UpdateFlightAudio(latest, 0.0);
         Log.Info(
@@ -2142,6 +2152,7 @@ public partial class SystemFlightView : Node3D
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
         bool runActive = LatestSnapshot?.Run.Status == RunStatus.Active;
+        BindWantedToPause(_pauseMenu);
         _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo(), runActive);
         // Пауза должна быть выше строки экипажа/чата CrewOverlay, добавленного позже остальных.
         _hudLayer.MoveChild(_pauseMenu, _hudLayer.GetChildCount() - 1);
@@ -2388,6 +2399,8 @@ public partial class SystemFlightView : Node3D
         _message = string.Empty;
         _messageTimer = 0.0;
         _runHud.ResetForNewRun();
+        // Новый рейс начинается с чистой репутации у закона: розыск не наследуется между сменами.
+        ResetWantedForNewRun();
         _band = FlightRenderBand.Orbit;
         _bandPlanet = -1;
         _dustBand = FlightRenderBand.Orbit;
@@ -3572,6 +3585,11 @@ public partial class SystemFlightView : Node3D
 
         _stationDockAssistRequested = false;
         ReleaseFlightControls();
+        if (!PassWantedDockGate(latest))
+        {
+            return;
+        }
+
         SendCommand(new DockStationCommand(1, _commandSequence++));
     }
 

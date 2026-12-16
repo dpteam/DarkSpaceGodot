@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Law;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
@@ -84,8 +85,6 @@ public partial class PauseMenuPanel : Control
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
 
     private const float PanelWidth = 376f;
-    private const float PanelHeight = 372f;
-    private const float PanelHeightWithFinishRun = 420f;
     private const float PanelMarginOuter = 3f;
     private const float PanelInnerBorderInset = 6f;
     private const float TitleBaselineOffset = 34f;
@@ -98,8 +97,8 @@ public partial class PauseMenuPanel : Control
     private const float ItemInsetX = 20f;
     private const float ItemLabelInsetX = 24f;
     private const float ItemBaselineOffset = 22f;
-    private const float DescriptionBaselineOffset = 300f;
-    private const float DescriptionBaselineWithFinishRun = 337f;
+    private const float DescriptionGap = 10f;
+    private const float FooterBlockHeight = 72f;
     private const float FooterLineFromBottom = 36f;
     private const float FooterBaselineFromBottom = 16f;
 
@@ -138,6 +137,7 @@ public partial class PauseMenuPanel : Control
         Continue,
         Settings,
         Guide,
+        Wanted,
         FinishRun,
         Leave,
         Quit,
@@ -159,6 +159,36 @@ public partial class PauseMenuPanel : Control
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
     private GuidePanel? _guide;
+    private WantedPanel? _wantedPanel;
+    private WantedSession? _wanted;
+
+    /// <summary>
+    /// Активная сессия розыска (для пункта «Розыск»). <see langword="null"/> — пункт не показывается
+    /// (например, пауза в хабе до старта смены: розыск живёт только внутри рейса).
+    /// </summary>
+    public WantedSession? Wanted
+    {
+        get => _wanted;
+        set
+        {
+            _wanted = value;
+            if (_open)
+            {
+                BuildItems();
+                _selected = Math.Clamp(_selected, 0, Math.Max(0, _items.Count - 1));
+                QueueRedraw();
+            }
+        }
+    }
+
+    /// <summary>Разрешены ли отладочные правонарушения на экране розыска (сеть — нет).</summary>
+    public bool WantedDemosEnabled { get; set; } = true;
+
+    /// <summary>Игрок выбрал способ сброса розыска на экране «Розыск».</summary>
+    public event Action<WantedResetMethod>? WantedResetRequested;
+
+    /// <summary>Игрок нажал отладочное правонарушение на экране «Розыск».</summary>
+    public event Action<WantedPlayerAction>? WantedActionRequested;
 
     /// <summary>
     /// Панель открыта логически (сразу после <c>Open</c>; во время портального
@@ -166,8 +196,8 @@ public partial class PauseMenuPanel : Control
     /// </summary>
     public bool IsOpen => _open;
 
-    /// <summary>Открыт вложенный оверлей («Настройки» или «Путеводитель»).</summary>
-    public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false);
+    /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или «Розыск»).</summary>
+    public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false) || (_wantedPanel?.IsOpen ?? false);
 
     /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
     public event Action? ResumeRequested;
@@ -334,8 +364,8 @@ public partial class PauseMenuPanel : Control
             return;
         }
 
-        // Настройки и путеводитель — модальные дочерние оверлеи: их ввод обрабатывают они сами.
-        if (_settings is { IsOpen: true } || _guide is { IsOpen: true })
+        // Настройки, путеводитель и экран розыска — модальные дочерние оверлеи: их ввод обрабатывают они сами.
+        if (_settings is { IsOpen: true } || _guide is { IsOpen: true } || _wantedPanel is { IsOpen: true })
         {
             _touch.Reset();
             if (_guide is { IsOpen: true })
@@ -771,9 +801,19 @@ public partial class PauseMenuPanel : Control
         QueueRedraw();
     }
 
-    private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
+    /// <summary>Высота панели считается по числу пунктов: пункт «Розыск» появляется в рейсе.</summary>
+    private float CurrentPanelHeight
+    {
+        get
+        {
+            int count = Math.Max(1, _items.Count);
+            return ItemsTopOffset + (count * (ItemHeight + ItemGap)) + DescriptionGap + FooterBlockHeight;
+        }
+    }
 
-    private float CurrentPanelHeight => HasFinishRunItem ? PanelHeightWithFinishRun : PanelHeight;
+    /// <summary>Базовая линия описания выбранного пункта: сразу под последним пунктом списка.</summary>
+    private float DescriptionBaseline
+        => ItemsTopOffset + (_items.Count * (ItemHeight + ItemGap)) + DescriptionGap;
 
     private Rect2 GetPanelRect(Vector2 size) => new(
         (size.X - PanelWidth) * 0.5f,
@@ -863,6 +903,10 @@ public partial class PauseMenuPanel : Control
                 OpenGuide();
                 break;
 
+            case PauseItem.Wanted:
+                OpenWanted();
+                break;
+
             case PauseItem.FinishRun:
                 if (_mode == PauseMenuMode.Client)
                 {
@@ -899,6 +943,11 @@ public partial class PauseMenuPanel : Control
         _items.Add(PauseItem.Continue);
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
+        if (_wanted is not null)
+        {
+            _items.Add(PauseItem.Wanted);
+        }
+
         if (_runActive && !IsStationHub)
         {
             _items.Add(PauseItem.FinishRun);
@@ -913,6 +962,7 @@ public partial class PauseMenuPanel : Control
         PauseItem.Continue => "Продолжить",
         PauseItem.Settings => "Настройки",
         PauseItem.Guide => "Путеводитель",
+        PauseItem.Wanted => WantedLabel(),
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Завершить смену сейчас (только хост)"
             : "Завершить смену сейчас",
@@ -937,6 +987,7 @@ public partial class PauseMenuPanel : Control
             : "Вернуться в полёт — мышь снова захвачена.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
+        PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Только хост может завершить смену в сетевой игре."
             : "Досрочно закрыть смену и открыть «Полётный лист».",
@@ -970,6 +1021,7 @@ public partial class PauseMenuPanel : Control
         return item switch
         {
             PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
+            PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
             PauseItem.Leave => RunUiFormat.Yellow,
             PauseItem.Quit => RunUiFormat.TextDim,
             _ => RunUiFormat.TextMain,
@@ -1013,7 +1065,7 @@ public partial class PauseMenuPanel : Control
         {
             DrawString(
                 font,
-                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + (HasFinishRunItem ? DescriptionBaselineWithFinishRun : DescriptionBaselineOffset)),
+                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaseline),
                 RunUiFormat.FitSingleLine(
                     font,
                     ItemDescription(_items[_selected]),
@@ -1106,7 +1158,7 @@ public partial class PauseMenuPanel : Control
 
         DrawString(
             font,
-            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + (HasFinishRunItem ? DescriptionBaselineWithFinishRun : DescriptionBaselineOffset)),
+            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaseline),
             RunUiFormat.FitSingleLine(font, ItemDescription(LeaveItemForConfirm()), panel.Size.X - (ItemInsetX * 2f), DescriptionFontSize),
             HorizontalAlignment.Left,
             -1f,
@@ -1279,6 +1331,90 @@ public partial class PauseMenuPanel : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Открывает экран «Розыск»: модель строится из сессии розыска (или из хоста через
+    /// <see cref="Wanted"/>), ввод уходит в панель, полёт остаётся заблокированным.
+    /// </summary>
+    private void OpenWanted()
+    {
+        if (_wanted is null && _wantedPanel is null)
+        {
+            AudioDirector.PlayUi(UiCue.Denied);
+            return;
+        }
+
+        EnsureWantedPanel();
+        if (_wantedPanel is null)
+        {
+            return;
+        }
+
+        RefreshWanted();
+        _wantedPanel.DemosEnabled = WantedDemosEnabled;
+        _wantedPanel.Open();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    /// <summary>Пересчитывает модель экрана розыска (после инцидента или попытки сброса).</summary>
+    public void RefreshWanted()
+    {
+        if (_wantedPanel is null)
+        {
+            return;
+        }
+
+        _wantedPanel.Model = _wanted?.Describe();
+        BuildItems();
+        QueueRedraw();
+    }
+
+    private void EnsureWantedPanel()
+    {
+        if (_wantedPanel is not null)
+        {
+            return;
+        }
+
+        _wantedPanel = new WantedPanel { Name = "PauseWanted" };
+        AddChild(_wantedPanel);
+        _wantedPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _wantedPanel.ResetRequested += method => WantedResetRequested?.Invoke(method);
+        _wantedPanel.DemoRequested += action => WantedActionRequested?.Invoke(action);
+        _wantedPanel.CloseRequested += CloseWanted;
+    }
+
+    private void CloseWanted()
+    {
+        if (_wantedPanel is not { IsOpen: true })
+        {
+            return;
+        }
+
+        _wantedPanel.Close();
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        QueueRedraw();
+    }
+
+    private string WantedLabel()
+    {
+        if (_wanted is null)
+        {
+            return "Розыск";
+        }
+
+        int maxLevel = _wanted.Law.Config.MaxLevel;
+        return _wanted.HasWanted
+            ? "Розыск: " + _wanted.Level.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/"
+                + maxLevel.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "Розыск: нет";
+    }
+
     private void CloseSubpanels()
     {
         if (_settings is { IsOpen: true })
@@ -1293,6 +1429,11 @@ public partial class PauseMenuPanel : Control
         if (_guide is { IsOpen: true })
         {
             CloseGuide();
+        }
+
+        if (_wantedPanel is { IsOpen: true })
+        {
+            CloseWanted();
         }
     }
 }

@@ -26,6 +26,17 @@ public sealed class GameSession
     /// <summary>Снаряжение пилота для старта одиночного рейса после «Продолжить».</summary>
     public ExpeditionSaveState? InitialExpedition => _progress?.Expedition;
 
+    /// <summary>
+    /// Сохранённый розыск профиля (JSON модуля права) или <see langword="null"/>, если розыска нет.
+    /// </summary>
+    public string? InitialWantedJson => _progress?.Wanted;
+
+    /// <summary>
+    /// Розыск, который нужно записать вместе со следующим автосохранением вылазки
+    /// (локальное presentation-состояние, аддитивный блок <c>SaveGame.Wanted</c>).
+    /// </summary>
+    internal string? PendingWantedJson { get; set; }
+
     internal void RestoreProgress(SaveGame save) => _progress = save;
 
     // Вызывается последовательно из локального полёта. Не теряем остальные поля ранее загруженного сейва.
@@ -35,6 +46,8 @@ public sealed class GameSession
         save.Expedition = expedition;
         save.Player.Credits = credits;
         save.Player.Health = expedition.Inventory.Survival!.Health;
+        // Розыск не затирается, если в этом вызове его не передали (например, сохранение без сессии).
+        save.Wanted = PendingWantedJson ?? save.Wanted;
         await SaveManager.SaveAsync(save, newWorld: _progress is null).ConfigureAwait(false);
         _progress = save;
     }

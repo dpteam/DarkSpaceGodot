@@ -59,6 +59,7 @@ public partial class SystemFlightView
         EnsureDockedHubPauseUi();
         _hubPauseOpen = true;
         _dockedHub.SetInputBlocked(true);
+        BindWantedToPause(_hubPauseMenu);
         _hubPauseMenu!.OpenForStation(_dockedHub.StationName, PauseMenuModeForNet, PauseSessionInfo(), dockedRun: true);
         Controls.Push(InputContext.Pause);
         Log.Info("SystemFlightView", $"Пауза в доковом хабе станции открыта (режим сети: {_netMode}).");

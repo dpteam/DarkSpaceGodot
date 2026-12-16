@@ -331,6 +331,70 @@ public sealed class WantedResetResult
     }
 }
 
+/// <summary>
+/// Описание способа сброса розыска без выполнения попытки: цена, шанс, риск, кулдаун и причина отказа.
+/// </summary>
+/// <remarks>
+/// Нужно слою представления (панель розыска), чтобы рисовать кнопки «с ценой/шансом/риском/кулдауном»
+/// и честный отказ до нажатия. Состояние системы не меняется: это чистый запрос.
+/// </remarks>
+public sealed class WantedResetOption
+{
+    /// <summary>Способ сброса.</summary>
+    public WantedResetMethod Method { get; }
+
+    /// <summary>Доступен ли способ прямо сейчас (условия, кредиты и кулдаун выполнены).</summary>
+    public bool Available { get; }
+
+    /// <summary>Причина недоступности для UI; пустая строка, если способ доступен.</summary>
+    public string Reason { get; }
+
+    /// <summary>Статус отказа (<see langword="null"/>, если способ доступен).</summary>
+    public WantedResetStatus? Rejection { get; }
+
+    /// <summary>Шанс успеха в permille (0…1000).</summary>
+    public int ChancePermille { get; }
+
+    /// <summary>Стоимость попытки в кредитах (тратится даже при провале, если это предусмотрено правилами).</summary>
+    public long CostCredits { get; }
+
+    /// <summary>Остаток кулдауна в секундах (0 — кулдауна нет или он истёк).</summary>
+    public int CooldownRemainingSeconds { get; }
+
+    /// <summary>Есть ли риск: провал добавит новое доказательство и/или повысит розыск.</summary>
+    public bool Risky { get; }
+
+    /// <summary>Текст последствий провала для UI.</summary>
+    public string RiskText { get; }
+
+    /// <summary>Способ выполняется броском (иначе — детерминированное действие вроде срока/амнистии).</summary>
+    public bool Rolled { get; }
+
+    internal WantedResetOption(
+        WantedResetMethod method,
+        bool available,
+        string reason,
+        WantedResetStatus? rejection,
+        int chancePermille,
+        long costCredits,
+        int cooldownRemainingSeconds,
+        bool risky,
+        string riskText,
+        bool rolled)
+    {
+        Method = method;
+        Available = available;
+        Reason = reason;
+        Rejection = rejection;
+        ChancePermille = chancePermille;
+        CostCredits = costCredits;
+        CooldownRemainingSeconds = cooldownRemainingSeconds;
+        Risky = risky;
+        RiskText = riskText;
+        Rolled = rolled;
+    }
+}
+
 /// <summary>Результат продвижения часов системы розыска.</summary>
 public sealed class WantedAdvanceResult
 {

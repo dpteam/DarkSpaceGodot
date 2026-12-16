@@ -31,6 +31,22 @@ public sealed class SaveGame
     /// <summary>Последняя вылазка. Пока её нет, симуляция выдаёт стартовый набор.</summary>
     public ExpeditionSaveState? Expedition { get; set; }
 
+    /// <summary>
+    /// Локальное состояние розыска (JSON <c>WantedSystem.ToJson</c>) — аддитивный блок Phase 1.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Поле необязательное: старые сохранения его не содержат (<c>null</c>) и читаются как «розыска нет».
+    /// Схема <c>SaveGame</c> при этом не меняется (тот же <see cref="CurrentVersion"/>), потому что блок
+    /// появился как nullable-свойство с игнорированием <c>null</c> в сериализаторе.
+    /// </para>
+    /// <para>
+    /// Хранится именно строка JSON модуля права, чтобы при загрузке пройти проверку версий и
+    /// нормализацию <c>WantedSystem.TryReadJson</c>, а не собирать DTO сырым десериализатором.
+    /// </para>
+    /// </remarks>
+    public string? Wanted { get; set; }
+
     /// <summary>Создаёт новое сохранение с настройками по умолчанию.</summary>
     public static SaveGame CreateNew(string playerName, ulong worldSeed) => new()
     {
