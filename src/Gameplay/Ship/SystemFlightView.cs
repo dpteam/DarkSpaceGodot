@@ -57,8 +57,6 @@ namespace DarkSpace.Gameplay.Ship;
 public partial class SystemFlightView : Node3D
 {
     private const double FixedDelta = 1.0 / 60.0;
-    private const int DustCount = 420;
-    private const int DustCountLowSpec = 240;
     private const float DustStreakMin = 0.85f;
     private const float DustStreakMax = 2.2f;
     // Полоса O (орбита, 1 ед. = 1 а.е.): бокс пыли 0.5 а.е. Размеры искр задаются угловым
@@ -253,6 +251,7 @@ public partial class SystemFlightView : Node3D
         Controls.SetFlightMode(CurrentFlightMode);
         _lastHelpText = Controls.FlightHelpCompact();
         _help.Text = _lastHelpText;
+        SetupSeamlessWorld();
         BuildScene();
         BuildStardust();
         SetupCuriosities();
@@ -799,6 +798,9 @@ public partial class SystemFlightView : Node3D
         float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
         skyMaterial.SetShaderParameter("seed", skySeed);
         skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
+        // Плотность звёзд неба — из привязки качества мира: при 800 звёздах (High School) и на
+        // LowSpec это прежние 0.055, т.е. вид по умолчанию не меняется.
+        skyMaterial.SetShaderParameter("star_density", SeamlessQuality.StarDensity(PlatformProfile.LowSpec));
 
         var sky = new Sky
         {
@@ -1142,7 +1144,9 @@ public partial class SystemFlightView : Node3D
         AddChild(_stationNode);
     }
 
-    private static int ActiveDustCount => PlatformProfile.LowSpec ? DustCountLowSpec : DustCount;
+    // Пыль: LowSpec — прежние 240 частиц, обычный режим — по плотности пыли из настроек качества
+    // (High School → 420, как раньше; Potato/Easy — меньше, Ultra — больше).
+    private int ActiveDustCount => SeamlessQuality.DustParticleCount(PlatformProfile.LowSpec);
 
     private void BuildStardust()
     {
@@ -3822,6 +3826,8 @@ public partial class SystemFlightView : Node3D
         bool surfaceVisible = !overlayOpaque && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress);
         FlightRenderBand band = overlayOpaque || surfaceVisible ? FlightRenderBand.Landing : SelectBand(shipAu, time);
         _currentBand = band;
+        // Бесшовный адаптер: якоря/док, перебазирование floating origin полосы, LOD и план стриминга.
+        StepSeamlessWorld(s, band);
 
         if (overlayOpaque)
         {
@@ -3876,13 +3882,13 @@ public partial class SystemFlightView : Node3D
 
         HideSurfaceScene();
 
-        double unitsPerAu = FlightScaleBands.UnitsPerAu(band);
+        double unitsPerAu = SeamlessUnitsPerAu(band);
         bool orbitBand = band == FlightRenderBand.Orbit;
         bool planetBand = band == FlightRenderBand.Planet;
 
         // Звезда: единичная сфера, масштаб = R★ в единицах полосы; в P она за far-плоскостью и скрыта.
         Vector3D starRelativeAu = Vector3D.Zero - shipAu;
-        _starNode.Position = ToGodot(starRelativeAu * unitsPerAu);
+        _starNode.Position = ToGodot(SeamlessRenderAu(Vector3D.Zero) * unitsPerAu);
         _starNode.Scale = Vector3.One * (float)(_model.StarRadius * unitsPerAu);
         _starNode.Visible = orbitBand;
         if (_starOrbitLight is not null)
@@ -3915,12 +3921,14 @@ public partial class SystemFlightView : Node3D
                 _planetMaterials[i].SetShaderParameter("sun_direction", sunDir);
             }
 
-            bool visible = orbitBand || (planetBand && i == _bandPlanet);
+            // В O видимость планеты решает LOD-политика адаптера (дистанция/угловой размер/настройка
+            // дальности объектов); при настройках по умолчанию все тела системы остаются видны, как раньше.
+            bool visible = (orbitBand && SeamlessBodyVisible(i)) || (planetBand && i == _bandPlanet);
             MeshInstance3D node = _planetNodes[i];
             node.Visible = visible;
             if (visible)
             {
-                node.Position = ToGodot((bodyAu - shipAu) * unitsPerAu);
+                node.Position = ToGodot(SeamlessRenderAu(bodyAu) * unitsPerAu);
                 node.Scale = Vector3.One * (float)(body.Radius * unitsPerAu);
             }
         }
@@ -3942,11 +3950,11 @@ public partial class SystemFlightView : Node3D
         }
 
         // Станция: геометрия в км; видна только в полосе P (в O её заменяет маркер HUD).
-        bool stationVisible = planetBand && _model.HasStation;
+        bool stationVisible = planetBand && _model.HasStation && SeamlessStationVisible;
         _stationNode.Visible = stationVisible;
         if (stationVisible)
         {
-            _stationNode.Position = ToGodot((_model.StationPosition(time) - shipAu) * unitsPerAu);
+            _stationNode.Position = ToGodot(SeamlessRenderAu(_model.StationPosition(time)) * unitsPerAu);
             // Станция медленно вращается вокруг своей оси — визуальный признак жизни.
             // Угол абсолютный от SimTime: накопление RotateY каждый кадр давало квадратичный разгон.
             if (_stationRing is not null)
@@ -4118,6 +4126,13 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        if (_dustPositions.Length == 0)
+        {
+            // Плотность пыли 0 (пресет Potato PC): поле пустое, узел скрыт.
+            _dustNode.Visible = false;
+            return;
+        }
+
         if (_dustBand != _band)
         {
             ResetDustField(_band);
@@ -4225,14 +4240,15 @@ public partial class SystemFlightView : Node3D
             MarkerMargin,
             Mathf.Max(1.0f, viewport.X - (2.0f * MarkerMargin)),
             Mathf.Max(1.0f, viewport.Y - (2.0f * MarkerMargin)));
-        double unitsPerAu = FlightScaleBands.UnitsPerAu(_currentBand);
+        double unitsPerAu = SeamlessUnitsPerAu(_currentBand);
 
         for (int i = 0; i < _model.BodyCount; i++)
         {
-            Vector3D relAu = _model.BodyPosition(i, s.SimTime) - s.Position;
+            Vector3D bodyAu = _model.BodyPosition(i, s.SimTime);
+            Vector3D relAu = bodyAu - s.Position;
             bool isTarget = i == s.TargetBodyIndex;
             AddSkyMarker(
-                ToGodot(relAu * unitsPerAu),
+                ToGodot(SeamlessRenderAu(bodyAu) * unitsPerAu),
                 isTarget,
                 false,
                 (float)relAu.Length,
@@ -4242,10 +4258,11 @@ public partial class SystemFlightView : Node3D
 
         if (_model.HasStation)
         {
-            Vector3D relAu = _model.StationPosition(s.SimTime) - s.Position;
+            Vector3D stationAu = _model.StationPosition(s.SimTime);
+            Vector3D relAu = stationAu - s.Position;
             bool stationTarget = s.TargetBodyIndex == WorldSimulation.StationTargetIndex;
             AddSkyMarker(
-                ToGodot(relAu * unitsPerAu),
+                ToGodot(SeamlessRenderAu(stationAu) * unitsPerAu),
                 stationTarget,
                 true,
                 (float)relAu.Length,

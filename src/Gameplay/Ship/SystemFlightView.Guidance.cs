@@ -177,8 +177,8 @@ public partial class SystemFlightView
 
     private Vector3? ResolveGuidanceWorldPoint(SimulationSnapshot present, GuidanceState state)
     {
-        double unitsPerAu = FlightScaleBands.UnitsPerAu(_currentBand);
-        Vector3D relative;
+        double unitsPerAu = SeamlessUnitsPerAu(_currentBand);
+        Vector3D targetAu;
         if (state.DestinationKind == GuidanceDestinationKind.Station)
         {
             if (!_model.HasStation)
@@ -186,7 +186,7 @@ public partial class SystemFlightView
                 return null;
             }
 
-            relative = _model.StationPosition(present.SimTime) - present.Position;
+            targetAu = _model.StationPosition(present.SimTime);
         }
         else if (state.DestinationKind == GuidanceDestinationKind.Body)
         {
@@ -196,18 +196,19 @@ public partial class SystemFlightView
                 return null;
             }
 
-            relative = _model.BodyPosition(index, present.SimTime) - present.Position;
+            targetAu = _model.BodyPosition(index, present.SimTime);
         }
         else
         {
             return null;
         }
 
-        if (!double.IsFinite(relative.X) || !double.IsFinite(relative.Y) || !double.IsFinite(relative.Z))
+        if (!double.IsFinite(targetAu.X) || !double.IsFinite(targetAu.Y) || !double.IsFinite(targetAu.Z))
         {
             return null;
         }
 
-        return ToGodot(relative * unitsPerAu);
+        // Точка в render-space камеры-в-фокусе из floating origin адаптера (корабль в нуле).
+        return ToGodot(SeamlessRenderAu(targetAu) * unitsPerAu);
     }
 }
