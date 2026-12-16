@@ -64,6 +64,7 @@ public static class PromptFormatter
                 InputAction.EmoteWheel => "V",
                 InputAction.FlightPing => "P",
                 InputAction.PhotoMode => "F9",
+                InputAction.ShipInterior => "K",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -152,6 +153,7 @@ public static class PromptFormatter
                     InputAction.FlightPing => "Guide",
                     InputAction.FlightBoost => "—",
                     InputAction.PhotoMode => "—",
+                    InputAction.ShipInterior => "L3",
                     _ => "?",
                 };
             }
@@ -191,6 +193,7 @@ public static class PromptFormatter
                 InputAction.FlightPing => "Guide",
                 InputAction.FlightBoost => "—",
                 InputAction.PhotoMode => "—",
+                InputAction.ShipInterior => "L3",
                 _ => "?",
             };
         }
@@ -231,6 +234,7 @@ public static class PromptFormatter
             InputAction.FlightPing => "Guide",
             InputAction.FlightBoost => "—",
             InputAction.PhotoMode => "—",
+            InputAction.ShipInterior => "L3",
             _ => "?",
         };
     }
@@ -257,6 +261,7 @@ public static class PromptFormatter
         InputAction.EmoteWheel => "колесо эмоций",
         InputAction.FlightPing => "пинг-маяк",
         InputAction.PhotoMode => "фоторежим",
+        InputAction.ShipInterior => "прогулка по кораблю",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",
@@ -412,9 +417,9 @@ public static class PromptFormatter
 
         return Format(IsGamepad(device)
             ? "{pitch_up} штурвал · {thrust_forward}/{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
-                + "{target_next} цель · {autonav} авто · {land}/{dock} · {guide} все клавиши"
+                + "{target_next} цель · {autonav} авто · {land}/{dock} · {interior} внутрь · {guide} все клавиши"
             : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
-                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {guide} все клавиши",
+                + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {interior} внутрь · {guide} все клавиши",
             device,
             asciiOnly);
     }
@@ -464,6 +469,35 @@ public static class PromptFormatter
             "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
+    }
+
+    /// <summary>Подсказка прогулки внутри корабля (HUD интерьера).</summary>
+    /// <param name="device">Устройство ввода.</param>
+    /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
+    public static string ShipInteriorHint(InputDeviceKind device, bool asciiOnly = false)
+    {
+        if (!IsGamepad(device))
+        {
+            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [Esc] — в кокпит";
+        }
+
+        return Format(
+            "{move_forward} идти · {look_right} смотреть · {sprint} бег · {interact} взаимодействовать · {back} — в кокпит",
+            device,
+            asciiOnly);
+    }
+
+    /// <summary>Подсказка информационной панели интерьера (терминал/пульт/койка/ящик).</summary>
+    /// <param name="device">Устройство ввода.</param>
+    /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
+    public static string ShipInteriorPanelHint(InputDeviceKind device, bool asciiOnly = false)
+    {
+        if (!IsGamepad(device))
+        {
+            return "W/S или [↑]/[↓] — прокрутка · [Esc]/ЛКМ — закрыть";
+        }
+
+        return Format("{pad_v} — прокрутка · {interact}/{back} — закрыть", device, asciiOnly);
     }
 
     /// <summary>Подсказка сцены старта корабля на станции.</summary>
@@ -651,6 +685,7 @@ public static class PromptFormatter
             ["emote"] = InputAction.EmoteWheel,
             ["ping"] = InputAction.FlightPing,
             ["photo"] = InputAction.PhotoMode,
+            ["interior"] = InputAction.ShipInterior,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

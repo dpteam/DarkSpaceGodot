@@ -1,0 +1,1181 @@
+using System;
+using System.Collections.Generic;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
+using DarkSpace.Core.ShipInterior;
+using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Input;
+using Godot;
+
+namespace DarkSpace.Gameplay.Ship;
+
+/// <summary>
+/// Процедурный 3D-интерьер корабля «Утренняя Звезда» (PS1 low-poly, без внешних ассетов):
+/// отсеки (кокпит, коридор, кубрик, трюм, реакторный отсек, шлюз), коллизии, «колобок» игрока
+/// от третьего лица, камера с проверкой стен и освещение. Узел добавляется в дерево только
+/// на время прогулки (<c>SystemFlightView.Interior</c>), поэтому его свет, физика и Environment
+/// не влияют на полёт.
+/// </summary>
+/// <remarks>
+/// Координаты совпадают с <see cref="ShipInteriorCatalog"/> (метры, пол на <c>y = 0</c>, нос — <c>-Z</c>).
+/// Ввод идёт через autoload <see cref="Controls"/> (контекст <see cref="InputContext.ShipInterior"/>),
+/// движение — в <c>_PhysicsProcess</c>, обзор мышью — через <see cref="AddLook"/> из <c>_Input</c>.
+/// </remarks>
+public partial class ShipInteriorView : Node3D
+{
+    private const float WallThickness = 0.22f;
+    private const float WallHeight = 2.6f;
+    private const float DoorTop = 2.1f;
+    private const float PlayerRadius = 0.30f;
+    private const float PlayerHeight = 1.05f;
+    private const float WalkSpeed = 3.0f;
+    private const float SprintSpeed = 4.7f;
+    private const float GroundAccel = 22.0f;
+    private const float GroundFriction = 26.0f;
+    private const float AirAccel = 9.0f;
+    private const float AirFriction = 1.5f;
+    private const float Gravity = 9.8f;
+    private const float JumpVelocity = 4.4f;
+    private const float CoyoteTime = 0.10f;
+    private const float CameraDistance = 3.1f;
+    private const float CameraMinDistance = 0.55f;
+    private const float CameraShoulder = 0.34f;
+    private const float CameraPivotHeight = 1.25f;
+    private const float MinCameraPitch = -0.22f;
+    private const float MaxCameraPitch = 1.10f;
+    private const float MouseSensitivity = 0.0024f;
+    private const float GamepadLookRate = 2.4f;
+
+    private static readonly Color ColHull = new(0.18f, 0.23f, 0.34f);
+    private static readonly Color ColHullLight = new(0.27f, 0.34f, 0.47f);
+    private static readonly Color ColHullDark = new(0.09f, 0.12f, 0.20f);
+    private static readonly Color ColFloorCockpit = new(0.11f, 0.15f, 0.23f);
+    private static readonly Color ColFloorCorridor = new(0.14f, 0.17f, 0.23f);
+    private static readonly Color ColFloorCrew = new(0.19f, 0.16f, 0.19f);
+    private static readonly Color ColFloorCargo = new(0.17f, 0.14f, 0.11f);
+    private static readonly Color ColFloorEngineering = new(0.11f, 0.15f, 0.16f);
+    private static readonly Color ColFloorAirlock = new(0.13f, 0.17f, 0.18f);
+    private static readonly Color ColCeiling = new(0.07f, 0.10f, 0.16f);
+    private static readonly Color ColCyan = new(0.15f, 0.89f, 1.0f);
+    private static readonly Color ColAmber = new(1.0f, 0.74f, 0.30f);
+    private static readonly Color ColOrange = new(1.0f, 0.55f, 0.20f);
+    private static readonly Color ColRed = new(1.0f, 0.28f, 0.26f);
+    private static readonly Color ColGreen = new(0.35f, 1.0f, 0.45f);
+    private static readonly Color ColTeal = new(0.16f, 0.46f, 0.50f);
+    private static readonly Color ColSuit = new(1.0f, 0.58f, 0.20f);
+    private static readonly Color ColSuitDark = new(0.74f, 0.33f, 0.10f);
+    private static readonly Color ColSuitLight = new(1.0f, 0.78f, 0.45f);
+
+    private sealed class Rig
+    {
+        public Node3D Root = null!;
+        public Node3D Torso = null!;
+        public Node3D ArmL = null!;
+        public Node3D ArmR = null!;
+        public Node3D LegL = null!;
+        public Node3D LegR = null!;
+        public MeshInstance3D AntennaLight = null!;
+    }
+
+    private readonly Dictionary<string, StandardMaterial3D> _materials = new();
+    private bool _built;
+    private ulong _worldSeed;
+    private bool _active;
+    private bool _inputBlocked;
+
+    private Node3D _world = null!;
+    private Node3D _actors = null!;
+    private Camera3D _camera = null!;
+    private CharacterBody3D _player = null!;
+    private Rig _rig = null!;
+    private StandardMaterial3D _airlockLampMaterial = null!;
+    private OmniLight3D _airlockLampLight = null!;
+    private OmniLight3D _reactorLight = null!;
+    private MeshInstance3D _reactorCore = null!;
+    private ProceduralPlanetView? _planetView;
+
+    private float _camYaw;
+    private float _camPitch = 0.24f;
+    private float _camDistance = CameraDistance;
+    private float _facingYaw = Mathf.Pi;
+    private float _walkPhase;
+    private float _moveBlend;
+    private float _coyoteTimer;
+    private float _elapsed;
+    private bool _jumpQueued;
+    private bool _grounded = true;
+
+    /// <summary>Позиция игрока в локальных координатах интерьера (пол, метры).</summary>
+    public Vector3 PlayerPosition => _player != null ? _player.Position : Vector3.Zero;
+
+    /// <summary>Стоит ли игрок на полу.</summary>
+    public bool PlayerGrounded => _grounded;
+
+    /// <summary>Текущее рыскание камеры, радианы (0 — взгляд на нос).</summary>
+    public float CameraYaw => _camYaw;
+
+    /// <summary>Текущий наклон камеры, радианы.</summary>
+    public float CameraPitch => _camPitch;
+
+    /// <summary>Построен ли интерьер.</summary>
+    public bool IsBuilt => _built;
+
+    /// <summary>Текущий отсек по позиции игрока (или <see langword="null"/>).</summary>
+    public ShipInteriorRoom? CurrentRoom
+    {
+        get
+        {
+            Vector3 p = PlayerPosition;
+            return ShipInteriorCatalog.RoomAt(p.X, p.Z);
+        }
+    }
+
+    /// <summary>Ближайшая интерактивная точка в радиусе (или <see langword="null"/>).</summary>
+    public ShipInteriorInteractable? CurrentInteractable
+    {
+        get
+        {
+            Vector3 p = PlayerPosition;
+            return ShipInteriorCatalog.FindNearest(p.X, p.Y + 0.2f, p.Z);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        if (!_built)
+        {
+            Build(_worldSeed);
+        }
+    }
+
+    /// <summary>Строит интерьер (идемпотентно; сид мира влияет на небо и планету за окном).</summary>
+    /// <param name="worldSeed">Сид мира для детерминированного неба/планеты.</param>
+    public void EnsureBuilt(ulong worldSeed)
+    {
+        _worldSeed = worldSeed;
+        if (!_built)
+        {
+            Build(worldSeed);
+        }
+    }
+
+    /// <summary>Активирует прогулку: ставит колобка в точку появления, включает камеру и физику.</summary>
+    public void Activate()
+    {
+        _active = true;
+        _inputBlocked = false;
+        ResetSpawn();
+        if (_camera != null)
+        {
+            _camera.Current = true;
+        }
+    }
+
+    /// <summary>Выключает прогулку (узел снимается с дерева владельцем).</summary>
+    public void Deactivate()
+    {
+        _active = false;
+        _inputBlocked = false;
+        _jumpQueued = false;
+        if (_camera != null)
+        {
+            _camera.Current = false;
+        }
+    }
+
+    /// <summary>Блокирует движение и обзор (пока открыта информационная панель).</summary>
+    /// <param name="blocked"><see langword="true"/> — ввод прогулки заморожен.</param>
+    public void SetInputBlocked(bool blocked)
+    {
+        _inputBlocked = blocked;
+        if (blocked)
+        {
+            _jumpQueued = false;
+        }
+    }
+
+    /// <summary>Ставит колобка в точку появления за креслом пилота и сбрасывает камеру.</summary>
+    public void ResetSpawn()
+    {
+        if (_player == null)
+        {
+            return;
+        }
+
+        _player.Position = new Vector3(ShipInteriorCatalog.SpawnX, ShipInteriorCatalog.SpawnY, ShipInteriorCatalog.SpawnZ);
+        _player.Velocity = Vector3.Zero;
+        _camYaw = ShipInteriorCatalog.SpawnCameraYaw;
+        _camPitch = 0.24f;
+        _camDistance = CameraDistance;
+        _facingYaw = _camYaw + Mathf.Pi;
+        _walkPhase = 0.0f;
+        _moveBlend = 0.0f;
+        _coyoteTimer = 0.0f;
+        _jumpQueued = false;
+        _grounded = true;
+        _camYaw = ShipInteriorCatalog.SpawnCameraYaw;
+        if (_rig != null)
+        {
+            _rig.Root.Position = Vector3.Zero;
+            _rig.Root.Rotation = new Vector3(0.0f, _facingYaw, 0.0f);
+            PoseRig(_rig, Vector3.Zero, _facingYaw, _elapsed, 0.0f, 0.0f, true, 0.0f);
+        }
+
+        UpdateCamera(0.016f, snap: true);
+    }
+
+    /// <summary>Добавляет относительное движение мыши к обзору от третьего лица.</summary>
+    /// <param name="relative">Относительное смещение мыши в пикселях.</param>
+    public void AddLook(Vector2 relative)
+    {
+        if (!_active || _inputBlocked || !Controls.In(InputContext.ShipInterior))
+        {
+            return;
+        }
+
+        var settings = Controls.Settings;
+        float sensitivity = MouseSensitivity * settings.LookSensitivity;
+        _camYaw -= relative.X * sensitivity;
+        float pitchDelta = relative.Y * sensitivity * (settings.InvertLookY ? -1f : 1f);
+        _camPitch = Mathf.Clamp(_camPitch + pitchDelta, MinCameraPitch, MaxCameraPitch);
+    }
+
+    /// <summary>Ставит прыжок в очередь (на земле/в пределах coyote time).</summary>
+    public void QueueJump()
+    {
+        if (_active && !_inputBlocked)
+        {
+            _jumpQueued = true;
+        }
+    }
+
+    /// <summary>Обновляет лампу шлюза: зелёная при стыковке, красная в полёте.</summary>
+    /// <param name="docked">Пристыкован ли корабль к станции.</param>
+    public void UpdateDockState(bool docked)
+    {
+        if (!_built)
+        {
+            return;
+        }
+
+        Color lamp = docked ? ColGreen : ColRed;
+        if (_airlockLampMaterial != null)
+        {
+            _airlockLampMaterial.AlbedoColor = lamp;
+            _airlockLampMaterial.Emission = lamp;
+        }
+
+        if (_airlockLampLight != null)
+        {
+            _airlockLampLight.LightColor = lamp;
+            _airlockLampLight.LightEnergy = docked ? 1.1f : 0.7f;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!_active || !_built || _reactorLight == null)
+        {
+            return;
+        }
+
+        _elapsed += (float)Math.Clamp(delta, 0.0, 0.1);
+        _reactorLight.LightEnergy = 1.35f + (0.25f * Mathf.Sin(_elapsed * 2.4f));
+        if (_reactorCore != null)
+        {
+            _reactorCore.Scale = new Vector3(1.0f, 1.0f + (0.035f * Mathf.Sin(_elapsed * 3.1f)), 1.0f);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _PhysicsProcess(double delta)
+    {
+        if (!_active || !_built || _player == null)
+        {
+            return;
+        }
+
+        float dt = Mathf.Clamp((float)delta, 0.0f, 0.05f);
+        if (dt <= 0.0f)
+        {
+            return;
+        }
+
+        bool blocked = _inputBlocked || !Controls.In(InputContext.ShipInterior);
+        float inputX = 0.0f;
+        float inputZ = 0.0f;
+        bool sprint = false;
+        if (!blocked)
+        {
+            float rawX = Controls.Axis(InputAction.MoveLeft, InputAction.MoveRight);
+            float rawForward = Controls.Axis(InputAction.MoveBack, InputAction.MoveForward);
+            var controls = Controls.Settings;
+            StationMove move = FlightInputMath.StationMove(rawX, rawForward, controls);
+            inputX = (float)move.X;
+            inputZ = (float)move.Forward;
+            sprint = Controls.IsPressed(InputAction.Sprint);
+
+            float lookX = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
+            float lookUp = Controls.Axis(InputAction.LookDown, InputAction.LookUp);
+            StationLook look = FlightInputMath.StationLook(lookX, lookUp, controls.LookSensitivity, controls.InvertLookY, GamepadLookRate);
+            _camYaw -= (float)(look.YawRate * dt);
+            _camPitch = Mathf.Clamp(_camPitch - (float)(look.PitchRate * dt), MinCameraPitch, MaxCameraPitch);
+        }
+
+        Vector3 forward = new(-Mathf.Sin(_camYaw), 0.0f, -Mathf.Cos(_camYaw));
+        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
+        Vector3 wishDir = (forward * inputZ) + (right * inputX);
+        if (wishDir.LengthSquared() > 0.0001f)
+        {
+            wishDir = wishDir.Normalized();
+        }
+
+        float speed = sprint ? SprintSpeed : WalkSpeed;
+        Vector3 wishVelocity = wishDir * speed;
+        Vector3 velocity = _player.Velocity;
+        Vector3 horizontal = new(velocity.X, 0.0f, velocity.Z);
+        bool onFloorBeforeMove = _player.IsOnFloor();
+        if (wishVelocity.LengthSquared() > 0.01f)
+        {
+            float accel = onFloorBeforeMove ? GroundAccel : AirAccel;
+            horizontal = horizontal.MoveToward(wishVelocity, accel * dt);
+        }
+        else
+        {
+            float friction = onFloorBeforeMove ? GroundFriction : AirFriction;
+            horizontal = horizontal.MoveToward(Vector3.Zero, friction * dt);
+        }
+
+        velocity.X = horizontal.X;
+        velocity.Z = horizontal.Z;
+        if (onFloorBeforeMove)
+        {
+            if (velocity.Y < 0.0f)
+            {
+                velocity.Y = 0.0f;
+            }
+
+            _coyoteTimer = CoyoteTime;
+        }
+        else
+        {
+            _coyoteTimer -= dt;
+            velocity.Y -= Gravity * dt;
+        }
+
+        if (_jumpQueued && _coyoteTimer > 0.0f && !blocked)
+        {
+            velocity.Y = JumpVelocity;
+            _coyoteTimer = 0.0f;
+            _grounded = false;
+            AudioDirector.PlayUi(UiCue.Click, -12f);
+        }
+
+        _jumpQueued = false;
+        _player.Velocity = velocity;
+        _player.MoveAndSlide();
+        _grounded = _player.IsOnFloor();
+
+        Vector3 planarVelocity = new(_player.Velocity.X, 0.0f, _player.Velocity.Z);
+        float planarSpeed = planarVelocity.Length();
+        if (planarSpeed > 0.25f)
+        {
+            float targetYaw = Mathf.Atan2(planarVelocity.X, planarVelocity.Z);
+            _facingYaw = Mathf.LerpAngle(_facingYaw, targetYaw, 1.0f - Mathf.Exp(-12.0f * dt));
+        }
+
+        float targetBlend = Mathf.Clamp(planarSpeed / WalkSpeed, 0.0f, 1.25f);
+        _moveBlend = Mathf.Lerp(_moveBlend, targetBlend, 1.0f - Mathf.Exp(-14.0f * dt));
+        _walkPhase += planarSpeed * dt * 3.4f;
+        PoseRig(_rig, Vector3.Zero, _facingYaw, _elapsed, _walkPhase, _moveBlend, _grounded, _player.Velocity.Y);
+        UpdateCamera(dt);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Сборка геометрии
+    // ---------------------------------------------------------------------------------------------
+
+    private void Build(ulong worldSeed)
+    {
+        _built = true;
+        _worldSeed = worldSeed;
+        Name = string.IsNullOrEmpty(Name) ? "ShipInterior" : Name;
+
+        BuildEnvironment(worldSeed);
+
+        _world = new Node3D { Name = "World" };
+        AddChild(_world);
+        _actors = new Node3D { Name = "Actors" };
+        AddChild(_actors);
+
+        BuildSpaceBackdrop(worldSeed);
+        BuildCockpit();
+        BuildCorridor();
+        BuildCrewQuarters();
+        BuildCargoHold();
+        BuildEngineering();
+        BuildAirlock();
+        BuildFloorCollider();
+
+        BuildPlayerAndCamera();
+    }
+
+    private void BuildEnvironment(ulong worldSeed)
+    {
+        var skyMaterial = new ShaderMaterial
+        {
+            Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
+        };
+        skyMaterial.SetShaderParameter("seed", (float)(worldSeed % 100000UL));
+        skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
+        var sky = new Sky
+        {
+            SkyMaterial = skyMaterial,
+            RadianceSize = Sky.RadianceSizeEnum.Size256,
+            ProcessMode = Sky.ProcessModeEnum.Realtime,
+        };
+        var environment = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Sky,
+            Sky = sky,
+            BackgroundColor = new Color(0.004f, 0.006f, 0.018f),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.48f, 0.54f, 0.70f),
+            AmbientLightEnergy = 0.92f,
+            TonemapMode = Godot.Environment.ToneMapper.Linear,
+        };
+        AddChild(new WorldEnvironment { Name = "InteriorEnvironment", Environment = environment });
+    }
+
+    private void BuildSpaceBackdrop(ulong worldSeed)
+    {
+        // Планета за иллюминатором кокпита: процедурная, без внешних ассетов.
+        _planetView = ProceduralPlanetView.Create(
+            PlanetType.Oceanic,
+            worldSeed ^ 0x53484950494E5431UL,
+            new Vector3(5.6f, 2.8f, -46.0f),
+            7.2f,
+            new Vector3(0.45f, 0.30f, 0.84f));
+        if (_planetView is not null)
+        {
+            _world.AddChild(_planetView);
+        }
+    }
+
+    private void BuildPlayerAndCamera()
+    {
+        _player = new CharacterBody3D
+        {
+            Name = "InteriorPlayer",
+            Position = new Vector3(ShipInteriorCatalog.SpawnX, ShipInteriorCatalog.SpawnY, ShipInteriorCatalog.SpawnZ),
+            CollisionLayer = 2u,
+            CollisionMask = 1u,
+            FloorSnapLength = 0.25f,
+            FloorMaxAngle = Mathf.DegToRad(46.0f),
+            SafeMargin = 0.02f,
+            SlideOnCeiling = true,
+            MotionMode = CharacterBody3D.MotionModeEnum.Grounded,
+        };
+        _actors.AddChild(_player);
+        _player.AddChild(new CollisionShape3D
+        {
+            Name = "Capsule",
+            Position = new Vector3(0.0f, PlayerHeight * 0.5f, 0.0f),
+            Shape = new CapsuleShape3D { Radius = PlayerRadius, Height = PlayerHeight },
+        });
+        _rig = BuildCrewRig(_player);
+        _rig.Root.Position = Vector3.Zero;
+        _rig.Root.Rotation = new Vector3(0.0f, _facingYaw, 0.0f);
+
+        _camera = new Camera3D { Name = "InteriorCamera", Fov = 62.0f, Near = 0.05f, Far = 220.0f, Current = false };
+        AddChild(_camera);
+        UpdateCamera(0.016f, snap: true);
+    }
+
+    private Rig BuildCrewRig(Node3D parent)
+    {
+        var rig = new Rig();
+        var root = new Node3D { Name = "PlayerRig" };
+        parent.AddChild(root);
+        rig.Root = root;
+        var torso = new Node3D { Name = "Torso" };
+        root.AddChild(torso);
+        rig.Torso = torso;
+
+        Color boot = new(0.09f, 0.12f, 0.22f);
+        Color glove = new(0.90f, 0.86f, 0.74f);
+        Color visor = new(0.03f, 0.065f, 0.16f);
+
+        AddSphere(torso, "Body", new Vector3(0.0f, 0.64f, 0.0f), 0.34f, Lit(ColSuit), 12, 6);
+        AddTorus(torso, "Belt", new Vector3(0.0f, 0.42f, 0.0f), 0.30f, 0.355f, Lit(ColSuitDark));
+        AddBox(torso, "Badge", new Vector3(0.0f, 0.74f, 0.33f), new Vector3(0.13f, 0.08f, 0.05f), Unshaded(ColCyan));
+        AddBox(torso, "Visor", new Vector3(0.0f, 0.68f, 0.275f), new Vector3(0.36f, 0.19f, 0.11f), Unshaded(visor));
+        AddBox(torso, "Glint", new Vector3(-0.08f, 0.735f, 0.335f), new Vector3(0.10f, 0.05f, 0.02f), Unshaded(ColCyan));
+        AddBox(torso, "Backpack", new Vector3(0.0f, 0.66f, -0.35f), new Vector3(0.26f, 0.30f, 0.16f), Lit(new Color(0.55f, 0.63f, 0.80f)));
+        AddCylinder(torso, "Antenna", new Vector3(0.11f, 1.0f, -0.05f), 0.014f, 0.014f, 0.20f, Lit(new Color(0.30f, 0.38f, 0.55f)), 5);
+        rig.AntennaLight = AddSphere(torso, "AntennaLight", new Vector3(0.11f, 1.12f, -0.05f), 0.045f, Unshaded(ColRed), 8, 4);
+
+        rig.ArmL = new Node3D { Name = "ArmL", Position = new Vector3(-0.34f, 0.76f, 0.0f) };
+        torso.AddChild(rig.ArmL);
+        AddCapsule(rig.ArmL, "ArmMesh", new Vector3(0.0f, -0.15f, 0.0f), 0.07f, 0.34f, Lit(ColSuitDark));
+        AddSphere(rig.ArmL, "Glove", new Vector3(0.0f, -0.33f, 0.0f), 0.078f, Lit(glove), 8, 4);
+
+        rig.ArmR = new Node3D { Name = "ArmR", Position = new Vector3(0.34f, 0.76f, 0.0f) };
+        torso.AddChild(rig.ArmR);
+        AddCapsule(rig.ArmR, "ArmMesh", new Vector3(0.0f, -0.15f, 0.0f), 0.07f, 0.34f, Lit(ColSuit));
+        AddSphere(rig.ArmR, "Glove", new Vector3(0.0f, -0.33f, 0.0f), 0.078f, Lit(glove), 8, 4);
+
+        rig.LegL = new Node3D { Name = "LegL", Position = new Vector3(-0.145f, 0.34f, 0.0f) };
+        torso.AddChild(rig.LegL);
+        AddCapsule(rig.LegL, "LegMesh", new Vector3(0.0f, -0.16f, 0.0f), 0.085f, 0.36f, Lit(ColSuitDark));
+        AddBox(rig.LegL, "Boot", new Vector3(0.0f, -0.305f, 0.05f), new Vector3(0.18f, 0.10f, 0.28f), Lit(boot));
+
+        rig.LegR = new Node3D { Name = "LegR", Position = new Vector3(0.145f, 0.34f, 0.0f) };
+        torso.AddChild(rig.LegR);
+        AddCapsule(rig.LegR, "LegMesh", new Vector3(0.0f, -0.16f, 0.0f), 0.085f, 0.36f, Lit(ColSuit));
+        AddBox(rig.LegR, "Boot", new Vector3(0.0f, -0.305f, 0.05f), new Vector3(0.18f, 0.10f, 0.28f), Lit(boot));
+        return rig;
+    }
+
+    private void PoseRig(Rig rig, Vector3 position, float yaw, float time, float walkPhase, float moveBlend, bool grounded, float verticalVelocity)
+    {
+        rig.Root.Position = position;
+        rig.Root.Rotation = new Vector3(0.0f, yaw, 0.0f);
+        if (!grounded)
+        {
+            float fall = Mathf.Clamp(-verticalVelocity / 6.0f, 0.0f, 1.0f);
+            rig.LegL.Rotation = new Vector3(Mathf.Lerp(0.55f, -0.18f, fall), 0.0f, 0.0f);
+            rig.LegR.Rotation = new Vector3(Mathf.Lerp(-0.35f, 0.22f, fall), 0.0f, 0.0f);
+            rig.ArmL.Rotation = new Vector3(Mathf.Lerp(-2.30f, -1.25f, fall), 0.0f, -0.55f + (0.30f * fall));
+            rig.ArmR.Rotation = new Vector3(Mathf.Lerp(-2.30f, -1.25f, fall), 0.0f, 0.55f - (0.30f * fall));
+            rig.Torso.Position = new Vector3(0.0f, 0.02f, 0.0f);
+            rig.Torso.Rotation = new Vector3(-0.06f + (0.14f * fall), 0.0f, 0.0f);
+        }
+        else if (moveBlend > 0.03f)
+        {
+            float m = Mathf.Clamp(moveBlend, 0.0f, 1.25f);
+            float s = Mathf.Sin(walkPhase);
+            float c = Mathf.Cos(walkPhase);
+            rig.LegL.Rotation = new Vector3(s * 0.66f * m, 0.0f, 0.0f);
+            rig.LegR.Rotation = new Vector3(-s * 0.66f * m, 0.0f, 0.0f);
+            rig.ArmL.Rotation = new Vector3(-s * 0.58f * m, 0.0f, -0.20f);
+            rig.ArmR.Rotation = new Vector3(s * 0.58f * m, 0.0f, 0.20f);
+            rig.Torso.Position = new Vector3(0.0f, 0.035f * Mathf.Abs(c) * m, 0.0f);
+            float lean = (0.11f + (0.04f * Mathf.Max(0.0f, m - 1.0f))) * Mathf.Min(1.0f, m);
+            rig.Torso.Rotation = new Vector3(lean, 0.0f, s * 0.055f * m);
+        }
+        else
+        {
+            float bob = 0.03f * Mathf.Sin(time * 2.4f);
+            float sway = Mathf.Sin(time * 2.0f);
+            rig.LegL.Rotation = Vector3.Zero;
+            rig.LegR.Rotation = Vector3.Zero;
+            rig.ArmL.Rotation = new Vector3(sway * 0.10f, 0.0f, -0.20f);
+            rig.ArmR.Rotation = new Vector3(-sway * 0.10f, 0.0f, 0.20f);
+            rig.Torso.Position = new Vector3(0.0f, bob, 0.0f);
+            rig.Torso.Rotation = new Vector3(0.015f * sway, 0.0f, 0.02f * sway);
+        }
+
+        bool lightOn = Mathf.Sin(time * 6.5f) > -0.25f;
+        rig.AntennaLight.Scale = lightOn ? Vector3.One : new Vector3(1.0f, 0.35f, 1.0f);
+    }
+
+    private void UpdateCamera(float dt, bool snap = false)
+    {
+        if (_camera == null || _player == null)
+        {
+            return;
+        }
+
+        float cosPitch = Mathf.Cos(_camPitch);
+        float sinPitch = Mathf.Sin(_camPitch);
+        Vector3 forward = new(-Mathf.Sin(_camYaw) * cosPitch, -sinPitch, -Mathf.Cos(_camYaw) * cosPitch);
+        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
+
+        Vector3 pivot = _player.Position + new Vector3(0.0f, CameraPivotHeight, 0.0f);
+        Vector3 target = pivot + (right * CameraShoulder);
+        Vector3 desired = target - (forward * CameraDistance);
+
+        float allowed = CameraDistance;
+        World3D? world = IsInsideTree() ? GetWorld3D() : null;
+        if (world != null)
+        {
+            PhysicsDirectSpaceState3D space = world.DirectSpaceState;
+            PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(target, desired, 1u);
+            Godot.Collections.Dictionary hit = space.IntersectRay(query);
+            if (hit.Count > 0)
+            {
+                Vector3 hitPosition = hit["position"].AsVector3();
+                allowed = Mathf.Clamp(target.DistanceTo(hitPosition) - 0.16f, CameraMinDistance, CameraDistance);
+            }
+        }
+
+        if (snap)
+        {
+            _camDistance = allowed;
+        }
+        else
+        {
+            _camDistance = allowed < _camDistance
+                ? allowed
+                : Mathf.Lerp(_camDistance, allowed, 1.0f - Mathf.Exp(-6.0f * dt));
+        }
+
+        Vector3 camPosition = target - (forward * _camDistance);
+        if (camPosition.Y < 0.18f)
+        {
+            camPosition.Y = 0.18f;
+        }
+
+        _camera.Position = camPosition;
+        _camera.Basis = Basis.LookingAt(forward, Vector3.Up);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Геометрия отсеков
+    // ---------------------------------------------------------------------------------------------
+
+    private void BuildFloorCollider()
+    {
+        AddColliderBox(_world, "ShipFloorCollider", new Vector3(0.2f, -0.25f, -1.0f), new Vector3(12.4f, 0.5f, 17.6f));
+    }
+
+    private void BuildRoomShell(string name, float x0, float x1, float z0, float z1, Color floorColor)
+    {
+        float cx = (x0 + x1) * 0.5f;
+        float cz = (z0 + z1) * 0.5f;
+        float sx = x1 - x0;
+        float sz = z1 - z0;
+        AddVisualBox(_world, name + "_Floor", new Vector3(cx, -0.04f, cz), new Vector3(sx + WallThickness, 0.08f, sz + WallThickness), Lit(floorColor));
+        AddVisualBox(_world, name + "_Ceiling", new Vector3(cx, WallHeight + 0.05f, cz), new Vector3(sx + WallThickness, 0.10f, sz + WallThickness), Lit(ColCeiling));
+    }
+
+    private void BuildCockpit()
+    {
+        BuildRoomShell("CockpitShell", -2.6f, 2.6f, -9.0f, -4.0f, ColFloorCockpit);
+
+        // Северная стена с панорамным иллюминатором (проём x[-2.2;2.2], y[0.9;2.2]).
+        BuildWallX("CockpitWindowWall", -9.0f, -2.6f, 2.6f, WallHeight, Lit(ColHull),
+            new WallOpening(-2.2f, 2.2f, 0.9f, 2.2f));
+        AddColliderBox(_world, "CockpitGlassCollider", new Vector3(0.0f, 1.55f, -9.0f), new Vector3(4.4f, 1.3f, 0.12f));
+        Material frameMat = Lit(ColHullDark);
+        AddBox(_world, "WindowMullionL", new Vector3(-0.95f, 1.55f, -8.86f), new Vector3(0.07f, 1.3f, 0.10f), frameMat);
+        AddBox(_world, "WindowMullionR", new Vector3(0.95f, 1.55f, -8.86f), new Vector3(0.07f, 1.3f, 0.10f), frameMat);
+        AddBox(_world, "WindowRailBottom", new Vector3(0.0f, 0.94f, -8.86f), new Vector3(4.4f, 0.07f, 0.14f), frameMat);
+        AddBox(_world, "WindowRailTop", new Vector3(0.0f, 2.16f, -8.86f), new Vector3(4.4f, 0.07f, 0.14f), frameMat);
+
+        BuildWallZ("CockpitWestWall", -2.6f, -9.0f, -4.0f, WallHeight, Lit(ColHull));
+        BuildWallZ("CockpitEastWall", 2.6f, -9.0f, -4.0f, WallHeight, Lit(ColHull));
+        BuildWallX("CockpitSouthWall", -4.0f, -2.6f, 2.6f, WallHeight, Lit(ColHull),
+            new WallOpening(-1.0f, 1.0f, 0.0f, DoorTop));
+
+        // Приборная панель у иллюминатора.
+        AddSolidBox(_world, "CockpitConsole", new Vector3(0.0f, 0.40f, -8.62f), new Vector3(3.9f, 0.80f, 0.48f), Lit(ColHullDark));
+        AddVisualBox(_world, "CockpitConsoleTop", new Vector3(0.0f, 0.84f, -8.56f), new Vector3(3.5f, 0.08f, 0.46f), Lit(ColHullLight), new Vector3(-16.0f, 0.0f, 0.0f));
+        AddVisualBox(_world, "CockpitScreenBack", new Vector3(0.0f, 1.04f, -8.33f), new Vector3(2.9f, 0.42f, 0.05f), Lit(ColHullDark));
+        AddVisualBox(_world, "CockpitScreenCyan", new Vector3(-0.95f, 1.04f, -8.29f), new Vector3(0.78f, 0.30f, 0.03f), Unshaded(new Color(0.22f, 0.85f, 0.95f)));
+        AddVisualBox(_world, "CockpitScreenGreen", new Vector3(0.0f, 1.04f, -8.29f), new Vector3(0.78f, 0.30f, 0.03f), Unshaded(new Color(0.35f, 0.95f, 0.45f)));
+        AddVisualBox(_world, "CockpitScreenAmber", new Vector3(0.95f, 1.04f, -8.29f), new Vector3(0.78f, 0.30f, 0.03f), Unshaded(ColAmber));
+        for (int i = 0; i < 6; i++)
+        {
+            float x = -1.25f + (i * 0.5f);
+            AddVisualBox(_world, $"CockpitButton{i}", new Vector3(x, 0.89f, -8.38f), new Vector3(0.14f, 0.04f, 0.10f), Unshaded(i % 2 == 0 ? ColOrange : ColCyan));
+        }
+
+        // Кресло пилота (спинка к корме, лицом к иллюминатору).
+        AddSolidBox(_world, "PilotSeatBase", new Vector3(0.0f, 0.24f, -7.46f), new Vector3(0.82f, 0.48f, 0.80f), Lit(ColHullDark));
+        AddSolidBox(_world, "PilotSeatCushion", new Vector3(0.0f, 0.60f, -7.42f), new Vector3(0.72f, 0.16f, 0.68f), Lit(ColSuitDark));
+        AddSolidBox(_world, "PilotSeatBack", new Vector3(0.0f, 1.00f, -7.80f), new Vector3(0.72f, 0.82f, 0.16f), Lit(ColHullLight));
+        AddVisualBox(_world, "PilotSeatHeadrest", new Vector3(0.0f, 1.48f, -7.82f), new Vector3(0.42f, 0.22f, 0.14f), Lit(ColSuitDark));
+        AddVisualBox(_world, "PilotArmL", new Vector3(-0.45f, 0.82f, -7.42f), new Vector3(0.12f, 0.08f, 0.56f), Lit(ColHullDark));
+        AddVisualBox(_world, "PilotArmR", new Vector3(0.45f, 0.82f, -7.42f), new Vector3(0.12f, 0.08f, 0.56f), Lit(ColHullDark));
+        AddVisualBox(_world, "PilotStick", new Vector3(0.0f, 0.98f, -7.02f), new Vector3(0.06f, 0.26f, 0.06f), Lit(ColHullLight));
+        AddVisualBox(_world, "PilotStickGrip", new Vector3(0.0f, 1.12f, -7.02f), new Vector3(0.14f, 0.08f, 0.14f), Unshaded(ColOrange));
+
+        // Боковые приборные тумбы.
+        AddSolidBox(_world, "CockpitCabinetL", new Vector3(-2.10f, 0.34f, -6.7f), new Vector3(0.62f, 0.68f, 1.7f), Lit(ColHullDark));
+        AddSolidBox(_world, "CockpitCabinetR", new Vector3(2.10f, 0.34f, -6.7f), new Vector3(0.62f, 0.68f, 1.7f), Lit(ColHullDark));
+        AddVisualBox(_world, "CockpitCabinetStripL", new Vector3(-1.78f, 0.56f, -6.7f), new Vector3(0.03f, 0.08f, 1.3f), Unshaded(ColCyan));
+        AddVisualBox(_world, "CockpitCabinetStripR", new Vector3(1.78f, 0.56f, -6.7f), new Vector3(0.03f, 0.08f, 1.3f), Unshaded(ColCyan));
+
+        AddLabel3D(_world, "CockpitTitleLabel", new Vector3(0.0f, 2.40f, -8.82f), "КОКПИТ · «УТРЕННЯЯ ЗВЕЗДА»", 30, 0.0034f, ColCyan);
+        AddLabel3D(_world, "CockpitDoorSign", new Vector3(0.0f, 2.34f, -3.86f), "КОКПИТ", 30, 0.0034f, ColAmber, new Vector3(0.0f, 180.0f, 0.0f));
+
+        AddOmniLight(_world, "CockpitLightMain", new Vector3(0.0f, 2.30f, -6.4f), new Color(0.50f, 0.76f, 1.0f), 1.30f, 6.0f);
+        AddOmniLight(_world, "CockpitLightConsole", new Vector3(0.0f, 1.35f, -8.0f), new Color(0.35f, 0.85f, 0.95f), 0.65f, 3.2f);
+        AddVisualBox(_world, "CockpitCeilingLamp", new Vector3(0.0f, 2.58f, -6.4f), new Vector3(1.6f, 0.04f, 0.16f), Unshaded(new Color(0.65f, 0.85f, 1.0f)));
+    }
+
+    private void BuildCorridor()
+    {
+        BuildRoomShell("CorridorShell", -1.0f, 1.0f, -4.0f, 4.2f, ColFloorCorridor);
+
+        BuildWallZ("CorridorWestWall", -1.0f, -4.0f, 4.2f, WallHeight, Lit(ColHull),
+            new WallOpening(-3.1f, -1.3f, 0.0f, DoorTop));
+        BuildWallZ("CorridorEastWall", 1.0f, -4.0f, 4.2f, WallHeight, Lit(ColHull),
+            new WallOpening(-3.1f, -1.3f, 0.0f, DoorTop),
+            new WallOpening(1.1f, 2.9f, 0.0f, DoorTop));
+        BuildWallX("CorridorSouthWall", 4.2f, -1.0f, 1.0f, WallHeight, Lit(ColHull),
+            new WallOpening(-0.85f, 0.85f, 0.0f, DoorTop));
+
+        // Напольная направляющая и потолочные трубы/лампы.
+        AddVisualBox(_world, "CorridorFloorGuide", new Vector3(0.0f, 0.012f, 0.1f), new Vector3(0.09f, 0.024f, 7.6f), Unshaded(ColOrange));
+        AddVisualBox(_world, "CorridorFloorGuideL", new Vector3(-0.55f, 0.012f, -0.3f), new Vector3(0.04f, 0.024f, 6.4f), Unshaded(new Color(0.15f, 0.89f, 1.0f)));
+        AddVisualBox(_world, "CorridorTrimStripeL", new Vector3(-0.88f, 1.18f, 0.1f), new Vector3(0.02f, 0.07f, 7.9f), Lit(new Color(0.26f, 0.44f, 0.62f)));
+        AddVisualBox(_world, "CorridorTrimStripeR", new Vector3(0.88f, 1.18f, 0.1f), new Vector3(0.02f, 0.07f, 7.9f), Lit(new Color(0.26f, 0.44f, 0.62f)));
+        AddVisualBox(_world, "CorridorPipeA", new Vector3(-0.78f, 2.34f, 0.1f), new Vector3(0.10f, 0.10f, 8.0f), Lit(ColHullLight));
+        AddVisualBox(_world, "CorridorPipeB", new Vector3(-0.78f, 2.22f, 0.1f), new Vector3(0.06f, 0.06f, 8.0f), Unshaded(new Color(0.20f, 0.60f, 0.70f)));
+        AddVisualBox(_world, "CorridorPipeC", new Vector3(0.78f, 2.34f, 0.1f), new Vector3(0.10f, 0.10f, 8.0f), Lit(ColHullLight));
+        AddVisualBox(_world, "CorridorCeilingLampA", new Vector3(0.0f, 2.58f, -2.2f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
+        AddVisualBox(_world, "CorridorCeilingLampB", new Vector3(0.0f, 2.58f, 0.6f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
+        AddVisualBox(_world, "CorridorCeilingLampC", new Vector3(0.0f, 2.58f, 3.0f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
+
+        AddLabel3D(_world, "CorridorSignCrew", new Vector3(-0.84f, 2.30f, -2.2f), "КУБРИК", 30, 0.0032f, ColAmber, new Vector3(0.0f, 90.0f, 0.0f));
+        AddLabel3D(_world, "CorridorSignCargo", new Vector3(0.84f, 2.30f, -2.2f), "ТРЮМ", 30, 0.0032f, ColOrange, new Vector3(0.0f, -90.0f, 0.0f));
+        AddLabel3D(_world, "CorridorSignEngineering", new Vector3(0.84f, 2.30f, 2.0f), "РЕАКТОР", 28, 0.0032f, ColCyan, new Vector3(0.0f, -90.0f, 0.0f));
+        AddLabel3D(_world, "CorridorSignAirlock", new Vector3(0.0f, 2.32f, 4.04f), "ШЛЮЗ", 30, 0.0034f, ColGreen, new Vector3(0.0f, 180.0f, 0.0f));
+
+        AddOmniLight(_world, "CorridorLightA", new Vector3(0.0f, 2.25f, -2.4f), new Color(0.58f, 0.80f, 1.0f), 1.05f, 4.6f);
+        AddOmniLight(_world, "CorridorLightB", new Vector3(0.0f, 2.25f, 1.4f), new Color(0.58f, 0.80f, 1.0f), 1.05f, 4.6f);
+    }
+
+    private void BuildCrewQuarters()
+    {
+        BuildRoomShell("CrewShell", -5.2f, -1.0f, -4.0f, 0.0f, ColFloorCrew);
+
+        BuildWallX("CrewNorthWall", -4.0f, -5.2f, -1.0f, WallHeight, Lit(ColHull));
+        BuildWallZ("CrewWestWall", -5.2f, -4.0f, 0.0f, WallHeight, Lit(ColHull));
+        BuildWallX("CrewSouthWall", 0.0f, -5.2f, -1.0f, WallHeight, Lit(ColHull));
+
+        // Двухъярусная койка вдоль западной стены.
+        AddSolidBox(_world, "BunkBase", new Vector3(-4.75f, 0.28f, -2.0f), new Vector3(0.82f, 0.56f, 2.0f), Lit(ColHullDark));
+        AddSolidBox(_world, "BunkTop", new Vector3(-4.75f, 1.42f, -2.0f), new Vector3(0.82f, 0.12f, 2.0f), Lit(ColHullLight));
+        AddVisualBox(_world, "BunkMattressLow", new Vector3(-4.75f, 0.64f, -2.0f), new Vector3(0.74f, 0.14f, 1.86f), Lit(ColTeal));
+        AddVisualBox(_world, "BunkBlanketLow", new Vector3(-4.75f, 0.73f, -1.62f), new Vector3(0.72f, 0.08f, 0.9f), Lit(ColOrange));
+        AddVisualBox(_world, "BunkPillowLow", new Vector3(-4.75f, 0.76f, -2.72f), new Vector3(0.5f, 0.12f, 0.34f), Lit(new Color(0.86f, 0.88f, 0.92f)));
+        AddVisualBox(_world, "BunkMattressTop", new Vector3(-4.75f, 1.53f, -2.0f), new Vector3(0.74f, 0.12f, 1.86f), Lit(ColTeal));
+        AddVisualBox(_world, "BunkPillowTop", new Vector3(-4.75f, 1.63f, -2.72f), new Vector3(0.5f, 0.12f, 0.34f), Lit(new Color(0.86f, 0.88f, 0.92f)));
+        AddVisualBox(_world, "BunkLadderRail", new Vector3(-4.30f, 0.9f, -2.64f), new Vector3(0.05f, 1.1f, 0.05f), Lit(ColHullLight));
+        for (int i = 0; i < 3; i++)
+        {
+            AddVisualBox(_world, $"BunkRung{i}", new Vector3(-4.30f, 0.45f + (i * 0.32f), -2.64f), new Vector3(0.05f, 0.04f, 0.30f), Lit(ColHullLight));
+        }
+
+        // Шкафчики на северной стене.
+        for (int i = 0; i < 2; i++)
+        {
+            float x = -3.55f + (i * 0.62f);
+            AddSolidBox(_world, $"CrewLocker{i}", new Vector3(x, 0.95f, -3.72f), new Vector3(0.56f, 1.9f, 0.40f), Lit(ColHullDark));
+            AddVisualBox(_world, $"CrewLockerVent{i}", new Vector3(x, 1.52f, -3.50f), new Vector3(0.34f, 0.10f, 0.03f), Unshaded(new Color(0.05f, 0.08f, 0.13f)));
+            AddVisualBox(_world, $"CrewLockerHandle{i}", new Vector3(x + 0.18f, 1.02f, -3.50f), new Vector3(0.04f, 0.16f, 0.04f), Unshaded(ColAmber));
+        }
+
+        // Стол экипажа у южной стены.
+        AddSolidBox(_world, "CrewTableTop", new Vector3(-2.25f, 0.42f, -0.42f), new Vector3(1.2f, 0.08f, 0.62f), Lit(ColHullLight));
+        AddSolidBox(_world, "CrewTableLeg", new Vector3(-2.25f, 0.20f, -0.42f), new Vector3(0.16f, 0.40f, 0.16f), Lit(ColHullDark));
+        AddVisualBox(_world, "CrewStarmap", new Vector3(-2.5f, 0.465f, -0.42f), new Vector3(0.42f, 0.02f, 0.32f), Unshaded(new Color(0.15f, 0.35f, 0.58f)), new Vector3(0.0f, 14.0f, 0.0f));
+        AddCylinder(_world, "CrewMug", new Vector3(-1.85f, 0.54f, -0.5f), 0.06f, 0.05f, 0.14f, Unshaded(ColOrange), 8);
+        AddVisualBox(_world, "CrewLamp", new Vector3(-3.60f, 1.75f, -3.90f), new Vector3(0.5f, 0.06f, 0.10f), Unshaded(new Color(1.0f, 0.78f, 0.48f)));
+        AddLabel3D(_world, "CrewWallNote", new Vector3(-2.6f, 1.62f, -3.88f), "СМЕНА КОНЧЕНА — ЛЮК ЗАКРЫТ", 26, 0.0030f, new Color(1.0f, 0.80f, 0.55f));
+
+        AddOmniLight(_world, "CrewLight", new Vector3(-3.2f, 2.20f, -1.8f), new Color(1.0f, 0.74f, 0.48f), 1.20f, 5.0f);
+    }
+
+    private void BuildCargoHold()
+    {
+        BuildRoomShell("CargoShell", 1.0f, 5.6f, -4.0f, -0.6f, ColFloorCargo);
+
+        BuildWallX("CargoNorthWall", -4.0f, 1.0f, 5.6f, WallHeight, Lit(ColHull));
+        BuildWallZ("CargoEastWall", 5.6f, -4.0f, -0.6f, WallHeight, Lit(ColHull));
+        BuildWallX("CargoSouthWall", -0.6f, 1.0f, 5.6f, WallHeight, Lit(ColHull));
+
+        // Ящик с личными вещами (интерактивная точка lore_crate).
+        AddSolidBox(_world, "LoreCrate", new Vector3(1.6f, 0.5f, -3.5f), new Vector3(1.0f, 1.0f, 0.95f), Lit(new Color(0.72f, 0.46f, 0.20f)));
+        AddVisualBox(_world, "LoreCrateLid", new Vector3(1.6f, 1.02f, -3.5f), new Vector3(1.04f, 0.08f, 0.99f), Lit(ColHullDark));
+        AddVisualBox(_world, "LoreCrateBand", new Vector3(1.6f, 0.52f, -3.01f), new Vector3(0.14f, 1.0f, 0.03f), Unshaded(ColAmber));
+        AddLabel3D(_world, "LoreCrateLabel", new Vector3(1.6f, 0.66f, -3.0f), "ЛИЧНОЕ", 22, 0.0028f, new Color(0.15f, 0.10f, 0.05f));
+
+        // Контейнеры и грузовые ящики вдоль стен.
+        AddSolidBox(_world, "ContainerTeal", new Vector3(3.6f, 0.65f, -3.55f), new Vector3(1.5f, 1.3f, 0.8f), Lit(ColTeal));
+        AddVisualBox(_world, "ContainerTealRibA", new Vector3(3.2f, 0.65f, -3.14f), new Vector3(0.08f, 1.3f, 0.03f), Lit(ColHullDark));
+        AddVisualBox(_world, "ContainerTealRibB", new Vector3(4.0f, 0.65f, -3.14f), new Vector3(0.08f, 1.3f, 0.03f), Lit(ColHullDark));
+        AddSolidBox(_world, "ContainerOrange", new Vector3(3.5f, 1.66f, -3.55f), new Vector3(1.1f, 0.70f, 0.7f), Lit(ColOrange));
+        AddSolidBox(_world, "ContainerBlue", new Vector3(4.85f, 0.62f, -3.5f), new Vector3(0.9f, 1.24f, 0.9f), Lit(ColHullLight));
+        AddSolidBox(_world, "CargoCrateGreen", new Vector3(2.0f, 0.34f, -0.98f), new Vector3(0.70f, 0.68f, 0.52f), Lit(new Color(0.30f, 0.48f, 0.26f)));
+        AddSolidBox(_world, "CargoCrateGrey", new Vector3(2.86f, 0.40f, -0.98f), new Vector3(0.82f, 0.80f, 0.56f), Lit(ColHullLight));
+        AddVisualBox(_world, "CargoStripeA", new Vector3(2.0f, 0.50f, -0.71f), new Vector3(0.50f, 0.10f, 0.03f), Unshaded(ColAmber));
+        AddVisualBox(_world, "CargoStripeB", new Vector3(2.86f, 0.58f, -0.69f), new Vector3(0.56f, 0.10f, 0.03f), Unshaded(ColOrange));
+
+        // Терминал трюма на восточной стене (экран смотрит в отсек, на -X).
+        AddSolidBox(_world, "CargoTerminalBody", new Vector3(5.35f, 0.75f, -2.1f), new Vector3(0.44f, 1.50f, 1.05f), Lit(ColHullDark));
+        AddVisualBox(_world, "CargoTerminalScreen", new Vector3(5.11f, 1.15f, -2.1f), new Vector3(0.04f, 0.46f, 0.74f), Unshaded(new Color(0.25f, 0.95f, 0.50f)));
+        AddVisualBox(_world, "CargoTerminalKeys", new Vector3(5.11f, 0.82f, -2.1f), new Vector3(0.05f, 0.10f, 0.66f), Unshaded(new Color(0.08f, 0.12f, 0.16f)));
+        AddVisualBox(_world, "CargoTerminalLed", new Vector3(5.10f, 1.45f, -1.76f), new Vector3(0.04f, 0.07f, 0.07f), Unshaded(ColAmber));
+        AddLabel3D(_world, "CargoWallSign", new Vector3(3.3f, 2.25f, -3.88f), "ТРЮМ · ГРУЗ 07", 30, 0.0034f, ColOrange);
+        AddLabel3D(_world, "CargoDoorSign", new Vector3(0.86f, 2.30f, -2.2f), "ТРЮМ", 30, 0.0032f, ColOrange, new Vector3(0.0f, 90.0f, 0.0f));
+
+        AddOmniLight(_world, "CargoLight", new Vector3(3.2f, 2.25f, -2.2f), new Color(1.0f, 0.76f, 0.46f), 1.20f, 5.4f);
+        AddOmniLight(_world, "CargoTerminalLight", new Vector3(4.75f, 1.25f, -2.1f), new Color(0.30f, 0.95f, 0.50f), 0.55f, 2.6f);
+        AddVisualBox(_world, "CargoCeilingLamp", new Vector3(3.3f, 2.58f, -2.2f), new Vector3(1.2f, 0.04f, 0.16f), Unshaded(new Color(1.0f, 0.80f, 0.55f)));
+    }
+
+    private void BuildEngineering()
+    {
+        BuildRoomShell("EngineeringShell", 1.0f, 5.6f, -0.6f, 4.2f, ColFloorEngineering);
+
+        BuildWallZ("EngineeringEastWall", 5.6f, -0.6f, 4.2f, WallHeight, Lit(ColHull));
+        BuildWallX("EngineeringSouthWall", 4.2f, 1.0f, 5.6f, WallHeight, Lit(ColHull));
+
+        // Реактор в юго-восточном углу: корпус, светящееся ядро, крышки, трубы.
+        AddMesh(_world, "ReactorHousing", new CylinderMesh { TopRadius = 0.72f, BottomRadius = 0.78f, Height = 1.8f, RadialSegments = 10, Rings = 2 },
+            Lit(ColHullDark), new Vector3(3.8f, 0.95f, 3.15f));
+        _reactorCore = AddMesh(_world, "ReactorCore", new CylinderMesh { TopRadius = 0.40f, BottomRadius = 0.40f, Height = 1.1f, RadialSegments = 10, Rings = 2 },
+            Lit(new Color(0.20f, 0.78f, 1.0f), 2.2f), new Vector3(3.8f, 0.95f, 3.15f));
+        AddMesh(_world, "ReactorCapTop", new CylinderMesh { TopRadius = 0.82f, BottomRadius = 0.82f, Height = 0.16f, RadialSegments = 10, Rings = 1 },
+            Lit(ColHullLight), new Vector3(3.8f, 1.90f, 3.15f));
+        AddMesh(_world, "ReactorBase", new CylinderMesh { TopRadius = 0.86f, BottomRadius = 0.90f, Height = 0.20f, RadialSegments = 10, Rings = 1 },
+            Lit(ColHullLight), new Vector3(3.8f, 0.10f, 3.15f));
+        AddColliderBox(_world, "ReactorCollider", new Vector3(3.8f, 0.95f, 3.15f), new Vector3(1.15f, 1.9f, 1.15f));
+        AddVisualBox(_world, "ReactorPipeA", new Vector3(3.8f, 2.28f, 2.0f), new Vector3(0.14f, 0.14f, 2.2f), Lit(ColHullLight));
+        AddVisualBox(_world, "ReactorPipeB", new Vector3(4.7f, 2.28f, 2.6f), new Vector3(0.12f, 0.12f, 2.8f), Lit(new Color(0.55f, 0.25f, 0.20f)));
+        AddVisualBox(_world, "ReactorPipeC", new Vector3(2.2f, 2.30f, 3.9f), new Vector3(2.8f, 0.10f, 0.10f), Lit(new Color(0.20f, 0.50f, 0.56f)));
+        AddVisualBox(_world, "ReactorHazardStrip", new Vector3(3.8f, 0.012f, 2.25f), new Vector3(2.2f, 0.024f, 0.14f), Unshaded(ColAmber));
+
+        // Инженерный пульт на восточной стене.
+        AddSolidBox(_world, "EngConsoleBody", new Vector3(5.32f, 0.80f, 1.4f), new Vector3(0.46f, 1.60f, 1.15f), Lit(ColHullDark));
+        AddVisualBox(_world, "EngConsoleScreenA", new Vector3(5.08f, 1.28f, 1.16f), new Vector3(0.04f, 0.40f, 0.42f), Unshaded(ColAmber));
+        AddVisualBox(_world, "EngConsoleScreenB", new Vector3(5.08f, 1.28f, 1.64f), new Vector3(0.04f, 0.40f, 0.42f), Unshaded(new Color(0.25f, 0.80f, 1.0f)));
+        AddVisualBox(_world, "EngConsoleKeys", new Vector3(5.08f, 0.90f, 1.4f), new Vector3(0.05f, 0.10f, 0.78f), Unshaded(new Color(0.08f, 0.12f, 0.16f)));
+        AddLabel3D(_world, "EngConsoleLabel", new Vector3(5.07f, 1.62f, 1.4f), "РЕАКТОР · СТАТУС", 22, 0.0028f, ColCyan, new Vector3(0.0f, -90.0f, 0.0f));
+
+        // Щиток на южной стене и ящик с инструментами.
+        AddVisualBox(_world, "EngBreakerPanel", new Vector3(2.2f, 1.35f, 4.07f), new Vector3(1.3f, 1.0f, 0.12f), Lit(ColHullDark));
+        for (int i = 0; i < 4; i++)
+        {
+            AddVisualBox(_world, $"EngBreaker{i}", new Vector3(1.78f + (i * 0.28f), 1.42f, 3.99f), new Vector3(0.12f, 0.22f, 0.04f), Unshaded(i == 1 ? ColRed : ColGreen));
+        }
+
+        AddSolidBox(_world, "EngToolCrate", new Vector3(2.2f, 0.32f, 0.25f), new Vector3(0.86f, 0.64f, 0.52f), Lit(new Color(0.55f, 0.20f, 0.16f)));
+        AddVisualBox(_world, "EngToolCrateHandle", new Vector3(2.2f, 0.70f, 0.25f), new Vector3(0.40f, 0.08f, 0.08f), Lit(ColHullDark));
+
+        AddLabel3D(_world, "EngineeringWallSign", new Vector3(3.3f, 2.25f, 4.08f), "РЕАКТОРНЫЙ ОТСЕК", 28, 0.0034f, ColCyan, new Vector3(0.0f, 180.0f, 0.0f));
+
+        _reactorLight = AddOmniLight(_world, "ReactorLight", new Vector3(3.3f, 1.6f, 2.3f), new Color(0.25f, 0.75f, 1.0f), 1.40f, 5.0f);
+        AddOmniLight(_world, "EngineeringLight", new Vector3(2.6f, 2.25f, 1.4f), new Color(0.62f, 0.82f, 1.0f), 1.05f, 5.4f);
+        AddVisualBox(_world, "EngineeringCeilingLamp", new Vector3(2.6f, 2.58f, 1.4f), new Vector3(1.1f, 0.04f, 0.16f), Unshaded(new Color(0.70f, 0.86f, 1.0f)));
+    }
+
+    private void BuildAirlock()
+    {
+        BuildRoomShell("AirlockShell", -1.6f, 1.6f, 4.2f, 7.0f, ColFloorAirlock);
+
+        BuildWallZ("AirlockWestWall", -1.6f, 4.2f, 7.0f, WallHeight, Lit(ColHull));
+        BuildWallZ("AirlockEastWall", 1.6f, 4.2f, 7.0f, WallHeight, Lit(ColHull));
+        BuildWallX("AirlockSouthWall", 7.0f, -1.6f, 1.6f, WallHeight, Lit(ColHull));
+        BuildWallX("AirlockNorthWallL", 4.2f, -1.6f, -1.0f, WallHeight, Lit(ColHull));
+        BuildWallX("AirlockNorthWallR", 4.2f, 1.0f, 1.6f, WallHeight, Lit(ColHull));
+
+        // Створки шлюза на южной стене.
+        AddSolidBox(_world, "AirlockDoorL", new Vector3(-0.56f, 0.95f, 6.84f), new Vector3(1.02f, 1.90f, 0.14f), Lit(ColHullLight));
+        AddSolidBox(_world, "AirlockDoorR", new Vector3(0.56f, 0.95f, 6.84f), new Vector3(1.02f, 1.90f, 0.14f), Lit(ColHullLight));
+        AddVisualBox(_world, "AirlockDoorStripeL", new Vector3(-0.56f, 0.30f, 6.76f), new Vector3(0.90f, 0.16f, 0.03f), Unshaded(ColAmber));
+        AddVisualBox(_world, "AirlockDoorStripeR", new Vector3(0.56f, 0.30f, 6.76f), new Vector3(0.90f, 0.16f, 0.03f), Unshaded(ColAmber));
+        AddMesh(_world, "AirlockPortholeL", new CylinderMesh { TopRadius = 0.13f, BottomRadius = 0.13f, Height = 0.04f, RadialSegments = 10, Rings = 1 },
+            Unshaded(new Color(0.05f, 0.12f, 0.22f)), new Vector3(-0.56f, 1.35f, 6.75f), new Vector3(90.0f, 0.0f, 0.0f));
+        AddMesh(_world, "AirlockPortholeR", new CylinderMesh { TopRadius = 0.13f, BottomRadius = 0.13f, Height = 0.04f, RadialSegments = 10, Rings = 1 },
+            Unshaded(new Color(0.05f, 0.12f, 0.22f)), new Vector3(0.56f, 1.35f, 6.75f), new Vector3(90.0f, 0.0f, 0.0f));
+        AddMesh(_world, "AirlockWheel", new TorusMesh { InnerRadius = 0.14f, OuterRadius = 0.22f, Rings = 12, RingSegments = 6 },
+            Lit(ColOrange), new Vector3(0.0f, 1.02f, 6.72f), new Vector3(90.0f, 0.0f, 0.0f));
+        AddVisualBox(_world, "AirlockWheelSpokeV", new Vector3(0.0f, 1.02f, 6.72f), new Vector3(0.05f, 0.34f, 0.04f), Lit(ColOrange));
+        AddVisualBox(_world, "AirlockWheelSpokeH", new Vector3(0.0f, 1.02f, 6.72f), new Vector3(0.34f, 0.05f, 0.04f), Lit(ColOrange));
+
+        // Лампа шлюза (цвет обновляется из UpdateDockState).
+        _airlockLampMaterial = new StandardMaterial3D
+        {
+            AlbedoColor = ColRed,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        };
+        AddSphere(_world, "AirlockLamp", new Vector3(0.0f, 2.16f, 6.78f), 0.11f, _airlockLampMaterial, 10, 5);
+        _airlockLampLight = AddOmniLight(_world, "AirlockLampLight", new Vector3(0.0f, 2.05f, 6.45f), ColRed, 0.70f, 3.0f);
+
+        // Скафандровые шкафчики по бокам.
+        AddSolidBox(_world, "AirlockSuitLockerL", new Vector3(-1.30f, 0.95f, 5.55f), new Vector3(0.40f, 1.90f, 0.75f), Lit(ColHullDark));
+        AddSolidBox(_world, "AirlockSuitLockerR", new Vector3(1.30f, 0.95f, 5.55f), new Vector3(0.40f, 1.90f, 0.75f), Lit(ColHullDark));
+        AddVisualBox(_world, "AirlockSuitMarkL", new Vector3(-1.08f, 1.25f, 5.55f), new Vector3(0.03f, 0.36f, 0.34f), Unshaded(new Color(0.25f, 0.65f, 0.72f)));
+        AddVisualBox(_world, "AirlockSuitMarkR", new Vector3(1.08f, 1.25f, 5.55f), new Vector3(0.03f, 0.36f, 0.34f), Unshaded(new Color(0.25f, 0.65f, 0.72f)));
+
+        AddLabel3D(_world, "AirlockSign", new Vector3(0.0f, 2.40f, 6.80f), "ШЛЮЗ · ВЫХОД", 28, 0.0032f, ColGreen, new Vector3(0.0f, 180.0f, 0.0f));
+        AddOmniLight(_world, "AirlockLight", new Vector3(0.0f, 2.20f, 5.5f), new Color(0.58f, 0.88f, 0.78f), 1.05f, 4.6f);
+        AddVisualBox(_world, "AirlockFloorStripe", new Vector3(0.0f, 0.012f, 6.15f), new Vector3(2.4f, 0.024f, 0.16f), Unshaded(ColAmber));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Стеновые хелперы (проёмы и коллайдеры)
+    // ---------------------------------------------------------------------------------------------
+
+    private readonly record struct WallOpening(float Min, float Max, float Bottom, float Top);
+
+    private void BuildWallX(string name, float z, float x0, float x1, float height, Material material, params WallOpening[] openings)
+    {
+        Array.Sort(openings, static (a, b) => a.Min.CompareTo(b.Min));
+        float cursor = x0;
+        int index = 0;
+        foreach (WallOpening opening in openings)
+        {
+            if (opening.Min > cursor)
+            {
+                AddWallSegmentX($"{name}_Seg{index}", z, cursor, opening.Min, 0.0f, height, material);
+                index++;
+            }
+
+            if (opening.Bottom > 0.0f)
+            {
+                AddWallSegmentX($"{name}_Sill{index}", z, opening.Min, opening.Max, 0.0f, opening.Bottom, material);
+                index++;
+            }
+
+            if (opening.Top < height)
+            {
+                AddWallSegmentX($"{name}_Header{index}", z, opening.Min, opening.Max, opening.Top, height, material);
+                index++;
+            }
+
+            cursor = Math.Max(cursor, opening.Max);
+        }
+
+        if (cursor < x1)
+        {
+            AddWallSegmentX($"{name}_End{index}", z, cursor, x1, 0.0f, height, material);
+        }
+    }
+
+    private void BuildWallZ(string name, float x, float z0, float z1, float height, Material material, params WallOpening[] openings)
+    {
+        Array.Sort(openings, static (a, b) => a.Min.CompareTo(b.Min));
+        float cursor = z0;
+        int index = 0;
+        foreach (WallOpening opening in openings)
+        {
+            if (opening.Min > cursor)
+            {
+                AddWallSegmentZ($"{name}_Seg{index}", x, cursor, opening.Min, 0.0f, height, material);
+                index++;
+            }
+
+            if (opening.Bottom > 0.0f)
+            {
+                AddWallSegmentZ($"{name}_Sill{index}", x, opening.Min, opening.Max, 0.0f, opening.Bottom, material);
+                index++;
+            }
+
+            if (opening.Top < height)
+            {
+                AddWallSegmentZ($"{name}_Header{index}", x, opening.Min, opening.Max, opening.Top, height, material);
+                index++;
+            }
+
+            cursor = Math.Max(cursor, opening.Max);
+        }
+
+        if (cursor < z1)
+        {
+            AddWallSegmentZ($"{name}_End{index}", x, cursor, z1, 0.0f, height, material);
+        }
+    }
+
+    private void AddWallSegmentX(string name, float z, float x0, float x1, float y0, float y1, Material material)
+    {
+        if (x1 - x0 <= 0.001f || y1 - y0 <= 0.001f)
+        {
+            return;
+        }
+
+        AddSolidBox(_world, name, new Vector3((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, z), new Vector3(x1 - x0, y1 - y0, WallThickness), material);
+    }
+
+    private void AddWallSegmentZ(string name, float x, float z0, float z1, float y0, float y1, Material material)
+    {
+        if (z1 - z0 <= 0.001f || y1 - y0 <= 0.001f)
+        {
+            return;
+        }
+
+        AddSolidBox(_world, name, new Vector3(x, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f), new Vector3(WallThickness, y1 - y0, z1 - z0), material);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Материалы и примитивы
+    // ---------------------------------------------------------------------------------------------
+
+    private StandardMaterial3D Lit(Color color, float emission = 0.0f)
+    {
+        string key = $"L|{color.ToHtml(false)}|{emission:F2}";
+        if (_materials.TryGetValue(key, out StandardMaterial3D? cached))
+        {
+            return cached;
+        }
+
+        var material = new StandardMaterial3D
+        {
+            AlbedoColor = color,
+            Roughness = 1.0f,
+            Metallic = 0.0f,
+            MetallicSpecular = 0.05f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel,
+        };
+        if (emission > 0.0f)
+        {
+            material.EmissionEnabled = true;
+            material.Emission = color;
+            material.EmissionEnergyMultiplier = emission;
+        }
+
+        _materials[key] = material;
+        return material;
+    }
+
+    private StandardMaterial3D Unshaded(Color color)
+    {
+        string key = $"U|{color.ToHtml(true)}";
+        if (_materials.TryGetValue(key, out StandardMaterial3D? cached))
+        {
+            return cached;
+        }
+
+        var material = new StandardMaterial3D
+        {
+            AlbedoColor = color,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        };
+        _materials[key] = material;
+        return material;
+    }
+
+    private static MeshInstance3D AddMesh(Node3D parent, string name, Mesh mesh, Material material, Vector3 position, Vector3? rotationDegrees = null)
+    {
+        var instance = new MeshInstance3D
+        {
+            Name = name,
+            Mesh = mesh,
+            MaterialOverride = material,
+            Position = position,
+        };
+        if (rotationDegrees.HasValue)
+        {
+            instance.RotationDegrees = rotationDegrees.Value;
+        }
+
+        parent.AddChild(instance);
+        return instance;
+    }
+
+    private static MeshInstance3D AddBox(Node3D parent, string name, Vector3 position, Vector3 size, Material material, Vector3? rotationDegrees = null)
+    {
+        return AddMesh(parent, name, new BoxMesh { Size = size }, material, position, rotationDegrees);
+    }
+
+    private MeshInstance3D AddVisualBox(Node3D parent, string name, Vector3 position, Vector3 size, Material material, Vector3? rotationDegrees = null)
+    {
+        return AddBox(parent, name, position, size, material, rotationDegrees);
+    }
+
+    private static MeshInstance3D AddSphere(Node3D parent, string name, Vector3 position, float radius, Material material, int segments = 10, int rings = 5)
+    {
+        return AddMesh(parent, name, new SphereMesh { Radius = radius, Height = radius * 2.0f, RadialSegments = segments, Rings = rings }, material, position);
+    }
+
+    private static MeshInstance3D AddCylinder(Node3D parent, string name, Vector3 position, float topRadius, float bottomRadius, float height, Material material, int segments = 10, Vector3? rotationDegrees = null)
+    {
+        return AddMesh(parent, name, new CylinderMesh { TopRadius = topRadius, BottomRadius = bottomRadius, Height = height, RadialSegments = segments, Rings = 1 }, material, position, rotationDegrees);
+    }
+
+    private static MeshInstance3D AddCapsule(Node3D parent, string name, Vector3 position, float radius, float height, Material material)
+    {
+        return AddMesh(parent, name, new CapsuleMesh { Radius = radius, Height = height, RadialSegments = 8, Rings = 3 }, material, position);
+    }
+
+    private static MeshInstance3D AddTorus(Node3D parent, string name, Vector3 position, float inner, float outer, Material material, Vector3? rotationDegrees = null)
+    {
+        return AddMesh(parent, name, new TorusMesh { InnerRadius = inner, OuterRadius = outer, Rings = 12, RingSegments = 6 }, material, position, rotationDegrees);
+    }
+
+    private static Label3D AddLabel3D(Node3D parent, string name, Vector3 position, string text, int fontSize, float pixelSize, Color color, Vector3? rotationDegrees = null)
+    {
+        var label = new Label3D
+        {
+            Name = name,
+            Text = text,
+            FontSize = fontSize,
+            PixelSize = pixelSize,
+            Modulate = color,
+            OutlineSize = 0,
+            Shaded = false,
+            DoubleSided = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Position = position,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,
+        };
+        if (rotationDegrees.HasValue)
+        {
+            label.RotationDegrees = rotationDegrees.Value;
+        }
+
+        parent.AddChild(label);
+        return label;
+    }
+
+    private static OmniLight3D AddOmniLight(Node3D parent, string name, Vector3 position, Color color, float energy, float range)
+    {
+        var light = new OmniLight3D
+        {
+            Name = name,
+            Position = position,
+            LightColor = color,
+            LightEnergy = energy,
+            OmniRange = range,
+            OmniAttenuation = 1.1f,
+            ShadowEnabled = false,
+        };
+        parent.AddChild(light);
+        return light;
+    }
+
+    private static StaticBody3D AddSolidBox(Node3D parent, string name, Vector3 position, Vector3 size, Material material, Vector3? rotationDegrees = null)
+    {
+        var body = new StaticBody3D
+        {
+            Name = name,
+            Position = position,
+            CollisionLayer = 1u,
+            CollisionMask = 0u,
+        };
+        if (rotationDegrees.HasValue)
+        {
+            body.RotationDegrees = rotationDegrees.Value;
+        }
+
+        parent.AddChild(body);
+        AddBox(body, "Mesh", Vector3.Zero, size, material);
+        body.AddChild(new CollisionShape3D { Name = "Shape", Shape = new BoxShape3D { Size = size } });
+        return body;
+    }
+
+    private static StaticBody3D AddColliderBox(Node3D parent, string name, Vector3 position, Vector3 size)
+    {
+        var body = new StaticBody3D
+        {
+            Name = name,
+            Position = position,
+            CollisionLayer = 1u,
+            CollisionMask = 0u,
+        };
+        parent.AddChild(body);
+        body.AddChild(new CollisionShape3D { Name = "Shape", Shape = new BoxShape3D { Size = size } });
+        return body;
+    }
+}

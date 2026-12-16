@@ -235,6 +235,7 @@ public partial class SystemFlightView : Node3D
         _warp = GetNode<WarpOverlay>("/root/WarpOverlay");
         Controls.Reset(InputContext.Flight);
         SetupM0Ui();
+        SetupShipInteriorUi();
 
         _netSession = NetSession.Instance;
         _netMode = _netSession?.Mode ?? NetSessionMode.Off;
@@ -580,6 +581,7 @@ public partial class SystemFlightView : Node3D
         // Пауза/фоторежим уступают модальному окну потери связи: иначе их пункты остались бы кликабельными.
         ClosePauseMenu(playSound: false);
         ClosePhotoMode(playSound: false);
+        CloseShipInterior(playSound: false, fadeToFlight: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -1199,9 +1201,33 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        // Открыта прогулка внутри корабля: ввод и Esc принадлежат интерьеру, полётные команды не шлём.
+        if (_interiorOpen)
+        {
+            _exitHold.Reset();
+            DismissEmoteWheel();
+            DismissPingWheel();
+            ProcessShipInterior(delta);
+            return;
+        }
+
         UpdateDockFade(delta);
         UpdateEmoteWheel(delta);
         UpdatePingWheel(delta);
+
+        // Вход в прогулку по кораблю (K/L3) с корня полёта: только вне посадки/дока-хаба/паузы/фото/сводки.
+        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen && !_summaryOpen && !_dockedHubOpen && !_photoOpen
+            && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
+            && Controls.AppFocused && Controls.Current == InputContext.Flight
+            && Controls.PressedOnce(InputAction.ShipInterior))
+        {
+            SimulationSnapshot? interiorLatest = LatestSnapshot ?? _currSnapshot;
+            if (CanOpenShipInterior(interiorLatest))
+            {
+                OpenShipInterior(interiorLatest!);
+                return;
+            }
+        }
 
         // Фоторежим (F9): вход с корня полёта; в одиночной игре мир замирает, в сети идёт дальше.
         if (!_photoOpen && !_leaving && !_warp.IsTransitioning && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
@@ -2011,6 +2037,7 @@ public partial class SystemFlightView : Node3D
         _leaving = true;
         _pauseOpen = false;
         ClosePhotoMode(playSound: false);
+        CloseShipInterior(playSound: false, fadeToFlight: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -2074,7 +2101,8 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void OpenPauseMenu()
     {
-        if (_pauseOpen || _photoOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen || AnyModalOpen())
+        if (_pauseOpen || _photoOpen || _leaving || _warp.IsTransitioning || _dockedHubOpen || _summaryOpen || AnyModalOpen()
+            || ShipInteriorOpen)
         {
             return;
         }
@@ -2192,6 +2220,7 @@ public partial class SystemFlightView : Node3D
         _leaving = true;
         _pauseOpen = false;
         ClosePhotoMode(playSound: false);
+        CloseShipInterior(playSound: false, fadeToFlight: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
         {
@@ -2257,6 +2286,7 @@ public partial class SystemFlightView : Node3D
         DismissEmoteWheel();
         DismissPingWheel();
         ClosePhotoMode(playSound: false);
+        CloseShipInterior(playSound: false, fadeToFlight: false);
         if (_pauseOpen)
         {
             // Смена закрылась под паузой (возможно в сети): сводка важнее, пауза уступает.
