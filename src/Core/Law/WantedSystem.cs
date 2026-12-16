@@ -652,6 +652,95 @@ public sealed class WantedSystem
         };
     }
 
+    /// <summary>Остаток кулдауна способа сброса в секундах (0 — кулдауна нет или он истёк).</summary>
+    /// <param name="method">Способ сброса.</param>
+    public int GetResetCooldownSeconds(WantedResetMethod method)
+    {
+        long until = method switch
+        {
+            WantedResetMethod.Bribe => _bribeCooldownUntil,
+            WantedResetMethod.TransponderSwap => _transponderCooldownUntil,
+            WantedResetMethod.Amnesty => _amnestyCooldownUntil,
+            _ => 0L,
+        };
+        long remaining = until - _currentSecond;
+        return (int)Math.Clamp(remaining, 0L, (long)WantedConfig.MaxTimerSeconds);
+    }
+
+    /// <summary>Скорость естественного затухания «жара» в милли-единицах за игровую минуту.</summary>
+    /// <remarks>Учитывает юрисдикцию и укрытие — то же, что применяет <see cref="AdvanceTo"/>.</remarks>
+    public int DecayMilliPerMinute
+    {
+        get
+        {
+            LawJurisdictionPolicy policy = LawCatalog.GetJurisdictionPolicy(_jurisdiction);
+            long rate = _config.EvidenceDecayMilliPerSecond;
+            rate = rate * policy.DecayPermille / 1000L;
+            if (_hidden)
+            {
+                // В укрытии «жар» остывает вдвое быстрее — та же поправка, что в ApplyDecay.
+                rate *= 2L;
+            }
+
+            return (int)Math.Clamp(rate * 60L, 0L, int.MaxValue);
+        }
+    }
+
+    /// <summary>
+    /// Описывает способ сброса розыска для UI без выполнения попытки: доступность, причина отказа,
+    /// шанс, стоимость, кулдаун и риск провала.
+    /// </summary>
+    /// <param name="method">Способ сброса.</param>
+    /// <param name="context">Контекст мира и кредитов.</param>
+    /// <remarks>
+    /// Ничего не мутирует: броски не делаются, кулдауны и доказательства не меняются.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">Если <paramref name="context"/> равен <see langword="null"/>.</exception>
+    public WantedResetOption DescribeReset(WantedResetMethod method, WantedResetContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        int level = Level;
+        int chance = GetResetChance(method, context);
+        long cost = GetResetCost(method, context);
+        int cooldown = GetResetCooldownSeconds(method);
+        WantedResetStatus? rejection = CheckResetEligibility(method, context, level, cost);
+        bool available = method == WantedResetMethod.Time ? level == 0 : !rejection.HasValue;
+        string reason = available
+            ? string.Empty
+            : method == WantedResetMethod.Time
+                ? "Розыска нет: время уже всё уладило."
+                : DescribeRejection(method, rejection ?? WantedResetStatus.Rejected);
+        return new WantedResetOption(
+            method,
+            available,
+            reason,
+            rejection,
+            chance,
+            cost,
+            cooldown,
+            ResetRisk(method),
+            DescribeResetRisk(method),
+            method is WantedResetMethod.Hideout
+                or WantedResetMethod.Bribe
+                or WantedResetMethod.TransponderSwap
+                or WantedResetMethod.FrontierExit);
+    }
+
+    private static bool ResetRisk(WantedResetMethod method)
+        => method is WantedResetMethod.Hideout
+            or WantedResetMethod.Bribe
+            or WantedResetMethod.TransponderSwap
+            or WantedResetMethod.FrontierExit;
+
+    private static string DescribeResetRisk(WantedResetMethod method) => method switch
+    {
+        WantedResetMethod.Hideout => "Провал: обыск схрона, розыск вырастет, тишина сбросится.",
+        WantedResetMethod.Bribe => "Провал: деньги уйдут, а в дело добавят попытку подкупа.",
+        WantedResetMethod.TransponderSwap => "Провал: деньги уйдут, транспондер запомнят как подделку.",
+        WantedResetMethod.FrontierExit => "Провал: патруль передаст ориентировку — сопротивление задержанию.",
+        _ => string.Empty,
+    };
+
     /// <summary>
     /// Пытается сбросить розыск выбранным способом с учётом условий, стоимости, риска и вероятности.
     /// </summary>

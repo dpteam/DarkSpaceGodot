@@ -114,6 +114,11 @@ public partial class SystemFlightView
         {
             _stationDockAssistRequested = false;
             ReleaseFlightControls();
+            if (!PassWantedDockGate(latest))
+            {
+                return;
+            }
+
             SendCommand(new DockStationCommand(1, _commandSequence++));
             return;
         }

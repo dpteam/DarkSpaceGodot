@@ -10,6 +10,7 @@ public partial class SystemFlightView
     private Task _expeditionWrite = Task.CompletedTask;
     private long _checkpointRevision;
     private bool _checkpointFailed;
+    private string? _checkpointWantedJson;
 
     // Прогулка меняет показатели каждый тик. Записываем итог при посадке в корабль или эвакуации.
     private void CheckpointExpedition(SimulationSnapshot snapshot)
@@ -31,7 +32,7 @@ public partial class SystemFlightView
         await _expeditionWrite;
         // Явный выход посреди вылазки тоже сохраняет добычу и выработку узлов одним файлом.
         if (_client.Latest is { } snapshot && (snapshot.Expedition.Outside || _checkpointFailed
-            || snapshot.Expedition.Revision != _checkpointRevision))
+            || snapshot.Expedition.Revision != _checkpointRevision || CaptureWantedJson() != _checkpointWantedJson))
         {
             QueueExpeditionSave(snapshot);
             await _expeditionWrite;
@@ -42,7 +43,11 @@ public partial class SystemFlightView
     {
         // Снимаем независимую копию на потоке симуляции. В фон уходит только запись.
         _checkpointRevision = snapshot.Expedition.Revision;
-        _expeditionWrite = WriteExpeditionAsync(_expeditionWrite, GameContext.GetOrCreate(),
+        GameSession session = GameContext.GetOrCreate();
+        // Розыск — локальное presentation-состояние: пишем его аддитивным блоком SaveGame.Wanted.
+        session.PendingWantedJson = CaptureWantedJson();
+        _checkpointWantedJson = session.PendingWantedJson;
+        _expeditionWrite = WriteExpeditionAsync(_expeditionWrite, session,
             _server.CaptureExpeditionSave(), snapshot.Credits);
     }
 

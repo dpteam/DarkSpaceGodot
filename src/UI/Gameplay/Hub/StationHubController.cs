@@ -63,6 +63,7 @@ public sealed class StationHubController
     private readonly Action? _requestRefuel;
     private readonly Action? _abandonMission;
     private readonly Action<BarOrderRequest>? _orderBar;
+    private readonly Func<string?>? _wantedLine;
     private readonly CanvasLayer _uiLayer;
     private readonly StationLifeOverlay _lifeOverlay;
     private readonly StationHubInfoOverlay _info;
@@ -120,6 +121,9 @@ public sealed class StationHubController
     /// заказ проводится через <see cref="GameContext.TryBuyHubBuffet"/>. Если в доке колбэк не передан,
     /// панель покажет честный отказ «касса не подключена к ядру».
     /// </param>
+    /// <param name="wantedLine">
+    /// Поставщик строки розыска для статуса хаба («Розыск 2/5 · В розыске»); <see langword="null"/> — строки нет.
+    /// </param>
     public StationHubController(
         Node host,
         StationHubView hub,
@@ -134,7 +138,8 @@ public sealed class StationHubController
         Action<MissionOffer>? acceptOffer = null,
         Action? requestRefuel = null,
         Action? abandonMission = null,
-        Action<BarOrderRequest>? orderBar = null)
+        Action<BarOrderRequest>? orderBar = null,
+        Func<string?>? wantedLine = null)
     {
         _hub = hub;
         _worldSeed = worldSeed;
@@ -149,6 +154,7 @@ public sealed class StationHubController
         _requestRefuel = requestRefuel;
         _abandonMission = abandonMission;
         _orderBar = orderBar;
+        _wantedLine = wantedLine;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
         _livingStation = BuildLivingStationSnapshot();
@@ -411,6 +417,13 @@ public sealed class StationHubController
         if (_monkBlessed)
         {
             text += " · Бэкап души сделан";
+        }
+
+        // Розыск — локальное состояние сессии: строка честно показывает уровень и «нет», когда чисто.
+        string? wanted = _wantedLine?.Invoke();
+        if (!string.IsNullOrWhiteSpace(wanted))
+        {
+            text += " · " + wanted;
         }
 
         return text;

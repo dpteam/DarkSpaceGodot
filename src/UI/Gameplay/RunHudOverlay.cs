@@ -61,11 +61,25 @@ public partial class RunHudOverlay : Control
     private const float CompassWidth = 308f;
     private const float CompassHeight = 38f;
 
+    private const float WantedBadgeX = 8f;
+    private const float WantedBadgeY = 90f;
+    private const float WantedBadgeWidth = 214f;
+    private const float WantedBadgeHeight = 28f;
+
+    /// <summary>Сдвиг компаса цели вниз, когда над ним показан индикатор розыска.</summary>
+    private const float WantedCompassShift = 24f;
+
     private readonly List<NoticeEntry> _entries = new();
     private long _lastSeenNoticeId;
     private string _deadlineWarnedMissionKey = string.Empty;
     private float _blinkTime;
     private float _feedTop = TrackerTop + 60f;
+
+    /// <summary>
+    /// Компактный индикатор розыска для полётного HUD: уровень, полоса 0–6 и мигание при погоне.
+    /// <see langword="null"/> — розыска нет, плашка не рисуется (нулевой розыск ничего не занимает).
+    /// </summary>
+    public WantedBadge? Wanted { get; set; }
 
     private struct NoticeEntry
     {
@@ -73,6 +87,52 @@ public partial class RunHudOverlay : Control
         public NoticeKind Kind;
         public string Text;
         public double Remaining;
+    }
+
+    /// <summary>Компактные данные индикатора розыска для HUD полёта.</summary>
+    public readonly struct WantedBadge
+    {
+        /// <summary>Текущий уровень розыска (1…MaxLevel; 0 не отображается).</summary>
+        public int Level { get; init; }
+
+        /// <summary>Максимальный уровень (сегментов на полосе).</summary>
+        public int MaxLevel { get; init; }
+
+        /// <summary>Название уровня («В розыске»).</summary>
+        public string Title { get; init; }
+
+        /// <summary>Прогресс до следующего уровня в permille (0…1000).</summary>
+        public int ProgressPermille { get; init; }
+
+        /// <summary>Идёт ли погоня (плашка мигает красным).</summary>
+        public bool Chase { get; init; }
+
+        /// <summary>Скрыт ли игрок (укрытие/фронтир).</summary>
+        public bool Hidden { get; init; }
+
+        /// <summary>Задолженность по штрафам в кредитах.</summary>
+        public int FineDueCredits { get; init; }
+
+        /// <summary>Собирает индикатор из модели розыска; <see langword="null"/> — розыска нет.</summary>
+        /// <param name="model">Модель розыска.</param>
+        public static WantedBadge? FromModel(Core.Law.WantedUiModel? model)
+        {
+            if (model is null || !model.HasWanted)
+            {
+                return null;
+            }
+
+            return new WantedBadge
+            {
+                Level = model.Level,
+                MaxLevel = Math.Max(1, model.MaxLevel),
+                Title = model.LevelTitle,
+                ProgressPermille = model.ProgressPermille,
+                Chase = model.Chase,
+                Hidden = model.Hidden,
+                FineDueCredits = model.FineDueCredits,
+            };
+        }
     }
 
     /// <summary>Последний дискретный снимок (источник полей смены, контракта и уведомлений).</summary>
@@ -182,10 +242,76 @@ public partial class RunHudOverlay : Control
         }
 
         DrawTopStrip(font, snapshot, size);
+        DrawWantedBadge(font);
         DrawContractCompass(font, snapshot);
         DrawMissionTracker(font, snapshot, size);
         DrawFeed(font, size);
     }
+
+    /// <summary>
+    /// Индикатор розыска: полоса сегментов 0–6, название уровня, остаток до следующего и штраф.
+    /// При погоне плашка мигает красным, в укрытии — приглушённая cyan-рамка. Нулевой розыск
+    /// ничего не рисует: обычный HUD не сдвигается.
+    /// </summary>
+    private void DrawWantedBadge(Font font)
+    {
+        if (Wanted is not { } badge)
+        {
+            return;
+        }
+
+        bool bright = WantedUiBlink();
+        Color accent = badge.Chase
+            ? (bright ? RunUiFormat.Red : new Color(0.46f, 0.12f, 0.1f))
+            : badge.Hidden ? RunUiFormat.Cyan : RunUiFormat.Yellow;
+        var rect = new Rect2(WantedBadgeX, WantedBadgeY, WantedBadgeWidth, WantedBadgeHeight);
+        DrawRect(rect, RunUiFormat.HudBg);
+        DrawRect(rect, RunUiFormat.WithAlpha(accent, 0.8f), false, 1f);
+        DrawRect(new Rect2(rect.Position.X, rect.Position.Y, 3f, rect.Size.Y), accent);
+
+        string line = "РОЗЫСК " + badge.Level.ToString(CultureInfo.InvariantCulture) + "/"
+            + badge.MaxLevel.ToString(CultureInfo.InvariantCulture) + " · "
+            + badge.Title.ToUpperInvariant()
+            + (badge.Hidden ? " · СКРЫТ" : string.Empty);
+        DrawString(
+            font,
+            new Vector2(rect.Position.X + 8f, rect.Position.Y + 12f),
+            RunUiFormat.FitSingleLine(font, line, rect.Size.X - 14f, 10),
+            HorizontalAlignment.Left,
+            -1f,
+            10,
+            accent);
+
+        const float cellWidth = 9f;
+        const float cellHeight = 5f;
+        const float cellGap = 2f;
+        float cellY = rect.Position.Y + 17f;
+        for (int i = 0; i < badge.MaxLevel; i++)
+        {
+            var cell = new Rect2(rect.Position.X + 8f + (i * (cellWidth + cellGap)), cellY, cellWidth, cellHeight);
+            bool filled = i < badge.Level;
+            DrawRect(cell, filled ? accent : new Color(0.1f, 0.14f, 0.2f, 0.9f));
+            DrawRect(cell, RunUiFormat.WithAlpha(RunUiFormat.DimBorder, 0.7f), false, 1f);
+        }
+
+        string tail = badge.Chase
+            ? "ПОГОНЯ"
+            : badge.FineDueCredits > 0
+                ? $"долг {badge.FineDueCredits.ToString("0", CultureInfo.InvariantCulture)} кр."
+                : "до " + (badge.Level + 1).ToString(CultureInfo.InvariantCulture) + ": "
+                    + (badge.ProgressPermille / 10).ToString(CultureInfo.InvariantCulture) + "%";
+        DrawString(
+            font,
+            new Vector2(rect.Position.X + 8f + (badge.MaxLevel * (cellWidth + cellGap)) + 4f, cellY + 6f),
+            RunUiFormat.FitSingleLine(font, tail, rect.Size.X - (badge.MaxLevel * (cellWidth + cellGap)) - 18f, 9),
+            HorizontalAlignment.Left,
+            -1f,
+            9,
+            badge.Chase ? accent : RunUiFormat.TextDim);
+    }
+
+    private bool WantedUiBlink()
+        => (int)(_blinkTime / (float)Core.Law.WantedUiPolicy.ChaseBlinkPeriodSeconds) % 2 == 0;
 
     /// <summary>
     /// C4: локальное предупреждение о скором дедлайне контракта (один раз на контракт).
@@ -619,7 +745,7 @@ public partial class RunHudOverlay : Control
         _ = lift;
 
         float x = CompassX;
-        float y = CompassY;
+        float y = Wanted is null ? CompassY : CompassY + WantedCompassShift;
         float w = CompassWidth;
         float h = CompassHeight;
         var rect = new Rect2(x, y, w, h);
