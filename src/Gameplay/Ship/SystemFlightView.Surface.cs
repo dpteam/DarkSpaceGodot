@@ -875,6 +875,7 @@ public partial class SystemFlightView
         _surfaceHud.Site = _surfaceLayout;
         _surfaceHud.Atmosphere = _surfaceVisual?.Atmosphere;
         _surfaceHud.Hazard = hazard;
+        _surfaceHud.Storm = _surfaceWorld.StormState;
         _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
         if (hazard is { } localHazard)
         {

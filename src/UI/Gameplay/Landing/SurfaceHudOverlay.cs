@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using DarkSpace.Core.Atmosphere.Storms;
 using DarkSpace.Core.Inventory;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
@@ -89,6 +90,9 @@ public partial class SurfaceHudOverlay : Control
     /// <see langword="null"/> — снимок без вылазки или старые данные.
     /// </summary>
     public SurfaceHazardState? Hazard { get; set; }
+
+    /// <summary>Состояние грозы участка (профиль, вспышка, последний удар); <see langword="null"/> — грозы нет.</summary>
+    public StormHudState? Storm { get; set; }
 
     /// <summary>Крадётся ли игрок (подсветка индикатора шума).</summary>
     public bool Sneaking { get; set; }
@@ -194,6 +198,7 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
+        DrawStormFlash();
         DrawStatus(font);
         DrawStealth(font);
         DrawAtmosphere(font);
@@ -318,7 +323,7 @@ public partial class SurfaceHudOverlay : Control
         }
 
         bool danger = LandingAtmosphereHud.IsDangerous(atmosphere);
-        string[] logical =
+        var logical = new List<string>
         {
             LandingAtmosphereHud.EnvironmentLine(atmosphere),
             LandingAtmosphereHud.HazardLine(atmosphere),
@@ -328,7 +333,7 @@ public partial class SurfaceHudOverlay : Control
                 ? LandingAtmosphereHud.RadiationLine(atmosphere) + " · " + LandingAtmosphereHud.WeatherLine(atmosphere)
                 : LandingAtmosphereHud.RadiationLine(atmosphere),
         };
-        Color[] palette =
+        var palette = new List<Color>
         {
             ColCyanBright,
             danger ? ColDanger : ColHudText,
@@ -336,6 +341,18 @@ public partial class SurfaceHudOverlay : Control
             atmosphere.IsHot ? ColAmber : ColHudText,
             ColTextDim,
         };
+        if (Storm is { HasStorm: true } storm)
+        {
+            // Гроза: отдельная строка с типом/частотой ударов; свежий удар рядом — красным.
+            string stormText = StormHud.StormLine(storm.Profile);
+            if (storm.IsNearStrike)
+            {
+                stormText = stormText + " · " + StormHud.NearWarning(storm);
+            }
+
+            logical.Add(stormText);
+            palette.Add(storm.IsNearStrike || StormHud.IsDangerous(storm.Profile) ? ColDanger : ColAmber);
+        }
 
         const float left = 8.0f;
         const float top = 88.0f;
@@ -344,7 +361,7 @@ public partial class SurfaceHudOverlay : Control
         const float lineHeight = 10.0f;
         var lines = new List<string>();
         var colors = new List<Color>();
-        for (int i = 0; i < logical.Length; i++)
+        for (int i = 0; i < logical.Count; i++)
         {
             foreach (string wrapped in WrapAtmosphereText(font, logical[i], fontSize, maxWidth - 14.0f))
             {
@@ -373,6 +390,22 @@ public partial class SurfaceHudOverlay : Control
         {
             DrawText(font, left + 7.0f, top + 10.5f + (i * lineHeight), lines[i], fontSize, colors[i]);
         }
+    }
+
+    /// <summary>
+    /// Кратковременная засветка кадра вспышкой молнии (рисуется под строками HUD, чтобы текст
+    /// оставался читаемым). Цвет — из профиля грозы, яркость — из <see cref="StormHudState.Flash01"/>.
+    /// </summary>
+    private void DrawStormFlash()
+    {
+        if (Storm is not { } storm || storm.Flash01 <= 0.01f || storm.Profile.Kind == StormKind.None)
+        {
+            return;
+        }
+
+        Core.Landing.RgbColor tint = storm.Profile.FlashColor;
+        float alpha = Mathf.Clamp(storm.Flash01, 0.0f, 1.0f) * 0.20f;
+        DrawRect(new Rect2(0.0f, 0.0f, 640.0f, 480.0f), new Color(tint.R, tint.G, tint.B, alpha));
     }
 
     private static List<string> WrapAtmosphereText(Font font, string text, int fontSize, float maxWidth)
