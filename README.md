@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="3079 unit + 44 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="3086 unit + 44 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 3079 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
+| **Проверки** | 3086 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
 | **Версия** | 0.2.2 (`v0.2.2`) |
 | **Статус** | активная разработка; ветка одна — `main` |
 
@@ -185,7 +185,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 3079 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 3086 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -449,6 +449,7 @@ flowchart LR
 | [`docs/contract-deadlines.md`](docs/contract-deadlines.md) | исправлено | реалистичные сроки контрактов (300–660 с), единый формат дедлайна, предупреждения/тосты |
 | [`docs/surface-camera-and-sneak.md`](docs/surface-camera-and-sneak.md) | реализовано | вид 1-е/3-е лицо, процедурные шаги/пыль/дыхание, красться и шум |
 | [`docs/secret-cosmetics.md`](docs/secret-cosmetics.md) | Phase 1 | 12 секретных предметов внешности, детерминированная раскладка по миру, раздел «НАХОДКИ» |
+| [`docs/surface-hazards.md`](docs/surface-hazards.md) | Phase 1 | жара/лава, холод, токсины и радиация реально действуют; дозиметр, защита, HUD-тревоги |
 | [`docs/settlements-surface.md`](docs/settlements-surface.md) | Phase 1 | руины и поселения на площадке: биомные префабы, low-poly, осмотр/журнал, реплики местных |
 | [`docs/sky-events-phase0.md`](docs/sky-events-phase0.md) | Phase 0 | 17 типов событий неба на планете (звездопады, пролёты, сияния, бури), HUD/журнал |
 | [`docs/expedition-inventory.md`](docs/expedition-inventory.md) | Phase 1 | вылазка и инвентарь `I`: рюкзак/трюм/фабрикатор, быстрые слоты, скафандр, сбор узлов, продажа, digest v9 и сейв v2 |
