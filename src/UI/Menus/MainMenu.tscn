@@ -29,96 +29,135 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.02, 0.02, 0.05, 1)
 
-[node name="Layout" type="VBoxContainer" parent="."]
+[node name="Layout" type="Control" parent="."]
 layout_mode = 0
-offset_left = 24.0
-offset_top = 22.0
-offset_right = 380.0
-offset_bottom = 470.0
-theme_override_constants/separation = 4
+offset_right = 640.0
+offset_bottom = 480.0
+mouse_filter = 2
 
 [node name="Title" type="Control" parent="Layout"]
-layout_mode = 2
+layout_mode = 0
+offset_left = 20.0
+offset_top = 10.0
+offset_right = 360.0
+offset_bottom = 74.0
+mouse_filter = 2
 script = ExtResource("3_title")
 
-[node name="Spacer" type="Control" parent="Layout"]
-custom_minimum_size = Vector2(0, 10)
-layout_mode = 2
+[node name="Menu" type="Control" parent="Layout"]
+layout_mode = 0
+offset_right = 640.0
+offset_bottom = 480.0
+mouse_filter = 2
 
-[node name="Menu" type="VBoxContainer" parent="Layout"]
-layout_mode = 2
-theme_override_constants/separation = 5
+[node name="ContinueButton" type="Button" parent="Layout/Menu"]
+layout_mode = 0
+offset_left = 20.0
+offset_top = 102.0
+offset_right = 360.0
+offset_bottom = 138.0
+theme_override_font_sizes/font_size = 15
+text = "Продолжить"
+script = ExtResource("5_button")
 
 [node name="NewGameButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 20.0
+offset_top = 144.0
+offset_right = 360.0
+offset_bottom = 180.0
+theme_override_font_sizes/font_size = 15
 text = "Новая игра"
 script = ExtResource("5_button")
 is_primary = true
 
-[node name="ContinueButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
-text = "Продолжить"
+[node name="LoadButton" type="Button" parent="Layout/Menu"]
+layout_mode = 0
+offset_left = 20.0
+offset_top = 186.0
+offset_right = 186.0
+offset_bottom = 222.0
+theme_override_font_sizes/font_size = 15
+text = "Загрузить"
 script = ExtResource("5_button")
 
 [node name="MultiplayerButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 194.0
+offset_top = 186.0
+offset_right = 360.0
+offset_bottom = 222.0
+theme_override_font_sizes/font_size = 15
 text = "Сетевая игра"
 script = ExtResource("5_button")
 
 [node name="PlayerEditorButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 20.0
+offset_top = 254.0
+offset_right = 186.0
+offset_bottom = 290.0
+theme_override_font_sizes/font_size = 15
 text = "Редактор пилота"
 script = ExtResource("5_button")
 
+[node name="AchievementsButton" type="Button" parent="Layout/Menu"]
+layout_mode = 0
+offset_left = 194.0
+offset_top = 254.0
+offset_right = 360.0
+offset_bottom = 290.0
+theme_override_font_sizes/font_size = 15
+text = "Достижения"
+script = ExtResource("5_button")
+
 [node name="WeeklyButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 20.0
+offset_top = 296.0
+offset_right = 186.0
+offset_bottom = 332.0
+theme_override_font_sizes/font_size = 15
 text = "Сходка недели"
 script = ExtResource("5_button")
 
-[node name="GuideButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
-text = "Путеводитель"
-script = ExtResource("5_button")
-
-[node name="SettingsButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
-text = "Настройки"
-script = ExtResource("5_button")
-
 [node name="WhatsNewButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 194.0
+offset_top = 296.0
+offset_right = 360.0
+offset_bottom = 332.0
+theme_override_font_sizes/font_size = 15
 text = "Что нового"
 script = ExtResource("5_button")
 
+[node name="SettingsButton" type="Button" parent="Layout/Menu"]
+layout_mode = 0
+offset_left = 20.0
+offset_top = 364.0
+offset_right = 186.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 15
+text = "Настройки"
+script = ExtResource("5_button")
+
+[node name="GuideButton" type="Button" parent="Layout/Menu"]
+layout_mode = 0
+offset_left = 194.0
+offset_top = 364.0
+offset_right = 360.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 15
+text = "Путеводитель"
+script = ExtResource("5_button")
+
 [node name="QuitButton" type="Button" parent="Layout/Menu"]
-custom_minimum_size = Vector2(210, 30)
-layout_mode = 2
-size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 14
+layout_mode = 0
+offset_left = 20.0
+offset_top = 406.0
+offset_right = 360.0
+offset_bottom = 442.0
+theme_override_font_sizes/font_size = 15
 text = "Выход"
 script = ExtResource("5_button")
 
