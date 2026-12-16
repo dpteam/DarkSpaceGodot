@@ -90,7 +90,9 @@
   `docs/exotic-physics-phase0.md` (`src/Core/Exotic/**`), прототип `src/Gameplay/World/SeamlessSystemView.tscn`
   (`docs/seamless-render-prototype.md`), вкладка «МИР» (`docs/world-quality-settings.md`),
   `docs/seamless-world-architecture.md`; дальше — интеграция в `SystemFlightView`/станцию/интерьер/поверхность
-  и вытеснение оверлеев.*
+  и вытеснение оверлеев. *Phase 1A готов: `SystemFlightView.Seamless.cs` + `SeamlessFlightRig`/`SeamlessQualityBinding`
+  — якоря системы, floating origin по полосам O/P/L, LOD/стриминг, качество из настроек; `docs/seamless-flight-phase1a.md`;
+  дальше — Phase 1B/1C: абсолютный origin камеры, вытеснение оверлеев, станция/интерьер/поверхность.*
 
 ## Космос — действительно настоящий (астрофизика и события)
 
