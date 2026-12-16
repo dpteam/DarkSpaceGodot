@@ -157,7 +157,7 @@ SeamlessRenderSettings plan = QualityRenderPlan.From(stored, PlatformProfile.Low
 | `TerrainOctaves` | Хранится в плане и журнале; `seamless_terrain.gdshader` использует фиксированные 3 октавы микродетали (или 1 при `low_spec`), поэтому фактическая «сила» микродетали задаётся `detail_strength`, а число октав рельефа — через плотность сетки (`TerrainDetail`/`LandLod`). |
 | `MaxActiveObjects` | Ограничивает только число полностью рендеримых тел (сфера+атмосфера) в системе; для кораблей/астероидов/станций реестра активных объектов в прототипе нет. |
 | Детерминизм захвата и `PowerSaving` | В `--capture`/`--selftest` троттлинг фоновых обновлений отключён, чтобы кадры были побитово воспроизводимы; `PowerSaving` влияет на интерактивный режим (и на темп потоковой сборки). |
-| Прочие сцены игры (`SystemFlightView`, посадка, хаб, меню) | Не трогались по ограничениям задачи. Там по-прежнему можно читать `QualityRenderPlan` из `SettingsStore.Current.WorldQuality`. |
+| Прочие сцены игры (`SystemFlightView`, посадка, хаб, меню) | На момент ветки `zz/quality-consumers` не трогались. **Обновлено в ветке `zz/quality-main`:** основной полёт `SystemFlightView` теперь тоже применяет пресеты (RenderScale, FpsLimit, Shadows, StarCount, DustDensity, ObjectDetail/ObjectDistance, AtmosphereQuality, TextureDetail, Particles, PowerSaving) и поддерживает горячее переключение — см. §7 и `docs/flight-quality.md`. Посадка/поверхность, хаб, интерьер, меню и `SystemMapOverlay` по-прежнему не подключены. |
 
 ---
 
@@ -180,3 +180,21 @@ SeamlessRenderSettings plan = QualityRenderPlan.From(stored, PlatformProfile.Low
   и при захвате кадров — компактные поля пресета в строке кадра; формат стабилен и не зависит от культуры.
 - **Изменённые файлы вне `src/Gameplay/World`:** только аддитивный `src/Core/Seamless/QualityRenderPlan.cs`,
   аддитивные юниформы `assets/shaders/seamless_sky.gdshader`, тесты и документация.
+
+---
+
+## 7. Основной полёт (`SystemFlightView`) — ветка `zz/quality-main`
+
+Подробности, таблица «настройка → где применена → эффект/бюджет», замеры и риски —
+в `docs/flight-quality.md`. Кратко:
+
+| Что | Где |
+|---|---|
+| Чистый маппинг настроек в параметры полёта | `src/Core/Seamless/FlightRenderQualityPlan.cs`: `FlightQualitySettings` (record, сравнение по значению) + `FlightRenderQualityPlan` (`From(binding)`, `From(settings, lowSpec)`, `FromPreset`, `Legacy`, `TryParsePreset`, таблицы сфер/октав/маяков/теней/энергосбережения). Вход — тот же `SeamlessQualityBinding` (разрешение `Auto`, LowSpec-минимумы звёзд 0.055/пыли 240, фолбэк), поэтому LOD/дальность/пыль/звёзды у бесшовного мира и полёта не расходятся. |
+| Применение в полёте | `src/Gameplay/Ship/SystemFlightView.Quality.cs` (partial) + точки подключения в `SystemFlightView.cs`: `SetupFlightQuality` до `BuildScene`, `ApplyFlightQuality` после `BuildStardust`, `SyncFlightQuality` в начале `_Process`, `RestoreFlightViewportQuality` в `LeaveToMenu`. |
+| Что применяется в полёте | `RenderScale` → `Viewport.Scaling3DScale` (HUD 640×480 не затрагивается); `FpsLimit` → `Engine.MaxFps`; `Shadows` → `_sunLight.ShadowEnabled/DirectionalShadowMode/DirectionalShadowMaxDistance` + `CastShadow` станции/докованного корабля; `StarCount` → `star_density` `space_sky`; `DustDensity` → `MultiMesh` пыли (0/300/420/560, LowSpec 240); `ObjectDetail` → сегменты сферы планеты (24×12…48×24) и тора станции (24×8…48×12) — пересборка меша на ходу; `ObjectDistance` → LOD/отсечение бесшовного мира; `AtmosphereQuality` → сегменты/кольца оболочки атмосферы (24×12…56×28); `TextureDetail` → `octaves`/`quality`/`crater_quality` шейдеров планет + `low_spec` неба; `Particles` → маяки станции (0/2/4) и мигающие огни корабля в доке; `PowerSaving` → `sun_direction` планет/атмосфер обновляется через кадр. |
+| Горячее переключение | Панель настроек в паузе меняет `SettingsStore.Current.WorldQuality`; `SyncFlightQuality` раз в 0.5 с сравнивает план по значению и применяет новый без перезапуска (проверено на стенде: `Auto → Potato PC` в паузе → `Применён план качества полёта: Potato PC …`, `scaling3d = 0.5`, `Engine.MaxFps = 30`). Аргумент `--preset=`/`--quality=` в полёте перекрывает настройки и отключает опрос (стенд кадров). |
+| LowSpec | Звёзды 0.055, пыль 240, октавы 3/0/2 и `low_spec` неба — как раньше (не ухудшается); из пресета применяются 50% буфера, 30 FPS, тени 0, сферы/тор 24×12/24×8, маяки 0. |
+| Не подключено в полёте | `MaxActiveObjects`, `LandLod`/`TerrainDetail` (посадка/surface не менялись), `AtmosphereSteps` (шейдер аналитический), `OrbitSamples` (орбит-линий в полёте нет), `TextureDetail` для газовых гигантов/льда/базового `planet_surface` (нет юниформ), генерационные бюджеты — только через `SeamlessFlightRig`. |
+| Тесты | `tests/UnitTests/FlightRenderQualityPlanTests.cs` — 77 кейсов: пресеты → числа, High School = прежний вид, Potato/Quantum, монотонность, `null`/ошибка → `Legacy`, LowSpec-минимумы, `Auto`, `PowerSaving`, клампы, разбор `--preset`, `Describe`, ручные ползунки, детерминизм. |
+| Проверка | `dotnet build` 0/0; unit 3120, integration 42 зелёные; headless smoke полёта (обычный / `DARKSPACE_LOW_SPEC=1` / `-- --preset=potato`) exit 0; стенд gl_compatibility/ANGLE 640×480: кадры Potato/Гадалка/High/DPT/LowSpec в O- и P-полосах, замеры draw calls/primitives/process_ms и звёзд; горячее переключение; временные `zz_*` удалены, `.local/qa` не тронут. |

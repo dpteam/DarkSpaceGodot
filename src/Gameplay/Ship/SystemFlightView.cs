@@ -257,9 +257,11 @@ public partial class SystemFlightView : Node3D
         InitializeWanted();
         _lastHelpText = Controls.FlightHelpCompact();
         _help.Text = _lastHelpText;
+        SetupFlightQuality();
         SetupSeamlessWorld();
         BuildScene();
         BuildStardust();
+        ApplyFlightQuality(_flightQuality, rebuildGeometry: false, announce: false);
         SetupCuriosities();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
@@ -807,12 +809,13 @@ public partial class SystemFlightView : Node3D
         {
             Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
         };
+        _skyMaterial = skyMaterial;
         float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
         skyMaterial.SetShaderParameter("seed", skySeed);
-        skyMaterial.SetShaderParameter("low_spec", PlatformProfile.LowSpec ? 1.0f : 0.0f);
-        // Плотность звёзд неба — из привязки качества мира: при 800 звёздах (High School) и на
-        // LowSpec это прежние 0.055, т.е. вид по умолчанию не меняется.
-        skyMaterial.SetShaderParameter("star_density", SeamlessQuality.StarDensity(PlatformProfile.LowSpec));
+        // Щадящий режим и плотность звёзд — из плана качества полёта: при 800 звёздах и High School
+        // это прежние 0.055, на LowSpec шейдер остаётся в low_spec, как раньше.
+        skyMaterial.SetShaderParameter("low_spec", FlightQuality.LowSpecShaders ? 1.0f : 0.0f);
+        skyMaterial.SetShaderParameter("star_density", (float)Math.Clamp(FlightQuality.StarDensity, 0.0, MaxStarDensityUniform));
 
         var sky = new Sky
         {
@@ -855,6 +858,7 @@ public partial class SystemFlightView : Node3D
             Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 64, Rings = 32 },
             MaterialOverride = starMaterial,
             Scale = Vector3.One * (float)_model.StarRadius,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         AddChild(_starNode);
 
@@ -914,13 +918,23 @@ public partial class SystemFlightView : Node3D
             // джунгли, вулканические, каменистые/пустынные); остальные — базовый planet_surface.
             ShaderMaterial material = CreatePlanetMaterial(planetType, palette, planetSeed, starColor);
             _planetMaterials.Add(material);
+            _planetTypes.Add(planetType);
 
+            // Сегменты сферы — из детализации объектов плана качества (High School = прежние 48×24).
             var mesh = new MeshInstance3D
             {
                 Name = $"Planet_{i}",
-                Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 48, Rings = 24 },
+                Mesh = new SphereMesh
+                {
+                    Radius = 1.0f,
+                    Height = 2.0f,
+                    RadialSegments = FlightQuality.PlanetSegments,
+                    Rings = FlightQuality.PlanetRings,
+                },
                 MaterialOverride = material,
                 Scale = Vector3.One * (float)body.Radius,
+                // Планета не участвует в карте теней: её сфера закрыла бы весь диапазон теней станции.
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             };
             AddChild(mesh);
             _planetNodes.Add(mesh);
@@ -939,7 +953,13 @@ public partial class SystemFlightView : Node3D
                 var atmosphereNode = new MeshInstance3D
                 {
                     Name = "Atmosphere",
-                    Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 48, Rings = 24 },
+                    Mesh = new SphereMesh
+                    {
+                        Radius = 1.0f,
+                        Height = 2.0f,
+                        RadialSegments = FlightQuality.AtmosphereSegments,
+                        Rings = FlightQuality.AtmosphereRings,
+                    },
                     MaterialOverride = atmosphereMaterial,
                     Scale = Vector3.One * 1.05f,
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
@@ -1112,7 +1132,8 @@ public partial class SystemFlightView : Node3D
         lower.RotateX(-Mathf.Pi * 0.5f);
         _stationNode.AddChild(lower);
 
-        // Вращающийся тор — главный визуальный признак станции.
+        // Вращающийся тор — главный визуальный признак станции. Кольца/сегменты — из детализации
+        // объектов плана качества полёта (High School = прежние 48×12).
         var ring = new MeshInstance3D
         {
             Name = "Ring",
@@ -1120,8 +1141,8 @@ public partial class SystemFlightView : Node3D
             {
                 InnerRadius = r * 0.92f,
                 OuterRadius = r * 1.12f,
-                Rings = 48,
-                RingSegments = 12,
+                Rings = FlightQuality.StationRingRings,
+                RingSegments = FlightQuality.StationRingSegments,
             },
             MaterialOverride = panel,
         };
@@ -1148,18 +1169,22 @@ public partial class SystemFlightView : Node3D
                 Name = $"Beacon{i}",
                 Mesh = new SphereMesh { Radius = r * 0.06f, Height = r * 0.12f, RadialSegments = 8, Rings = 4 },
                 MaterialOverride = light,
+                // Число видимых маяков — из плотности частиц (0/2/4). Строим всегда 4, чтобы
+                // переключение пресета не пересобирало станцию.
+                Visible = i < FlightQuality.StationBeacons,
             };
             beacon.Position = new Vector3(Mathf.Cos(angle) * r * 1.15f, 0f, Mathf.Sin(angle) * r * 1.15f);
             _stationNode.AddChild(beacon);
+            _stationBeacons.Add(beacon);
         }
 
         BuildFlightDockedShip();
         AddChild(_stationNode);
     }
 
-    // Пыль: LowSpec — прежние 240 частиц, обычный режим — по плотности пыли из настроек качества
-    // (High School → 420, как раньше; Potato/Easy — меньше, Ultra — больше).
-    private int ActiveDustCount => SeamlessQuality.DustParticleCount(PlatformProfile.LowSpec);
+    // Пыль: число частиц — из плана качества полёта (DustDensity × LowSpec-минимум):
+    // High School → 420, как раньше; Potato/Easy — меньше, Ultra — больше, LowSpec — не ниже 240.
+    private int ActiveDustCount => FlightQuality.DustParticles;
 
     private void BuildStardust()
     {
@@ -1212,6 +1237,8 @@ public partial class SystemFlightView : Node3D
     public override void _Process(double delta)
     {
         _netClock += delta;
+        _qualityFrame++;
+        SyncFlightQuality(delta);
         SyncGuidanceVisibility();
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
@@ -2083,6 +2110,7 @@ public partial class SystemFlightView : Node3D
     private async void LeaveToMenu()
     {
         _leaving = true;
+        RestoreFlightViewportQuality();
         await FlushExpeditionAsync();
         _pauseOpen = false;
         ResetSurfaceForEnding();
@@ -4059,13 +4087,16 @@ public partial class SystemFlightView : Node3D
         }
 
         // Планеты: в O — все (реальные радиусы в а.е.), в P — только планета полосы (радиус в км).
+        // Энергосбережение (PowerSaving) пропускает обновление направления на звезду через кадр:
+        // величина плавная, на глаз не отличить, а юниформы не переписываются каждый кадр.
+        bool skipBackground = SkipBackgroundUpdate();
         for (int i = 0; i < _planetNodes.Count; i++)
         {
             SystemBody body = _model.Body(i);
             Vector3D bodyAu = _model.BodyPosition(i, time);
-            Vector3 sunDir = ToGodot((Vector3D.Zero - bodyAu).Normalized());
-            if (i < _planetMaterials.Count)
+            if (!skipBackground && i < _planetMaterials.Count)
             {
+                Vector3 sunDir = ToGodot((Vector3D.Zero - bodyAu).Normalized());
                 _planetMaterials[i].SetShaderParameter("sun_direction", sunDir);
             }
 
@@ -4098,7 +4129,10 @@ public partial class SystemFlightView : Node3D
         foreach ((int bodyIndex, MeshInstance3D atmosphereNode, ShaderMaterial atmosphere) in _atmosphereMaterials)
         {
             Vector3D bodyAu = _model.BodyPosition(bodyIndex, time);
-            atmosphere.SetShaderParameter("sun_direction", ToGodot((Vector3D.Zero - bodyAu).Normalized()));
+            if (!skipBackground)
+            {
+                atmosphere.SetShaderParameter("sun_direction", ToGodot((Vector3D.Zero - bodyAu).Normalized()));
+            }
             bool hostVisible = orbitBand || (planetBand && bodyIndex == _bandPlanet);
             if (hostVisible && planetBand)
             {
