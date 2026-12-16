@@ -15,6 +15,8 @@ uniform float intensity : hint_range(0.0, 3.0) = 0.75;
 uniform float rim_power : hint_range(0.5, 8.0) = 2.6;
 uniform float density : hint_range(0.0, 3.0) = 1.0;
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);
+uniform vec3 light_tint : source_color = vec3(1.0, 1.0, 1.0);   // оттенок звезды (RenderLightPlan)
+uniform float light_energy : hint_range(0.0, 4.0) = 1.0;         // относительная энергия звезды
 
 void fragment()
 {
@@ -40,8 +42,8 @@ void fragment()
     float forward = clamp(dot(-v, sun_view), 0.0, 1.0);
     float phase_m = pow(forward, 8.0) * 1.6;
 
-    vec3 color = mix(atmosphere_color, sunset_color, sunset);
-    float amount = (rim * daylight * (phase_r + phase_m)) * intensity * density;
+    vec3 color = mix(atmosphere_color, sunset_color, sunset) * light_tint;
+    float amount = (rim * daylight * (phase_r + phase_m)) * intensity * density * max(light_energy, 0.0);
 
     ALBEDO = color;
     ALPHA = clamp(amount, 0.0, 1.0);

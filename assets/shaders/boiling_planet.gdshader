@@ -104,8 +104,13 @@ uniform float rim_strength : hint_range(0.0, 4.0) = 1.3;
 
 // --- Свет звезды ---
 uniform vec3 sun_direction = vec3(0.0, 0.0, 1.0);                    // МИРОВОЕ направление на звезду
+uniform vec3 sun2_direction = vec3(0.0, 0.0, -1.0);                  // второе солнце (кратные системы)
+uniform float sun2_strength : hint_range(0.0, 2.0) = 0.0;            // 0 — второе солнце выключено
+uniform vec3 sun2_color : source_color = vec3(1.0, 1.0, 1.0);        // цвет второго солнца
 uniform vec3 light_color : source_color = vec3(1.0, 0.92, 0.80);     // оттенок света звезды
+uniform float light_energy : hint_range(0.0, 4.0) = 1.0;             // относительная энергия звезды
 uniform float ambient : hint_range(0.0, 0.5) = 0.06;                 // подсветка ночной коры
+uniform float terminator_softness : hint_range(0.25, 3.0) = 1.0;     // >1 — широкий терминатор (LowSpec)
 
 varying vec3 object_pos;
 
@@ -236,12 +241,18 @@ void fragment()
 
     // --- Освещение ---
     float ndl = dot(world_normal, sun);
+    vec3 sun2 = normalize(sun2_direction + vec3(1e-6));
+    float s2 = max(sun2_strength, 0.0);
+    float ndl2 = dot(world_normal, sun2);
     float ndv = clamp(dot(world_normal, view_dir), 0.0, 1.0);
-    float day = max(ndl, 0.0);
-    float light = ambient + ((1.0 - ambient) * day);
+    float soft = max(terminator_softness, 0.25);
+    float day = mix(max(ndl, 0.0), smoothstep(-0.25 * soft, 0.25 * soft, ndl), clamp(soft - 1.0, 0.0, 1.0));
+    float energy = max(light_energy, 0.0);
+    float light = ambient + ((1.0 - ambient) * day * energy);
 
     // Кора освещается звездой (ламберт + малый ambient); лава — сама источник света.
     vec3 color = crust_col * (1.0 - molten) * light_color * light;
+    color += crust_col * (1.0 - molten) * sun2_color * ((1.0 - ambient) * max(ndl2, 0.0) * s2 * energy);
 
     // Медленное «дыхание» жара, чтобы планета не выглядела статичной.
     float pulse = 0.94 + (0.06 * sin((flow_t * 0.9) + (sid * 1.7)));
