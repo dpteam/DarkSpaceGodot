@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **3299 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **3321 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,14 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### HUD/чат/сеть не перекрывают документацию — 2026-12-16
+
+- **`02cb573`:** причина — `Hud/Guide` создаётся в `SystemFlightView.tscn` раньше рантайм-оверлеев
+  (`CrewOverlay`, пинги, HUD, тосты) в том же `CanvasLayer Hud`; у `AchievementToastOverlay` был `ZIndex=90`.
+  `HudOverlayPolicy`/`OverlayStackModel`: модалка подавляет HUD, чат/сеть/пинги/маркеры скрываются,
+  тосты замирают, ввод чата закрыт, история/непрочитанные сохраняются; модалки подняты в конец слоя;
+  `docs/ui-overlay-layers.md`, 10 тестов; кадры before/after Guide/Achievements/Wanted/Settings/Slots.
 
 #### Главное меню: секции и просторная раскладка — 2026-12-16
 
