@@ -16,8 +16,9 @@ namespace DarkSpace.UI.Menus;
 
 /// <summary>
 /// Модальная панель настроек главного меню (616×444 при базовых 640×480) с вкладками
-/// «ЗВУК», «ВИД», «УПРАВЛЕНИЕ». Вкладки переключаются кликом, Tab/Shift+Tab или LB/RB;
-/// изменения сохраняются в <c>user://settings.json</c>. Профиль полёта применяется при старте новой игры.
+/// «ЗВУК», «ВИД», «МИР», «УПРАВЛЕНИЕ». Вкладки переключаются кликом, Tab/Shift+Tab или LB/RB;
+/// изменения сохраняются в <c>user://settings.json</c>. Профиль полёта применяется при старте новой игры,
+/// настройки качества мира применяются сразу и читаются рендером/симуляцией из <c>SettingsStore</c>.
 /// </summary>
 public partial class SettingsPanel : PanelContainer
 {
@@ -29,16 +30,17 @@ public partial class SettingsPanel : PanelContainer
     private const int SideMargin = 14;
     private const int VerticalMargin = 10;
     private const float SliderTestVolumeOffsetDb = -6f;
-    private const int TabCount = 3;
+    private const int TabCount = 4;
     private const float DiagnosticsStatusSeconds = 2.5f;
     private const int PresetCount = 4;
+    private const int WorldPresetIndexMax = (int)WorldQualityPreset.Ultra;
 
     private static readonly Color PanelBackground = new(0.03f, 0.05f, 0.08f, 0.94f);
     private static readonly Color PanelBorder = new(0.0f, 0.9f, 1.0f, 1.0f);
     private static readonly Color TabActiveColor = new(0.49f, 0.99f, 0f);
     private static readonly Color TabInactiveColor = new(0.55f, 0.66f, 0.78f);
 
-    private static readonly string[] TabTitles = { "ЗВУК", "ВИД", "УПРАВЛЕНИЕ" };
+    private static readonly string[] TabTitles = { "ЗВУК", "ВИД", "МИР", "УПРАВЛЕНИЕ" };
     private static readonly string[] HintLayoutNames = { "Авто", "Клавиатура", "Xbox", "PlayStation" };
 
     /// <summary>Переключатель «Вращение планеты» изменён пользователем.</summary>
@@ -63,9 +65,17 @@ public partial class SettingsPanel : PanelContainer
 
     private readonly record struct VolumeRow(AudioGroup Group, HSlider Slider, Label ValueLabel);
 
+    private sealed record WorldSliderRow(
+        HSlider Slider,
+        Label ValueLabel,
+        Func<WorldQualitySettings, int> Getter,
+        Action<WorldQualitySettings, int> Setter,
+        Func<int, string> Format);
+
     private readonly List<VolumeRow> _volumeRows = new();
+    private readonly List<WorldSliderRow> _worldRows = new();
     private readonly List<HSlider> _allSliders = new();
-    private readonly List<Control>[] _pageFocusables = { new(), new(), new() };
+    private readonly List<Control>[] _pageFocusables = { new(), new(), new(), new() };
     private readonly Button[] _tabButtons = new Button[TabCount];
     private readonly Control[] _pages = new Control[TabCount];
     private readonly Button[] _presetButtons = new Button[PresetCount];
@@ -97,6 +107,14 @@ public partial class SettingsPanel : PanelContainer
     private string _lastFooterHint = string.Empty;
     private string _lastSoundHint = string.Empty;
     private string _lastVideoHint = string.Empty;
+    private string _lastWorldHint = string.Empty;
+
+    // Вкладка «Мир»
+    private HSlider _worldPresetSlider = null!;
+    private Label _worldPresetValue = null!;
+    private Button _applyWorldPresetButton = null!;
+    private Label _worldStatus = null!;
+    private Label _worldHint = null!;
 
     // Вкладка «Управление»
     private Button _flightProfileButton = null!;
@@ -158,7 +176,7 @@ public partial class SettingsPanel : PanelContainer
     /// </summary>
     public bool IsOpen => _open;
 
-    /// <summary>Индекс активной вкладки (0 — звук, 1 — вид, 2 — управление).</summary>
+    /// <summary>Индекс активной вкладки (0 — звук, 1 — вид, 2 — мир, 3 — управление).</summary>
     public int ActiveTab => _activeTab;
 
     /// <inheritdoc />
@@ -172,10 +190,12 @@ public partial class SettingsPanel : PanelContainer
         _frame = GetNode<PanelContainer>("Center/Frame");
         _tabButtons[0] = GetNode<Button>($"{content}/Tabs/TabSound");
         _tabButtons[1] = GetNode<Button>($"{content}/Tabs/TabVideo");
-        _tabButtons[2] = GetNode<Button>($"{content}/Tabs/TabControls");
+        _tabButtons[2] = GetNode<Button>($"{content}/Tabs/TabWorld");
+        _tabButtons[3] = GetNode<Button>($"{content}/Tabs/TabControls");
         _pages[0] = GetNode<Control>($"{pages}/SoundPage");
         _pages[1] = GetNode<Control>($"{pages}/VideoPage");
-        _pages[2] = GetNode<Control>($"{pages}/ControlsPage");
+        _pages[2] = GetNode<Control>($"{pages}/WorldPage");
+        _pages[3] = GetNode<Control>($"{pages}/ControlsPage");
 
         const string sound = pages + "/SoundPage";
         _masterSlider = GetNode<HSlider>($"{sound}/MasterRow/MasterSlider");
@@ -196,6 +216,75 @@ public partial class SettingsPanel : PanelContainer
         _fullscreenToggle = GetNode<CheckButton>($"{video}/FullscreenToggle");
         _rerollButton = GetNode<Button>($"{video}/RerollButton");
         _videoHint = GetNode<Label>($"{video}/VideoHint");
+        const string world = pages + "/WorldPage";
+        _worldPresetSlider = GetNode<HSlider>($"{world}/PresetRow/PresetSlider");
+        _worldPresetValue = GetNode<Label>($"{world}/PresetRow/PresetValue");
+        _applyWorldPresetButton = GetNode<Button>($"{world}/WorldActionsRow/ApplyPresetButton");
+        _worldStatus = GetNode<Label>($"{world}/WorldActionsRow/WorldStatus");
+        _worldHint = GetNode<Label>($"{world}/WorldHint");
+
+        _worldRows.Clear();
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/GenerationSpeedRow/GenerationSpeedSlider"),
+            GetNode<Label>($"{world}/GenerationSpeedRow/GenerationSpeedValue"),
+            s => s.GenerationSpeed,
+            (s, v) => s.GenerationSpeed = v,
+            PercentText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/GenerationRateRow/GenerationRateSlider"),
+            GetNode<Label>($"{world}/GenerationRateRow/GenerationRateValue"),
+            s => s.GenerationRate,
+            (s, v) => s.GenerationRate = v,
+            RateText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/StreamingBudgetRow/StreamingBudgetSlider"),
+            GetNode<Label>($"{world}/StreamingBudgetRow/StreamingBudgetValue"),
+            s => s.StreamingBudget,
+            (s, v) => s.StreamingBudget = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/LandLodRow/LandLodSlider"),
+            GetNode<Label>($"{world}/LandLodRow/LandLodValue"),
+            s => s.LandLod,
+            (s, v) => s.LandLod = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/ObjectDetailRow/ObjectDetailSlider"),
+            GetNode<Label>($"{world}/ObjectDetailRow/ObjectDetailValue"),
+            s => s.ObjectDetail,
+            (s, v) => s.ObjectDetail = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/ObjectDistanceRow/ObjectDistanceSlider"),
+            GetNode<Label>($"{world}/ObjectDistanceRow/ObjectDistanceValue"),
+            s => s.ObjectDistance,
+            (s, v) => s.ObjectDistance = v,
+            PercentText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/AtmosphereQualityRow/AtmosphereQualitySlider"),
+            GetNode<Label>($"{world}/AtmosphereQualityRow/AtmosphereQualityValue"),
+            s => s.AtmosphereQuality,
+            (s, v) => s.AtmosphereQuality = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/TerrainDetailRow/TerrainDetailSlider"),
+            GetNode<Label>($"{world}/TerrainDetailRow/TerrainDetailValue"),
+            s => s.TerrainDetail,
+            (s, v) => s.TerrainDetail = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/MaxActiveObjectsRow/MaxActiveObjectsSlider"),
+            GetNode<Label>($"{world}/MaxActiveObjectsRow/MaxActiveObjectsValue"),
+            s => s.MaxActiveObjects,
+            (s, v) => s.MaxActiveObjects = v,
+            IntText));
+        _worldRows.Add(new WorldSliderRow(
+            GetNode<HSlider>($"{world}/ChunkBudgetRow/ChunkBudgetSlider"),
+            GetNode<Label>($"{world}/ChunkBudgetRow/ChunkBudgetValue"),
+            s => s.ChunkBudget,
+            (s, v) => s.ChunkBudget = v,
+            IntText));
+
         _closeButton = GetNode<Button>($"{content}/Footer/CloseButton");
         _footerHint = GetNode<Label>($"{content}/Footer/FooterHint");
 
@@ -239,6 +328,11 @@ public partial class SettingsPanel : PanelContainer
         _allSliders.Add(_deadzoneSlider);
         _allSliders.Add(_stickExpSlider);
         _allSliders.Add(_lookSensSlider);
+        _allSliders.Add(_worldPresetSlider);
+        foreach (WorldSliderRow row in _worldRows)
+        {
+            _allSliders.Add(row.Slider);
+        }
 
         ApplyPanelStyle();
         WireButtons();
@@ -249,6 +343,7 @@ public partial class SettingsPanel : PanelContainer
         SettingsStore.EnsureLoaded();
         SyncFromSettings();
         SyncControlsFromSettings();
+        SyncWorldFromSettings();
         SwitchTab(0, focus: false);
     }
 
@@ -290,20 +385,27 @@ public partial class SettingsPanel : PanelContainer
 
         _pageFocusables[1].Add(_rerollButton);
 
-        _pageFocusables[2].Add(_flightProfileButton);
-        _pageFocusables[2].Add(_hintLayoutSlider);
-        _pageFocusables[2].Add(_mouseSensSlider);
-        _pageFocusables[2].Add(_stickSensSlider);
-        _pageFocusables[2].Add(_deadzoneSlider);
-        _pageFocusables[2].Add(_stickExpSlider);
-        _pageFocusables[2].Add(_lookSensSlider);
-        _pageFocusables[2].Add(_invertFlightToggle);
-        _pageFocusables[2].Add(_invertLookToggle);
-        _pageFocusables[2].Add(_vibrationToggle);
-        _pageFocusables[2].Add(_holdConfirmToggle);
-        _pageFocusables[2].Add(_holdExitToggle);
-        _pageFocusables[2].Add(_showHintsToggle);
-        _pageFocusables[2].Add(_resetControlsButton);
+        _pageFocusables[2].Add(_worldPresetSlider);
+        _pageFocusables[2].Add(_applyWorldPresetButton);
+        foreach (WorldSliderRow row in _worldRows)
+        {
+            _pageFocusables[2].Add(row.Slider);
+        }
+
+        _pageFocusables[3].Add(_flightProfileButton);
+        _pageFocusables[3].Add(_hintLayoutSlider);
+        _pageFocusables[3].Add(_mouseSensSlider);
+        _pageFocusables[3].Add(_stickSensSlider);
+        _pageFocusables[3].Add(_deadzoneSlider);
+        _pageFocusables[3].Add(_stickExpSlider);
+        _pageFocusables[3].Add(_lookSensSlider);
+        _pageFocusables[3].Add(_invertFlightToggle);
+        _pageFocusables[3].Add(_invertLookToggle);
+        _pageFocusables[3].Add(_vibrationToggle);
+        _pageFocusables[3].Add(_holdConfirmToggle);
+        _pageFocusables[3].Add(_holdExitToggle);
+        _pageFocusables[3].Add(_showHintsToggle);
+        _pageFocusables[3].Add(_resetControlsButton);
     }
 
     /// <summary>
@@ -381,7 +483,7 @@ public partial class SettingsPanel : PanelContainer
         }
     }
 
-    /// <summary>Открывает указанную вкладку (0 — звук, 1 — вид, 2 — управление).</summary>
+    /// <summary>Открывает указанную вкладку (0 — звук, 1 — вид, 2 — мир, 3 — управление).</summary>
     public void SelectTab(int index)
     {
         SwitchTab(index, focus: Visible);
@@ -393,6 +495,7 @@ public partial class SettingsPanel : PanelContainer
     {
         SyncFromSettings();
         SyncControlsFromSettings();
+        SyncWorldFromSettings();
         SwitchTab(0, focus: false);
         _open = true;
         QueueRedraw();
@@ -503,6 +606,13 @@ public partial class SettingsPanel : PanelContainer
         {
             _lastVideoHint = videoHint;
             _videoHint.Text = videoHint;
+        }
+
+        string worldHint = Controls.Format("{up}/{down} — выбор · {left}/{right} — значение · {confirm} — применить");
+        if (!string.Equals(worldHint, _lastWorldHint, StringComparison.Ordinal))
+        {
+            _lastWorldHint = worldHint;
+            _worldHint.Text = worldHint;
         }
 
         if (_diagnosticsStatusLeft > 0f)
@@ -635,6 +745,14 @@ public partial class SettingsPanel : PanelContainer
         _holdExitToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.HoldToExitKeyboard = v, pressed);
         _showHintsToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.ShowHints = v, pressed);
         _resetControlsButton.Pressed += OnResetControlsPressed;
+
+        _worldPresetSlider.ValueChanged += OnWorldPresetChanged;
+        _applyWorldPresetButton.Pressed += OnApplyWorldPresetPressed;
+        foreach (WorldSliderRow row in _worldRows)
+        {
+            WorldSliderRow captured = row;
+            captured.Slider.ValueChanged += value => OnWorldSliderChanged(captured, value);
+        }
     }
 
     private void OnTabPressed(int index)
@@ -745,7 +863,123 @@ public partial class SettingsPanel : PanelContainer
         }
     }
 
+    private void SyncWorldFromSettings()
+    {
+        SettingsStore.EnsureLoaded();
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        _syncing = true;
+        try
+        {
+            int presetIndex = Math.Clamp((int)world.Preset, 0, WorldPresetIndexMax);
+            _worldPresetSlider.SetValueNoSignal(presetIndex);
+            _worldPresetValue.Text = WorldQualityPresets.DisplayTitle(world.Preset, PlatformProfile.LowSpec);
+            foreach (WorldSliderRow row in _worldRows)
+            {
+                int value = row.Getter(world);
+                row.Slider.SetValueNoSignal(value);
+                row.ValueLabel.Text = row.Format(value);
+            }
+
+            UpdateWorldStatus();
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    /// <summary>
+    /// Обновляет подпись состояния пресета качества мира: «Авто → …», имя активного пресета
+    /// либо «вручную», если ползунки изменены относительно эталона.
+    /// </summary>
+    private void UpdateWorldStatus()
+    {
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        WorldQualityPreset? detected = world.DetectPreset();
+        if (world.Preset == WorldQualityPreset.Auto)
+        {
+            bool lowSpec = PlatformProfile.LowSpec;
+            WorldQualityPreset concrete = WorldQualityPresets.ResolvePreset(WorldQualityPreset.Auto, lowSpec);
+            _worldStatus.Text = detected is null
+                ? "Авто: ручные значения"
+                : $"Активно: Авто → {WorldQualityPresets.Get(concrete).Title}";
+            return;
+        }
+
+        _worldStatus.Text = detected == world.Preset
+            ? $"Пресет: {WorldQualityPresets.Get(world.Preset).Title}"
+            : "Пресет: вручную";
+    }
+
+    private void OnWorldPresetChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        WorldQualityPreset preset = (WorldQualityPreset)Math.Clamp(
+            (int)Math.Round(value),
+            0,
+            WorldPresetIndexMax);
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        world.ApplyPreset(preset, PlatformProfile.LowSpec);
+        SaveWorldQualityChange();
+        SyncWorldFromSettings();
+        AudioDirector.PlayUi(UiCue.Click, -4f);
+    }
+
+    private void OnApplyWorldPresetPressed()
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        world.ApplyPreset(world.Preset, PlatformProfile.LowSpec);
+        SaveWorldQualityChange();
+        SyncWorldFromSettings();
+        AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    private void OnWorldSliderChanged(WorldSliderRow row, double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        WorldQualitySettings world = SettingsStore.Current.WorldQuality;
+        if (world.Preset == WorldQualityPreset.Auto)
+        {
+            // Материализуем авто-выбор в конкретные значения, иначе ручная правка
+            // была бы перетёрта при следующем Resolve(Auto).
+            WorldQualitySettings effective = world.Resolve(PlatformProfile.LowSpec);
+            world.CopyFrom(effective);
+            world.Preset = WorldQualityPresets.ResolvePreset(WorldQualityPreset.Auto, PlatformProfile.LowSpec);
+        }
+
+        row.Setter(world, (int)Math.Round(value));
+        world.Normalize();
+        SaveWorldQualityChange();
+        SyncWorldFromSettings();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private static void SaveWorldQualityChange()
+    {
+        SettingsStore.MarkDirty();
+        Controls.NotifySettingsChanged();
+    }
+
     private static string FormatFloat(float value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static string PercentText(int value) => value.ToString(CultureInfo.InvariantCulture) + "%";
+
+    private static string RateText(int value) => value.ToString(CultureInfo.InvariantCulture) + "/с";
+
+    private static string IntText(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     private void UpdateFlightProfileButton(FlightProfile profile)
     {

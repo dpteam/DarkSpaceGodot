@@ -2,12 +2,13 @@ using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
 
 namespace DarkSpace.Core.Audio;
 
 /// <summary>
-/// Пользовательские настройки игры (звук, графика меню, PS1-эффект) с культурно-независимой
-/// JSON-сериализацией (файл <c>user://settings.json</c>).
+/// Пользовательские настройки игры (звук, графика меню, PS1-эффект, управление, качество мира)
+/// с культурно-независимой JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
 /// Чистая модель без Godot: IO выполняет <c>SettingsStore</c> в UI-слое, а unit-тесты
@@ -60,6 +61,12 @@ public sealed class GameSettings
     /// <summary>Настройки управления (чувствительность, мёртвые зоны, подсказки, вибрация, удержание).</summary>
     public ControlsSettings Controls { get; set; } = new();
 
+    /// <summary>
+    /// Настройки качества мира и генерации (пресет, скорость генерации, Land LOD, детализация
+    /// объектов/атмосфер/террейна, лимиты). Старый <c>settings.json</c> без секции даёт Auto-пресет.
+    /// </summary>
+    public WorldQualitySettings WorldQuality { get; set; } = new();
+
     /// <summary>Возвращает копию настроек.</summary>
     public GameSettings Clone() => new()
     {
@@ -75,6 +82,7 @@ public sealed class GameSettings
         Muted = Muted,
         SpacePlasma = SpacePlasma,
         Controls = Controls?.Clone() ?? new ControlsSettings(),
+        WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
     };
 
     /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
@@ -87,6 +95,8 @@ public sealed class GameSettings
         UiVolume = ClampVolume(UiVolume, AudioMixMath.DefaultUiVolume);
         Controls ??= new ControlsSettings();
         Controls.Normalize();
+        WorldQuality ??= new WorldQualitySettings();
+        WorldQuality.Normalize();
     }
 
     /// <summary>Громкость указанной группы (0..1).</summary>
