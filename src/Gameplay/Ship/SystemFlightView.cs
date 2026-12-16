@@ -16,6 +16,7 @@ using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Systems.Planets;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -146,6 +147,8 @@ public partial class SystemFlightView : Node3D
     private PalettePanel _palettePanel = null!;
     private PauseMenuPanel _pauseMenu = null!;
     private CanvasLayer _hudLayer = null!;
+    private readonly OverlayStackModel _overlayStack = new();
+    private readonly List<HudOverlayKind> _overlayOpenBuffer = new(16);
     private WorldEnvironment _flightEnvironment = null!;
     private StationHubView? _dockedHub;
     private StationHubController? _hubController;
@@ -542,8 +545,9 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        bool visible = !_leaving && !_summaryOpen && !_dockedHubOpen && !_pauseOpen
-            && present.Landing.Phase == LandingPhase.None;
+        bool visible = !_leaving && !_photoOpen && !_interiorOpen
+            && present.Landing.Phase == LandingPhase.None
+            && HudOverlayPolicy.FlightMarkersVisible(_overlayStack);
         _pingOverlay.Visible = visible;
         if (!visible)
         {
@@ -1244,6 +1248,7 @@ public partial class SystemFlightView : Node3D
         _qualityFrame++;
         SyncFlightQuality(delta);
         TrackAchievements(LatestSnapshot ?? _currSnapshot);
+        SyncHudOverlayPolicy();
         SyncGuidanceVisibility();
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
@@ -1381,6 +1386,8 @@ public partial class SystemFlightView : Node3D
         if (!_pauseOpen && !_photoOpen && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
+            // Панель могла открыться в этом кадре: скрываем чат/тост/пинги до отрисовки.
+            SyncHudOverlayPolicy();
         }
 
         if (_dockedHubOpen)
@@ -1565,6 +1572,69 @@ public partial class SystemFlightView : Node3D
         || _universeMapOpen
         || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
+
+    /// <summary>
+    /// Синхронизирует чистый стек HUD-оверлеев с фактическими флагами панелей и применяет
+    /// политику видимости: чат/сетевой бейдж/ведение/пинги/тосты уступают модалке, а при её
+    /// закрытии возвращаются без сброса истории и непрочитанных.
+    /// </summary>
+    private void SyncHudOverlayPolicy()
+    {
+        _overlayOpenBuffer.Clear();
+        AddOpenOverlay(HudOverlayKind.Chat, _crewOverlay is { ChatOpen: true });
+        AddOpenOverlay(HudOverlayKind.DisconnectModal, _crewOverlay is { DisconnectModalVisible: true });
+        AddOpenOverlay(HudOverlayKind.Guide, _guideOpen);
+        AddOpenOverlay(HudOverlayKind.SystemMap, _mapOpen);
+        AddOpenOverlay(HudOverlayKind.UniverseMap, _universeMapOpen);
+        AddOpenOverlay(HudOverlayKind.Market, _marketOpen);
+        AddOpenOverlay(HudOverlayKind.MissionBoard, _missionOpen);
+        AddOpenOverlay(HudOverlayKind.Computer, _computerOpen);
+        AddOpenOverlay(HudOverlayKind.CommandPalette, _paletteOpen);
+        AddOpenOverlay(HudOverlayKind.Inventory, _inventoryPanel.IsOpen);
+        AddOpenOverlay(HudOverlayKind.PauseMenu, _pauseOpen);
+        AddOpenOverlay(HudOverlayKind.RunSummary, _summaryOpen);
+        AddOpenOverlay(HudOverlayKind.EmoteWheel, EmoteWheelOpen);
+        AddOpenOverlay(HudOverlayKind.PingWheel, PingWheelOpen);
+        AddOpenOverlay(HudOverlayKind.DockedHub, _dockedHubOpen);
+        AddOpenOverlay(HudOverlayKind.ShipInterior, _interiorOpen);
+        AddOpenOverlay(HudOverlayKind.PhotoMode, _photoOpen);
+        _overlayStack.SetOpen(_overlayOpenBuffer);
+
+        if (_crewOverlay is not null)
+        {
+            _crewOverlay.AmbientSuppressed = !HudOverlayPolicy.CrewChromeVisible(_overlayStack);
+        }
+
+        if (_achievementToast is not null)
+        {
+            _achievementToast.Suppressed = !HudOverlayPolicy.AchievementToastVisible(_overlayStack);
+        }
+
+        if (HudOverlayPolicy.AmbientHudVisible(_overlayStack))
+        {
+            return;
+        }
+
+        if (_pingOverlay is not null)
+        {
+            _pingOverlay.Visible = false;
+        }
+
+        if (_curiosityOverlay is not null)
+        {
+            _curiosityOverlay.Visible = false;
+        }
+
+        _guidanceOverlay?.Clear();
+    }
+
+    private void AddOpenOverlay(HudOverlayKind kind, bool open)
+    {
+        if (open)
+        {
+            _overlayOpenBuffer.Add(kind);
+        }
+    }
 
     /// <summary>
     /// Последний доступный снимок мира: локальный <c>GameClient</c>, <c>RoomHost.LatestSnapshot</c>
@@ -2207,6 +2277,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo(), runActive);
         // Пауза должна быть выше строки экипажа/чата CrewOverlay, добавленного позже остальных.
         _hudLayer.MoveChild(_pauseMenu, _hudLayer.GetChildCount() - 1);
+        SyncHudOverlayPolicy();
         Controls.Push(InputContext.Pause);
         Log.Info("SystemFlightView", $"Пауза открыта (режим сети: {_netMode}).");
     }
@@ -2225,6 +2296,7 @@ public partial class SystemFlightView : Node3D
 
         _pauseOpen = false;
         _pauseMenu.Close(playSound);
+        SyncHudOverlayPolicy();
         if (Controls.In(InputContext.Pause))
         {
             // Смена контекста взводит release-гейт: зажатый Esc не переоткроет паузу в том же кадре.
@@ -2420,6 +2492,8 @@ public partial class SystemFlightView : Node3D
 
         _summaryPanel.Snapshot = snapshot;
         _summaryPanel.Visible = true;
+        _hudLayer.MoveChild(_summaryPanel, _hudLayer.GetChildCount() - 1);
+        SyncHudOverlayPolicy();
     }
 
     /// <summary>
@@ -2473,6 +2547,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _warp.Play(0.5f);
+        SyncHudOverlayPolicy();
         Log.Info("SystemFlightView", $"Запущена новая смена #{snapshot.Run.RunIndex + 1}.");
     }
 
@@ -2785,6 +2860,7 @@ public partial class SystemFlightView : Node3D
         _missionPanel.Model = _model;
         _missionPanel.AbandonHoldProgress = 0f;
         _missionPanel.Visible = true;
+        _hudLayer.MoveChild(_missionPanel, _hudLayer.GetChildCount() - 1);
         _abandonHold.Reset();
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
@@ -2908,6 +2984,7 @@ public partial class SystemFlightView : Node3D
         _marketPanel.Snapshot = LatestSnapshot;
         _marketPanel.PrepareForOpen(commodityId);
         _marketPanel.Visible = true;
+        _hudLayer.MoveChild(_marketPanel, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -2992,6 +3069,7 @@ public partial class SystemFlightView : Node3D
         _mapOverlay.ClampSelection();
         ResetCuriosityMapKeyState();
         _mapOverlay.Visible = true;
+        _hudLayer.MoveChild(_mapOverlay, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -3085,6 +3163,7 @@ public partial class SystemFlightView : Node3D
         _universeMapOpen = true;
         _mapOverlay.Visible = false;
         _universeMap.Open(GameContext.GetOrCreate().WorldSeed, _galaxyIndex, _systemIndex);
+        _hudLayer.MoveChild(_universeMap, _hudLayer.GetChildCount() - 1);
         AudioDirector.PlayUi(UiCue.PanelOpen);
         return true;
     }
@@ -3115,6 +3194,8 @@ public partial class SystemFlightView : Node3D
         ReleaseFlightControls();
         _guideOpen = true;
         _guidePanel.Open();
+        // Путеводитель из полёта — модалка: поднимаем его над чатом/сетевой панелью и HUD-эффектами.
+        _hudLayer.MoveChild(_guidePanel, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.GuideModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -3191,6 +3272,7 @@ public partial class SystemFlightView : Node3D
         _computerPanel.SelectedProgram = 0;
         _computerPanel.Snapshot = latest;
         _computerPanel.Visible = true;
+        _hudLayer.MoveChild(_computerPanel, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -3292,6 +3374,7 @@ public partial class SystemFlightView : Node3D
         _palettePanel.Entries = PaletteModel.Build(state);
         _palettePanel.Selected = 0;
         _palettePanel.Visible = true;
+        _hudLayer.MoveChild(_palettePanel, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.Palette);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }

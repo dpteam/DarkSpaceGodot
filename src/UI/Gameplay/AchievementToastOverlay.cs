@@ -34,6 +34,26 @@ public partial class AchievementToastOverlay : Control
     private AchievementDefinition? _current;
     private float _elapsed;
     private float _idle;
+    private bool _suppressed;
+
+    /// <summary>
+    /// Временно не рисовать тосты поверх открытой панели (путеводитель, достижения, настройки,
+    /// слоты, пауза). Очередь и таймер текущего тоста замирают и продолжаются после закрытия.
+    /// </summary>
+    public bool Suppressed
+    {
+        get => _suppressed;
+        set
+        {
+            if (_suppressed == value)
+            {
+                return;
+            }
+
+            _suppressed = value;
+            QueueRedraw();
+        }
+    }
 
     /// <inheritdoc />
     public override void _Ready()
@@ -49,6 +69,12 @@ public partial class AchievementToastOverlay : Control
     public override void _Process(double delta)
     {
         Achievements.Tick(delta);
+        if (_suppressed)
+        {
+            // Панель важнее тоста: очередь и текущий тост ждут её закрытия, а не истекают под ней.
+            return;
+        }
+
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
         if (_current is null)
         {
@@ -87,7 +113,7 @@ public partial class AchievementToastOverlay : Control
     /// <inheritdoc />
     public override void _Draw()
     {
-        if (_current is null)
+        if (_suppressed || _current is null)
         {
             return;
         }

@@ -906,6 +906,12 @@ public partial class MainMenu : Control
             _material.SetShaderParameter("planet_center", new Vector2(_aspect * 0.28f, 0.0f));
         }
 
+        if (_achievementToast is not null)
+        {
+            // Тост достижения не должен висеть поверх путеводителя/настроек/слотов и 3D-хаба.
+            _achievementToast.Suppressed = IsMenuModalOpen();
+        }
+
         if (_hub == null && !_warp.IsTransitioning)
         {
             if (_playerEditorPanel.IsOpen)
@@ -939,6 +945,13 @@ public partial class MainMenu : Control
             _statusBar.SetHints(_lastHints);
         }
     }
+
+    /// <summary>Открыт ли в главном меню полноэкранный экран, поверх которого нельзя рисовать тосты.</summary>
+    private bool IsMenuModalOpen()
+        => _guidePanel.IsOpen || _settingsPanel.IsOpen || _weeklyPanel.IsOpen
+            || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen || _achievementsPanel.IsOpen
+            || _slotsPanel.IsOpen || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _hubPauseOpen || _hub is not null;
 
     private void HandleMenuWhatsNewActions()
     {
