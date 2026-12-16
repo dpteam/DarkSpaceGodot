@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.PlayerEditor;
+using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Menus;
@@ -33,6 +34,16 @@ public partial class SurfaceWorldView : Node3D
     private const int TerrainSegments = 60;
     private const int TerrainSegmentsLowSpec = 34;
     private const float TerrainNormalEpsilon = 1.2f;
+    private const double ShipVisibleCameraThreshold = 0.02;
+    private const float HighAltitudeFogDensity = 0.0004f;
+    private const float LavaLightEnergy = 3.0f;
+    private const float LavaLightRange = 20.0f;
+
+    // Дальний план участка: тот же рельеф SurfaceLayout.HeightAt, но с шагом сетки, растянутым
+    // от подробной зоны вокруг площадки (±HalfExtentMeters) до горизонта захода/взлёта.
+    private const float TerrainOuterExtentMeters = 1600.0f;
+    private const float SurfaceFarPlane = 2500.0f;
+    private const float DescentFarPlane = 3000.0f;
 
     private sealed class PlayerRig
     {
@@ -56,8 +67,13 @@ public partial class SurfaceWorldView : Node3D
     private SurfaceLayout? _layout;
     private SurfaceAnchor? _anchor;
     private Godot.Environment? _environment;
+    private ShaderMaterial? _skyMaterial;
+    private ShaderMaterial? _terrainMaterial;
+    private Node3D? _shipNode;
     private readonly List<MeshInstance3D> _blinkLights = new();
     private readonly List<(MeshInstance3D Node, float Phase)> _pulseLights = new();
+    private readonly List<(OmniLight3D Light, float Phase, float Energy)> _lavaLights = new();
+    private readonly List<(MeshInstance3D Node, float Phase, float Cycle, float Height, float Drift, Vector3 Base)> _embers = new();
     private readonly Dictionary<string, PoiNode> _poiNodes = new(StringComparer.Ordinal);
     private Node3D? _playerRoot;
     private PlayerRig? _playerRig;
@@ -66,6 +82,9 @@ public partial class SurfaceWorldView : Node3D
     private float _moveBlend;
     private float _animTime;
     private bool _lowSpec;
+    private bool _hasLook;
+    private SurfaceLook _look;
+    private double _surfaceCamera01;
     private Vector3 _sunDirection = new(0.45f, 0.55f, -0.65f);
     private Color _crystalColor = new(0.45f, 0.92f, 1.0f);
     private float _cameraDistance = PlayerCameraDistance;
@@ -127,17 +146,24 @@ public partial class SurfaceWorldView : Node3D
 
         _blinkLights.Clear();
         _pulseLights.Clear();
+        _lavaLights.Clear();
+        _embers.Clear();
         _poiNodes.Clear();
+        _skyMaterial = null;
+        _terrainMaterial = null;
+        _shipNode = null;
         _playerRoot = null;
         _playerRig = null;
         _walkPhase = 0f;
         _moveBlend = 0f;
+        _surfaceCamera01 = 0.0;
 
         _builtRoot = new Node3D { Name = "SurfaceScenery" };
         AddChild(_builtRoot);
 
-        PlanetVisuals.Palette palette = PlanetVisuals.For(identity.Type);
         SurfaceLook look = LookFor(identity);
+        _look = look;
+        _hasLook = true;
         _crystalColor = look.Accent;
         _sunDirection = new Vector3(
             (float)identity.Sun.LocalDirection.X,
@@ -147,11 +173,12 @@ public partial class SurfaceWorldView : Node3D
 
         BuildSun(look);
         BuildTerrain(layout, identity, look);
-        BuildLiquid(layout, palette);
+        BuildLiquid(layout, look);
         BuildPad(look);
         BuildShip(layout);
         BuildPoints(layout, look);
         BuildPlayerRig();
+        ApplyTransition(LandingTransitionPolicy.Evaluate(LandingPhase.Landed, 1.0));
         PlayerProfileStore.Changed -= OnPlayerProfileChanged;
         PlayerProfileStore.Changed += OnPlayerProfileChanged;
     }
@@ -176,11 +203,59 @@ public partial class SurfaceWorldView : Node3D
         _layout = null;
         _anchor = null;
         _environment = null;
+        _skyMaterial = null;
+        _terrainMaterial = null;
+        _shipNode = null;
+        _hasLook = false;
+        _surfaceCamera01 = 0.0;
         _blinkLights.Clear();
         _pulseLights.Clear();
+        _lavaLights.Clear();
+        _embers.Clear();
         _poiNodes.Clear();
         _playerRoot = null;
         _playerRig = null;
+    }
+
+    /// <summary>
+    /// Применяет кадр перехода посадки/взлёта: высоту посадочной камеры, видимость корабля и
+    /// атмосферную дымку 3D-сцены. Вызывается каждый кадр, пока сцена поверхности на экране.
+    /// </summary>
+    /// <param name="frame">Чистый кадр <see cref="LandingTransitionPolicy"/>.</param>
+    public void ApplyTransition(LandingTransitionFrame frame)
+    {
+        double camera01 = double.IsFinite(frame.SurfaceCamera01) ? Math.Clamp(frame.SurfaceCamera01, 0.0, 1.0) : 0.0;
+        _surfaceCamera01 = camera01;
+        float c = (float)camera01;
+        float eased = c * c * (3.0f - (2.0f * c));
+
+        // Корабль в кадре только когда камера уже в кокпите: на заходе и взлёте мы сами летим.
+        if (_shipNode is not null && IsInstanceValid(_shipNode))
+        {
+            _shipNode.Visible = camera01 <= ShipVisibleCameraThreshold;
+        }
+
+        if (!_hasLook)
+        {
+            return;
+        }
+
+        if (_terrainMaterial is not null)
+        {
+            // Вверху захода дымка разрежена (видимость ~1.5 км, дальний план растворяется в дымке
+            // цвета горизонта, а не в плотной пелене); у площадки возвращается палитровая плотность.
+            Color fogColor = _look.Fog.Lerp(_look.SkyHorizon, eased * 0.5f);
+            float baseDensity = _lowSpec ? _look.FogDensity * 1.3f : _look.FogDensity;
+            float density = Mathf.Lerp(baseDensity, HighAltitudeFogDensity, eased);
+            _terrainMaterial.SetShaderParameter("fog_color", fogColor);
+            _terrainMaterial.SetShaderParameter("fog_density", density);
+        }
+
+        if (_skyMaterial is not null)
+        {
+            // Нижняя полусфера неба (земля/дымка) сливается с цветом дымки на высоте захода.
+            _skyMaterial.SetShaderParameter("ground_color", _look.GroundColor.Lerp(_look.SkyHorizon, eased));
+        }
     }
 
     /// <summary>Показывает/прячет модель колобка (в кокпите скрыта, в прогулке видна).</summary>
@@ -255,6 +330,38 @@ public partial class SurfaceWorldView : Node3D
             float pulse = 0.72f + (0.28f * Mathf.Sin((_animTime * 3.2f) + phase));
             node.Scale = Vector3.One * pulse;
         }
+
+        // Лава: неровное мерцание локального света и поднимающиеся искры/угольки (детерминированно от времени).
+        for (int i = 0; i < _lavaLights.Count; i++)
+        {
+            (OmniLight3D light, float phase, float energy) = _lavaLights[i];
+            if (!IsInstanceValid(light))
+            {
+                continue;
+            }
+
+            float flicker = 0.80f
+                + (0.14f * Mathf.Sin((_animTime * 5.7f) + phase))
+                + (0.06f * Mathf.Sin((_animTime * 13.1f) + (phase * 2.3f)));
+            light.LightEnergy = energy * flicker;
+        }
+
+        for (int i = 0; i < _embers.Count; i++)
+        {
+            (MeshInstance3D ember, float phase, float cycle, float height, float drift, Vector3 origin) = _embers[i];
+            if (!IsInstanceValid(ember))
+            {
+                continue;
+            }
+
+            float t = Mathf.PosMod((_animTime / cycle) + phase, 1.0f);
+            float sway = Mathf.Sin((t * 6.2831f) + (phase * 9.0f));
+            float lift = (t * t) + (0.35f * t);
+            ember.Position = origin + new Vector3(sway * drift * t, height * lift, Mathf.Cos((t * 5.1f) + (phase * 5.0f)) * drift * 0.6f * t);
+            float size = Mathf.Clamp(Mathf.Sin(t * Mathf.Pi) * 1.25f, 0.0f, 1.0f);
+            ember.Scale = Vector3.One * Mathf.Max(0.05f, size);
+            ember.Visible = size > 0.06f;
+        }
     }
 
     /// <summary>Скрывает/показывает собранную интерактивную точку.</summary>
@@ -282,19 +389,34 @@ public partial class SurfaceWorldView : Node3D
 
     /// <summary>
     /// Ставит камеру в кокпит корабля на поверхности: чуть выше фонаря, взгляд вдоль носа (−Z)
-    /// с небольшим наклоном к горизонту. Возвращает управление камере полёта (общая <c>Camera3D</c>).
+    /// с небольшим наклоном к горизонту. Если идёт снижение или взлёт (см. <see cref="ApplyTransition"/>),
+    /// камера занимает промежуточную позу единой траектории <see cref="LandingCameraRig"/> над площадкой.
+    /// Возвращает управление камере полёта (общая <c>Camera3D</c>).
     /// </summary>
     /// <param name="camera">Камера полёта.</param>
     public void ApplyCockpitCamera(Camera3D camera)
     {
         ArgumentNullException.ThrowIfNull(camera);
-        Vector3 forward = new(0.0f, -0.035f, -1.0f);
-        forward = forward.Normalized();
-        var transform = new Transform3D(Basis.LookingAt(forward, Vector3.Up), new Vector3(0.0f, 1.16f, -0.28f));
+        if (_surfaceCamera01 > 0.0001)
+        {
+            LandingCameraPose pose = LandingCameraRig.ForSurfaceCamera(_surfaceCamera01);
+            Vector3 forward = new((float)pose.Forward.X, (float)pose.Forward.Y, (float)pose.Forward.Z);
+            forward = forward.LengthSquared() > 1e-8f ? forward.Normalized() : new Vector3(0.0f, 0.0f, -1.0f);
+            var position = new Vector3((float)pose.Position.X, (float)pose.Position.Y, (float)pose.Position.Z);
+            camera.GlobalTransform = new Transform3D(Basis.LookingAt(forward, Vector3.Up), position);
+            camera.Fov = (float)pose.Fov;
+            camera.Near = 0.25f;
+            camera.Far = DescentFarPlane;
+            return;
+        }
+
+        Vector3 cockpitForward = new(0.0f, -0.035f, -1.0f);
+        cockpitForward = cockpitForward.Normalized();
+        var transform = new Transform3D(Basis.LookingAt(cockpitForward, Vector3.Up), new Vector3(0.0f, 1.16f, -0.28f));
         camera.GlobalTransform = transform;
         camera.Fov = 72.0f;
-        camera.Near = 0.05f;
-        camera.Far = 400.0f;
+        camera.Near = 0.10f;
+        camera.Far = SurfaceFarPlane;
     }
 
     /// <summary>
@@ -364,8 +486,8 @@ public partial class SurfaceWorldView : Node3D
 
         camera.GlobalTransform = new Transform3D(Basis.LookingAt(forward, Vector3.Up), position);
         camera.Fov = 68.0f;
-        camera.Near = 0.05f;
-        camera.Far = 400.0f;
+        camera.Near = 0.10f;
+        camera.Far = SurfaceFarPlane;
     }
 
     /// <summary>Сбрасывает сглаживание камеры прогулки (при входе в режим).</summary>
@@ -433,6 +555,7 @@ public partial class SurfaceWorldView : Node3D
         {
             Shader = GD.Load<Shader>("res://assets/shaders/surface_sky.gdshader"),
         };
+        _skyMaterial = skyMaterial;
         skyMaterial.SetShaderParameter("sky_top", look.SkyTop);
         skyMaterial.SetShaderParameter("sky_horizon", look.SkyHorizon);
         skyMaterial.SetShaderParameter("ground_color", look.GroundColor);
@@ -469,12 +592,19 @@ public partial class SurfaceWorldView : Node3D
             return;
         }
 
+        // Один ортогональный каскад теней (дёшево для Compatibility/ANGLE): длинные тени от низкого
+        // солнца на лавовых и ледяных мирах читаются, а сам свет не пересвечивает сцену.
         var sun = new DirectionalLight3D
         {
             Name = "SurfaceSun",
             LightColor = look.SunLightColor,
             LightEnergy = look.SunLightEnergy,
-            ShadowEnabled = false,
+            ShadowEnabled = true,
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
+            DirectionalShadowMaxDistance = 140.0f,
+            DirectionalShadowFadeStart = 0.86f,
+            ShadowBias = 0.05f,
+            ShadowNormalBias = 1.4f,
             Visible = true,
         };
         Vector3 target = -_sunDirection;
@@ -502,10 +632,10 @@ public partial class SurfaceWorldView : Node3D
         var colors = new Color[side * side];
         for (int iz = 0; iz < side; iz++)
         {
-            float z = -half + ((2.0f * half) * iz / segments);
+            float z = TerrainWarp((2.0f * iz / segments) - 1.0f, half, TerrainOuterExtentMeters);
             for (int ix = 0; ix < side; ix++)
             {
-                float x = -half + ((2.0f * half) * ix / segments);
+                float x = TerrainWarp((2.0f * ix / segments) - 1.0f, half, TerrainOuterExtentMeters);
                 double h = layout.HeightAt(x, z);
                 double hx0 = layout.HeightAt(x - TerrainNormalEpsilon, z);
                 double hx1 = layout.HeightAt(x + TerrainNormalEpsilon, z);
@@ -559,11 +689,15 @@ public partial class SurfaceWorldView : Node3D
         {
             Shader = GD.Load<Shader>("res://assets/shaders/surface_terrain.gdshader"),
         };
+        _terrainMaterial = material;
         material.SetShaderParameter("color_low", look.Low);
         material.SetShaderParameter("color_mid", look.Mid);
         material.SetShaderParameter("color_high", look.High);
         material.SetShaderParameter("color_accent", look.Accent);
-        material.SetShaderParameter("emissive_color", look.Emissive);
+        // У лавового мира рельеф — остывший тёмный базальт с тлеющими прожилками: свечение коры
+        // приглушено (Emissive.Darkened), а ярко светится сама лава (жидкость, источники, искры).
+        Color crustEmissive = identity.Biome == LandingBiome.Volcanic ? look.Emissive.Darkened(0.50f) : look.Emissive;
+        material.SetShaderParameter("emissive_color", crustEmissive);
         material.SetShaderParameter("emissive_strength", look.EmissiveStrength);
         material.SetShaderParameter("fog_color", look.Fog);
         material.SetShaderParameter("fog_density", _lowSpec ? look.FogDensity * 1.3f : look.FogDensity);
@@ -575,55 +709,67 @@ public partial class SurfaceWorldView : Node3D
             Name = "Terrain",
             Mesh = mesh,
             MaterialOverride = material,
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
         };
         _builtRoot.AddChild(terrain);
     }
 
-    private void BuildLiquid(SurfaceLayout layout, PlanetVisuals.Palette palette)
+    /// <summary>
+    /// Нелинейная координата сетки рельефа: около площадки шаг равен подробной зоне
+    /// (<paramref name="half"/>), к краю растягивается до <paramref name="outer"/> тем же рельефом
+    /// <see cref="SurfaceLayout.HeightAt"/> — один непрерывный мир без «острова» под камерой захода.
+    /// </summary>
+    private static float TerrainWarp(float u, float half, float outer)
+    {
+        float clamped = Mathf.Clamp(u, -1.0f, 1.0f);
+        float magnitude = Mathf.Abs(clamped);
+        float stretch = Mathf.Max(0.0f, outer - half) * clamped * magnitude * magnitude * magnitude;
+        return (half * clamped) + stretch;
+    }
+
+    private void BuildLiquid(SurfaceLayout layout, SurfaceLook look)
     {
         if (_builtRoot is null || layout.Liquid == SurfaceLiquid.None)
         {
             return;
         }
 
+        // Цвета жидкости/лав — только из палитры планеты (Look проецирует PlanetPalette):
+        // лава светится Emissive-цветом палитры, кислота — своим свечением, вода — тоном океана.
+        bool glowing = layout.Liquid is SurfaceLiquid.Lava or SurfaceLiquid.Acid;
         Color color;
-        Color emission;
         float emissionEnergy;
         switch (layout.Liquid)
         {
             case SurfaceLiquid.Lava:
-                color = new Color(1.0f, 0.32f, 0.05f);
-                emission = new Color(1.0f, 0.28f, 0.04f);
-                emissionEnergy = 1.4f;
+                color = look.Emissive;
+                emissionEnergy = 2.6f + (look.EmissiveStrength * 1.2f);
                 break;
             case SurfaceLiquid.Acid:
-                color = new Color(0.55f, 0.86f, 0.20f);
-                emission = new Color(0.45f, 0.80f, 0.16f);
-                emissionEnergy = 0.55f;
+                color = look.Emissive;
+                emissionEnergy = 0.55f + (look.EmissiveStrength * 0.4f);
                 break;
             default:
-                color = palette.Deep.Lerp(new Color(0.08f, 0.30f, 0.55f), 0.45f);
-                emission = Colors.Black;
+                color = look.Low.Lerp(look.SkyHorizon, 0.45f);
                 emissionEnergy = 0.0f;
                 break;
         }
 
         var material = new StandardMaterial3D
         {
-            AlbedoColor = color,
-            Roughness = layout.Liquid == SurfaceLiquid.Water ? 0.22f : 0.65f,
+            AlbedoColor = glowing ? color.Darkened(0.25f) : color,
+            Roughness = layout.Liquid == SurfaceLiquid.Water ? 0.22f : 0.55f,
             Metallic = 0.0f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            ShadingMode = glowing ? BaseMaterial3D.ShadingModeEnum.PerPixel : BaseMaterial3D.ShadingModeEnum.Unshaded,
         };
         if (emissionEnergy > 0.0f)
         {
             material.EmissionEnabled = true;
-            material.Emission = emission;
+            material.Emission = look.Emissive;
             material.EmissionEnergyMultiplier = emissionEnergy;
         }
 
-        float size = (float)layout.HalfExtentMeters * 2.8f;
+        float size = Mathf.Max((float)layout.HalfExtentMeters * 2.8f, TerrainOuterExtentMeters * 2.4f);
         var plane = new MeshInstance3D
         {
             Name = "SurfaceLiquid",
@@ -633,6 +779,131 @@ public partial class SurfaceWorldView : Node3D
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _builtRoot.AddChild(plane);
+
+        if (layout.Liquid == SurfaceLiquid.Lava)
+        {
+            BuildLavaGlow(layout, look);
+        }
+    }
+
+    /// <summary>
+    /// Локальное освещение от лавы: в найденных низинах-лужах ставятся мерцающие оранжево-красные
+    /// источники света (светят на скалы, площадку, корабль и скафандр) и поднимаются искры/угольки.
+    /// Цвет — <see cref="PlanetPalette.EmissiveColor"/> через <see cref="LandingSurfaceLook.Emissive"/>.
+    /// </summary>
+    private void BuildLavaGlow(SurfaceLayout layout, SurfaceLook look)
+    {
+        if (_builtRoot is null)
+        {
+            return;
+        }
+
+        float liquid = (float)layout.LiquidLevelMeters;
+        var pools = FindLavaPools(layout, liquid, _lowSpec ? 2 : 4, _lowSpec ? 16.0f : 22.0f);
+        DarkSpace.Core.Utils.Logging.Log.Info(
+            "SurfaceWorldView",
+            $"Лава: луж {pools.Count}, локальных источников света {pools.Count}, цвет свечения {look.Emissive}.");
+        if (pools.Count == 0)
+        {
+            return;
+        }
+
+        var emberMaterial = Unshaded(look.Emissive.Lightened(0.45f));
+        int embersPerPool = _lowSpec ? 2 : 4;
+        for (int i = 0; i < pools.Count; i++)
+        {
+            Vector2 pool = pools[i];
+            var light = new OmniLight3D
+            {
+                Name = $"LavaGlow{i}",
+                LightColor = look.Emissive,
+                LightEnergy = LavaLightEnergy,
+                OmniRange = LavaLightRange,
+                OmniAttenuation = 1.1f,
+                Position = new Vector3(pool.X, liquid + 1.0f, pool.Y),
+                ShadowEnabled = false,
+            };
+            _builtRoot.AddChild(light);
+            _lavaLights.Add((light, i * 1.9f, LavaLightEnergy));
+
+            for (int e = 0; e < embersPerPool; e++)
+            {
+                float phase = (i * 0.37f) + (e * 0.23f);
+                var ember = AddMesh(
+                    _builtRoot,
+                    $"LavaEmber{i}_{e}",
+                    new SphereMesh { Radius = 0.06f, Height = 0.12f, RadialSegments = 4, Rings = 2 },
+                    emberMaterial,
+                    new Vector3(pool.X, liquid + 0.15f, pool.Y));
+                ember.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+                _embers.Add((
+                    ember,
+                    phase,
+                    2.2f + (e * 0.45f),
+                    4.5f + (e * 1.1f),
+                    1.6f + (e * 0.35f),
+                    new Vector3(pool.X, liquid + 0.15f, pool.Y)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ищет детерминированные лавовые лужи (низины рельефа ниже уровня лавы) в пределах участка,
+    /// предпочитая более глубокие и находящиеся впереди по курсу корабля (в −Z).
+    /// </summary>
+    private static List<Vector2> FindLavaPools(SurfaceLayout layout, float liquidLevel, int maxCount, float minSpacing)
+    {
+        const float limit = 105.0f;
+        const float step = 5.0f;
+        float padClearance = (float)layout.PadRadiusMeters + 3.5f;
+        var candidates = new List<(Vector2 Position, float Score)>();
+        for (float z = -limit; z <= limit; z += step)
+        {
+            for (float x = -limit; x <= limit; x += step)
+            {
+                float r = Mathf.Sqrt((x * x) + (z * z));
+                if (r < padClearance)
+                {
+                    continue;
+                }
+
+                float h = (float)layout.HeightAt(x, z);
+                if (h >= liquidLevel - 0.02f)
+                {
+                    continue;
+                }
+
+                float depth = liquidLevel - h;
+                // Глубокие и близкие к площадке лужи важнее (их свет достаёт до площадки/корабля);
+                // лужи впереди по курсу (−Z) видны из кокпита.
+                float score = (r * 0.015f) + (z > 0.0f ? 0.30f : 0.0f) - (depth * 0.35f);
+                candidates.Add((new Vector2(x, z), score));
+            }
+        }
+
+        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+        var chosen = new List<Vector2>();
+        float minSpacingSquared = minSpacing * minSpacing;
+        for (int i = 0; i < candidates.Count && chosen.Count < maxCount; i++)
+        {
+            Vector2 position = candidates[i].Position;
+            bool tooClose = false;
+            for (int j = 0; j < chosen.Count; j++)
+            {
+                if (position.DistanceSquaredTo(chosen[j]) < minSpacingSquared)
+                {
+                    tooClose = true;
+                    break;
+                }
+            }
+
+            if (!tooClose)
+            {
+                chosen.Add(position);
+            }
+        }
+
+        return chosen;
     }
 
     private void BuildPad(SurfaceLook look)
@@ -715,6 +986,7 @@ public partial class SurfaceWorldView : Node3D
 
         var shipRoot = new Node3D { Name = "MorningStar", Position = new Vector3(0.0f, ShipGroundOffset, 0.0f) };
         _builtRoot.AddChild(shipRoot);
+        _shipNode = shipRoot;
         DockedShipModel model = DockedShipModel.Create(includeNameLabel: true);
         // Нос модели направлен вдоль −X; поворачиваем в −Z (вперёд по локальной оси поверхности).
         model.Root.RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f);

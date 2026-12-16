@@ -4,41 +4,42 @@ using DarkSpace.Core.Simulation;
 namespace DarkSpace.Core.Landing;
 
 /// <summary>
-/// Режим представления перехода «полёт ↔ атмосфера ↔ поверхность»: какие слои должны быть видны
-/// и с какими весами. Не зависит от Godot; используется оверлеями и 3D-сценой сейчас, а в
-/// бесшовном мире заменит дискретные переключения на плавные веса атмосферы/поверхности.
+/// Режим представления перехода «полёт ↔ поверхность»: какой 3D-мир является единственной
+/// «картинкой планеты» в данный момент. Не зависит от Godot; используется <c>LandingOverlay</c>,
+/// <c>SurfaceWorldView</c> и <c>SystemFlightView</c>.
 /// </summary>
+/// <remarks>
+/// Отдельных полноэкранных 2D-пейзажей (шейдеров снижения/касания) больше нет: на всём протяжении
+/// захода, касания, прогулки и взлёта показывается один и тот же 3D-мир — либо сцена полёта
+/// (сфера планеты), либо 3D-сцена посадочной площадки (<c>SurfaceWorldView</c>) с той же палитрой,
+/// сидом, солнцем и небом. Переключение между ними происходит ровно один раз в каждую сторону —
+/// в фазе входа в атмосферу (Descent 0.25) и в начале выхода на орбиту (Takeoff 0.625) — под
+/// атмосферной дымкой из палитры планеты, а не под пустой чёрной шторкой.
+/// </remarks>
 public enum LandingRenderMode
 {
-    /// <summary>Обычный полёт/орбита (3D-мир без посадочных слоёв).</summary>
+    /// <summary>3D-мир полёта: космос, орбита, планетарная сфера (до входа в атмосферу и после выхода на орбиту).</summary>
     Orbital = 0,
 
-    /// <summary>Полноэкранный шейдер снижения/взлёта (<c>landing_descent.gdshader</c>).</summary>
-    DescentOverlay = 1,
+    /// <summary>3D-сцена посадочной площадки: снижение, касание, поверхность, ранний взлёт.</summary>
+    Surface = 1,
 
-    /// <summary>Полноэкранный биомный пейзаж касания (<c>landing_*_terrain.gdshader</c>).</summary>
-    TerrainOverlay = 2,
-
-    /// <summary>3D-сцена посадочного участка (<c>SurfaceWorldView</c>).</summary>
-    Surface = 3,
-
-    /// <summary>Возврат в 3D-вид планеты/орбиты после взлёта (шторка сходит).</summary>
-    OrbitalReturn = 4,
+    /// <summary>Возврат к 3D-миру полёта на взлёте (планета та же; кадр ещё под дымкой).</summary>
+    OrbitalReturn = 2,
 }
 
 /// <summary>
-/// Чистый кадр перехода посадки/взлёта: режим, видимость слоёв, прогресс шейдера, прозрачность
-/// шторки и доля атмосферы. Единственный источник порогов для <c>LandingOverlay</c>,
-/// <c>SystemFlightView</c> и будущего бесшовного рендера.
+/// Чистый кадр перехода посадки/взлёта: режим, видимость 3D-миров, высота посадочной камеры,
+/// прозрачность атмосферной дымки и доля атмосферы. Единственный источник порогов для
+/// <c>LandingOverlay</c>, <c>SurfaceWorldView</c> и <c>SystemFlightView</c>.
 /// </summary>
-/// <param name="Mode">Основной режим отображения.</param>
+/// <param name="Mode">Основной режим отображения (какой 3D-мир показывает планету).</param>
 /// <param name="Stage">Стадия HUD/посадки.</param>
 /// <param name="Progress01">Нормированный прогресс фазы [0, 1].</param>
-/// <param name="DescentShaderVisible">Виден ли полноэкранный шейдер снижения.</param>
-/// <param name="TerrainShaderVisible">Виден ли полноэкранный биомный пейзаж касания.</param>
-/// <param name="SurfaceVisible">Видна ли 3D-сцена посадочного участка.</param>
-/// <param name="ShaderProgress01">Прогресс шейдера снижения [0, 1] (0, если шейдер скрыт).</param>
-/// <param name="CurtainOpacity01">Прозрачность чёрной шторки перехода [0, 1].</param>
+/// <param name="SurfaceVisible">Показана ли 3D-сцена посадочной площадки.</param>
+/// <param name="FlightWorldVisible">Показан ли 3D-мир полёта (сфера планеты, орбита, звёзды).</param>
+/// <param name="SurfaceCamera01">Высота посадочной камеры: 0 — кокпит у площадки, 1 — высоко над площадкой (стык с полётом).</param>
+/// <param name="HazeOpacity01">Прозрачность атмосферной дымки перехода [0, 1] (цвет — из палитры планеты).</param>
 /// <param name="AtmosphereBlend01">Доля атмосферы [0, 1]: 0 — космос, 1 — плотная атмосфера/поверхность.</param>
 /// <param name="InputLocked">Заблокирован ли ручной полётный ввод (автопилот/поверхность).</param>
 /// <param name="Cancellable">Можно ли отменить заход на посадку.</param>
@@ -46,75 +47,69 @@ public readonly record struct LandingTransitionFrame(
     LandingRenderMode Mode,
     LandingStage Stage,
     double Progress01,
-    bool DescentShaderVisible,
-    bool TerrainShaderVisible,
     bool SurfaceVisible,
-    double ShaderProgress01,
-    double CurtainOpacity01,
+    bool FlightWorldVisible,
+    double SurfaceCamera01,
+    double HazeOpacity01,
     double AtmosphereBlend01,
     bool InputLocked,
     bool Cancellable)
 {
-    /// <summary>Полностью ли посадочный оверлей перекрывает экран (3D-мир полёта можно не рисовать).</summary>
-    public bool OverlayOpaque => DescentShaderVisible || TerrainShaderVisible;
+    /// <summary>Дымка полностью закрывает экран в этот кадр (3D-мир под ней можно не рисовать).</summary>
+    public bool OverlayOpaque => HazeOpacity01 >= 1.0 - 1e-9;
 
-    /// <summary>Нужно ли показывать 3D-сцену посадочного участка.</summary>
-    public bool ShowsSurface3D => SurfaceVisible;
+    /// <summary>Дымка видна хотя бы частично (переходный кадр, а не пустая шторка).</summary>
+    public bool HazeVisible => HazeOpacity01 > 1e-9;
 
-    /// <summary>Нужно ли показывать 3D-мир полёта (орбита/планета) позади перехода.</summary>
-    public bool FlightWorldVisible => !OverlayOpaque && !SurfaceVisible;
+    /// <summary>Нужно ли показывать 3D-сцену посадочного участка (она не скрыта под полной дымкой).</summary>
+    public bool ShowsSurface3D => SurfaceVisible && !OverlayOpaque;
+
+    /// <summary>Показывается ли 3D-мир полёта в этот кадр (он не скрыт под полной дымкой).</summary>
+    public bool ShowsFlightWorld3D => FlightWorldVisible && !OverlayOpaque;
 }
 
 /// <summary>
-/// Детерминированная политика переходов посадки/взлёта: пороги шторок, шейдеров и 3D-поверхности
-/// в одном месте (без Godot). Меняя пороги здесь, представление и тесты остаются согласованными;
-/// при переходе к бесшовному миру <see cref="LandingTransitionFrame.AtmosphereBlend01"/> и
-/// <see cref="LandingTransitionFrame.SurfaceVisible"/> можно напрямую подавать в атмосферный
-/// рендер и стриминг рельефа вместо переключения полноэкранных слоёв.
+/// Детерминированная политика переходов посадки/взлёта (без Godot): одна непрерывная 3D-планета
+/// от захода до взлёта. Пороги стадий, стык «полёт ↔ 3D-площадка» и атмосферная дымка живут здесь,
+/// поэтому представление и тесты остаются согласованными.
 /// </summary>
+/// <remarks>
+/// Инварианты (проверяются unit-тестами):
+/// <list type="bullet">
+/// <item>в любой точке последовательности ровно один из миров (<see cref="LandingTransitionFrame.SurfaceVisible"/> /
+/// <see cref="LandingTransitionFrame.FlightWorldVisible"/>) показывает планету;</item>
+/// <item>стык «полёт → площадка» (Descent <see cref="DescentHandoffProgress"/>) и обратный стык
+/// (Takeoff <see cref="TakeoffHandoffProgress"/>) приходятся на пик атмосферной дымки
+/// (<see cref="LandingTransitionFrame.HazeOpacity01"/> = 1), поэтому подмена слоя не видна;</item>
+/// <item>вне узких окон дымки (шириной ~1 с) дымка равна нулю: пустых затемнений и шторок нет;</item>
+/// <item>высота посадочной камеры монотонно убывает на снижении (1 → 0) и монотонно растёт на взлёте
+/// (0 → 1), в <see cref="LandingPhase.Landed"/> равна 0 (кокпит у площадки).</item>
+/// </list>
+/// </remarks>
 public static class LandingTransitionPolicy
 {
-    /// <summary>Начало шторки входа в атмосферу (доля прогресса Descent).</summary>
-    public const double DescentFadeInStart = 0.22;
-
-    /// <summary>Момент полного закрытия шторки входа (переключение на шейдер снижения).</summary>
-    public const double DescentFadeInSwitch = 0.27;
-
-    /// <summary>Конец проявления шейдера снижения из-под шторки.</summary>
-    public const double DescentFadeInEnd = 0.30;
-
-    /// <summary>Начало шкалы прогресса шейдера снижения.</summary>
-    public const double DescentShaderStart = 0.25;
-
-    /// <summary>Начало шторки перехода к пейзажу касания.</summary>
-    public const double DescentTerrainFadeStart = 0.88;
-
-    /// <summary>Момент переключения на пейзаж касания.</summary>
-    public const double DescentTerrainSwitch = 0.92;
-
-    /// <summary>Конец проявления пейзажа касания.</summary>
-    public const double DescentTerrainFadeEnd = 0.97;
+    /// <summary>Начало атмосферной дымки на входе в атмосферу (доля прогресса Descent).</summary>
+    public const double DescentHazeStart = 0.20;
 
     /// <summary>
-    /// Начало затемнения пейзажа касания перед переходом в 3D-сцену поверхности (Landed):
-    /// шторка закрывается к прогрессу 1.0, поэтому подмена 2D-пейзажа на 3D-площадку не видна встык.
+    /// Стык «3D-мир полёта → 3D-сцена площадки»: начало фазы Entry (2 с / 8 с = 0.25).
+    /// Совпадает с концом окна отмены захода (<see cref="LandingPresentation.IsCancellable"/>).
     /// </summary>
-    public const double DescentTerrainFadeOutStart = 0.97;
+    public const double DescentHandoffProgress = LandingPresentation.ApproachEndProgress;
 
-    /// <summary>Конец показа 3D-поверхности на старте взлёта (далее шторка в шейдер).</summary>
-    public const double TakeoffSurfaceEnd = 0.08;
+    /// <summary>Конец проявления 3D-площадки из атмосферной дымки (доля прогресса Descent).</summary>
+    public const double DescentHazeEnd = 0.345;
 
-    /// <summary>Момент переключения взлёта на шейдер снижения (обратная прокрутка).</summary>
-    public const double TakeoffDescentStart = 0.13;
+    /// <summary>Начало атмосферной дымки на взлёте (доля прогресса Takeoff).</summary>
+    public const double TakeoffHazeStart = 0.56;
 
-    /// <summary>Начало шторки выхода из шейдера на орбиту.</summary>
-    public const double TakeoffFadeStart = 0.52;
+    /// <summary>
+    /// Обратный стык «3D-площадка → 3D-мир полёта»: начало фазы Exit (2.5 с / 4 с = 0.625).
+    /// </summary>
+    public const double TakeoffHandoffProgress = LandingPresentation.AscentEndProgress;
 
-    /// <summary>Момент переключения на 3D-вид орбиты (конец шейдера).</summary>
-    public const double TakeoffShaderEnd = 0.625;
-
-    /// <summary>Конец проявления 3D-вида орбиты после взлёта.</summary>
-    public const double TakeoffFadeEnd = 0.70;
+    /// <summary>Конец проявления 3D-мира полёта из атмосферной дымки после взлёта (доля прогресса Takeoff).</summary>
+    public const double TakeoffHazeEnd = 0.72;
 
     /// <summary>Вычисляет кадр перехода по фазе ядра и прогрессу.</summary>
     /// <param name="phase">Фаза посадки/взлёта.</param>
@@ -129,8 +124,7 @@ public static class LandingTransitionPolicy
                 LandingStage.None,
                 0.0,
                 false,
-                false,
-                false,
+                true,
                 0.0,
                 0.0,
                 0.0,
@@ -144,9 +138,8 @@ public static class LandingTransitionPolicy
                 LandingRenderMode.Surface,
                 LandingStage.Landed,
                 1.0,
-                false,
-                false,
                 true,
+                false,
                 0.0,
                 0.0,
                 1.0,
@@ -155,12 +148,9 @@ public static class LandingTransitionPolicy
         }
 
         LandingStage stage = LandingPresentation.StageFor(phase, p);
-        if (phase == LandingPhase.Descent)
-        {
-            return EvaluateDescent(p, stage);
-        }
-
-        return EvaluateTakeoff(p, stage);
+        return phase == LandingPhase.Descent
+            ? EvaluateDescent(p, stage)
+            : EvaluateTakeoff(p, stage);
     }
 
     /// <summary>Вычисляет кадр перехода по снимку посадки из ядра.</summary>
@@ -177,116 +167,48 @@ public static class LandingTransitionPolicy
     public static double AtmosphereBlend(LandingPhase phase, double progress)
         => Evaluate(phase, progress).AtmosphereBlend01;
 
+    /// <summary>
+    /// Высота посадочной камеры [0, 1] для фазы и прогресса: 0 — кокпит у площадки, 1 — верхняя
+    /// точка захода/взлёта (стык с 3D-миром полёта).
+    /// </summary>
+    /// <param name="phase">Фаза посадки/взлёта.</param>
+    /// <param name="progress">Прогресс последовательности.</param>
+    public static double SurfaceCamera(LandingPhase phase, double progress)
+        => Evaluate(phase, progress).SurfaceCamera01;
+
     private static LandingTransitionFrame EvaluateDescent(double p, LandingStage stage)
     {
         bool cancellable = LandingPresentation.IsCancellable(LandingPhase.Descent, p);
-        double atmosphere = SmoothStep(LandingPresentation.ApproachEndProgress, LandingPresentation.EntryEndProgress, p);
-        double shaderProgress = Clamp01((p - DescentShaderStart) / (1.0 - DescentShaderStart));
-        if (p < DescentFadeInStart)
+        // Атмосфера сгущается к входу (0.18..0.30) и остаётся плотной до касания.
+        double atmosphere = SmoothStep(DescentHazeStart - 0.02, DescentHazeEnd - 0.045, p);
+        if (p < DescentHandoffProgress)
         {
+            // Заход: 3D-мир полёта (та же планета, что и на площадке); к стыку проявляется дымка.
+            double haze = SmoothStep(DescentHazeStart, DescentHandoffProgress, p);
             return new LandingTransitionFrame(
                 LandingRenderMode.Orbital,
                 stage,
                 p,
                 false,
-                false,
-                false,
-                0.0,
-                0.0,
+                true,
+                1.0,
+                haze,
                 atmosphere,
                 true,
                 cancellable);
         }
 
-        if (p < DescentFadeInSwitch)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.Orbital,
-                stage,
-                p,
-                false,
-                false,
-                false,
-                0.0,
-                SmoothStep(DescentFadeInStart, DescentFadeInSwitch, p),
-                atmosphere,
-                true,
-                cancellable);
-        }
-
-        if (p < DescentFadeInEnd)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                shaderProgress,
-                1.0 - SmoothStep(DescentFadeInSwitch, DescentFadeInEnd, p),
-                atmosphere,
-                true,
-                cancellable);
-        }
-
-        if (p < DescentTerrainFadeStart)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                shaderProgress,
-                0.0,
-                atmosphere,
-                true,
-                cancellable);
-        }
-
-        if (p < DescentTerrainSwitch)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                shaderProgress,
-                SmoothStep(DescentTerrainFadeStart, DescentTerrainSwitch, p),
-                atmosphere,
-                true,
-                cancellable);
-        }
-
-        if (p < DescentTerrainFadeEnd)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.TerrainOverlay,
-                stage,
-                p,
-                false,
-                true,
-                false,
-                0.0,
-                1.0 - SmoothStep(DescentTerrainSwitch, DescentTerrainFadeEnd, p),
-                atmosphere,
-                true,
-                cancellable);
-        }
-
+        // Вход в атмосферу и далее: 3D-сцена площадки, камера плавно опускается к кокпиту.
+        double camera = Clamp01((1.0 - p) / (1.0 - DescentHandoffProgress));
+        double hazeOut = 1.0 - SmoothStep(DescentHandoffProgress, DescentHazeEnd, p);
         return new LandingTransitionFrame(
-            LandingRenderMode.TerrainOverlay,
+            LandingRenderMode.Surface,
             stage,
             p,
-            false,
             true,
             false,
-            0.0,
-            SmoothStep(DescentTerrainFadeOutStart, 1.0, p),
+            camera,
+            hazeOut,
             atmosphere,
             true,
             cancellable);
@@ -294,97 +216,36 @@ public static class LandingTransitionPolicy
 
     private static LandingTransitionFrame EvaluateTakeoff(double p, LandingStage stage)
     {
-        double atmosphere = 1.0 - SmoothStep(LandingPresentation.AscentEndProgress, 1.0, p);
-        double shaderProgress = Clamp01(1.0 - ((p - TakeoffDescentStart) / (TakeoffShaderEnd - TakeoffDescentStart)));
-        if (p < TakeoffSurfaceEnd)
+        double atmosphere = 1.0 - SmoothStep(TakeoffHazeStart - 0.01, TakeoffHazeEnd - 0.04, p);
+        if (p < TakeoffHandoffProgress)
         {
+            // Отрыв и набор высоты: та же 3D-площадка, камера поднимается; к стыку — дымка.
+            double camera = Clamp01(p / TakeoffHandoffProgress);
+            double haze = SmoothStep(TakeoffHazeStart, TakeoffHandoffProgress, p);
             return new LandingTransitionFrame(
                 LandingRenderMode.Surface,
                 stage,
                 p,
-                false,
-                false,
                 true,
-                0.0,
-                SmoothStep(0.0, TakeoffSurfaceEnd, p),
+                false,
+                camera,
+                haze,
                 atmosphere,
                 true,
                 false);
         }
 
-        if (p < TakeoffDescentStart)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                1.0,
-                1.0 - SmoothStep(TakeoffSurfaceEnd, TakeoffDescentStart, p),
-                atmosphere,
-                true,
-                false);
-        }
-
-        if (p < TakeoffFadeStart)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                shaderProgress,
-                0.0,
-                atmosphere,
-                true,
-                false);
-        }
-
-        if (p < TakeoffShaderEnd)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.DescentOverlay,
-                stage,
-                p,
-                true,
-                false,
-                false,
-                shaderProgress,
-                SmoothStep(TakeoffFadeStart, TakeoffShaderEnd, p),
-                atmosphere,
-                true,
-                false);
-        }
-
-        if (p < TakeoffFadeEnd)
-        {
-            return new LandingTransitionFrame(
-                LandingRenderMode.OrbitalReturn,
-                stage,
-                p,
-                false,
-                false,
-                false,
-                0.0,
-                1.0 - SmoothStep(TakeoffShaderEnd, TakeoffFadeEnd, p),
-                atmosphere,
-                true,
-                false);
-        }
-
+        // Выход на орбиту: 3D-мир полёта (планета та же), дымка рассеивается.
+        double hazeOut = 1.0 - SmoothStep(TakeoffHandoffProgress, TakeoffHazeEnd, p);
+        LandingRenderMode mode = hazeOut > 1e-9 ? LandingRenderMode.OrbitalReturn : LandingRenderMode.Orbital;
         return new LandingTransitionFrame(
-            LandingRenderMode.Orbital,
+            mode,
             stage,
             p,
             false,
-            false,
-            false,
-            0.0,
-            0.0,
+            true,
+            1.0,
+            hazeOut,
             atmosphere,
             true,
             false);

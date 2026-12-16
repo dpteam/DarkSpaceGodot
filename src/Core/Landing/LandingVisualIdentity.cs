@@ -146,6 +146,8 @@ public readonly record struct SurfaceSun(Vector3D LocalDirection)
 /// <param name="FogDensity">Плотность дымки рельефа.</param>
 /// <param name="AmbientEnergy">Энергия фонового света.</param>
 /// <param name="SunLightEnergy">Энергия направленного света (падает на ночной стороне).</param>
+/// <param name="Haze">Цвет атмосферной дымки перехода «полёт ↔ площадка» (из палитры планеты).</param>
+/// <param name="EntryHeatColor">Цвет теплового тинта входа в атмосферу (из свечения/солнца планеты).</param>
 public readonly record struct LandingSurfaceLook(
     RgbColor Low,
     RgbColor Mid,
@@ -163,8 +165,14 @@ public readonly record struct LandingSurfaceLook(
     float CloudAmount,
     float FogDensity,
     float AmbientEnergy,
-    float SunLightEnergy)
+    float SunLightEnergy,
+    RgbColor Haze,
+    RgbColor EntryHeatColor)
 {
+    /// <summary>Относительная яркость цвета (0..1) — для тестов и подсказок HUD.</summary>
+    /// <param name="color">Цвет.</param>
+    public static float Luminance(RgbColor color) => (0.299f * color.R) + (0.587f * color.G) + (0.114f * color.B);
+
     /// <summary>
     /// Строит визуальный облик поверхности из палитры планеты, биома и стороны дня.
     /// Детерминирован: зависит только от аргументов.
@@ -178,8 +186,8 @@ public readonly record struct LandingSurfaceLook(
         {
             LandingBiome.Oceanic or LandingBiome.Jungle => 1.00f,
             LandingBiome.Toxic => 0.92f,
-            LandingBiome.Volcanic => 0.85f,
-            LandingBiome.Ice => 0.78f,
+            LandingBiome.Volcanic => 0.88f,
+            LandingBiome.Ice => 0.82f,
             LandingBiome.Radioactive => 0.80f,
             LandingBiome.Exotic => 0.65f,
             LandingBiome.Desert => 0.62f,
@@ -193,28 +201,101 @@ public readonly record struct LandingSurfaceLook(
         RgbColor skyTop = spaceTop.Lerp(atmoTop, density);
         RgbColor skyHorizon = spaceHorizon.Lerp(atmoHorizon, density);
         RgbColor fog = skyHorizon.Lerp(palette.Land, 0.22f);
+        RgbColor groundColor = fog.Darkened(0.40f);
+        RgbColor sunColor = new RgbColor(1.0f, 0.93f, 0.78f).Lerp(palette.Atmosphere, 0.18f);
+        RgbColor sunLightColor = new RgbColor(1.0f, 0.94f, 0.84f).Lerp(palette.Atmosphere, 0.14f);
+        float starDensity = Math.Clamp((1.0f - density) * 0.9f + 0.03f, 0.0f, 1.0f);
+        float cloudAmount = Math.Clamp(palette.Clouds * 1.6f, 0.0f, 0.85f);
+        float fogDensity = 0.006f + (0.006f * density);
+        float day = (float)sun.Daylight01;
+        float ambientEnergy = 0.62f * (0.30f + (0.70f * day));
+        float sunLightEnergy = 1.35f * (0.08f + (0.92f * day));
+        float emissiveStrength = palette.Emissive * 1.2f;
+
+        switch (biome)
+        {
+            case LandingBiome.Volcanic:
+                // Лавовый мир: общий свет тусклый и мрачный (пепельное небо, плотная дымка, погашенные
+                // звёзды), но у горизонта — багровое зарево раскалённой лавы, а сама лава светится
+                // (EmissiveStrength >> 1) и локально освещает скалы, площадку и скафандр.
+                skyTop = palette.Deep.Darkened(0.45f).Lerp(palette.Land, 0.20f);
+                skyHorizon = palette.EmissiveColor.Lerp(palette.Land, 0.50f).Darkened(0.15f);
+                fog = palette.Land.Darkened(0.20f).Lerp(palette.EmissiveColor, 0.24f);
+                groundColor = fog.Darkened(0.38f);
+                sunColor = palette.EmissiveColor.Lerp(RgbColor.White, 0.35f);
+                sunLightColor = palette.EmissiveColor.Lerp(new RgbColor(1.0f, 0.58f, 0.30f), 0.40f);
+                starDensity = Math.Clamp(starDensity * 0.35f, 0.0f, 1.0f);
+                cloudAmount = Math.Clamp(palette.Clouds * 1.6f, 0.10f, 0.32f);
+                fogDensity = 0.014f;
+                ambientEnergy = 0.36f * (0.35f + (0.65f * day));
+                sunLightEnergy = 0.95f * (0.10f + (0.90f * day));
+                // Скалы лишь подёрнуты багровым жаром (тёмный базальт с тлеющими прожилками);
+                // по-настоящему ярко светится сама лава (жидкость, локальные источники, искры).
+                emissiveStrength = Math.Max(emissiveStrength, palette.Emissive * 0.85f);
+                break;
+
+            case LandingBiome.Ice:
+                // Ледяной мир: холодный яркий голубовато-белый облик, много света и облаков.
+                skyTop = atmoTop.Lerp(new RgbColor(0.16f, 0.34f, 0.62f), 0.50f);
+                skyHorizon = atmoHorizon.Lerp(new RgbColor(0.66f, 0.84f, 0.99f), 0.55f);
+                fog = skyHorizon.Lerp(palette.Atmosphere, 0.45f);
+                groundColor = fog.Darkened(0.30f);
+                sunColor = new RgbColor(0.92f, 0.97f, 1.0f).Lerp(palette.Atmosphere, 0.30f);
+                sunLightColor = new RgbColor(0.90f, 0.96f, 1.0f).Lerp(palette.Atmosphere, 0.22f);
+                cloudAmount = Math.Clamp(palette.Clouds * 1.8f, 0.20f, 0.85f);
+                fogDensity = 0.0045f;
+                ambientEnergy = 0.70f * (0.30f + (0.70f * day));
+                sunLightEnergy = 1.25f * (0.08f + (0.92f * day));
+                break;
+
+            case LandingBiome.Exotic:
+                // Экзотический мир: фиолетово-пурпурное небо и кристаллическое свечение из палитры.
+                skyTop = skyTop.Lerp(palette.Atmosphere.Darkened(0.30f), 0.45f);
+                skyHorizon = skyHorizon.Lerp(palette.EmissiveColor.Lerp(palette.High, 0.35f), 0.35f);
+                fog = fog.Lerp(palette.EmissiveColor, 0.16f);
+                groundColor = fog.Darkened(0.42f);
+                sunColor = new RgbColor(0.95f, 0.86f, 1.0f).Lerp(palette.Atmosphere, 0.40f);
+                sunLightColor = new RgbColor(0.92f, 0.82f, 1.0f).Lerp(palette.Atmosphere, 0.30f);
+                ambientEnergy = 0.58f * (0.30f + (0.70f * day));
+                sunLightEnergy = 1.20f * (0.08f + (0.92f * day));
+                emissiveStrength = palette.Emissive * 1.8f;
+                break;
+        }
+
         RgbColor accent = palette.Emissive > 0.0f
             ? palette.EmissiveColor
             : palette.Land.Lerp(palette.High, 0.5f);
-        float day = (float)sun.Daylight01;
+        if (biome == LandingBiome.Volcanic)
+        {
+            // Скалы лавового мира — тёмный базальт с раскалёнными прожилками: акцент рельефа темнее
+            // самого свечения (Emissive), поэтому свечение читается на тёмных склонах, а не заливает всё.
+            accent = palette.EmissiveColor.Darkened(0.48f);
+        }
+
+        RgbColor haze = skyHorizon.Lerp(palette.Atmosphere, 0.30f);
+        RgbColor entryHeatColor = palette.Emissive > 0.0f
+            ? palette.EmissiveColor.Lerp(new RgbColor(1.0f, 0.55f, 0.22f), 0.40f)
+            : sunColor.Lerp(new RgbColor(1.0f, 0.50f, 0.18f), 0.55f);
         return new LandingSurfaceLook(
             Low: palette.Deep,
             Mid: palette.Land,
             High: palette.High,
             Accent: accent,
             Emissive: palette.EmissiveColor,
-            EmissiveStrength: palette.Emissive * 1.2f,
+            EmissiveStrength: emissiveStrength,
             SkyTop: skyTop,
             SkyHorizon: skyHorizon,
             Fog: fog,
-            GroundColor: fog.Darkened(0.40f),
-            SunColor: new RgbColor(1.0f, 0.93f, 0.78f).Lerp(palette.Atmosphere, 0.18f),
-            SunLightColor: new RgbColor(1.0f, 0.94f, 0.84f).Lerp(palette.Atmosphere, 0.14f),
-            StarDensity: Math.Clamp((1.0f - density) * 0.9f + 0.03f, 0.0f, 1.0f),
-            CloudAmount: Math.Clamp(palette.Clouds * 1.6f, 0.0f, 0.85f),
-            FogDensity: 0.006f + (0.006f * density),
-            AmbientEnergy: 0.62f * (0.30f + (0.70f * day)),
-            SunLightEnergy: 1.35f * (0.08f + (0.92f * day)));
+            GroundColor: groundColor,
+            SunColor: sunColor,
+            SunLightColor: sunLightColor,
+            StarDensity: starDensity,
+            CloudAmount: cloudAmount,
+            FogDensity: fogDensity,
+            AmbientEnergy: ambientEnergy,
+            SunLightEnergy: sunLightEnergy,
+            Haze: haze,
+            EntryHeatColor: entryHeatColor);
     }
 }
 

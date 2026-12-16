@@ -16,161 +16,218 @@ namespace DarkSpace.Tests.Unit;
 public sealed class LandingArchitectureTests
 {
     [Fact]
-    public void LandingTransition_DescentModesAndWeightsFollowPolicy()
+    public void LandingTransition_DescentIsOneContinuousSurfaceWorld_HazeOnlyAtHandoff()
     {
         LandingTransitionFrame approach = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.10);
         Assert.Equal(LandingRenderMode.Orbital, approach.Mode);
         Assert.Equal(LandingStage.Approach, approach.Stage);
-        Assert.False(approach.OverlayOpaque);
-        Assert.False(approach.DescentShaderVisible);
-        Assert.False(approach.TerrainShaderVisible);
         Assert.False(approach.SurfaceVisible);
         Assert.True(approach.FlightWorldVisible);
-        Assert.Equal(0.0, approach.ShaderProgress01, 12);
-        Assert.Equal(0.0, approach.CurtainOpacity01, 12);
+        Assert.Equal(0.0, approach.HazeOpacity01, 12);
         Assert.Equal(0.0, approach.AtmosphereBlend01, 12);
         Assert.True(approach.InputLocked);
         Assert.True(approach.Cancellable);
 
-        LandingTransitionFrame curtainIn = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.24);
-        Assert.Equal(LandingRenderMode.Orbital, curtainIn.Mode);
-        Assert.False(curtainIn.OverlayOpaque);
-        Assert.True(curtainIn.FlightWorldVisible);
-        Assert.InRange(curtainIn.CurtainOpacity01, 0.01, 0.99);
-        Assert.True(curtainIn.Cancellable);
+        // Перед стыком планета ещё в 3D-мире полёта; дымка цвета палитры проявляется к стыку.
+        LandingTransitionFrame beforeHandoff = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.24);
+        Assert.Equal(LandingRenderMode.Orbital, beforeHandoff.Mode);
+        Assert.True(beforeHandoff.FlightWorldVisible);
+        Assert.False(beforeHandoff.SurfaceVisible);
+        Assert.InRange(beforeHandoff.HazeOpacity01, 0.01, 0.999);
+        Assert.True(beforeHandoff.Cancellable);
 
-        LandingTransitionFrame shaderIn = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.27);
-        Assert.Equal(LandingRenderMode.DescentOverlay, shaderIn.Mode);
-        Assert.Equal(LandingStage.Entry, shaderIn.Stage);
-        Assert.True(shaderIn.OverlayOpaque);
-        Assert.True(shaderIn.DescentShaderVisible);
-        Assert.False(shaderIn.TerrainShaderVisible);
-        Assert.False(shaderIn.FlightWorldVisible);
-        Assert.Equal(1.0, shaderIn.CurtainOpacity01, 12);
-        Assert.Equal((0.27 - 0.25) / 0.75, shaderIn.ShaderProgress01, 12);
-        Assert.InRange(shaderIn.AtmosphereBlend01, 0.001, 0.999);
-        Assert.False(shaderIn.Cancellable);
+        // Стык «полёт → 3D-площадка» ровно на пике дымки: подмена слоя не видна.
+        LandingTransitionFrame handoff = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, LandingTransitionPolicy.DescentHandoffProgress);
+        Assert.Equal(LandingRenderMode.Surface, handoff.Mode);
+        Assert.Equal(LandingStage.Entry, handoff.Stage);
+        Assert.True(handoff.SurfaceVisible);
+        Assert.False(handoff.FlightWorldVisible);
+        Assert.Equal(1.0, handoff.HazeOpacity01, 12);
+        Assert.True(handoff.OverlayOpaque);
+        Assert.False(handoff.Cancellable);
+        Assert.Equal(1.0, handoff.SurfaceCamera01, 12);
 
+        // Сразу после стыка — та же 3D-площадка, дымка рассеивается, никаких 2D-пейзажей.
+        LandingTransitionFrame afterHandoff = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.28);
+        Assert.Equal(LandingRenderMode.Surface, afterHandoff.Mode);
+        Assert.True(afterHandoff.SurfaceVisible);
+        Assert.False(afterHandoff.OverlayOpaque);
+        Assert.InRange(afterHandoff.HazeOpacity01, 0.01, 0.999);
+        Assert.InRange(afterHandoff.SurfaceCamera01, 0.9, 0.999);
+
+        // Середина снижения: дымка перехода уже сошла (не пустая шторка), камера опускается.
         LandingTransitionFrame midDescent = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.50);
-        Assert.Equal(LandingRenderMode.DescentOverlay, midDescent.Mode);
+        Assert.Equal(LandingRenderMode.Surface, midDescent.Mode);
         Assert.Equal(LandingStage.Descent, midDescent.Stage);
-        Assert.Equal(0.0, midDescent.CurtainOpacity01, 12);
-        Assert.Equal((0.50 - 0.25) / 0.75, midDescent.ShaderProgress01, 12);
+        Assert.Equal(0.0, midDescent.HazeOpacity01, 12);
+        Assert.False(midDescent.OverlayOpaque);
         Assert.Equal(1.0, midDescent.AtmosphereBlend01, 12);
+        Assert.InRange(midDescent.SurfaceCamera01, 0.5, 0.8);
 
-        LandingTransitionFrame terrainIn = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.94);
-        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainIn.Mode);
-        Assert.Equal(LandingStage.Touchdown, terrainIn.Stage);
-        Assert.True(terrainIn.TerrainShaderVisible);
-        Assert.False(terrainIn.DescentShaderVisible);
-        Assert.True(terrainIn.OverlayOpaque);
-        Assert.InRange(terrainIn.CurtainOpacity01, 0.01, 0.99);
-        Assert.Equal(0.0, terrainIn.ShaderProgress01, 12);
+        // Касание: та же 3D-сцена, без затемнения и без смены картинки.
+        LandingTransitionFrame touchdown = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.94);
+        Assert.Equal(LandingRenderMode.Surface, touchdown.Mode);
+        Assert.Equal(LandingStage.Touchdown, touchdown.Stage);
+        Assert.True(touchdown.SurfaceVisible);
+        Assert.Equal(0.0, touchdown.HazeOpacity01, 12);
+        Assert.False(touchdown.OverlayOpaque);
+        Assert.InRange(touchdown.SurfaceCamera01, 0.001, 0.2);
 
-        // После проявления пейзаж касания затемняется шторкой к Landed: 2D-пейзаж не
-        // сменяется 3D-поверхностью встык (в конце снижения экран уже тёмный).
-        LandingTransitionFrame terrainHold = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.97);
-        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainHold.Mode);
-        Assert.True(terrainHold.TerrainShaderVisible);
-        Assert.Equal(0.0, terrainHold.CurtainOpacity01, 12);
+        LandingTransitionFrame descentEnd = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 1.0);
+        LandingTransitionFrame landed = LandingTransitionPolicy.Evaluate(LandingPhase.Landed, 1.0);
+        LandingTransitionFrame takeoffStart = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.0);
+        // Переход Descent → Landed → Takeoff не меняет ни картинку, ни камеру, ни дымку.
+        Assert.Equal(descentEnd.Mode, landed.Mode);
+        Assert.Equal(descentEnd.SurfaceVisible, landed.SurfaceVisible);
+        Assert.Equal(descentEnd.SurfaceCamera01, landed.SurfaceCamera01, 12);
+        Assert.Equal(descentEnd.HazeOpacity01, landed.HazeOpacity01, 12);
+        Assert.Equal(landed.SurfaceCamera01, takeoffStart.SurfaceCamera01, 12);
+        Assert.Equal(LandingRenderMode.Surface, takeoffStart.Mode);
+        Assert.Equal(0.0, takeoffStart.SurfaceCamera01, 12);
+        Assert.Equal(0.0, takeoffStart.HazeOpacity01, 12);
+        Assert.Equal(1.0, takeoffStart.AtmosphereBlend01, 12);
+        Assert.True(takeoffStart.SurfaceVisible);
+        Assert.True(takeoffStart.InputLocked);
+        Assert.False(takeoffStart.Cancellable);
 
-        LandingTransitionFrame terrainFadeOut = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.98);
-        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainFadeOut.Mode);
-        Assert.True(terrainFadeOut.TerrainShaderVisible);
-        Assert.InRange(terrainFadeOut.CurtainOpacity01, 0.01, 0.99);
-
-        LandingTransitionFrame terrainBlack = LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 1.0);
-        Assert.Equal(LandingRenderMode.TerrainOverlay, terrainBlack.Mode);
-        Assert.True(terrainBlack.TerrainShaderVisible);
-        Assert.Equal(1.0, terrainBlack.CurtainOpacity01, 12);
-
-        // Старое условие непрозрачности оверлея: Descent >= 0.27.
-        Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.26).OverlayOpaque);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.27).OverlayOpaque);
+        // Отмена возможна только в фазе Approach (до стыка/точки невозврата).
         Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.02).Cancellable);
+        Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, LandingTransitionPolicy.DescentHandoffProgress).Cancellable);
     }
 
     [Fact]
-    public void LandingTransition_TakeoffModesAndOrbitalReturn()
+    public void LandingTransition_TakeoffReturnsToFlightWorldUnderHaze()
     {
         LandingTransitionFrame start = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.0);
         Assert.Equal(LandingRenderMode.Surface, start.Mode);
         Assert.Equal(LandingStage.Liftoff, start.Stage);
         Assert.True(start.SurfaceVisible);
         Assert.True(start.ShowsSurface3D);
-        Assert.False(start.OverlayOpaque);
         Assert.False(start.FlightWorldVisible);
-        Assert.Equal(0.0, start.CurtainOpacity01, 12);
-        Assert.Equal(1.0, start.AtmosphereBlend01, 12);
-        Assert.True(start.InputLocked);
-        Assert.False(start.Cancellable);
+        Assert.Equal(0.0, start.HazeOpacity01, 12);
 
-        LandingTransitionFrame surfaceFade = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.04);
-        Assert.Equal(LandingRenderMode.Surface, surfaceFade.Mode);
-        Assert.True(surfaceFade.SurfaceVisible);
-        Assert.Equal(0.5, surfaceFade.CurtainOpacity01, 12);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.079).ShowsSurface3D);
-        Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.08).ShowsSurface3D);
+        // Отрыв: та же 3D-площадка, камера поднимается, шторки нет.
+        LandingTransitionFrame liftoff = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.10);
+        Assert.Equal(LandingRenderMode.Surface, liftoff.Mode);
+        Assert.Equal(LandingStage.Liftoff, liftoff.Stage);
+        Assert.True(liftoff.SurfaceVisible);
+        Assert.Equal(0.0, liftoff.HazeOpacity01, 12);
+        Assert.True(liftoff.SurfaceCamera01 > start.SurfaceCamera01);
 
-        LandingTransitionFrame shaderIn = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.10);
-        Assert.Equal(LandingRenderMode.DescentOverlay, shaderIn.Mode);
-        Assert.True(shaderIn.DescentShaderVisible);
-        Assert.False(shaderIn.SurfaceVisible);
-        Assert.True(shaderIn.OverlayOpaque);
-        Assert.Equal(1.0, shaderIn.ShaderProgress01, 12);
-        Assert.InRange(shaderIn.CurtainOpacity01, 0.01, 0.99);
-
+        // Набор высоты: тот же 3D-мир, камера выше, дымка ещё не началась.
         LandingTransitionFrame ascent = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.32);
-        Assert.Equal(LandingRenderMode.DescentOverlay, ascent.Mode);
+        Assert.Equal(LandingRenderMode.Surface, ascent.Mode);
         Assert.Equal(LandingStage.Ascent, ascent.Stage);
-        Assert.Equal(0.0, ascent.CurtainOpacity01, 12);
-        Assert.Equal(1.0 - ((0.32 - 0.13) / (0.625 - 0.13)), ascent.ShaderProgress01, 12);
+        Assert.Equal(0.0, ascent.HazeOpacity01, 12);
+        Assert.True(ascent.SurfaceCamera01 > liftoff.SurfaceCamera01);
 
-        LandingTransitionFrame shaderOut = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.58);
-        Assert.Equal(LandingRenderMode.DescentOverlay, shaderOut.Mode);
-        Assert.True(shaderOut.OverlayOpaque);
-        Assert.InRange(shaderOut.CurtainOpacity01, 0.01, 0.99);
-        Assert.InRange(shaderOut.ShaderProgress01, 0.0, 0.2);
+        // Перед стыком — дымка проявляется поверх 3D-площадки.
+        LandingTransitionFrame beforeHandoff = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.61);
+        Assert.Equal(LandingRenderMode.Surface, beforeHandoff.Mode);
+        Assert.True(beforeHandoff.SurfaceVisible);
+        Assert.InRange(beforeHandoff.HazeOpacity01, 0.01, 0.999);
 
-        // Шейдер взлёта непрозрачен с 0.08 до 0.625 (включая шторку 0.08..0.13 поверх шейдера).
-        Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.079).OverlayOpaque);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.08).OverlayOpaque);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.129).OverlayOpaque);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.13).OverlayOpaque);
-        Assert.True(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.624).OverlayOpaque);
-        Assert.False(LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.625).OverlayOpaque);
+        // Стык «3D-площадка → 3D-мир полёта» тоже на пике дымки.
+        LandingTransitionFrame handoff = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, LandingTransitionPolicy.TakeoffHandoffProgress);
+        Assert.Equal(LandingStage.Exit, handoff.Stage);
+        Assert.False(handoff.SurfaceVisible);
+        Assert.True(handoff.FlightWorldVisible);
+        Assert.Equal(1.0, handoff.HazeOpacity01, 12);
+        Assert.True(handoff.OverlayOpaque);
+        Assert.Equal(1.0, handoff.SurfaceCamera01, 12);
 
-        LandingTransitionFrame orbitalReturn = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.65);
+        LandingTransitionFrame orbitalReturn = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.66);
         Assert.Equal(LandingRenderMode.OrbitalReturn, orbitalReturn.Mode);
         Assert.Equal(LandingStage.Exit, orbitalReturn.Stage);
         Assert.False(orbitalReturn.OverlayOpaque);
         Assert.False(orbitalReturn.SurfaceVisible);
         Assert.True(orbitalReturn.FlightWorldVisible);
-        Assert.InRange(orbitalReturn.CurtainOpacity01, 0.01, 0.99);
-        Assert.InRange(orbitalReturn.AtmosphereBlend01, 0.01, 0.99);
+        Assert.InRange(orbitalReturn.HazeOpacity01, 0.01, 0.999);
 
         LandingTransitionFrame orbital = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.80);
         Assert.Equal(LandingRenderMode.Orbital, orbital.Mode);
         Assert.True(orbital.FlightWorldVisible);
-        Assert.Equal(0.0, orbital.CurtainOpacity01, 12);
-        Assert.InRange(orbital.AtmosphereBlend01, 0.0, 1.0);
+        Assert.Equal(0.0, orbital.HazeOpacity01, 12);
 
         LandingTransitionFrame finished = LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 1.0);
         Assert.Equal(LandingRenderMode.Orbital, finished.Mode);
+        Assert.Equal(0.0, finished.HazeOpacity01, 12);
         Assert.Equal(0.0, finished.AtmosphereBlend01, 12);
     }
 
     [Fact]
-    public void LandingTransition_LandedAndNoneStates()
+    public void LandingTransition_ExactlyOnePlanetWorld_StagesMonotonic_CameraMonotonic()
     {
+        // Инвариант «нет двух планет одновременно» и монотонность стадий/камеры на сетке прогресса.
+        LandingPhase[] phases = { LandingPhase.None, LandingPhase.Descent, LandingPhase.Landed, LandingPhase.Takeoff };
+        foreach (LandingPhase phase in phases)
+        {
+            double previousCamera = double.NaN;
+            double maxStage = double.MinValue;
+            for (int i = 0; i <= 500; i++)
+            {
+                double p = i / 500.0;
+                LandingTransitionFrame frame = LandingTransitionPolicy.Evaluate(phase, p);
+
+                // Ровно один мир показывает планету; при полной дымке 3D-мир может быть скрыт — но
+                // никогда оба мира одновременно не видны и никогда экран не пуст (дымка или 3D-мир).
+                Assert.True(frame.SurfaceVisible ^ frame.FlightWorldVisible);
+                Assert.False(frame.ShowsSurface3D && frame.ShowsFlightWorld3D);
+                Assert.True(frame.ShowsSurface3D || frame.ShowsFlightWorld3D || frame.OverlayOpaque);
+                Assert.Equal(frame.Mode == LandingRenderMode.Surface, frame.SurfaceVisible);
+                Assert.Equal(frame.HazeOpacity01 >= 1.0 - 1e-9, frame.OverlayOpaque);
+                Assert.InRange(frame.HazeOpacity01, 0.0, 1.0);
+                Assert.InRange(frame.SurfaceCamera01, 0.0, 1.0);
+                Assert.InRange(frame.AtmosphereBlend01, 0.0, 1.0);
+
+                double stage = (int)frame.Stage;
+                if (phase is LandingPhase.Descent or LandingPhase.Takeoff)
+                {
+                    Assert.True(stage >= maxStage, $"{phase} стадия откатилась на p={p}: {frame.Stage}");
+                    maxStage = stage;
+                }
+
+                if (phase == LandingPhase.Descent && frame.Stage is LandingStage.Entry or LandingStage.Descent or LandingStage.Touchdown)
+                {
+                    if (!double.IsNaN(previousCamera))
+                    {
+                        Assert.True(frame.SurfaceCamera01 <= previousCamera + 1e-12, $"Камера снижения поднялась на p={p}");
+                    }
+
+                    previousCamera = frame.SurfaceCamera01;
+                }
+
+                if (phase == LandingPhase.Takeoff && frame.SurfaceVisible)
+                {
+                    if (!double.IsNaN(previousCamera))
+                    {
+                        Assert.True(frame.SurfaceCamera01 >= previousCamera - 1e-12, $"Камера взлёта опустилась на p={p}");
+                    }
+
+                    previousCamera = frame.SurfaceCamera01;
+                }
+            }
+        }
+
+        // Дымка перехода — только в узких окнах у стыков (≤ 0.16 прогресса ≈ 1.3 с снижения).
+        double descentHazeWindow = LandingTransitionPolicy.DescentHazeEnd - LandingTransitionPolicy.DescentHazeStart;
+        double takeoffHazeWindow = LandingTransitionPolicy.TakeoffHazeEnd - LandingTransitionPolicy.TakeoffHazeStart;
+        Assert.InRange(descentHazeWindow, 0.0, 0.16);
+        Assert.InRange(takeoffHazeWindow, 0.0, 0.16);
+        Assert.Equal(0.0, LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.45).HazeOpacity01, 12);
+        Assert.Equal(0.0, LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.80).HazeOpacity01, 12);
+        Assert.Equal(0.0, LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.30).HazeOpacity01, 12);
+        Assert.Equal(0.0, LandingTransitionPolicy.Evaluate(LandingPhase.Takeoff, 0.80).HazeOpacity01, 12);
+
+        // Эталонные значения по фазам.
         LandingTransitionFrame landed = LandingTransitionPolicy.Evaluate(LandingPhase.Landed, 1.0);
         Assert.Equal(LandingRenderMode.Surface, landed.Mode);
         Assert.Equal(LandingStage.Landed, landed.Stage);
         Assert.True(landed.SurfaceVisible);
-        Assert.False(landed.OverlayOpaque);
-        Assert.False(landed.DescentShaderVisible);
-        Assert.False(landed.TerrainShaderVisible);
         Assert.False(landed.FlightWorldVisible);
+        Assert.False(landed.OverlayOpaque);
+        Assert.Equal(0.0, landed.HazeOpacity01, 12);
+        Assert.Equal(0.0, landed.SurfaceCamera01, 12);
         Assert.Equal(1.0, landed.AtmosphereBlend01, 12);
         Assert.True(landed.InputLocked);
         Assert.False(landed.Cancellable);
@@ -200,6 +257,42 @@ public sealed class LandingArchitectureTests
         LandingTransitionFrame fromSnapshot = LandingTransitionPolicy.Evaluate(snapshot);
         Assert.Equal(LandingTransitionPolicy.Evaluate(LandingPhase.Descent, 0.4), fromSnapshot);
         Assert.Equal(fromSnapshot.AtmosphereBlend01, LandingTransitionPolicy.AtmosphereBlend(LandingPhase.Descent, 0.4), 12);
+        Assert.Equal(fromSnapshot.SurfaceCamera01, LandingTransitionPolicy.SurfaceCamera(LandingPhase.Descent, 0.4), 12);
+    }
+
+    [Fact]
+    public void LandingCameraRig_StartsAtCockpit_AndRisesMonotonically()
+    {
+        LandingCameraPose cockpit = LandingCameraRig.Cockpit;
+        Assert.Equal(cockpit, LandingCameraRig.ForSurfaceCamera(0.0));
+        Assert.Equal(cockpit, LandingCameraRig.ForSurfaceCamera(-1.0));
+        Assert.Equal(cockpit, LandingCameraRig.ForSurfaceCamera(double.NaN));
+        Assert.Equal(0.0, LandingCameraRig.HeightMeters(0.0), 12);
+        Assert.Equal(LandingCameraRig.HighAltitudeMeters, LandingCameraRig.HeightMeters(1.0), 9);
+        Assert.Equal(LandingCameraRig.CockpitY, cockpit.Position.Y, 12);
+        V2TestKit.Close(1.0, cockpit.Forward.Length, 1e-12);
+        Assert.True(cockpit.Forward.Y < 0.0 && cockpit.Forward.Z < -0.9);
+
+        double previousHeight = double.NegativeInfinity;
+        double previousPitch = double.NegativeInfinity;
+        double previousBack = double.NegativeInfinity;
+        for (int i = 0; i <= 200; i++)
+        {
+            double c = i / 200.0;
+            LandingCameraPose pose = LandingCameraRig.ForSurfaceCamera(c);
+            V2TestKit.Close(1.0, pose.Forward.Length, 1e-12);
+            Assert.True(double.IsFinite(pose.Fov) && pose.Fov >= LandingCameraRig.HighFov && pose.Fov <= LandingCameraRig.CockpitFov);
+            double height = pose.Position.Y - LandingCameraRig.CockpitY;
+            Assert.True(height >= previousHeight - 1e-12, $"Высота камеры не монотонна при c={c}");
+            Assert.True(pose.Position.Z >= previousBack - 1e-12, $"Отход камеры назад не монотонен при c={c}");
+            double pitchDegrees = Math.Atan2(-pose.Forward.Y, -pose.Forward.Z) * (180.0 / Math.PI);
+            Assert.True(pitchDegrees >= previousPitch - 1e-9, $"Наклон камеры не монотонен при c={c}");
+            previousHeight = height;
+            previousPitch = pitchDegrees;
+            previousBack = pose.Position.Z;
+        }
+
+        Assert.Equal(LandingCameraRig.ForSurfaceCamera(0.37), LandingCameraRig.ForSurfaceCamera(0.37));
     }
 
     [Fact]
