@@ -135,7 +135,7 @@ public partial class SystemFlightView
             }
 
             node.Visible = true;
-            node.Position = ToGodot(rel * unitsPerAu);
+            node.Position = ToGodot(SeamlessRenderAu(item.PositionAt(s.SimTime)) * unitsPerAu);
             double pulse = 0.85 + (0.15 * Math.Sin((s.SimTime * 1.7) + ((item.Seed % 97UL) * 0.1)));
             double baseSize = Math.Max(item.RadiusAu * 4.0, distance * 0.012);
             double size = Math.Clamp(baseSize * pulse, 0.0005, 2.0) * unitsPerAu;
