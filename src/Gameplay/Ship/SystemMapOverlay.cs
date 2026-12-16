@@ -41,7 +41,7 @@ public partial class SystemMapOverlay : Control
     private const string TitleText = "КАРТА СИСТЕМЫ";
     private const string LegendText = "▲ корабль  ◆ станция  ◎ цель";
     private const string FooterHintText =
-        "↑↓ / W S — выбор тела   Enter/T — назначить цель   Tab/Esc — назад в полёт";
+        "↑↓ / W S — выбор тела   Enter/T — назначить цель   Tab — карта мироздания   Esc — назад в полёт";
     private const string NoSelectionText = "выбрано: —";
     private const string EmptySelectionText = "Тело не выбрано";
     private const string NoTargetText = "не назначена";

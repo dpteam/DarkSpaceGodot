@@ -27,6 +27,7 @@ public partial class UniverseOverview : Control
 {
     private RichTextLabel _output = null!;
     private WarpOverlay _warp = null!;
+    private UniverseMapPanel? _mapPanel;
     private bool _leaving;
 
     /// <inheritdoc />
@@ -52,6 +53,30 @@ public partial class UniverseOverview : Control
         Button backButton = GetNode<Button>("MenuButton");
         backButton.Pressed += OnBackPressed;
 
+        // «Карта мироздания» в демо-обзоре: безопасный просмотр без команд симуляции.
+        // Панель добавляется последней, чтобы рисоваться поверх текста обзора.
+        var mapScene = GD.Load<PackedScene>(UniverseMapPanel.ScenePath);
+        if (mapScene is not null)
+        {
+            _mapPanel = mapScene.Instantiate<UniverseMapPanel>();
+            AddChild(_mapPanel);
+            _mapPanel.CloseRequested += OnMapCloseRequested;
+        }
+
+        var mapButton = new Button
+        {
+            Name = "MapButton",
+            Text = "Карта мироздания",
+            TooltipText = "Многоуровневая карта: вселенная → скопления → группы → галактики → звёзды",
+        };
+        mapButton.SetAnchorsPreset(LayoutPreset.TopRight);
+        mapButton.OffsetLeft = -200;
+        mapButton.OffsetTop = 60;
+        mapButton.OffsetRight = -16;
+        mapButton.OffsetBottom = 96;
+        mapButton.Pressed += OnMapPressed;
+        AddChild(mapButton);
+
         AppendLine("[color=#7CFC00][b]DARK SPACE[/b][/color] — обзор вселенной");
         AppendLine("------------------------------------------------------------");
 
@@ -71,6 +96,29 @@ public partial class UniverseOverview : Control
             WarpOverlay.DefaultAbsorb,
             WarpOverlay.DefaultHold,
             WarpOverlay.DefaultRelease);
+    }
+
+    /// <summary>
+    /// Открывает карту мироздания в демонстрационном режиме: домашняя галактика 0, система 0,
+    /// обычный прыжок. Никаких команд симуляции не отправляется.
+    /// </summary>
+    private void OnMapPressed()
+    {
+        if (_mapPanel is null)
+        {
+            AppendLine("[color=red]Карта мироздания недоступна: сцена панели не загрузилась.[/color]");
+            return;
+        }
+
+        GameSession session = GameContext.GetOrCreate();
+        _mapPanel.Open(session.WorldSeed, 0, 0);
+        Log.Info("UniverseOverview", "Открыта карта мироздания (демо).");
+    }
+
+    /// <summary>Закрывает карту мироздания по её запросу (Esc, кнопка «назад»).</summary>
+    private void OnMapCloseRequested()
+    {
+        _mapPanel?.Close();
     }
 
     private async Task InitializeAsync()
