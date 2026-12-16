@@ -4,9 +4,11 @@ using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.ShipInterior;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -90,6 +92,7 @@ public partial class ShipInteriorView : Node3D
     private Camera3D _camera = null!;
     private CharacterBody3D _player = null!;
     private Rig _rig = null!;
+    private int _playerLookRevision = -1;
     private StandardMaterial3D _airlockLampMaterial = null!;
     private OmniLight3D _airlockLampLight = null!;
     private OmniLight3D _reactorLight = null!;
@@ -167,6 +170,7 @@ public partial class ShipInteriorView : Node3D
     {
         _active = true;
         _inputBlocked = false;
+        ApplyPlayerAppearance();
         ResetSpawn();
         if (_camera != null)
         {
@@ -422,6 +426,15 @@ public partial class ShipInteriorView : Node3D
         BuildFloorCollider();
 
         BuildPlayerAndCamera();
+        PlayerProfileStore.Changed -= OnPlayerProfileChanged;
+        PlayerProfileStore.Changed += OnPlayerProfileChanged;
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        PlayerProfileStore.Changed -= OnPlayerProfileChanged;
+        base._ExitTree();
     }
 
     private void BuildEnvironment(ulong worldSeed)
@@ -490,10 +503,53 @@ public partial class ShipInteriorView : Node3D
         _rig = BuildCrewRig(_player);
         _rig.Root.Position = Vector3.Zero;
         _rig.Root.Rotation = new Vector3(0.0f, _facingYaw, 0.0f);
+        ApplyPlayerAppearance(force: true);
 
         _camera = new Camera3D { Name = "InteriorCamera", Fov = 62.0f, Near = 0.05f, Far = 220.0f, Current = false };
         AddChild(_camera);
         UpdateCamera(0.016f, snap: true);
+    }
+
+    /// <summary>
+    /// Применяет сохранённый профиль пилота (<see cref="PlayerProfileStore.Current"/>) к колобку
+    /// прогулки по кораблю; без изменения профиля модель не пересобирается.
+    /// </summary>
+    /// <param name="force">Пересобрать модель даже при том же номере версии профиля.</param>
+    private void ApplyPlayerAppearance(bool force = false)
+    {
+        if (_rig == null || _rig.Torso == null || _rig.ArmL == null || _rig.ArmR == null
+            || _rig.LegL == null || _rig.LegR == null)
+        {
+            return;
+        }
+
+        PlayerProfileStore.EnsureLoaded();
+        int revision = PlayerProfileStore.Revision;
+        if (!force && revision == _playerLookRevision)
+        {
+            return;
+        }
+
+        var parts = new PilotRigParts
+        {
+            Torso = _rig.Torso,
+            ArmL = _rig.ArmL,
+            ArmR = _rig.ArmR,
+            LegL = _rig.LegL,
+            LegR = _rig.LegR,
+        };
+        PilotAppearance appearance = PlayerProfileStore.Current;
+        _rig.AntennaLight = PilotRigAppearance.Apply(parts, appearance, PlatformProfile.LowSpec);
+        _playerLookRevision = revision;
+    }
+
+    private void OnPlayerProfileChanged()
+    {
+        ApplyPlayerAppearance(force: true);
+        if (_rig != null && _player != null)
+        {
+            PoseRig(_rig, Vector3.Zero, _facingYaw, _elapsed, _walkPhase, _moveBlend, _grounded, _player.Velocity.Y);
+        }
     }
 
     private Rig BuildCrewRig(Node3D parent)

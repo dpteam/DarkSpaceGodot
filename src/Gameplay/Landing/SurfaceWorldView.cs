@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.Surface;
 using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -58,6 +60,7 @@ public partial class SurfaceWorldView : Node3D
     private readonly Dictionary<string, PoiNode> _poiNodes = new(StringComparer.Ordinal);
     private Node3D? _playerRoot;
     private PlayerRig? _playerRig;
+    private int _playerLookRevision = -1;
     private float _walkPhase;
     private float _moveBlend;
     private float _animTime;
@@ -128,6 +131,15 @@ public partial class SurfaceWorldView : Node3D
         BuildShip(layout);
         BuildPoints(layout, look);
         BuildPlayerRig();
+        PlayerProfileStore.Changed -= OnPlayerProfileChanged;
+        PlayerProfileStore.Changed += OnPlayerProfileChanged;
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        PlayerProfileStore.Changed -= OnPlayerProfileChanged;
+        base._ExitTree();
     }
 
     /// <summary>Убирает построенную сцену и освобождает узлы (вызывается при пересоздании/выходе).</summary>
@@ -902,6 +914,49 @@ public partial class SurfaceWorldView : Node3D
         AddBox(rig.LegR, "Boot", new Vector3(0.0f, -0.305f, 0.05f), new Vector3(0.18f, 0.10f, 0.28f), Lit(boot));
 
         _playerRig = rig;
+        ApplyPlayerAppearance(force: true);
+    }
+
+    /// <summary>
+    /// Применяет сохранённый профиль пилота (<see cref="PlayerProfileStore.Current"/>) к колобку
+    /// прогулки по поверхности планеты; без изменения профиля модель не пересобирается.
+    /// </summary>
+    /// <param name="force">Пересобрать модель даже при том же номере версии профиля.</param>
+    private void ApplyPlayerAppearance(bool force = false)
+    {
+        if (_playerRig is null || _playerRig.Torso is null || _playerRig.ArmL is null || _playerRig.ArmR is null
+            || _playerRig.LegL is null || _playerRig.LegR is null)
+        {
+            return;
+        }
+
+        PlayerProfileStore.EnsureLoaded();
+        int revision = PlayerProfileStore.Revision;
+        if (!force && revision == _playerLookRevision)
+        {
+            return;
+        }
+
+        var parts = new PilotRigParts
+        {
+            Torso = _playerRig.Torso,
+            ArmL = _playerRig.ArmL,
+            ArmR = _playerRig.ArmR,
+            LegL = _playerRig.LegL,
+            LegR = _playerRig.LegR,
+        };
+        PilotAppearance appearance = PlayerProfileStore.Current;
+        _playerRig.AntennaLight = PilotRigAppearance.Apply(parts, appearance, _lowSpec);
+        _playerLookRevision = revision;
+    }
+
+    private void OnPlayerProfileChanged()
+    {
+        ApplyPlayerAppearance(force: true);
+        if (_playerRig is not null)
+        {
+            PosePlayer(true, 0.0f);
+        }
     }
 
     private void PosePlayer(bool grounded, float verticalVelocity)

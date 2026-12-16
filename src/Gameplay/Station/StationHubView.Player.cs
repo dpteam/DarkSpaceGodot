@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.PlayerEditor;
+using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -62,6 +65,7 @@ public partial class StationHubView
 
     private CharacterBody3D _player = null!;
     private CrewRig _playerRig = null!;
+    private int _playerLookRevision = -1;
     private readonly CrewRig[] _companions = new CrewRig[MaxCrewCount];
     private readonly Vector3[] _companionPositions = new Vector3[MaxCrewCount];
     private readonly float[] _companionYaw = new float[MaxCrewCount];
@@ -120,11 +124,57 @@ public partial class StationHubView
         _playerRig = BuildCrewRig(0, "PlayerRig", _player);
         _playerRig.Root.Position = Vector3.Zero;
         _playerRig.Root.Rotation = new Vector3(0.0f, _playerFacingYaw, 0.0f);
+        PlayerProfileStore.Changed -= OnPlayerProfileChanged;
+        PlayerProfileStore.Changed += OnPlayerProfileChanged;
+        ApplyPlayerAppearance(force: true);
 
         for (int k = 1; k < MaxCrewCount; k++)
         {
             _companions[k] = BuildCrewRig(k, $"Companion{k}", _actors);
             _companions[k].Root.Visible = false;
+        }
+    }
+
+    /// <summary>
+    /// Применяет сохранённый профиль пилота (<see cref="PlayerProfileStore.Current"/>) к модели
+    /// локального игрока. Повторный вызов без изменения профиля ничего не пересобирает.
+    /// </summary>
+    /// <param name="force">Пересобрать модель даже при том же номере версии профиля.</param>
+    private void ApplyPlayerAppearance(bool force = false)
+    {
+        if (_playerRig == null || _playerRig.Torso == null || _playerRig.ArmL == null || _playerRig.ArmR == null
+            || _playerRig.LegL == null || _playerRig.LegR == null)
+        {
+            return;
+        }
+
+        PlayerProfileStore.EnsureLoaded();
+        int revision = PlayerProfileStore.Revision;
+        if (!force && revision == _playerLookRevision)
+        {
+            return;
+        }
+
+        var parts = new PilotRigParts
+        {
+            Torso = _playerRig.Torso,
+            ArmL = _playerRig.ArmL,
+            ArmR = _playerRig.ArmR,
+            LegL = _playerRig.LegL,
+            LegR = _playerRig.LegR,
+        };
+        PilotAppearance appearance = PlayerProfileStore.Current;
+        _playerRig.AntennaLight = PilotRigAppearance.Apply(parts, appearance, PlatformProfile.LowSpec);
+        _playerLookRevision = revision;
+    }
+
+    private void OnPlayerProfileChanged()
+    {
+        ApplyPlayerAppearance(force: true);
+        if (_playerRig != null && _phase == HubPhase.Roam && _player != null)
+        {
+            PoseRig(_playerRig, Vector3.Zero, _playerFacingYaw, _elapsed, _walkPhase, _playerMoveBlend, _grounded, _player.Velocity.Y);
+            ApplyEmotePose(_playerRig);
         }
     }
 
