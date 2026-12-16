@@ -18,6 +18,7 @@ using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay.Minigames;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -71,6 +72,7 @@ public sealed class StationHubController
     private readonly ArcadePanel _arcade;
     private readonly ArcadeMatchPanel _arcadeMatch;
     private readonly KaraokePanel _karaoke;
+    private readonly ShipyardPanel _shipyard;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
@@ -186,10 +188,15 @@ public sealed class StationHubController
         _uiLayer.AddChild(_karaoke);
         _karaoke.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _shipyard = new ShipyardPanel { Name = "HubShipyard" };
+        _uiLayer.AddChild(_shipyard);
+        _shipyard.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
         _hub.JukeboxActivated += OnJukeboxActivated;
+        _hub.ShipyardTerminalActivated += OpenShipyard;
         _hub.BoardingRequested += OnBoardingRequested;
         _hub.InteractableActivated += OnHubInteractableActivated;
 
@@ -209,6 +216,7 @@ public sealed class StationHubController
         _arcade.MultiplayerRequested += OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed += OnArcadeMatchClosed;
         _karaoke.Closed += OnKaraokeClosed;
+        _shipyard.Closed += OnShipyardClosed;
 
         Refresh(force: true);
         ApplyLivingStationToHub();
@@ -449,6 +457,7 @@ public sealed class StationHubController
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
         _hub.JukeboxActivated -= OnJukeboxActivated;
+        _hub.ShipyardTerminalActivated -= OpenShipyard;
         _hub.BoardingRequested -= OnBoardingRequested;
         _hub.InteractableActivated -= OnHubInteractableActivated;
         _dialogue.Closed -= OnDialogueClosed;
@@ -464,6 +473,7 @@ public sealed class StationHubController
         _arcade.MultiplayerRequested -= OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed -= OnArcadeMatchClosed;
         _karaoke.Closed -= OnKaraokeClosed;
+        _shipyard.Closed -= OnShipyardClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -495,10 +505,45 @@ public sealed class StationHubController
         OpenKaraoke();
     }
 
+    // ------------------------------------------------------------------ Верфь и гараж
+
+    private void OpenShipyard()
+    {
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen || _shipyard.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _shipyard.Open(_worldSeed, _systemIndex, _stationName);
+    }
+
+    private void OnShipyardClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
     private void OpenKaraoke()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
@@ -532,7 +577,7 @@ public sealed class StationHubController
     private void OpenArcade()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
@@ -561,7 +606,7 @@ public sealed class StationHubController
 
     private void OpenArcadeMatch()
     {
-        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen || _karaoke.IsOpen)
+        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
@@ -615,7 +660,7 @@ public sealed class StationHubController
     private void OnNpcInteracted(string npcId, string displayName)
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
@@ -726,7 +771,7 @@ public sealed class StationHubController
     private void OnMissionTerminal()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
@@ -737,7 +782,7 @@ public sealed class StationHubController
     private void OnRefuelKiosk()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen)
         {
             return;
         }
