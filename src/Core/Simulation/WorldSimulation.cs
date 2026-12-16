@@ -1083,8 +1083,8 @@ public sealed partial class WorldSimulation
 
     /// <summary>
     /// Разрешает столкновения за тик: непрерывный свип по отрезку [shipStart, shipEnd] относительно
-    /// движущихся по Кеплеру тел. Контакт с планетой может закончиться посадкой (мягкое касание),
-    /// отскоком (средняя скорость) или разрушением; газовый гигант и звезда — разрушение.
+    /// движущихся по Кеплеру тел. Контакт с планетой без захода на посадку заканчивается отскоком
+    /// (умеренная скорость) или разрушением; газовый гигант и звезда — разрушение.
     /// </summary>
     private void ResolveContacts(Vector3D shipStart, Vector3D shipEnd, Vector3D shipInertialVelocity, double t0, double t1)
     {
@@ -1128,13 +1128,9 @@ public sealed partial class WorldSimulation
             return;
         }
 
-        if (contact.RelativeSpeed <= LandingProfile.MaxTouchdownSpeed
-            && contact.ClosingSpeed <= LandingProfile.MaxTouchdownRadialSpeed)
-        {
-            BeginTouchdown(contact.BodyIndex, contact.Normal, t1);
-            return;
-        }
-
+        // Авто-касание без команды F отключено: полёт в планету без захода на посадку — это
+        // контакт (отскок), а не посадка. Посадка выполняется только явной командой DockCommand
+        // в коридоре 40R с 8-секундным таймлайном входа в атмосферу и снижения.
         if (contact.RelativeSpeed <= LandingProfile.CrashSpeed)
         {
             if (_flightMode == FlightMode.Newtonian)

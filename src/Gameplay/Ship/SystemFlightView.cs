@@ -7,6 +7,7 @@ using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Emotes;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
@@ -255,6 +256,7 @@ public partial class SystemFlightView : Node3D
         SetupCuriosities();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
+        SetupSurfaceUi();
 
         if (_netMode != NetSessionMode.Off)
         {
@@ -574,6 +576,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _netDisconnected = true;
+        ResetSurfaceForEnding();
         DismissPingWheel();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
@@ -813,6 +816,7 @@ public partial class SystemFlightView : Node3D
         };
         _flightEnvironment = new WorldEnvironment { Name = "Environment", Environment = environment };
         AddChild(_flightEnvironment);
+        StoreFlightSpaceEnvironment(environment);
 
         (Color starColor, float energy) = PlanetVisuals.Star(_model.System.Star);
 
@@ -1427,6 +1431,14 @@ public partial class SystemFlightView : Node3D
         present = SmoothDockTeleport(present, delta);
         _lastPresentSnapshot = present;
         UpdateRoleControlHint();
+        HandleLandingPhaseTransitions(present);
+        if (_surfaceWalking)
+        {
+            // Прогулка по поверхности: симуляция/смена продолжают идти (в соло и у хоста),
+            // но полётный ввод уже отключён; камера, мир и HUD принадлежат SurfaceWorldView/SurfaceHudOverlay.
+            UpdateSurfaceWalking(present, currentSnapshot, delta);
+            return;
+        }
 
         // ПК и M0-панели — дискретное состояние без интерполяции; мир, камера, пыль и HUD — от present.
         _computerPanel.Snapshot = currentSnapshot;
@@ -2010,6 +2022,8 @@ public partial class SystemFlightView : Node3D
     {
         _leaving = true;
         _pauseOpen = false;
+        ResetSurfaceForEnding();
+        _surfaceWorld?.Clear();
         ClosePhotoMode(playSound: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
@@ -2191,6 +2205,7 @@ public partial class SystemFlightView : Node3D
         _quitting = true;
         _leaving = true;
         _pauseOpen = false;
+        ResetSurfaceForEnding();
         ClosePhotoMode(playSound: false);
         CloseDockedHubPause(playSound: false);
         if (_dockedHubOpen)
@@ -2254,6 +2269,7 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void EnterSummary(SimulationSnapshot snapshot)
     {
+        ResetSurfaceForEnding();
         DismissEmoteWheel();
         DismissPingWheel();
         ClosePhotoMode(playSound: false);
@@ -2315,6 +2331,7 @@ public partial class SystemFlightView : Node3D
         _summaryOpen = false;
         _nextRunRequested = false;
         _summaryRunIndex = snapshot.Run.RunIndex;
+        ResetSurfaceForEnding();
         _summaryPanel.Visible = false;
         _missionOpen = false;
         _marketOpen = false;
@@ -2388,9 +2405,16 @@ public partial class SystemFlightView : Node3D
 
         if (@event is InputEventMouseMotion motion)
         {
-            // Копим движение мыши до ближайшего фиксированного тика: без затухания и clamp на событие,
-            // иначе импульс зависит от FPS и числа событий в кадре.
-            _mouseDelta += motion.Relative;
+            if (_surfaceWalking)
+            {
+                AccumulateSurfaceLook(motion.Relative);
+            }
+            else
+            {
+                // Копим движение мыши до ближайшего фиксированного тика: без затухания и clamp на событие,
+                // иначе импульс зависит от FPS и числа событий в кадре.
+                _mouseDelta += motion.Relative;
+            }
         }
     }
 
@@ -2494,6 +2518,12 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        if (_surfaceWalking)
+        {
+            HandleSurfaceCommands(latest);
+            return;
+        }
+
         if (!landingActive && Controls.PressedOnce(InputAction.MapToggle))
         {
             OpenMapPanel(latest);
@@ -2507,8 +2537,33 @@ public partial class SystemFlightView : Node3D
 
         if (landingActive)
         {
-            // В посадке/взлёте/на поверхности T/G/X не меняют состояние; на поверхности
-            // доступен рынок, только если корабль состыкован со станцией (обычно нет).
+            // В посадке/взлёте/на поверхности T/G/X не меняют состояние. На поверхности:
+            // E / контекстная кнопка геймпада — выйти из корабля; на геймпаде X — взлёт
+            // (на клавиатуре взлёт уже обработан выше по F). В ранней фазе захода контекстная
+            // кнопка геймпада отменяет заход (как повторный F).
+            if (phase == LandingPhase.Landed)
+            {
+                bool interact = Controls.PressedOnce(InputAction.UiInteract)
+                    || Controls.PressedOnce(InputAction.FlightContext);
+                if (interact)
+                {
+                    EnterSurfaceWalk();
+                    return;
+                }
+
+                if (Controls.LastDevice != InputDeviceKind.KeyboardMouse
+                    && Controls.PressedOnce(InputAction.FlightSupercruise))
+                {
+                    HandleLandingKey(latest, phase);
+                    return;
+                }
+            }
+            else if (phase == LandingPhase.Descent && Controls.PressedOnce(InputAction.FlightContext))
+            {
+                HandleLandingKey(latest, phase);
+            }
+
+            // На поверхности рынок доступен, только если корабль состыкован со станцией (обычно нет).
             if (phase == LandingPhase.Landed && Controls.PressedOnce(InputAction.FlightMarket) && (latest?.DockedStation ?? false))
             {
                 OpenMarketPanel();
@@ -3209,11 +3264,17 @@ public partial class SystemFlightView : Node3D
 
         if (phase == LandingPhase.Landed)
         {
+            EnterSurfaceWalk();
+            return;
+        }
+
+        if (phase == LandingPhase.Descent)
+        {
             HandleLandingKey(latest, phase);
             return;
         }
 
-        if (phase is LandingPhase.Descent or LandingPhase.Takeoff)
+        if (phase == LandingPhase.Takeoff)
         {
             return;
         }
@@ -3300,7 +3361,22 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        if (phase == LandingPhase.Descent || phase == LandingPhase.Takeoff)
+        if (phase == LandingPhase.Descent)
+        {
+            if (LandingPresentation.IsCancellable(phase, latest.Landing.Progress))
+            {
+                ReleaseFlightControls();
+                SendCommand(new DockCommand(1, _commandSequence++));
+            }
+            else
+            {
+                ShowMessage("ТОЧКА НЕВОЗВРАТА: ПОСАДКА ПРОДОЛЖАЕТСЯ");
+            }
+
+            return;
+        }
+
+        if (phase == LandingPhase.Takeoff)
         {
             return;
         }
@@ -3710,12 +3786,20 @@ public partial class SystemFlightView : Node3D
         // Полоса L активна, только когда оверлей посадки полностью перекрывает экран; на плавных
         // переходах Descent/Takeoff 3D-вид остаётся позади для кроссфейда.
         bool overlayOpaque = LandingOverlay.IsOverlayOpaque(s.Landing.Phase, s.Landing.Progress);
-        FlightRenderBand band = overlayOpaque ? FlightRenderBand.Landing : SelectBand(shipAu, time);
+        bool surfaceVisible = !overlayOpaque && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress);
+        FlightRenderBand band = overlayOpaque || surfaceVisible ? FlightRenderBand.Landing : SelectBand(shipAu, time);
         _currentBand = band;
 
         if (overlayOpaque)
         {
-            // Полоса L: 3D-мир полностью заменён посадочным оверлеем.
+            // Полоса L: 3D-мир полностью заменён посадочным оверлеем (сцену поверхности прячем,
+            // но заранее строим её в конце снижения, чтобы касание прошло без рывка).
+            if (_surfaceWorld is not null)
+            {
+                _surfaceWorld.Visible = false;
+            }
+
+            PrebuildSurfaceDuringDescent(s.Landing);
             _starNode.Visible = false;
             if (_starOrbitLight is not null)
             {
@@ -3733,6 +3817,31 @@ public partial class SystemFlightView : Node3D
             UpdateCuriosityScene(s, FlightRenderBand.Landing, 1.0, true, false);
             return;
         }
+
+        if (surfaceVisible)
+        {
+            // Кокпит на поверхности / ранний взлёт: звёзды, планеты и станция скрыты,
+            // работает 3D-сцена посадочного участка с небом планеты.
+            _starNode.Visible = false;
+            if (_starOrbitLight is not null)
+            {
+                _starOrbitLight.Visible = false;
+            }
+
+            _sunLight.Visible = false;
+            for (int i = 0; i < _planetNodes.Count; i++)
+            {
+                _planetNodes[i].Visible = false;
+            }
+
+            _stationNode.Visible = false;
+            _dustNode.Visible = false;
+            UpdateCuriosityScene(s, FlightRenderBand.Landing, 1.0, true, false);
+            ShowSurfaceScene(s, delta);
+            return;
+        }
+
+        HideSurfaceScene();
 
         double unitsPerAu = FlightScaleBands.UnitsPerAu(band);
         bool orbitBand = band == FlightRenderBand.Orbit;
@@ -3822,6 +3931,14 @@ public partial class SystemFlightView : Node3D
         Vector3 shipForward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
         Vector3 up = ToGodot(s.Orientation.Rotate(ShipAxes.Up));
         bool landing = s.Landing.Phase != LandingPhase.None;
+
+        // Кокпит на поверхности (и первые мгновения взлёта): камера у фонаря корабля,
+        // смотрит вдоль носа на горизонт посадочной площадки.
+        if (!_surfaceWalking && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress))
+        {
+            _surfaceWorld?.ApplyCockpitCamera(_camera);
+            return;
+        }
 
         // На стыковке камера смотрит на станцию (2.25 км от центра) и отходит назад на 12 км:
         // иначе после guided capture корабль мог остаться развёрнутым в сторону, а станция
@@ -4282,27 +4399,25 @@ public partial class SystemFlightView : Node3D
 
         AddCuriosityBlips(s);
 
-        if (landing.Phase == LandingPhase.Descent || landing.Phase == LandingPhase.Takeoff)
+        LandingHudState? landingState = UpdateLandingHud(s, latest);
+        bool landingView = landingState is { Visible: true };
+        _hud.Visible = !landingView && !_surfaceWalking;
+        if (landingView)
         {
-            string header = landing.Phase == LandingPhase.Descent ? "СНИЖЕНИЕ" : "ВЗЛЁТ";
-            string verticalSpeed = Math.Abs(_verticalSpeedKmPerSec) >= 100.0
-                ? _verticalSpeedKmPerSec.ToString("+0;-0;0", CultureInfo.InvariantCulture)
-                : _verticalSpeedKmPerSec.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture);
-            string percent = (landing.Progress * 100.0).ToString("0", CultureInfo.InvariantCulture);
-            _status.Text =
-                $"{header} {percent}%\n" +
-                $"Высота {FlightScaleBands.FormatAltitudeKm(landing.AltitudeKm)} · {verticalSpeed} км/с\n" +
-                $"Топливо {s.Fuel.ToString("0.0", CultureInfo.InvariantCulture)}";
+            // На время автопилота/поверхности панели полётных систем, лента смены и сканер
+            // уступают место посадочному баннеру: экран не захламлён, подсказки читаемы.
+            _systemsHud.Visible = false;
+            _runHud.HudVisible = false;
+            _warpEffects.Visible = false;
         }
-        else if (landing.Phase == LandingPhase.Landed)
+        else if (!_surfaceWalking)
         {
-            string gravityText = FlightScaleBands.GravityMetersPerSecondSquared(landing.SurfaceGravityG)
-                .ToString("0.0", CultureInfo.InvariantCulture);
-            string fuelText = s.Fuel.ToString("0.0", CultureInfo.InvariantCulture);
-            _status.Text =
-                "НА ПОВЕРХНОСТИ\n" +
-                $"g {gravityText} м/с²\n" +
-                $"Топливо {fuelText}";
+            _warpEffects.Visible = true;
+        }
+
+        if (landingState is { Visible: true })
+        {
+            _status.Text = landingState.StatusLine;
         }
         else
         {
@@ -4364,38 +4479,9 @@ public partial class SystemFlightView : Node3D
         {
             targetText = Controls.Format("КОРАБЛЬ РАЗРУШЕН · {pause} — пауза");
         }
-        else if (landing.Phase == LandingPhase.Descent)
+        else if (landingState is { Visible: true })
         {
-            string subphase = landing.Progress < 0.25 ? "ЗАХОД НА ПОСАДКУ"
-                : landing.Progress < 0.50 ? "ВХОД В АТМОСФЕРУ"
-                : landing.Progress < 0.8125 ? "СНИЖЕНИЕ"
-                : "КАСАНИЕ";
-            string heat = landing.EntryHeat > 0.7 ? " · ПЕРЕГРЕВ ОБШИВКИ" : string.Empty;
-            string percent = (landing.Progress * 100.0).ToString("0", CultureInfo.InvariantCulture);
-            targetText =
-                $"{subphase} · ВЫСОТА {FlightScaleBands.FormatAltitudeKm(landing.AltitudeKm)} · {percent}%{heat}";
-        }
-        else if (landing.Phase == LandingPhase.Takeoff)
-        {
-            string percent = (landing.Progress * 100.0).ToString("0", CultureInfo.InvariantCulture);
-            targetText =
-                $"ВЗЛЁТ · ВЫСОТА {FlightScaleBands.FormatAltitudeKm(landing.AltitudeKm)} · {percent}%";
-        }
-        else if (landing.Phase == LandingPhase.Landed)
-        {
-            string name = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
-                ? _model.Body(landing.BodyIndex).Planet.Name
-                : "?";
-            string gravityMs2 = FlightScaleBands.GravityMetersPerSecondSquared(landing.SurfaceGravityG)
-                .ToString("0.0", CultureInfo.InvariantCulture);
-            string gravityG = landing.SurfaceGravityG.ToString("0.00", CultureInfo.InvariantCulture);
-            string latitude = landing.SiteLatitudeDeg.ToString("0.0", CultureInfo.InvariantCulture);
-            string longitude = landing.SiteLongitudeDeg.ToString("0.0", CultureInfo.InvariantCulture);
-            string hint = Controls.Format(s.Fuel + 1e-9 < LandingProfile.TakeoffFuelCost
-                ? "{land} — взлёт (мало топлива)"
-                : "{land} — взлёт");
-            targetText =
-                $"ПОСАДКА: {name} · {latitude}° {longitude}° · g {gravityG} ({gravityMs2} м/с²) · {hint}";
+            targetText = landingState.TargetLine;
         }
         else if (s.DockedStation)
         {
@@ -4414,6 +4500,13 @@ public partial class SystemFlightView : Node3D
         }
 
         _targetInfo.Text = targetText;
+        string desiredHelp = landingState is { Visible: true }
+            ? landingState.HelpLine
+            : Controls.FlightHelpCompact();
+        if (!string.Equals(_help.Text, desiredHelp, StringComparison.Ordinal))
+        {
+            _help.Text = desiredHelp;
+        }
     }
 
     private static Vector3 ToGodot(Vector3D v) => new((float)v.X, (float)v.Z, (float)v.Y);

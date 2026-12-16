@@ -1,0 +1,585 @@
+using System;
+using DarkSpace.Audio;
+using DarkSpace.Core.Audio;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
+using DarkSpace.Core.Landing;
+using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Surface;
+using DarkSpace.Core.Systems.Planets;
+using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Gameplay.Landing;
+using DarkSpace.UI.Gameplay.Landing;
+using DarkSpace.UI.Input;
+using Godot;
+
+namespace DarkSpace.Gameplay.Ship;
+
+// Поверхность планеты: 3D-сцена посадочной площадки, выход из корабля (E), прогулка колобком,
+// взаимодействие с точками, возврат в кокпит и взлёт. Чистая логика — в Core.Surface/Core.Landing.
+public partial class SystemFlightView
+{
+    private const float SurfaceMouseSensitivity = 0.0024f;
+    private const float SurfaceGamepadLookRate = 2.4f;
+    private const float SurfacePitchMin = -0.32f;
+    private const float SurfacePitchMax = 1.05f;
+    private const float SurfacePitchStart = 0.18f;
+    private const double SurfaceToastSeconds = 4.0;
+    private const double SurfaceDescentPrebuildProgress = 0.85;
+
+    private SurfaceWorldView? _surfaceWorld;
+    private LandingHudOverlay? _landingHud;
+    private SurfaceHudOverlay? _surfaceHud;
+    private Godot.Environment? _flightSpaceEnvironment;
+    private SurfaceLayout? _surfaceLayout;
+    private readonly SurfaceWalker _surfaceWalker = new();
+    private readonly SurfaceSessionState _surfaceSession = new();
+    private bool _surfaceWalking;
+    private int _surfaceBodyIndex = -1;
+    private ulong _surfaceSiteSeed;
+    private PlanetType _surfacePlanetType;
+    private double _surfaceGravityG;
+    private double _surfaceCameraYaw;
+    private double _surfaceCameraPitch = SurfacePitchStart;
+    private Vector2 _surfaceLookDelta;
+    private bool _surfaceJumpQueued;
+    private string _surfaceToast = string.Empty;
+    private double _surfaceToastTimer;
+    private double _surfaceAnimClock;
+    private LandingPhase _lastSeenLandingPhase = LandingPhase.None;
+
+    /// <summary>Идёт ли сейчас прогулка колобка по поверхности (вне кокпита).</summary>
+    private bool SurfaceWalking => _surfaceWalking;
+
+    /// <summary>Создаёт оверлеи посадки/поверхности и 3D-сцену участка (вызывается из <c>_Ready</c>).</summary>
+    private void SetupSurfaceUi()
+    {
+        _landingHud = new LandingHudOverlay { Name = "LandingHud" };
+        _hudLayer.AddChild(_landingHud);
+        _landingHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        _surfaceHud = new SurfaceHudOverlay { Name = "SurfaceHud" };
+        _hudLayer.AddChild(_surfaceHud);
+        _surfaceHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        _surfaceWorld = new SurfaceWorldView { Name = "SurfaceWorld", Visible = false };
+        AddChild(_surfaceWorld);
+    }
+
+    /// <summary>Запоминает исходное космическое окружение полёта, чтобы возвращать его после поверхности.</summary>
+    /// <param name="environment">Окружение, построенное в <c>BuildScene</c>.</param>
+    private void StoreFlightSpaceEnvironment(Godot.Environment environment)
+    {
+        _flightSpaceEnvironment = environment;
+    }
+
+    /// <summary>Обеспечивает наличие 3D-сцены поверхности под текущую площадку (при необходимости строит заново).</summary>
+    /// <param name="landing">Снимок посадки.</param>
+    /// <param name="buildIfMissing">Строить ли сцену, если её ещё нет для этой площадки.</param>
+    private bool EnsureSurfaceWorld(LandingSnapshot landing, bool buildIfMissing)
+    {
+        if (landing.BodyIndex < 0 || landing.BodyIndex >= _model.BodyCount || _surfaceWorld is null)
+        {
+            return false;
+        }
+
+        PlanetData planet = _model.Body(landing.BodyIndex).Planet;
+        bool same = _surfaceLayout is not null
+            && _surfaceBodyIndex == landing.BodyIndex
+            && _surfaceSiteSeed == landing.SiteSeed
+            && _surfacePlanetType == planet.Type
+            && Math.Abs(_surfaceGravityG - landing.SurfaceGravityG) < 1e-9;
+        if (!same)
+        {
+            if (!buildIfMissing)
+            {
+                return false;
+            }
+
+            _surfaceLayout = SurfaceLayoutGenerator.Create(
+                planet.Seed,
+                planet.Type,
+                landing.SurfaceGravityG,
+                landing.SiteSeed,
+                landing.SiteKind);
+            _surfaceBodyIndex = landing.BodyIndex;
+            _surfaceSiteSeed = landing.SiteSeed;
+            _surfacePlanetType = planet.Type;
+            _surfaceGravityG = landing.SurfaceGravityG;
+            _surfaceSession.Clear();
+            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec);
+        }
+
+        return _surfaceLayout is not null;
+    }
+
+    /// <summary>Показывает 3D-сцену поверхности в кокпите/на раннем взлёте и переключает окружение на небо планеты.</summary>
+    /// <param name="snapshot">Презентационный снимок.</param>
+    /// <param name="delta">Шаг кадра, секунды.</param>
+    private void ShowSurfaceScene(SimulationSnapshot snapshot, double delta)
+    {
+        if (!EnsureSurfaceWorld(snapshot.Landing, buildIfMissing: true) || _surfaceWorld is null)
+        {
+            return;
+        }
+
+        _surfaceWorld.Visible = true;
+        _surfaceWorld.SetPlayerVisible(false);
+        _surfaceWorld.Advance(snapshot.SimTime, delta);
+        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        {
+            _flightEnvironment.Environment = _surfaceWorld.Environment;
+        }
+    }
+
+    /// <summary>Прячет 3D-сцену поверхности и возвращает космическое окружение полёта.</summary>
+    private void HideSurfaceScene()
+    {
+        if (_surfaceWorld is not null)
+        {
+            _surfaceWorld.Visible = false;
+        }
+
+        RestoreFlightSpaceEnvironment();
+    }
+
+    /// <summary>Возвращает окружение орбитального/планетарного полёта.</summary>
+    private void RestoreFlightSpaceEnvironment()
+    {
+        if (_flightEnvironment is not null && _flightSpaceEnvironment is not null)
+        {
+            _flightEnvironment.Environment = _flightSpaceEnvironment;
+        }
+    }
+
+    /// <summary>Предсборка сцены поверхности во время шторки снижения (чтобы касание было без рывка).</summary>
+    /// <param name="landing">Снимок посадки.</param>
+    private void PrebuildSurfaceDuringDescent(LandingSnapshot landing)
+    {
+        if (landing.Phase != LandingPhase.Descent || landing.Progress < SurfaceDescentPrebuildProgress)
+        {
+            return;
+        }
+
+        EnsureSurfaceWorld(landing, buildIfMissing: true);
+    }
+
+    /// <summary>Отслеживает переходы фаз посадки: плавное появление поверхности, сброс исследования, закрытие прогулки.</summary>
+    /// <param name="present">Презентационный снимок текущего кадра.</param>
+    private void HandleLandingPhaseTransitions(SimulationSnapshot present)
+    {
+        LandingPhase phase = present.Landing.Phase;
+        if (phase == LandingPhase.Landed && _lastSeenLandingPhase != LandingPhase.Landed)
+        {
+            StartDockFade();
+            if (_surfaceWorld is not null && _surfaceLayout is not null)
+            {
+                foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
+                {
+                    _surfaceWorld.SetPoiCollected(point.Id, _surfaceSession.IsCollected(point.Id));
+                }
+            }
+        }
+
+        if (_lastSeenLandingPhase == LandingPhase.None && phase == LandingPhase.Descent)
+        {
+            // Новый заход на посадку: участок исследования сбрасывается, точки снова доступны.
+            _surfaceSession.Clear();
+            _surfaceWorld?.ShowAllPoints();
+        }
+
+        if (_surfaceWalking && phase != LandingPhase.Landed)
+        {
+            ExitSurfaceWalk();
+        }
+
+        _lastSeenLandingPhase = phase;
+    }
+
+    /// <summary>Вход в прогулку по поверхности из кокпита (клавиша E / контекстная кнопка геймпада).</summary>
+    private void EnterSurfaceWalk()
+    {
+        if (_surfaceWalking || _leaving || _pauseOpen || _photoOpen || _summaryOpen || _dockedHubOpen
+            || _netDisconnected || AnyModalOpen())
+        {
+            return;
+        }
+
+        SimulationSnapshot? latest = LatestSnapshot ?? _currSnapshot;
+        if (latest is null || latest.Destroyed || latest.Landing.Phase != LandingPhase.Landed)
+        {
+            return;
+        }
+
+        if (!EnsureSurfaceWorld(latest.Landing, buildIfMissing: true)
+            || _surfaceLayout is null || _surfaceWorld is null || _surfaceHud is null)
+        {
+            return;
+        }
+
+        _surfaceWalking = true;
+        _flightInputSuppressed = false;
+        ReleaseFlightControls();
+        _surfaceWalker.Reset(_surfaceLayout);
+        _surfaceCameraYaw = _surfaceLayout.SpawnYawRadians;
+        _surfaceCameraPitch = SurfacePitchStart;
+        _surfaceLookDelta = Vector2.Zero;
+        _surfaceJumpQueued = false;
+        _surfaceToast = "Вы вышли из корабля. " + SurfaceHudFormatter.Prompt(
+            "у люка — вернуться",
+            InputAction.UiInteract,
+            Controls.HintDevice,
+            Controls.AsciiFallback);
+        _surfaceToastTimer = SurfaceToastSeconds;
+        _surfaceWorld.ResetWalkCamera();
+        foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
+        {
+            _surfaceWorld.SetPoiCollected(point.Id, _surfaceSession.IsCollected(point.Id));
+        }
+
+        _surfaceWorld.SetPlayerVisible(true);
+        _surfaceWorld.Advance(latest.SimTime, 0.0);
+        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        {
+            _flightEnvironment.Environment = _surfaceWorld.Environment;
+        }
+
+        _camera.Current = true;
+        _hud.Visible = false;
+        _status.Visible = false;
+        _targetInfo.Visible = false;
+        _help.Visible = false;
+        _systemsHud.Visible = false;
+        _warpEffects.Visible = false;
+        _runHud.HudVisible = false;
+        if (_curiosityOverlay is not null)
+        {
+            _curiosityOverlay.Visible = false;
+        }
+
+        if (_landingHud is not null)
+        {
+            _landingHud.Visible = false;
+            _landingHud.QueueRedraw();
+        }
+
+        _landingOverlay.HideOverlay();
+        _surfaceHud.Active = true;
+        _surfaceHud.QueueRedraw();
+        Log.Info("SystemFlightView", $"Выход на поверхность: тело {latest.Landing.BodyIndex}, площадка {latest.Landing.SiteSeed}.");
+    }
+
+    /// <summary>Возврат в кокпит на поверхности: закрывает прогулку и восстанавливает полётный HUD.</summary>
+    private void ExitSurfaceWalk()
+    {
+        if (!_surfaceWalking)
+        {
+            return;
+        }
+
+        _surfaceWalking = false;
+        _surfaceJumpQueued = false;
+        _surfaceLookDelta = Vector2.Zero;
+        _surfaceToast = string.Empty;
+        _surfaceToastTimer = 0.0;
+        _surfaceWorld?.SetPlayerVisible(false);
+        if (_surfaceHud is not null)
+        {
+            _surfaceHud.Active = false;
+            _surfaceHud.QueueRedraw();
+        }
+
+        if (_landingHud is not null)
+        {
+            _landingHud.Visible = false;
+        }
+
+        _hud.Visible = true;
+        _status.Visible = true;
+        _targetInfo.Visible = true;
+        _help.Visible = true;
+        _systemsHud.Visible = true;
+        _warpEffects.Visible = true;
+        if (_curiosityOverlay is not null)
+        {
+            _curiosityOverlay.Visible = false;
+        }
+
+        Log.Info("SystemFlightView", "Возврат в кокпит с поверхности планеты.");
+    }
+
+    /// <summary>Обработка ввода в прогулке: взаимодействие (E/A), прыжок, подсказка про взлёт.</summary>
+    /// <param name="latest">Последний целый снимок мира.</param>
+    private void HandleSurfaceCommands(SimulationSnapshot? latest)
+    {
+        if (latest is null || latest.Destroyed || latest.Landing.Phase != LandingPhase.Landed || _surfaceLayout is null)
+        {
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.FlightLand))
+        {
+            _surfaceToast = "Сначала вернитесь в корабль: "
+                + SurfaceHudFormatter.Prompt("Сесть в корабль", InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback);
+            _surfaceToastTimer = 2.5;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiInteract))
+        {
+            SurfaceInteractTarget? target = SurfaceInteraction.FindCandidate(
+                _surfaceLayout,
+                _surfaceSession,
+                _surfaceWalker.X,
+                _surfaceWalker.Z);
+            if (target is { } interactTarget)
+            {
+                HandleSurfaceInteract(interactTarget);
+                return;
+            }
+
+            if (Controls.LastDevice != InputDeviceKind.KeyboardMouse)
+            {
+                // На геймпаде A вне зоны взаимодействия — прыжок (как в хабе станции).
+                _surfaceJumpQueued = true;
+            }
+        }
+
+        if (Controls.PressedOnce(InputAction.Jump))
+        {
+            _surfaceJumpQueued = true;
+        }
+    }
+
+    /// <summary>Применяет взаимодействие с кораблём или точкой участка и показывает уведомление.</summary>
+    /// <param name="target">Выбранная цель.</param>
+    private void HandleSurfaceInteract(SurfaceInteractTarget target)
+    {
+        if (_surfaceLayout is null)
+        {
+            return;
+        }
+
+        SurfaceInteractResult result = SurfaceInteraction.Interact(_surfaceLayout, _surfaceSession, target);
+        if (result.EnterShip)
+        {
+            ExitSurfaceWalk();
+            return;
+        }
+
+        if (result.CollectedNow)
+        {
+            _surfaceWorld?.SetPoiCollected(target.Id, true);
+        }
+
+        _surfaceToast = result.Message;
+        _surfaceToastTimer = SurfaceToastSeconds;
+        AudioDirector.PlayUi(result.CollectedNow ? UiCue.Confirm : UiCue.MapPing, -4f);
+        Controls.Vibrate(0.15f, 0.10f, 0.08f);
+    }
+
+    /// <summary>Добавляет движение мыши в накопленный обзор прогулки (вместо импульса полёта).</summary>
+    /// <param name="relative">Относительное смещение мыши в пикселях.</param>
+    private void AccumulateSurfaceLook(Vector2 relative)
+    {
+        _surfaceLookDelta += relative;
+    }
+
+    /// <summary>Полный кадр прогулки: обзор, движение/прыжок, мир, камера от третьего лица и HUD.</summary>
+    /// <param name="present">Презентационный снимок.</param>
+    /// <param name="currentSnapshot">Последний целый снимок (для таймера смены).</param>
+    /// <param name="delta">Шаг кадра, секунды.</param>
+    private void UpdateSurfaceWalking(SimulationSnapshot present, SimulationSnapshot currentSnapshot, double delta)
+    {
+        if (_surfaceLayout is null || _surfaceWorld is null || _surfaceHud is null)
+        {
+            ExitSurfaceWalk();
+            return;
+        }
+
+        float dt = (float)Math.Min(Math.Max(delta, 0.0), 0.05);
+        bool blocked = _pauseOpen || _summaryOpen || AnyModalOpen() || _photoOpen || !Controls.AppFocused;
+        ControlsSettings settings = Controls.Settings;
+        float sensitivity = SurfaceMouseSensitivity * settings.LookSensitivity;
+        if (_surfaceLookDelta != Vector2.Zero)
+        {
+            if (!blocked)
+            {
+                _surfaceCameraYaw -= _surfaceLookDelta.X * sensitivity;
+                float pitchDelta = _surfaceLookDelta.Y * sensitivity * (settings.InvertLookY ? -1f : 1f);
+                _surfaceCameraPitch = Mathf.Clamp(_surfaceCameraPitch + pitchDelta, SurfacePitchMin, SurfacePitchMax);
+            }
+
+            _surfaceLookDelta = Vector2.Zero;
+        }
+
+        if (!blocked)
+        {
+            float lookX = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
+            float lookUp = Controls.Axis(InputAction.LookDown, InputAction.LookUp);
+            StationLook padLook = FlightInputMath.StationLook(
+                lookX,
+                lookUp,
+                settings.LookSensitivity,
+                settings.InvertLookY,
+                SurfaceGamepadLookRate);
+            _surfaceCameraYaw -= padLook.YawRate * dt;
+            _surfaceCameraPitch = Mathf.Clamp(
+                _surfaceCameraPitch - ((float)padLook.PitchRate * dt),
+                SurfacePitchMin,
+                SurfacePitchMax);
+        }
+
+        float rawX = Controls.Axis(InputAction.MoveLeft, InputAction.MoveRight);
+        float rawForward = Controls.Axis(InputAction.MoveBack, InputAction.MoveForward);
+        StationMove move = FlightInputMath.StationMove(rawX, rawForward, settings);
+        bool jumpPressed = _surfaceJumpQueued;
+        _surfaceJumpQueued = false;
+        var input = new SurfaceWalkInput(
+            blocked ? 0.0 : move.X,
+            blocked ? 0.0 : move.Forward,
+            _surfaceCameraYaw,
+            !blocked && Controls.IsPressed(InputAction.Sprint),
+            !blocked && jumpPressed);
+        _surfaceWalker.Step(input, dt, _surfaceLayout, _surfaceSession.CollectedIds);
+        if (_surfaceToastTimer > 0.0)
+        {
+            _surfaceToastTimer = Math.Max(0.0, _surfaceToastTimer - delta);
+        }
+
+        _surfaceAnimClock += delta;
+        _surfaceWorld.Advance(present.SimTime, delta);
+        _surfaceWorld.UpdatePlayer(
+            _surfaceWalker.X,
+            _surfaceWalker.Y,
+            _surfaceWalker.Z,
+            _surfaceWalker.FacingYaw,
+            _surfaceWalker.HorizontalSpeed,
+            _surfaceWalker.Grounded,
+            _surfaceWalker.VelocityY,
+            delta);
+        _surfaceWorld.ApplyWalkCamera(
+            _camera,
+            _surfaceWalker.X,
+            _surfaceWalker.Y,
+            _surfaceWalker.Z,
+            _surfaceCameraYaw,
+            _surfaceCameraPitch,
+            delta);
+        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        {
+            _flightEnvironment.Environment = _surfaceWorld.Environment;
+        }
+
+        SurfaceInteractTarget? target = SurfaceInteraction.FindCandidate(
+            _surfaceLayout,
+            _surfaceSession,
+            _surfaceWalker.X,
+            _surfaceWalker.Z);
+        UpdateSurfaceHud(present, currentSnapshot, target);
+        _landingOverlay.HideOverlay();
+        UpdateFlightAudio(currentSnapshot, delta);
+    }
+
+    /// <summary>Обновляет HUD прогулки по поверхности (координаты, таймер смены, находки, промпт, уведомление).</summary>
+    /// <param name="present">Презентационный снимок.</param>
+    /// <param name="currentSnapshot">Последний целый снимок.</param>
+    /// <param name="target">Текущий кандидат взаимодействия (или <see langword="null"/>).</param>
+    private void UpdateSurfaceHud(SimulationSnapshot present, SimulationSnapshot currentSnapshot, SurfaceInteractTarget? target)
+    {
+        if (_surfaceHud is null || _surfaceLayout is null || _surfaceWorld is null)
+        {
+            return;
+        }
+
+        LandingSnapshot landing = present.Landing;
+        string planetName = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
+            ? _model.Body(landing.BodyIndex).Planet.Name
+            : "?";
+        double temperature = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
+            ? _model.Body(landing.BodyIndex).Planet.TemperatureCelsius
+            : 0.0;
+        _surfaceHud.Active = true;
+        _surfaceHud.StatusLine = SurfaceHudFormatter.StatusLine(
+            planetName,
+            landing.SiteLatitudeDeg,
+            landing.SiteLongitudeDeg,
+            landing.SurfaceGravityG,
+            temperature,
+            _surfaceWalker.Y,
+            _surfaceWalker.HorizontalSpeed);
+        _surfaceHud.ShiftLine = currentSnapshot.Run.Status == DarkSpace.Core.Simulation.Run.RunStatus.Active
+            ? $"СМЕНА #{currentSnapshot.Run.RunIndex + 1} · {SurfaceHudFormatter.TimeRemaining(currentSnapshot.Run.TimeRemainingSeconds)}"
+            : "СМЕНА ЗАВЕРШЕНА";
+        _surfaceHud.CollectedLine = SurfaceHudFormatter.Collected(
+            _surfaceSession.CollectedCount,
+            SurfaceInteraction.TotalCollectibles(_surfaceLayout));
+        _surfaceHud.PromptLine = target is { } candidate
+            ? SurfaceHudFormatter.Prompt(candidate.Prompt, InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
+            : string.Empty;
+        _surfaceHud.HintLine = SurfaceHudFormatter.ControlsHint(Controls.HintDevice, Controls.AsciiFallback);
+        _surfaceHud.Toast = _surfaceToast;
+        _surfaceHud.ToastAlpha = _surfaceToastTimer <= 0.0
+            ? 0f
+            : Mathf.Clamp((float)(_surfaceToastTimer / 0.6), 0.0f, 1.0f);
+        _surfaceHud.PulseTime = (float)_surfaceAnimClock;
+        _surfaceHud.QueueRedraw();
+    }
+
+    /// <summary>Обновляет посадочный баннер и тексты HUD на снижении/касании/поверхности/взлёте.</summary>
+    /// <param name="present">Презентационный снимок.</param>
+    /// <param name="latest">Последний целый снимок.</param>
+    private LandingHudState? UpdateLandingHud(SimulationSnapshot present, SimulationSnapshot latest)
+    {
+        LandingSnapshot landing = present.Landing;
+        if (landing.Phase == LandingPhase.None || _landingHud is null)
+        {
+            if (_landingHud is not null)
+            {
+                _landingHud.State = null;
+                _landingHud.Visible = false;
+            }
+
+            return null;
+        }
+
+        string planetName = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
+            ? _model.Body(landing.BodyIndex).Planet.Name
+            : "?";
+        bool canTakeOff = present.Fuel + 1e-9 >= LandingProfile.TakeoffFuelCost;
+        LandingHudState state = LandingPresentation.Describe(
+            landing,
+            planetName,
+            present.Fuel,
+            _verticalSpeedKmPerSec,
+            canTakeOff,
+            Controls.HintDevice,
+            Controls.AsciiFallback);
+        bool show = !_summaryOpen && !_pauseOpen && !_leaving && !_photoOpen && !_surfaceWalking;
+        _landingHud.State = state;
+        _landingHud.Visible = show;
+        _landingHud.QueueRedraw();
+        return state;
+    }
+
+    /// <summary>Выход из прогулки/сброс визуала поверхности при завершении смены, разрыве или уходе в меню.</summary>
+    private void ResetSurfaceForEnding()
+    {
+        if (_surfaceWalking)
+        {
+            ExitSurfaceWalk();
+        }
+
+        if (_surfaceHud is not null)
+        {
+            _surfaceHud.Active = false;
+            _surfaceHud.QueueRedraw();
+        }
+
+        if (_landingHud is not null)
+        {
+            _landingHud.Visible = false;
+        }
+
+        _surfaceWorld?.SetPlayerVisible(false);
+    }
+}

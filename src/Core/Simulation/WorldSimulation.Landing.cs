@@ -19,9 +19,11 @@ namespace DarkSpace.Core.Simulation;
 /// В фазах Descent/Takeoff позиция, ориентация, скорость и перегрузка полностью задаются таймлайном.
 /// </para>
 /// <para>
-/// Мягкое касание без команды (относительная скорость ≤ MaxTouchdownSpeed и радиальная ≤
-/// MaxTouchdownRadialSpeed) сразу переводит корабль в <see cref="LandingPhase.Landed"/> на поверхности
-/// R + Elevation (не в центр и не на старую док-сферу R + 0.01).
+/// Авто-посадка «мягким касанием» без команды отключена: касание планеты в обычном полёте — отскок
+/// или разрушение (см. <c>ResolvePlanetContact</c>). Единственный вход в <see cref="LandingPhase.Landed"/> —
+/// завершение 8-секундного таймлайна после явной команды <see cref="DockCommand"/> в коридоре 40·R.
+/// До точки невозврата (конец фазы Approach, 2 с) заход можно отменить повторной командой
+/// <see cref="DockCommand"/>: топливо возвращается, корабль остаётся в текущей точке рельса.
 /// </para>
 /// </remarks>
 public sealed partial class WorldSimulation
@@ -102,7 +104,9 @@ public sealed partial class WorldSimulation
     /// <summary>
     /// Команда посадки на целевую планету: проверяет условия (не газовый гигант, топливо ≥ 4.0,
     /// дистанция ≤ 40·R, не в суперкруизе/доке/посадке) и запускает 8-секундное снижение со списанием
-    /// 1.5 массы топлива. DockedBodyIndex выставляется только по завершении касания.
+    /// <see cref="LandingProfile.LandingFuelCost"/> массы топлива. DockedBodyIndex выставляется только по завершении касания.
+    /// Повторная команда во время ранней фазы Approach (до 2 с) отменяет заход с возвратом топлива;
+    /// после точки невозврата команда отклоняется уведомлением.
     /// </summary>
     private void ApplyDock(DockCommand dock)
     {
@@ -119,6 +123,23 @@ public sealed partial class WorldSimulation
         if (_autoNavActive)
         {
             AbortAutoNav("dock-command", NoticeKind.Warning, addNotice: true);
+        }
+
+        if (_landingPhase == LandingPhase.Descent)
+        {
+            if (_landingElapsed < LandingProfile.ApproachEnd - 1e-12)
+            {
+                CancelLanding();
+            }
+            else
+            {
+                AddNotice(
+                    NoticeKind.Warning,
+                    "planet-dock-busy",
+                    "Заход на посадку уже прошёл точку невозврата: отмена невозможна.");
+            }
+
+            return;
         }
 
         if (_landingPhase != LandingPhase.None)
@@ -407,39 +428,35 @@ public sealed partial class WorldSimulation
         AddNotice(NoticeKind.Info, "takeoff-complete", "Взлёт выполнен.");
     }
 
-    /// <summary>Мягкое касание поверхности без команды F: корабль сразу садится на площадку.</summary>
-    private void BeginTouchdown(int bodyIndex, Vector3D normal, double t1)
+    /// <summary>
+    /// Отменяет заход на посадку до точки невозврата: возвращает списанное топливо, оставляет корабль
+    /// в текущей точке рельса с текущей ориентацией и нулевой относительной скоростью, после чего
+    /// со следующего тика снова работает обычная физика полёта.
+    /// </summary>
+    private void CancelLanding()
     {
-        SystemBody body = SystemModel.Body(bodyIndex);
-        LandingSite site = LandingSiteGenerator.Resolve(body, normal);
-        Vector3D bodyPosition = SystemModel.BodyPosition(bodyIndex, t1);
-        Vector3D heading = HeadingVector(site.Direction, site.HeadingDeg);
-
-        _landingInitialOrientation = _orientation;
-        _landingNadirOrientation = LookRotation(site.Direction * -1.0, heading);
-        _landingLandedOrientation = LookRotation(heading, site.Direction);
-        _landingSite = site;
-        _landingSiteDir = site.Direction;
-        _landingStartDir = normal;
-        _landingStartClearanceAu = 0.0;
-        _landingBodyIndex = bodyIndex;
-        _landingPhase = LandingPhase.Landed;
-        _landingElapsed = LandingProfile.DescentDuration;
-        _landingProgress = 1.0;
-        _landingAltitudeKm = 0.0;
-        _landingEntryHeat = 0.0;
-        _landingSurfaceGravityG = body.Planet.Gravity;
-        DockedBodyIndex = bodyIndex;
-        DockedStation = false;
-        _orientation = _landingLandedOrientation;
+        int bodyIndex = _landingBodyIndex;
+        string planetName = bodyIndex >= 0 && bodyIndex < SystemModel.BodyCount
+            ? SystemModel.Body(bodyIndex).Planet.Name
+            : "?";
+        Vector3D position = _position;
+        Quaternion orientation = _orientation;
+        ResetLanding();
         ResetKinematics();
-        _dockOffset = site.Direction * (body.Radius + site.ElevationAu);
-        _position = bodyPosition + _dockOffset;
+        _position = position;
+        _orientation = orientation;
+        Fuel = Math.Min(MaxFuel, Fuel + LandingProfile.LandingFuelCost);
+        if (_flightMode == FlightMode.EliteAligned)
+        {
+            // Корабль уже в зоне планеты: привязываем к её фрейму с нулевой относительной скоростью,
+            // иначе первый тик полёта получил бы скачок скорости из-за скорости планеты.
+            AttachLocalFrameAtCurrentPosition(SimTime);
+        }
+
         AddNotice(
-            NoticeKind.Success,
-            "landed",
-            "Посадка выполнена: «" + body.Planet.Name + "». F — взлёт.");
-        OnLandedOnBody(bodyIndex);
+            NoticeKind.Info,
+            "landing-cancelled",
+            "Заход на посадку отменён: «" + planetName + "». Топливо возвращено.");
     }
 
     /// <summary>Горизонтальный единичный вектор курса на поверхности планеты (0° — север, 90° — восток).</summary>

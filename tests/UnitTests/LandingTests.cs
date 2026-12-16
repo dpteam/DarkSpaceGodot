@@ -1,4 +1,5 @@
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
@@ -282,6 +283,76 @@ public sealed class LandingTests
             Assert.Equal(LandingPhase.Takeoff, exact.LandingPhase);
             V2TestKit.Close(0.0, exact.Fuel, 1e-12);
         }
+    }
+
+    [Fact]
+    public void DockCommand_DuringApproach_CancelsRefundsFuel_AndFlightResumes()
+    {
+        WorldSimulation sim = StartDescent(LandingWorldSeed, out _);
+        for (int tick = 0; tick < 30; tick++)
+        {
+            sim.Advance(V2TestKit.Dt60);
+        }
+
+        SimulationSnapshot descending = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Descent, descending.Landing.Phase);
+        Assert.True(descending.Landing.Progress < LandingPresentation.ApproachEndProgress);
+        Assert.True(LandingPresentation.IsCancellable(descending.Landing.Phase, descending.Landing.Progress));
+        V2TestKit.Close(50.0 - LandingProfile.LandingFuelCost, descending.Fuel, 1e-12);
+
+        sim.Enqueue(new DockCommand(1, 100));
+        sim.Advance(V2TestKit.Dt60);
+        SimulationSnapshot cancelled = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.None, cancelled.Landing.Phase);
+        Assert.Equal(-1, cancelled.Landing.BodyIndex);
+        Assert.Equal(-1, cancelled.DockedBodyIndex);
+        Assert.False(cancelled.Destroyed);
+        V2TestKit.Close(50.0, cancelled.Fuel, 1e-12);
+        Assert.Contains(cancelled.Notices, n => n.Code == "landing-cancelled");
+        Assert.True(double.IsFinite(cancelled.Speed) && cancelled.Speed < 0.01);
+
+        // После отмены снова работает обычный полёт: тяга разгоняет корабль.
+        sim.Enqueue(new MoveCommand(1, 101, 1.0, 0.0, 0.0));
+        for (int tick = 0; tick < 10; tick++)
+        {
+            sim.Advance(V2TestKit.Dt60);
+        }
+
+        SimulationSnapshot resumed = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.None, resumed.Landing.Phase);
+        Assert.True(resumed.Speed > 0.0, "После отмены захода корабль должен снова слушаться управления.");
+        Assert.True(resumed.Fuel < 50.0);
+    }
+
+    [Fact]
+    public void DockCommand_AfterPointOfNoReturn_DoesNotCancel()
+    {
+        WorldSimulation sim = StartDescent(LandingWorldSeed, out _);
+        for (int tick = 0; tick < 130; tick++)
+        {
+            sim.Advance(V2TestKit.Dt60);
+        }
+
+        SimulationSnapshot descending = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Descent, descending.Landing.Phase);
+        Assert.True(descending.Landing.Progress >= LandingPresentation.ApproachEndProgress);
+        Assert.False(LandingPresentation.IsCancellable(descending.Landing.Phase, descending.Landing.Progress));
+        double fuelBefore = sim.Fuel;
+
+        sim.Enqueue(new DockCommand(1, 100));
+        sim.Advance(V2TestKit.Dt60);
+        SimulationSnapshot stillDescending = sim.CaptureSnapshot();
+        Assert.Equal(LandingPhase.Descent, stillDescending.Landing.Phase);
+        V2TestKit.Close(fuelBefore, stillDescending.Fuel, 1e-12);
+        Assert.Contains(stillDescending.Notices, n => n.Code == "planet-dock-busy");
+
+        for (int tick = 0; tick < 360; tick++)
+        {
+            sim.Advance(V2TestKit.Dt60);
+        }
+
+        Assert.Equal(LandingPhase.Landed, sim.LandingPhase);
+        Assert.Equal(0, sim.DockedBodyIndex);
     }
 
     [Fact]
