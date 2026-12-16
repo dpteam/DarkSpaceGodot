@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Surface;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Inventory;
@@ -54,10 +55,25 @@ public static class SurvivalSystem
     public const double HeatDamageBase = 0.5;
 
     /// <summary>Дополнительный урон перегрева за градус выше порога, здоровье/с.</summary>
-    public const double HeatDamagePerDegree = 0.025;
+    public const double HeatDamagePerDegree = 0.006;
 
     /// <summary>Порог пыли, при котором фильтр снижает расход кислорода.</summary>
     public const double DustFilterThreshold = 0.4;
+
+    /// <summary>Множитель набора дозы при установленной радиационной защите скафандра.</summary>
+    public const double RadiationShieldGainFactor = 0.35;
+
+    /// <summary>Урон при полном контакте с лавой без охладителя, здоровье/с.</summary>
+    public const double LavaBurnDamagePerSecond = 16.0;
+
+    /// <summary>Множитель ожога при установленном охладителе скафандра.</summary>
+    public const double BurnCoolerFactor = 0.5;
+
+    /// <summary>Доля жары, проникающая через активное охлаждение (без охладителя).</summary>
+    public const double HeatSoakFactor = 0.12;
+
+    /// <summary>Доля жары, проникающая через активное охлаждение с охладителем.</summary>
+    public const double HeatSoakCoolerFactor = 0.05;
 
     private static readonly string[] EvacuationJokes =
     {
@@ -97,12 +113,17 @@ public static class SurvivalSystem
     /// <param name="profile">Профиль среды.</param>
     /// <param name="dt">Шаг времени, секунды (&gt; 0).</param>
     /// <param name="seed">Сид эвакуации (детерминированная потеря добычи и шутка).</param>
+    /// <param name="hazard">
+    /// Локальная опасность поверхности (лава/кислота/радиация у точки); <see langword="null"/> — только
+    /// табличный профиль среды. Не меняет форму снимка: это входные данные тика.
+    /// </param>
     public static SurvivalTickResult Tick(
         SurvivalState state,
         PlayerInventory inventory,
         EnvironmentProfile profile,
         double dt,
-        ulong seed)
+        ulong seed,
+        SurfaceHazardState? hazard = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -129,6 +150,7 @@ public static class SurvivalSystem
         bool hasFilter = HasModule(inventory, ItemDefs.FilterId);
         bool hasHeater = HasModule(inventory, ItemDefs.HeaterId);
         bool hasCooler = HasModule(inventory, ItemDefs.CoolerId);
+        bool hasRadiationShield = HasModule(inventory, ItemDefs.RadiationShieldId);
 
         double energyBefore = state.SuitEnergy;
         double energyBudget = energyBefore;
@@ -199,27 +221,35 @@ public static class SurvivalSystem
             suffocationDamage = suffocationTime * SuffocationDamagePerSecond;
         }
 
-        double radiationGain = profile.RadiationLevel * RadiationGainFactor * dt;
+        double radiationGain = DoseGainRate(profile.RadiationLevel, hasRadiationShield) * dt;
         state.RadiationDose = Math.Min(100.0, state.RadiationDose + radiationGain);
-        double radiationDamage = state.RadiationDose > RadiationDoseDamageThreshold
-            ? (state.RadiationDose - RadiationDoseDamageThreshold) * RadiationHealthDamageFactor * dt
-            : 0;
+        double radiationDamage = RadiationDamageRate(state.RadiationDose) * dt;
 
-        double toxicityRate = profile.ToxicityLevel * (hasFilter ? FilterToxicityFactor : ToxicityDamageFactor);
+        double toxicityRate = ToxicityDamageRate(profile.ToxicityLevel, hasFilter);
         double toxicityDamage = toxicityRate * dt;
 
         double coldDamage = 0;
         if (profile.TemperatureC < EnvironmentTable.ColdThresholdC && !heatingActive)
         {
-            double delta = EnvironmentTable.ColdThresholdC - profile.TemperatureC;
-            coldDamage = (ColdDamageBase + (delta * ColdDamagePerDegree)) * dt;
+            coldDamage = ColdDamageRate(profile.TemperatureC) * dt;
         }
 
         double heatDamage = 0;
         if (profile.TemperatureC > EnvironmentTable.HotThresholdC && !coolingActive)
         {
-            double delta = profile.TemperatureC - EnvironmentTable.HotThresholdC;
-            heatDamage = (HeatDamageBase + (delta * HeatDamagePerDegree)) * dt;
+            heatDamage = HeatDamageRate(profile.TemperatureC, false) * dt;
+        }
+
+        // Локальная опасность: жара «просачивается» сквозь активное охлаждение, контакт с лавой жжёт
+        // даже при исправном скафандре. Это единственный вход, зависящий от точки на площадке.
+        double hazardDamage = 0;
+        if (hazard is { } local)
+        {
+            hazardDamage += local.BurnDamagePerSecond * dt;
+            if (coolingActive)
+            {
+                hazardDamage += local.HeatSoakDamagePerSecond * dt;
+            }
         }
 
         if (heatingActive || coolingActive)
@@ -241,13 +271,14 @@ public static class SurvivalSystem
             state.BodyTemperatureC = MoveToward(state.BodyTemperatureC, SurvivalState.NormalBodyTemperatureC, dt);
         }
 
-        double totalDamage = suffocationDamage + radiationDamage + toxicityDamage + coldDamage + heatDamage;
+        double totalDamage = suffocationDamage + radiationDamage + toxicityDamage + coldDamage + heatDamage + hazardDamage;
         double appliedDamage = Math.Min(state.Health, totalDamage);
         state.Health -= appliedDamage;
         state.AirConverterActive = converterActive;
         state.SuitSealed = !converterActive;
 
-        SurvivalDeathCause cause = SelectCause(suffocationDamage, coldDamage, heatDamage, radiationDamage, toxicityDamage);
+        SurvivalDeathCause cause = SelectCause(
+            suffocationDamage, coldDamage, heatDamage + hazardDamage, radiationDamage, toxicityDamage);
         if (state.Health <= 0)
         {
             state.Health = 0;
@@ -341,6 +372,89 @@ public static class SurvivalSystem
         string message = EvacuationJokes[random.NextInt(EvacuationJokes.Length)];
         return new EvacuationReport(evacuationIndex, cause, lostPercent, lost, message);
     }
+
+    /// <summary>Скорость урона от жары, здоровье/с (0, если жара не опасна или работает охлаждение).</summary>
+    /// <param name="temperatureC">Эффективная температура среды, °C.</param>
+    /// <param name="coolingActive">Работает ли активное охлаждение (оно снимает табличный урон жара).</param>
+    public static double HeatDamageRate(double temperatureC, bool coolingActive)
+    {
+        if (coolingActive || !double.IsFinite(temperatureC) || temperatureC <= EnvironmentTable.HotThresholdC)
+        {
+            return 0.0;
+        }
+
+        double delta = temperatureC - EnvironmentTable.HotThresholdC;
+        return HeatDamageBase + (delta * HeatDamagePerDegree);
+    }
+
+    /// <summary>Скорость урона от холода, здоровье/с (0, если работает обогрев).</summary>
+    /// <param name="temperatureC">Эффективная температура среды, °C.</param>
+    /// <param name="heatingActive">Работает ли активный обогрев.</param>
+    public static double ColdDamageRate(double temperatureC, bool heatingActive = false)
+    {
+        if (heatingActive || !double.IsFinite(temperatureC) || temperatureC >= EnvironmentTable.ColdThresholdC)
+        {
+            return 0.0;
+        }
+
+        double delta = EnvironmentTable.ColdThresholdC - temperatureC;
+        return ColdDamageBase + (delta * ColdDamagePerDegree);
+    }
+
+    /// <summary>Скорость урона от токсинов, здоровье/с.</summary>
+    /// <param name="toxicity01">Уровень токсичности среды 0..1.</param>
+    /// <param name="hasFilter">Установлен ли фильтр скафандра.</param>
+    public static double ToxicityDamageRate(double toxicity01, bool hasFilter)
+    {
+        double toxicity = double.IsFinite(toxicity01) ? Math.Clamp(toxicity01, 0.0, 1.0) : 0.0;
+        return toxicity * (hasFilter ? FilterToxicityFactor : ToxicityDamageFactor);
+    }
+
+    /// <summary>Скорость урона от накопленной дозы, здоровье/с.</summary>
+    /// <param name="dose">Накопленная доза 0..100.</param>
+    public static double RadiationDamageRate(double dose)
+    {
+        double value = double.IsFinite(dose) ? Math.Clamp(dose, 0.0, 100.0) : 0.0;
+        return value > RadiationDoseDamageThreshold
+            ? (value - RadiationDoseDamageThreshold) * RadiationHealthDamageFactor
+            : 0.0;
+    }
+
+    /// <summary>Скорость набора дозы, единиц/с.</summary>
+    /// <param name="radiationLevel01">Уровень радиации среды 0..1.</param>
+    /// <param name="hasRadiationShield">Установлена ли радиационная защита скафандра.</param>
+    public static double DoseGainRate(double radiationLevel01, bool hasRadiationShield)
+    {
+        double level = double.IsFinite(radiationLevel01) ? Math.Clamp(radiationLevel01, 0.0, 1.0) : 0.0;
+        return level * RadiationGainFactor * (hasRadiationShield ? RadiationShieldGainFactor : 1.0);
+    }
+
+    /// <summary>Скорость ожога при контакте с лавой, здоровье/с.</summary>
+    /// <param name="contact01">Степень контакта с расплавом 0..1.</param>
+    /// <param name="hasCooler">Установлен ли охладитель скафандра.</param>
+    public static double BurnDamageRate(double contact01, bool hasCooler)
+    {
+        double contact = double.IsFinite(contact01) ? Math.Clamp(contact01, 0.0, 1.0) : 0.0;
+        return contact * LavaBurnDamagePerSecond * (hasCooler ? BurnCoolerFactor : 1.0);
+    }
+
+    /// <summary>Доля жары, проникающая сквозь активное охлаждение, здоровье/с.</summary>
+    /// <param name="temperatureC">Эффективная температура среды, °C.</param>
+    /// <param name="hasCooler">Установлен ли охладитель скафандра.</param>
+    public static double HeatSoakDamageRate(double temperatureC, bool hasCooler)
+        => HeatDamageRate(temperatureC, false) * (hasCooler ? HeatSoakCoolerFactor : HeatSoakFactor);
+
+    /// <summary>Русская подпись причины смерти/эвакуации для ленты и HUD.</summary>
+    /// <param name="cause">Причина смерти.</param>
+    public static string DeathCauseLabel(SurvivalDeathCause cause) => cause switch
+    {
+        SurvivalDeathCause.Suffocation => "удушье",
+        SurvivalDeathCause.Hypothermia => "переохлаждение",
+        SurvivalDeathCause.Hyperthermia => "перегрев и ожоги",
+        SurvivalDeathCause.Radiation => "лучевая болезнь",
+        SurvivalDeathCause.Toxicity => "токсины",
+        _ => "среда",
+    };
 
     private static SurvivalDeathCause SelectCause(
         double suffocation,

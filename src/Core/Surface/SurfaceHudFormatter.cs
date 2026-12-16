@@ -84,6 +84,148 @@ public static class SurfaceHudFormatter
         return view + " · " + mode + " · " + noise + " · " + SurfaceGroundModel.Title(ground);
     }
 
+    /// <summary>
+    /// Строка опасности среды для полосы HUD: статус, температура, близость лавы/кислоты и
+    /// показания дозиметра (или «дозиметра нет», если прибор не куплен).
+    /// </summary>
+    /// <param name="hazard">Локальная опасность в точке.</param>
+    public static string HazardStatusLine(in SurfaceHazardState hazard)
+    {
+        var builder = new System.Text.StringBuilder();
+        builder.Append(HazardStatusLabel(hazard.Status));
+        builder.Append(' ').Append(Temperature(hazard.TemperatureC));
+        if (hazard.Liquid == SurfaceLiquid.Lava && hazard.LavaDistanceMeters < 12.0)
+        {
+            builder.Append(" · ЛАВА ").Append(Number(hazard.LavaDistanceMeters, "0.#")).Append(" м");
+        }
+        else if (hazard.Liquid == SurfaceLiquid.Acid && hazard.AcidProximity01 > 0.0)
+        {
+            builder.Append(" · КИСЛОТА").Append(hazard.AcidProximity01 >= 0.95 ? " ПОД НОГАМИ" : " РЯДОМ");
+        }
+
+        if (hazard.Gear.Dosimeter)
+        {
+            builder.Append(" · ДОЗИМЕТР ").Append(DoseRate(hazard.DoseRateMicroSvPerHour))
+                .Append(" · ДОЗА ").Append(Dose(hazard.DoseMilliSv));
+        }
+        else
+        {
+            builder.Append(" · дозиметра нет");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Строка урона и защиты для полосы HUD: «УРОН: ожог 8.0/с · ЗАЩИТА: охлаждение, фильтр».
+    /// </summary>
+    /// <param name="hazard">Локальная опасность в точке.</param>
+    public static string HazardDetailLine(in SurfaceHazardState hazard)
+    {
+        var builder = new System.Text.StringBuilder("УРОН: ");
+        bool any = false;
+        AppendDamage(builder, ref any, "ожог", hazard.BurnDamagePerSecond);
+        AppendDamage(builder, ref any, "жара", hazard.HeatSoakDamagePerSecond + hazard.HeatDamagePerSecond);
+        AppendDamage(builder, ref any, "холод", hazard.ColdDamagePerSecond);
+        AppendDamage(builder, ref any, "токсины", hazard.ToxicityDamagePerSecond);
+        AppendDamage(builder, ref any, "радиация", hazard.RadiationDamagePerSecond);
+        if (!any)
+        {
+            builder.Append("нет");
+        }
+
+        builder.Append(" · ").Append(GearSummary(hazard.Gear));
+        return builder.ToString();
+    }
+
+    /// <summary>Короткое название статуса опасности («ОЖОГ», «ПЕРЕГРЕВ», «НОРМА» и т. д.).</summary>
+    /// <param name="status">Статус локальной опасности.</param>
+    public static string HazardStatusLabel(SurfaceHazardStatus status) => status switch
+    {
+        SurfaceHazardStatus.Burn => "ОЖОГ",
+        SurfaceHazardStatus.Overheat => "ПЕРЕГРЕВ",
+        SurfaceHazardStatus.Hot => "ЖАРКО",
+        SurfaceHazardStatus.Hypothermia => "ПЕРЕОХЛАЖДЕНИЕ",
+        SurfaceHazardStatus.Cold => "ХОЛОД",
+        SurfaceHazardStatus.Toxicity => "ТОКСИНЫ",
+        SurfaceHazardStatus.Radiation => "РАДИАЦИЯ",
+        _ => "НОРМА",
+    };
+
+    /// <summary>Список установленных модулей защиты для HUD/инвентаря.</summary>
+    /// <param name="gear">Модули и приборы скафандра.</param>
+    public static string GearSummary(in SuitHazardGear gear)
+    {
+        var builder = new System.Text.StringBuilder("ЗАЩИТА: ");
+        bool any = false;
+        AppendGear(builder, ref any, gear.Cooler, "охлаждение");
+        AppendGear(builder, ref any, gear.Heater, "обогрев");
+        AppendGear(builder, ref any, gear.Filter, "фильтр");
+        AppendGear(builder, ref any, gear.RadiationShield, "антирад");
+        AppendGear(builder, ref any, gear.Dosimeter, "дозиметр");
+        if (!any)
+        {
+            builder.Append("модулей нет");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>Показания мощности дозы: «840 мкЗв/ч» или «1.2 мЗв/ч».</summary>
+    /// <param name="microSvPerHour">Мощность дозы, мкЗв/ч.</param>
+    public static string DoseRate(double microSvPerHour)
+    {
+        double value = double.IsFinite(microSvPerHour) ? Math.Max(0.0, microSvPerHour) : 0.0;
+        return value >= 1000.0
+            ? Number(value / 1000.0, "0.#") + " мЗв/ч"
+            : Number(value, "0") + " мкЗв/ч";
+    }
+
+    /// <summary>Накопленная доза: «124 мЗв» или «1.2 Зв».</summary>
+    /// <param name="milliSv">Накопленная доза, мЗв.</param>
+    public static string Dose(double milliSv)
+    {
+        double value = double.IsFinite(milliSv) ? Math.Max(0.0, milliSv) : 0.0;
+        return value >= 1000.0
+            ? Number(value / 1000.0, "0.##") + " Зв"
+            : Number(value, "0") + " мЗв";
+    }
+
+    private static void AppendDamage(System.Text.StringBuilder builder, ref bool any, string label, double rate)
+    {
+        if (!double.IsFinite(rate) || rate < 0.01)
+        {
+            return;
+        }
+
+        if (any)
+        {
+            builder.Append(" · ");
+        }
+
+        builder.Append(label).Append(' ').Append(Number(rate, "0.0")).Append("/с");
+        any = true;
+    }
+
+    private static void AppendGear(System.Text.StringBuilder builder, ref bool any, bool installed, string label)
+    {
+        if (!installed)
+        {
+            return;
+        }
+
+        if (any)
+        {
+            builder.Append(", ");
+        }
+
+        builder.Append(label);
+        any = true;
+    }
+
+    private static string Number(double value, string format)
+        => (double.IsFinite(value) ? value : 0.0).ToString(format, CultureInfo.InvariantCulture);
+
     /// <summary>Строка состояния поверхности: планета, координаты, гравитация, температура, высота.</summary>
     /// <param name="planetName">Название планеты.</param>
     /// <param name="latitudeDeg">Широта площадки, градусы.</param>

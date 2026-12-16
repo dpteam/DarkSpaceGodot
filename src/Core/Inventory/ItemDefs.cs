@@ -139,6 +139,12 @@ public static class ItemDefs
     /// <summary>Подарочная коробка (вес упаковки; содержимое учитывается отдельно).</summary>
     public const int GiftBoxId = 63;
 
+    /// <summary>Дозиметр скафандра (показывает мощность дозы и накопленную дозу).</summary>
+    public const int DosimeterId = 64;
+
+    /// <summary>Радиационная защита скафандра (снижает набор дозы).</summary>
+    public const int RadiationShieldId = 65;
+
     private static readonly ToolMode[] NoToolModes = Array.Empty<ToolMode>();
     private static readonly ToolMode[] BasicToolModes = { ToolMode.Mining, ToolMode.Harvest, ToolMode.Scan };
     private static readonly ToolMode[] AdvancedToolModes = { ToolMode.Mining, ToolMode.Harvest, ToolMode.Scan, ToolMode.Drill };
@@ -268,6 +274,14 @@ public static class ItemDefs
             0.2, 1, 30, ToolTier.None, NoToolModes, null, false, 0,
             "Хранит упакованные предметы и записку.",
             "Внутри может быть что угодно, кроме квестовых предметов и вашей совести."));
+        defs.Add(new ItemDef(DosimeterId, "Дозиметр скафандра", InventoryItemKind.SuitModule, ItemRarity.Common,
+            0.4, 1, 220, ToolTier.None, NoToolModes, null, true, 0,
+            "Показывает мощность дозы (мкЗв/ч) и накопленную дозу.",
+            "Щёлкает тем громче, чем ближе вы к тому, чтобы стать экспонатом."));
+        defs.Add(new ItemDef(RadiationShieldId, "Радиационная защита скафандра", InventoryItemKind.SuitModule,
+            ItemRarity.Uncommon, 1.8, 1, 640, ToolTier.None, NoToolModes, null, true, 0,
+            "Снижает набор дозы радиации на 65 %.",
+            "Свинец в правильной пропорции: тяжёлый, скучный, спасает."));
 
         ItemDef[] entries = defs.ToArray();
         Array.Sort(entries, static (left, right) => left.Id.CompareTo(right.Id));

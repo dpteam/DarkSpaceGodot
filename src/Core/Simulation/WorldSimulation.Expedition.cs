@@ -17,7 +17,10 @@ public sealed partial class WorldSimulation
         SurvivalTickResult tick = _expedition.Advance(SimTime, dt);
         if (tick.Evacuated)
         {
-            AddNotice(NoticeKind.Danger, "expedition-evacuated", tick.Message);
+            AddNotice(
+                NoticeKind.Danger,
+                "expedition-evacuated",
+                "Причина: " + SurvivalSystem.DeathCauseLabel(tick.DeathCause) + ". " + tick.Message);
         }
     }
 

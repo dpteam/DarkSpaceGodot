@@ -171,8 +171,19 @@ internal sealed class Expedition
         SurfaceLayout site = _site!;
         _presence.Step(site, _movement, dt);
         _movement = _movement with { JumpPressed = false };
-        _environment = EnvironmentTable.Resolve(site.PlanetType, _planetTemperature, site.GravityG, site.SiteSeed, time);
-        SurvivalTickResult result = Items.TickSurvival(_environment, dt, site.SiteSeed);
+        EnvironmentProfile ambient = EnvironmentTable.Resolve(
+            site.PlanetType, _planetTemperature, site.GravityG, site.SiteSeed, time);
+        SurfaceWalker pilot = _presence.Walker;
+        SurfaceHazardState hazard = SurfaceHazardModel.Evaluate(
+            ambient,
+            site,
+            pilot.X,
+            pilot.Z,
+            Items.Survival,
+            SurfaceHazardModel.DetectGear(Items.Personal.Container));
+        // В снимок и в тик идёт локальный профиль: у лавы жарче, у кислоты токсичнее, у разлива радиация выше.
+        _environment = hazard.Environment;
+        SurvivalTickResult result = Items.TickSurvival(_environment, dt, site.SiteSeed, hazard);
         if (result.Evacuated)
         {
             EndWalk();

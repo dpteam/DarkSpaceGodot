@@ -46,6 +46,12 @@ public static class RecipeCatalog
     /// <summary>Рецепт мультитула Mk-III.</summary>
     public const string MultitoolMkIII = "multitool-mk3";
 
+    /// <summary>Рецепт дозиметра скафандра.</summary>
+    public const string Dosimeter = "dosimeter";
+
+    /// <summary>Рецепт радиационной защиты скафандра.</summary>
+    public const string RadiationShield = "radiation-shield";
+
     private static readonly RecipeDef[] Recipes =
     {
         new(OxygenCartridge, "Кислородный картридж",
@@ -69,6 +75,12 @@ public static class RecipeCatalog
         new(MultitoolMkIII, "Мультитул Mk-III",
             new[] { new RecipeIngredient(ItemDefs.MultitoolMkIIId, 1), new RecipeIngredient(ItemDefs.RareEarthMetalsId, 2), new RecipeIngredient(ItemDefs.CrystalsId, 1) },
             ItemDefs.MultitoolMkIIIId, 1),
+        new(Dosimeter, "Дозиметр скафандра",
+            new[] { new RecipeIngredient(ItemDefs.QuartzId, 2), new RecipeIngredient(ItemDefs.CopperId, 1), new RecipeIngredient(ItemDefs.RareEarthMetalsId, 1) },
+            ItemDefs.DosimeterId, 1),
+        new(RadiationShield, "Радиационная защита скафандра",
+            new[] { new RecipeIngredient(ItemDefs.IronOreId, 3), new RecipeIngredient(ItemDefs.UraniumId, 1), new RecipeIngredient(ItemDefs.CryoSaltsId, 1) },
+            ItemDefs.RadiationShieldId, 1),
     };
 
     /// <summary>Все рецепты в фиксированном порядке.</summary>
