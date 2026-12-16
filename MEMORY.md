@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **2065 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **2236 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,40 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Посадка/поверхность Phase 1 и бесшовный мир (Seamless World) Phase 0 — 2026-12-16
+
+- **Посадка/поверхность (`16af810` + `8d5cde5`):** убрано авто-приземление «мягким касанием» без команды
+  (причина «посадки сразу же»); `Landed` только через `F` и полный 8-секундный `Descent` (Approach→Entry→
+  Descent→Touchdown) с отменой повторным `F` до 2 с и возвратом топлива; HUD-стадии/нагрев/прогресс
+  (`LandingHudOverlay`); выход `E` на поверхность → `SurfaceWorldView`/`SurfaceWalker`/`SurfacePoi` (3D-прогулка
+  колобком, небо/рельеф/вода/лава/POI по биому, корабль на площадке) → `E` в корабль → `F` 4-с взлёт на орбиту;
+  чистое ядро `src/Core/Landing/**` (`LandingPresentation`/`LandingTransition`), `src/Core/Surface/**`
+  (`SurfaceLayoutGenerator`, `SurfaceWalker`, `SurfaceAnchor`, `SurfacePresence`); golden v8 не тронут;
+  `docs/landing-surface-phase1.md`.
+- **Seamless World архитектура (`415ddc6`):** `docs/seamless-world-architecture.md` — аудит 15 разрывов,
+  `WorldRoot`/якоря/floating origin/два времени/LOD/стриминг/качество/сеть, план миграции Phase 0→1→2.
+- **Seamless Core Phase 0 (`eb50507`):** `src/Core/Seamless/**` — `WorldAnchorGraph` (System→Star→Planet→
+  Station→Ship→DockedShip→InteriorRoom→Player), `WorldTransform` double, dock/undock, enter/exit interior,
+  `SeamlessFloatingOrigin` (Orbit/Planet/Landing/Interior, rebase без дрейфа), `SeamlessLodPolicy`/TerrainLod,
+  `SeamlessGenerationQueue`/`StreamingPlanner`/`StreamingBudget`, `SeamlessQualityProfile`; `docs/seamless-world-phase0.md`.
+- **Atmosphere Phase 0 (`b80cb50`):** `src/Core/Atmosphere/**` — профили 10 типов планет, непрерывные плотность/
+  давление/температура, `AtmosphericEntryModel` (нагрев/напор/drag/абляция), `PlanetHazardModel` (магма burn-up,
+  токсичность/радиация/холод, газовые гиганты), `LandingAdvisor`, `LandingTrajectory`/`SeamlessLandingState`
+  (второй круг C¹), JSON; `docs/atmosphere-transition-phase0.md`.
+- **Exotic Physics Phase 0 (`27da6b5`):** `src/Core/Exotic/**` — 17 объектов (ЧД, пульсары, магнетар, кварковая
+  звезда, газовые гиганты, звёзды O..M), Шварцшильд/ISCO/тень, гравитация/приливы, радиация/доза, аккреционный
+  диск, лучи пульсара, атмосфера/нагрев газовых гигантов, опасности/JSON; `docs/exotic-physics-phase0.md`.
+- **Seamless Render Prototype (`358b084`):** `src/Gameplay/World/SeamlessSystemView.tscn` + `SeamlessAutopilot`/
+  `SeamlessTerrain`/6 шейдеров `seamless_*` — единая 3D-сцена (звезда, 7 планет, станция, корабль, атмосфера,
+  рельеф), 53-секундный цикл орбита→атмосфера→поверхность→взлёт без смен сцен, floating origin/непрерывный
+  масштаб/LOD, качества 1/2/3, `--selftest`/`--capture-dir`; `docs/seamless-render-prototype.md`.
+- **World Quality Settings (`55b6073`):** вкладка «МИР» в настройках (`Auto/LowSpec/Low/Medium/High/Ultra`,
+  GenerationSpeed/GenerationRate/StreamingBudget/LandLod/ObjectDetail/ObjectDistance/AtmosphereQuality/
+  TerrainDetail/MaxActiveObjects/ChunkBudget), `src/Core/UI/WorldQualitySettings.cs`, `worldQuality` в
+  `settings.json`, JSON/клампы, `docs/world-quality-settings.md`.
+- **Проверки:** сборка 0/0; **2236 unit + 33 integration**; headless smoke меню/полёта/SeamlessSystemView — exit 0;
+  визуальные прогоны агентами (посадка/поверхность/взлёт, прототип бесшовного мира, вкладка «МИР»).
 
 #### Третья волна субагентов: караоке/звук хаба, диковинки в игре, 3D-редактор, ходьба по кораблю и Phase 0 ядра — 2026-12-16
 

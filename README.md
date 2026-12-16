@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-2065%20unit%20%2B%2033%20integration-brightgreen" alt="2065 unit + 33 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-2236%20unit%20%2B%2033%20integration-brightgreen" alt="2236 unit + 33 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 2065 unit + 33 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v8` в CI |
+| **Проверки** | 2236 unit + 33 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v8` в CI |
 | **Статус** | активная разработка; ветка одна — `main` |
 
 ---
@@ -92,12 +92,12 @@
 - **Режимы скорости:** `FlightSpeedMode` = `Impulse` / `Supercruise` / `Cascade`; индикатор и статус привода в HUD.
 - **Топливо и Δv по-настоящему:** сухая масса 50, бак 50, `v_e = 0.54 а.е./с`, Δv ≈ 0.3743 а.е./с (Циолковский), обычная скорость до 0.02 а.е./с; ребаланс: суперкруиз 0.01 массы/с, посадка 0.75, взлёт 1.25, заправка 3 кр./ед. (полный бак 150 кр.). Типовая миссия с автонавигацией оставляет 79–82% бака.
 - **Станция:** процедурный «Кориолис» — корпус, вращающийся тор, доковый коридор и огни; стыковка по `G` в 0.05 а.е. (guided capture), отход любой тягой вперёд; в доке `E` — сойти на станцию (свободный 3D-хаб поверх полёта).
-- **Посадка и взлёт (`F`):** вблизи планеты (≤ 40R) — заход на посадку `Descent` 8 с → `Landed` → `TakeOff` 4 с; полноэкранная процедурная сцена снижения `landing_descent` и биомный пейзаж `landing_*_terrain`, HUD с высотой/вертикальной скоростью/`g` в м/с²; газовые гиганты не сажают; полётные команды в посадке блокируются. Коллизии — непрерывный swept-свип по относительному отрезку тика (сквозь планеты/звезду/станцию не пролететь).
+- **Посадка и взлёт (`F`):** вблизи планеты (≤ 40R) — явный 8-секундный заход `Approach → Entry → Descent → Touchdown` с отменой на ранней фазе, нагревом и стадиями HUD (`ЗАХОД НА ПОСАДКУ`, `ВХОД В АТМОСФЕРУ`, `СНИЖЕНИЕ`, `КАСАНИЕ`), затем `Landed`; `E` — выйти из корабля на 3D-поверхность (прогулка колобком/бег/прыжок/POI, небо/рельеф по биому), `E` у корабля — вернуться в кокпит, `F` — 4-секундный взлёт и возврат на орбиту; газовые гиганты не сажаются; полётные команды в посадке блокируются, коллизии — непрерывный swept-свип ([`docs/landing-surface-phase1.md`](docs/landing-surface-phase1.md)).
 - **HUD и карта:** компактный статус в 3 строки (профиль + тяга, скорость/режим, топливо), короткие контекстные подсказки (полный список — `H`/`F1`), скорость/дистанции в км (< 0.01 а.е.) и а.е., крен, лог-сканер 45 а.е., маркер вектора скорости, маркеры тел/станции/цели (станция `-2` выбирается и на карте) с прижатием к краю, подсказки стыковки/посадки/авто навигации/«Каскадёра» и тосты отказов.
 - **Звук:** полностью процедурный (`src/Core/Audio/**` DSP + autoload `AudioDirector`): меню-эмбиент, UI-звуки, композит портала (riser → drone → wash по фазам `WarpOverlay`), тихий космос (RMS −44.9 дБ) с NASA-style плазменными событиями, гул кабины, двигатель (`SetEngineState` каждый кадр), сигналы кабины `FuelWarning` (топливо ниже 20%), `ScannerContact` (новый контакт в 45 а.е.), `DockingComplete` (вход в док), реакция на уведомления `autonav-*`/`cascade-*`/`mission-*`/`refuel`; 9 шин с лимитером, дакинг, WASAPI 44100 в окне, no-op в headless. **HRTF и акустика:** процедурный HRTF-спатиализатор (ITD/ILD/pinna/дистанция) и `AcousticEnvironment` — в вакууме внешние звуки не слышны, слышны структурные колебания корпуса (ФНЧ 320 Гц, «через обшивку»), радио/борт/UI идут без вакуумного приглушения; в станции/атмосфере — HRTF-панорама и реверб ([`docs/audio-hrtf.md`](docs/audio-hrtf.md)).
 - **Диковинки космоса:** редкие аномальные объекты и планеты детерминированно генерируются от сида — в полёте видны процедурные 3D-билборды/маркеры и золотые блипы на сканере, на карте (`Tab`) — ромбы/кольца, выбор в цикле, панель сведений и фильтр `F`; скан `Z` (0.05 а.е.) открывает диковинку, показывает лорный тост и ведёт журнал открытий ([`docs/curiosities-integration.md`](docs/curiosities-integration.md)).
 - **Фото-режим (`F9`):** свободный обзор из кабины или вокруг «Утренней Звезды», зум/FOV, фильтры ОБЫЧНЫЙ/PS1/Ч-Б/СЕПИЯ/CRT, сетка третей, скрытие HUD (`H`) и сохранение чистых PNG в `user://screenshots/`; в соло мир замирает, в сети продолжается ([`docs/photo-mode.md`](docs/photo-mode.md)).
-- **Меню и настройки:** «Что нового» с версией, пресеты громкости (`Стандарт/Тихий/Наушники/Громкий`), «Скопировать диагностику», честная подпись «Продолжить», геймпад-глифы в новых панелях ([`docs/menu-quick-wins.md`](docs/menu-quick-wins.md)).
+- **Меню и настройки:** «Что нового» с версией, пресеты громкости (`Стандарт/Тихий/Наушники/Громкий`), «Скопировать диагностику», честная подпись «Продолжить», геймпад-глифы в новых панелях ([`docs/menu-quick-wins.md`](docs/menu-quick-wins.md)). Вкладка **«МИР»** — качество мира как в SpaceEngine: пресеты `Auto/LowSpec/Low/Medium/High/Ultra`, скорость генерации, Land LOD, детализация объектов/атмосфер/террейна, лимиты ([`docs/world-quality-settings.md`](docs/world-quality-settings.md)).
 - **Небо:** процедурный скайбокс `space_sky` с объёмными туманностями, тёмными пылевыми складками, тёплыми HII-карманами и широким Млечным Путём; у красных карликов (M) — полярное сияние `aurora_sky`; звезда — `star_surface` с короной `star_corona` и светом-ребёнком (дружит с floating origin).
 
 ### Свободная 3D-станция и «Смена» (M0)
@@ -181,7 +181,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 2065 unit + 33 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 2236 unit + 33 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -334,7 +334,7 @@ DarkSpaceGodot/
 │   └── fonts/              # минимальный набор шрифтов
 ├── docs/                   # исследования, планы, спецификации, скриншот
 ├── tests/
-│   ├── UnitTests/          # 2065 unit-тестов (xUnit)
+│   ├── UnitTests/          # 2236 unit-тестов (xUnit)
 │   └── IntegrationTests/   # 33 интеграционных теста
 └── tools/                  # open-editor.cmd, run-game.cmd, build-and-test.cmd
 ```
@@ -462,6 +462,13 @@ flowchart LR
 | [`docs/disasters-phase0.md`](docs/disasters-phase0.md) | Phase 0 | бедствия «Течь»: реактор/тепло, разгерметизация, гравитация, пожар, метеориты, радиация |
 | [`docs/bases-phase0.md`](docs/bases-phase0.md) | Phase 0 | стройка баз в космосе/на планетах: площадки, 30 модулей, энергия, добыча/крафт, JSON |
 | [`docs/clans-phase0.md`](docs/clans-phase0.md) | Phase 0 | кланы: тег/эмблема, роли, приглашения, казна, цели, улучшения, чат/сходки/войны, JSON |
+| [`docs/landing-surface-phase1.md`](docs/landing-surface-phase1.md) | Phase 1 | явная посадка 8 с с отменой/стадиями, выход `E`, 3D-прогулка по поверхности, вход, взлёт 4 с |
+| [`docs/seamless-world-architecture.md`](docs/seamless-world-architecture.md) | архитектура | план единого бесшовного мира (WorldRoot, якоря, floating origin, LOD/стриминг, миграция) |
+| [`docs/seamless-world-phase0.md`](docs/seamless-world-phase0.md) | Phase 0 | ядро Seamless: иерархия якорей, floating origin, LOD/террейн-LOD, очередь/бюджеты, профили качества |
+| [`docs/seamless-render-prototype.md`](docs/seamless-render-prototype.md) | прототип | единая 3D-сцена системы: орбита → атмосфера → поверхность → взлёт без смен сцен, LOD/качество |
+| [`docs/atmosphere-transition-phase0.md`](docs/atmosphere-transition-phase0.md) | Phase 0 | непрерывная атмосфера/вход/нагрев, magma burn-up, газовые гиганты, траектория/второй круг |
+| [`docs/exotic-physics-phase0.md`](docs/exotic-physics-phase0.md) | Phase 0 | физика ЧД/пульсаров/магнетаров/газовых гигантов/активных звёзд, приливы/радиация/диск/лучи |
+| [`docs/world-quality-settings.md`](docs/world-quality-settings.md) | реализовано | вкладка «МИР»: пресеты качества, скорость генерации, Land LOD, детализация, лимиты |
 | [`docs/station-hub-world.md`](docs/station-hub-world.md) | реализовано | свободная 3D-станция: комнаты, контроллер, взаимодействия, старт корабля |
 | [`docs/station-hub-npc-ui.md`](docs/station-hub-npc-ui.md) | реализовано | NPC-каталог, диалоги, доска контрактов хаба, HUD |
 | [`docs/integration-m0-final.md`](docs/integration-m0-final.md) | реализовано | связка «меню → станция → контракт → полёт», `N`/`J` HUD, станция из дока, звук полёта |

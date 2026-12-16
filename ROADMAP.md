@@ -42,7 +42,10 @@
 - [x] Phase 0 ядра: ровер (`docs/rover-phase0.md`), бой (`docs/combat-phase0.md`), бедствия «Течь»
   (`docs/disasters-phase0.md`), встречи (`docs/encounters-phase0.md`), фракции (`docs/factions-phase0.md`),
   кланы (`docs/clans-phase0.md`), награды (`docs/rewards-phase0.md`), корабельная верфь (`docs/shipyard-phase0.md`),
-  базы (`docs/bases-phase0.md`), процедурные станции (`docs/stationgen-phase0.md`).
+  базы (`docs/bases-phase0.md`), процедурные станции (`docs/stationgen-phase0.md`), бесшовный мир
+  (`docs/seamless-world-phase0.md`), атмосфера/вход/опасности (`docs/atmosphere-transition-phase0.md`),
+  экзотическая физика (`docs/exotic-physics-phase0.md`), прототип единой сцены (`docs/seamless-render-prototype.md`),
+  качество мира (`docs/world-quality-settings.md`), архитектура (`docs/seamless-world-architecture.md`).
 - [x] Кооп-пинги (`P`, 6 типов, `docs/coop-ping-markers.md`), «Сходка недели» + «Печать признания»
   (`docs/weekly-gathering.md`), A-Life Phase 1 «Живая станция» (`docs/alife-phase1-station.md`).
 - [x] Портальные переходы в меню и паузе (`docs/ui-transitions.md`); сетевые фиксы коопа
@@ -80,7 +83,12 @@
   кооп-экипаж видит друг друга и внутри корабля, и на станции, и на поверхности.
 - [ ] **Phase 0-задачи:** ядро бесшовного мира (якоря/floating origin/LOD/качество), непрерывная атмосфера и
   опасности посадки, физика экзотических объектов, прототип единой 3D-сцены, настройки качества мира,
-  архитектурный документ `docs/seamless-world-architecture.md`.
+  архитектурный документ `docs/seamless-world-architecture.md`. *Phase 0 готов: `docs/seamless-world-phase0.md`
+  (`src/Core/Seamless/**`), `docs/atmosphere-transition-phase0.md` (`src/Core/Atmosphere/**`),
+  `docs/exotic-physics-phase0.md` (`src/Core/Exotic/**`), прототип `src/Gameplay/World/SeamlessSystemView.tscn`
+  (`docs/seamless-render-prototype.md`), вкладка «МИР» (`docs/world-quality-settings.md`),
+  `docs/seamless-world-architecture.md`; дальше — интеграция в `SystemFlightView`/станцию/интерьер/поверхность
+  и вытеснение оверлеев.*
 
 ## P0 — полёт и cockpit
 
@@ -366,8 +374,8 @@ UDP-релея и согласия игроков; не открываем св�
 - [ ] 3D-процедурные текстуры планет тем же seed/FBM/palette, что и меню.
 - [ ] Океаны, облака, атмосфера, лава и радиационная эмиссия на сфере.
 - [ ] Переход орбита → атмосфера → низкий полёт.
-- [ ] Посадка с полноценным входом в атмосферу/снижением/касанием без мгновенного «телепорта» и внезапной заморозки управления; понятные фазы, высота/скорость/нагрев, подсказки и возможность прервать/повторить заход.
-- [ ] Выход из корабля на поверхность планеты: прогулка колобком у посадочной площадки (как по станции), взаимодействия, возврат в корабль и взлёт на орбиту.
+- [x] **Посадка с полноценным входом в атмосферу/снижением/касанием** — исправлено: убрано авто-приземление «мягким касанием» без команды, явный 8-секундный заход с отменой до 2 с, стадиями/нагревом/прогрессом HUD (`docs/landing-surface-phase1.md`; бесшовный рендер — в разделе «Бесшовный мир»).
+- [x] **Выход из корабля на поверхность планеты** — Phase 1: `E` выйти, 3D-прогулка колобком у площадки (ходьба/бег/прыжок/POI, небо/рельеф по биому), `E` вернуться в корабль, `F` взлёт на орбиту; кооп-синхрон/стриминг — дальше (`docs/landing-surface-phase1.md`).
 - [x] Детерминированный spherical height function (`PlanetTerrain`, `LandingSite`).
 - [x] Посадка и взлёт без телепорта: высота, вертикальная скорость, гравитация (Descent 8 с / TakeOff 4 с).
 - [x] Первый процедурный посадочный регион в духе No Man’s Sky (процедурные пейзажи по биомам).
