@@ -173,8 +173,15 @@ LOD сферы и плавные юниформы шейдеров.
 
 ## 5. Качество и LowSpec
 
-Стартовый пресет: `PlatformProfile.LowSpec ? LowSpec : Normal`; переключается клавишами `1/2/3` или
-`--quality`.
+> **Обновлено (ветка `zz/quality-consumers`):** стартовый пресет и все параметры качества теперь
+> берутся из `SettingsStore.Current.WorldQuality` через `QualityRenderPlan` (`src/Core/Seamless/QualityRenderPlan.cs`)
+> с учётом `PlatformProfile.LowSpec` (без `settings.json` — `Auto` → High School / Илья Anbernic).
+> Клавиши `1/2/3` остались быстрыми псевдонимами пресетов (`Potato PC` / `Гадалка` / `High School`),
+> `4/5` листают все пресеты, `P` печатает план, `--preset=` задаёт стартовый пресет.
+> Полная таблица «настройка → где применена → эффект», замеры и список частично использованных
+> настроек — в `docs/quality-consumers.md`. Таблица ниже — исторический срез прежних уровней демо,
+> с которыми новые пресеты совпадают по сегментам сфер (High School ≈ High, Гадалка ≈ Normal,
+> Potato PC ≈ LowSpec по сферам, но строже по остальному).
 
 | Параметр | LowSpec (1) | Normal (2) | High (3) |
 |---|---|---|---|

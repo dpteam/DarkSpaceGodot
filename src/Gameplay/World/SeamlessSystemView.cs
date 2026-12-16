@@ -3,26 +3,33 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Seamless;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Planets;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.World;
 
-/// <summary>Пресет качества генерации и шейдеров бесшовной сцены.</summary>
+/// <summary>
+/// Устаревшие быстрые уровни качества демо (клавиши 1/2/3 и <c>--quality=0..2</c>).
+/// Сейчас это псевдонимы пресетов <see cref="WorldQualityPreset"/>: <c>LowSpec → Potato PC</c>,
+/// <c>Normal → Гадалка</c> (эталон прежнего Normal), <c>High → High School</c>.
+/// </summary>
 public enum SeamlessQuality
 {
-    /// <summary>Щадящий режим: меньше сегментов, октав шума и деталей (клавиша 1).</summary>
+    /// <summary>Щадящий режим: пресет Potato PC (бывший LowSpec, клавиша 1).</summary>
     LowSpec = 0,
 
-    /// <summary>Обычное качество (клавиша 2).</summary>
+    /// <summary>Обычное качество: пресет Гадалка (клавиша 2).</summary>
     Normal = 1,
 
-    /// <summary>Высокое качество: больше сегментов сфер/рельефа и октав (клавиша 3).</summary>
+    /// <summary>Высокое качество: пресет High School (клавиша 3).</summary>
     High = 2,
 }
 
@@ -41,13 +48,22 @@ public enum SeamlessQuality
 /// </para>
 /// <para>
 /// <b>Управление.</b> <c>Tab</c> — ручной режим (WASD/QE + мышь, ЛКМ захватывает мышь, Shift — ускорение),
-/// <c>Space</c> — пауза автодемо, <c>R</c> — перезапуск демо, <c>1/2/3</c> — качество
-/// (LowSpec/обычное/высокое). Автодемо по умолчанию циклично проходит орбиту → пролёт станции →
-/// атмосферу → посадку → поверхность → взлёт → возврат на орбиту.
+/// <c>Space</c> — пауза автодемо, <c>R</c> — перезапуск демо, <c>1/2/3</c> — быстрые пресеты качества
+/// (Potato PC / Гадалка / High School), <c>4/5</c> — следующий/предыдущий пресет качества мира
+/// (<see cref="WorldQualityPreset"/>), <c>P</c> — вывод текущего плана в журнал. Автодемо по умолчанию
+/// циклично проходит орбиту → пролёт станции → атмосферу → посадку → поверхность → взлёт → возврат на орбиту.
+/// </para>
+/// <para>
+/// <b>Качество.</b> Параметры сцены (масштаб рендера, лимит FPS, тени, звёзды/пыль, октавы и сегменты
+/// сфер/атмосферы/террейна, дальность и лимит объектов, бюджеты генерации/ОЗУ, энергосбережение)
+/// выводятся из <see cref="SettingsStore.Current"/> через <see cref="QualityRenderPlan"/>; без
+/// <c>user://settings.json</c> действует авто-пресет (<see cref="WorldQualityPreset.HighSchool"/> на ПК,
+/// <see cref="WorldQualityPreset.IlyaAnbernic"/> при <c>PlatformProfile.LowSpec</c>).
 /// </para>
 /// <para>
 /// <b>Запуск.</b> <c>Godot --path . --rendering-method gl_compatibility res://src/Gameplay/World/SeamlessSystemView.tscn</c>.
-/// Для детерминированных кадров: <c>-- --capture-dir=zz_shots --capture=orbit:2.6,entry:20.5,...</c>.
+/// Для детерминированных кадров: <c>-- --capture-dir=zz_shots --capture=orbit:2.6,entry:20.5,...</c>,
+/// выбор пресета: <c>-- --preset=potato|anbernic|easy|gadalka|high|steamdeck|dpt|auto|&lt;0..7&gt;</c>.
 /// </para>
 /// </remarks>
 public partial class SeamlessSystemView : Node3D
@@ -139,6 +155,20 @@ public partial class SeamlessSystemView : Node3D
 
     private SeamlessQuality _quality = SeamlessQuality.Normal;
     private bool _qualityParsed;
+    private WorldQualityPreset? _requestedPreset;
+    private SeamlessRenderSettings _basePlan = QualityRenderPlan.Default;
+    private SeamlessRenderSettings _plan = QualityRenderPlan.Default;
+    private SeamlessGenerationQueue _buildQueue = new();
+    private readonly Dictionary<WorldAnchorId, SeamlessBuildJobKind> _buildJobs = new();
+    private int _generationFrame;
+    private double _generationCredits;
+    private int _powerFrame;
+    private int _activeBodiesRendered;
+    private double _effectivePatchRadiusKm = 110.0;
+    private readonly List<MeshInstance3D> _rocks = new();
+    private readonly List<MeshInstance3D> _padLights = new();
+    private readonly List<MeshInstance3D> _stationBeacons = new();
+    private Node3D? _rocksNode;
     private double _demoTime;
     private bool _paused;
     private bool _manualMode;
@@ -153,6 +183,9 @@ public partial class SeamlessSystemView : Node3D
     private double _unitsPerAu = 1.0;
     private double _unitsPerKm = 1.0;
     private Vector3D[] _bodyPositions = Array.Empty<Vector3D>();
+    private double[] _bodyDistances = Array.Empty<double>();
+    private int[] _bodyOrder = Array.Empty<int>();
+    private bool[] _bodyActiveMask = Array.Empty<bool>();
     private bool _captureMode;
     private bool _selfTest;
     private string _captureDir = string.Empty;
@@ -170,15 +203,14 @@ public partial class SeamlessSystemView : Node3D
     {
         Log.AddSink(new GodotLogSink());
         ParseCommandLine();
-        _quality = PlatformProfile.LowSpec ? SeamlessQuality.LowSpec : SeamlessQuality.Normal;
-        if (_qualityParsed)
-        {
-            _quality = _requestedQuality;
-        }
+        RegisterBuildJobs();
+        _basePlan = LoadRequestedPlan();
+        _quality = LegacyQualityLabel(_basePlan.Preset);
+        _plan = _basePlan;
 
         BuildModelAndGeometry();
         BuildWorld();
-        ApplyQuality(_quality);
+        ApplyPlan(_basePlan, flush: true);
         UpdateWorld(0.0);
 
         if (_selfTest)
@@ -236,7 +268,26 @@ public partial class SeamlessSystemView : Node3D
             Vector3D loopEnd = _autopilot.Evaluate(SeamlessAutopilot.LoopDuration - 1e-6).CameraPositionAu;
             double loopGapAu = (loopEnd - loopStart).Length;
 
-            // Проверка всех пресетов качества + ручного режима.
+            // Проверка всех пресетов качества мира и ручного режима.
+            foreach (WorldQualityPreset preset in WorldQualityPresets.ConcretePresets)
+            {
+                ApplyPreset(preset, flush: true);
+                _demoTime = 37.0;
+                _animTime = _demoTime;
+                UpdateWorld(0.0);
+                if (_lodMeshes[0] is null || _lodMeshes[1] is null || _lodMeshes[2] is null || _atmosphereMesh is null || _terrainNode?.Mesh is null)
+                {
+                    throw new InvalidOperationException(
+                        $"Пресет {preset}: меши не построены (lod0={_lodMeshes[0] is not null}, lod1={_lodMeshes[1] is not null}, "
+                        + $"lod2={_lodMeshes[2] is not null}, atmo={_atmosphereMesh is not null}, terrain={_terrainNode?.Mesh is not null}, queue={_buildQueue.Count}).");
+                }
+            }
+
+            ApplyPreset(WorldQualityPreset.Auto, flush: true);
+            _demoTime = 37.0;
+            _animTime = _demoTime;
+            UpdateWorld(0.0);
+
             for (int q = 0; q <= 2; q++)
             {
                 ApplyQuality((SeamlessQuality)q);
@@ -245,7 +296,26 @@ public partial class SeamlessSystemView : Node3D
                 UpdateWorld(0.0);
             }
 
-            ApplyQuality(_quality);
+            // Потоковая сборка по бюджету (без немедленного flush): очередь обязана сойтись.
+            ApplyPlan(QualityRenderPlan.FromPreset(WorldQualityPreset.Gadalka, lowSpec: false), flush: false);
+            if (_buildQueue.Count == 0)
+            {
+                throw new InvalidOperationException("Потоковая очередь сборки пуста сразу после постановки задач.");
+            }
+
+            int pumpGuard = 0;
+            while (_buildQueue.Count > 0 && pumpGuard++ < 400)
+            {
+                PumpGeneration(0.25);
+            }
+
+            if (_buildQueue.Count != 0)
+            {
+                throw new InvalidOperationException($"Потоковая очередь сборки не завершилась за {pumpGuard} шагов (осталось {_buildQueue.Count}).");
+            }
+
+            ApplyPlan(_basePlan, flush: true);
+            _quality = LegacyQualityLabel(_basePlan.Preset);
             ToggleManualMode();
             if (!_manualMode)
             {
@@ -270,7 +340,7 @@ public partial class SeamlessSystemView : Node3D
             Log.Info(
                 "SeamlessSystemView",
                 $"SELFTEST OK: шаг {step}с по циклу {SeamlessAutopilot.LoopDuration}с, w∈[{minW:0.000};{maxW:0.000}], "
-                + $"max шаг позиции={maxStepJumpAu:0.0000} AU, разрыв цикла={loopGapAu:0.000000} AU; качество 0/1/2 и ручной режим проверены.");
+                + $"max шаг позиции={maxStepJumpAu:0.0000} AU, разрыв цикла={loopGapAu:0.000000} AU; все пресеты качества мира, быстрые уровни 0/1/2 и ручной режим проверены.");
         }
         catch (Exception ex)
         {
@@ -326,15 +396,23 @@ public partial class SeamlessSystemView : Node3D
             {
                 case Key.Key1:
                     ApplyQuality(SeamlessQuality.LowSpec);
-                    Log.Info("SeamlessSystemView", "Качество: LowSpec.");
                     break;
                 case Key.Key2:
                     ApplyQuality(SeamlessQuality.Normal);
-                    Log.Info("SeamlessSystemView", "Качество: обычное.");
                     break;
                 case Key.Key3:
                     ApplyQuality(SeamlessQuality.High);
-                    Log.Info("SeamlessSystemView", "Качество: высокое.");
+                    break;
+                case Key.Key4:
+                    ApplyPreset(WorldQualityPresets.NextPreset(_plan.Preset, 1), flush: false);
+                    break;
+                case Key.Key5:
+                    ApplyPreset(WorldQualityPresets.NextPreset(_plan.Preset, -1), flush: false);
+                    break;
+                case Key.P:
+                    Log.Info(
+                        "SeamlessSystemView",
+                        $"План качества: {_plan.Describe()}; активных тел {_activeBodiesRendered}; в очереди сборки {_buildQueue.Count}.");
                     break;
                 case Key.Space:
                     if (!_manualMode)
@@ -381,8 +459,6 @@ public partial class SeamlessSystemView : Node3D
         }
     }
 
-    private SeamlessQuality _requestedQuality = SeamlessQuality.Normal;
-
     private void ParseCommandLine()
     {
         foreach (string arg in OS.GetCmdlineUserArgs())
@@ -418,8 +494,16 @@ public partial class SeamlessSystemView : Node3D
                 string text = arg.Substring("--quality=".Length);
                 if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int q))
                 {
-                    _requestedQuality = (SeamlessQuality)Math.Clamp(q, 0, 2);
+                    SeamlessQuality legacy = (SeamlessQuality)Math.Clamp(q, 0, 2);
                     _qualityParsed = true;
+                    _requestedPreset = PresetForLegacy(legacy);
+                }
+            }
+            else if (arg.StartsWith("--preset=", StringComparison.Ordinal))
+            {
+                if (TryParsePreset(arg.Substring("--preset=".Length), out WorldQualityPreset preset))
+                {
+                    _requestedPreset = preset;
                 }
             }
         }
@@ -460,7 +544,10 @@ public partial class SeamlessSystemView : Node3D
                 Log.Info(
                     "SeamlessSystemView",
                     $"Кадр «{name}» t={time:0.00}с -> {path} ({image.GetWidth()}x{image.GetHeight()}, {error}); фаза={_debugPhase}, h={_debugAltitudeKm:0.00} км, "
-                    + $"d={_debugDensity:0.00}, heat={_debugHeat:0.00}, focus={_debugFocus} w={_debugFocusW:0.000}, near={_debugNear:0.####} far={_debugFar:0.#}.");
+                    + $"d={_debugDensity:0.00}, heat={_debugHeat:0.00}, focus={_debugFocus} w={_debugFocusW:0.000}, near={_debugNear:0.####} far={_debugFar:0.#}; "
+                    + $"пресет={_plan.PresetTitle} render={_plan.RenderScalePercent}% fps={_plan.FpsLimit} тени={_plan.Shadows} звёзд={_plan.StarCount}/порог={_plan.StarPresenceThreshold:0.0000} "
+                    + $"пыль={_plan.DustAmount:0.00} сфера={_plan.FarSegments}/{_plan.MidSegments}/{_plan.NearSegments} атмо={_plan.AtmosphereSegments} "
+                    + $"террейн={_plan.TerrainRings}x{_plan.TerrainSegments} (R={_effectivePatchRadiusKm:0} км) тел={_activeBodiesRendered}/{_planets.Count} камней={_plan.RockCount}.");
             }
 
             Log.Info("SeamlessSystemView", $"Захват завершён: {_captures.Count} кадров.");
@@ -511,6 +598,7 @@ public partial class SeamlessSystemView : Node3D
         double radiusKm = body.Radius * ScaleModelV2.AuKm;
         double atmoTopKm = Math.Clamp(radiusKm * 0.02, 30.0, 600.0);
         _patchRadiusKm = Math.Clamp(radiusKm * 0.0050, 80.0, 140.0);
+        _effectivePatchRadiusKm = _patchRadiusKm;
 
         Vector3D planetPos = _model.BodyPosition(target, FixedEpochSeconds);
         bool hostStation = _model.Station is { } st && st.HostBodyIndex == target;
@@ -907,7 +995,7 @@ public partial class SeamlessSystemView : Node3D
 
     private void PrecomputeOrbitPaths()
     {
-        const int samples = 96;
+        int samples = Math.Clamp(_plan.OrbitSamples, 8, 512);
         for (int i = 0; i < _model.BodyCount; i++)
         {
             SystemBody body = _model.Body(i);
@@ -1009,6 +1097,7 @@ public partial class SeamlessSystemView : Node3D
                 Position = new Vector3(Mathf.Cos(angle) * r * 1.15f, 0.0f, Mathf.Sin(angle) * r * 1.15f),
             };
             _stationNode.AddChild(beacon);
+            _stationBeacons.Add(beacon);
         }
 
         _stationNode.Visible = false;
@@ -1108,6 +1197,7 @@ public partial class SeamlessSystemView : Node3D
                 Position = new Vector3((float)(Math.Cos(angle) * 0.0048), 0.0005f, (float)(Math.Sin(angle) * 0.0048)),
             };
             _padNode.AddChild(beacon);
+            _padLights.Add(beacon);
         }
 
         BuildRocks();
@@ -1121,6 +1211,7 @@ public partial class SeamlessSystemView : Node3D
         }
 
         var rocksNode = new Node3D { Name = "IceRocks" };
+        _rocksNode = rocksNode;
         _terrainAnchor.AddChild(rocksNode);
         var rockMaterial = new StandardMaterial3D
         {
@@ -1162,6 +1253,7 @@ public partial class SeamlessSystemView : Node3D
                     baseSize * (float)random.NextDouble(0.7, 1.5)),
             };
             rocksNode.AddChild(rock);
+            _rocks.Add(rock);
         }
     }
 
@@ -1178,86 +1270,533 @@ public partial class SeamlessSystemView : Node3D
     private static Basis BasisFromAxes(Vector3 x, Vector3 y, Vector3 z)
         => new(x.Normalized(), y.Normalized(), z.Normalized());
 
-    private void ApplyQuality(SeamlessQuality quality)
+    /// <summary>Виды отложенных задач сборки мешей, управляемых бюджетом генерации.</summary>
+    private enum SeamlessBuildJobKind
     {
-        _quality = quality;
-        int lowSpec = quality == SeamlessQuality.LowSpec ? 1 : 0;
-        int octaves = quality == SeamlessQuality.High ? 4 : quality == SeamlessQuality.Normal ? 3 : 2;
+        /// <summary>Дальний LOD-меш планеты.</summary>
+        FarLod = 0,
 
-        (int farSeg, int farRing) = quality switch
-        {
-            SeamlessQuality.High => (40, 20),
-            SeamlessQuality.Normal => (32, 16),
-            _ => (24, 12),
-        };
-        (int midSeg, int midRing) = quality switch
-        {
-            SeamlessQuality.High => (64, 32),
-            SeamlessQuality.Normal => (48, 24),
-            _ => (36, 18),
-        };
-        (int nearSeg, int nearRing) = quality switch
-        {
-            SeamlessQuality.High => (96, 48),
-            SeamlessQuality.Normal => (64, 32),
-            _ => (48, 24),
-        };
-        (int atmoSeg, int atmoRing) = quality switch
-        {
-            SeamlessQuality.High => (56, 28),
-            SeamlessQuality.Normal => (40, 20),
-            _ => (24, 12),
-        };
+        /// <summary>Средний LOD-меш планеты.</summary>
+        MidLod = 1,
 
-        _lodMeshes[0] = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = farSeg, Rings = farRing };
-        _lodMeshes[1] = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = midSeg, Rings = midRing };
-        _lodMeshes[2] = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = nearSeg, Rings = nearRing };
-        _atmosphereMesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = atmoSeg, Rings = atmoRing };
-        _markerQuad = new QuadMesh { Size = new Vector2(2.0f, 2.0f) };
+        /// <summary>Ближний LOD-меш планеты.</summary>
+        NearLod = 2,
+
+        /// <summary>Сфера атмосферной оболочки.</summary>
+        Atmosphere = 3,
+
+        /// <summary>Патч террейна посадочного региона.</summary>
+        TerrainPatch = 4,
+
+        /// <summary>Полосы орбит (число точек на орбиту).</summary>
+        OrbitPaths = 5,
+    }
+
+    private static WorldAnchorId AnchorFor(SeamlessBuildJobKind kind) => WorldAnchorId.FromStableKey($"seamless:build:{kind}");
+
+    private void RegisterBuildJobs()
+    {
+        foreach (SeamlessBuildJobKind kind in Enum.GetValues<SeamlessBuildJobKind>())
+        {
+            _buildJobs[AnchorFor(kind)] = kind;
+        }
+    }
+
+    /// <summary>
+    /// Загружает план качества: аргумент <c>--preset</c>/<c>--quality</c>, иначе
+    /// <see cref="SettingsStore.Current"/> с учётом <see cref="PlatformProfile.LowSpec"/>,
+    /// а при ошибке — эталон <see cref="QualityRenderPlan.Default"/>.
+    /// </summary>
+    private SeamlessRenderSettings LoadRequestedPlan()
+    {
+        if (_requestedPreset is { } requested)
+        {
+            SeamlessRenderSettings fromArgument = QualityRenderPlan.FromPreset(requested, PlatformProfile.LowSpec);
+            Log.Info("SeamlessSystemView", $"План качества из аргументов: {fromArgument.Describe()}");
+            return fromArgument;
+        }
+
+        try
+        {
+            SettingsStore.EnsureLoaded();
+            WorldQualitySettings stored = SettingsStore.Current.WorldQuality;
+            SeamlessRenderSettings fromStore = QualityRenderPlan.From(stored, PlatformProfile.LowSpec);
+            Log.Info(
+                "SeamlessSystemView",
+                $"План качества из настроек (пресет {stored.Preset}, LowSpec={PlatformProfile.LowSpec}): {fromStore.Describe()}");
+            return fromStore;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SeamlessRenderSettings fallback = QualityRenderPlan.Default;
+            Log.Warning(
+                "SeamlessSystemView",
+                $"Настройки качества недоступны ({ex.Message}); фолбэк {fallback.PresetTitle}: {fallback.Describe()}");
+            return fallback;
+        }
+    }
+
+    private static bool TryParsePreset(string text, out WorldQualityPreset preset)
+    {
+        preset = WorldQualityPreset.Auto;
+        string key = text.Trim();
+        if (key.Length == 0)
+        {
+            return false;
+        }
+
+        if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int numeric)
+            && Enum.IsDefined(typeof(WorldQualityPreset), numeric))
+        {
+            preset = (WorldQualityPreset)numeric;
+            return true;
+        }
+
+        preset = key.ToLowerInvariant() switch
+        {
+            "auto" or "авто" => WorldQualityPreset.Auto,
+            "potato" or "potato_pc" or "potatopc" or "lowspec" or "low" or "минимум" => WorldQualityPreset.PotatoPc,
+            "anbernic" or "ilya" or "ilya_anbernic" or "ilyaanbernic" or "h700" => WorldQualityPreset.IlyaAnbernic,
+            "easy" or "низкое" => WorldQualityPreset.Easy,
+            "gadalka" or "medium" or "normal" or "среднее" => WorldQualityPreset.Gadalka,
+            "high" or "highschool" or "high_school" or "высокое" => WorldQualityPreset.HighSchool,
+            "deck" or "steamdeck" or "steam_deck" => WorldQualityPreset.SteamDeck,
+            "dpt" or "quantum" or "dptquantumpc2" or "dpt_quantum_pc2" or "ultra" or "максимум" => WorldQualityPreset.DptQuantumPc2,
+            _ => WorldQualityPreset.Auto,
+        };
+        bool known = key.ToLowerInvariant() is "auto" or "авто" or "potato" or "potato_pc" or "potatopc" or "lowspec" or "low"
+            or "минимум" or "anbernic" or "ilya" or "ilya_anbernic" or "ilyaanbernic" or "h700" or "easy" or "низкое"
+            or "gadalka" or "medium" or "normal" or "среднее" or "high" or "highschool" or "high_school" or "высокое"
+            or "deck" or "steamdeck" or "steam_deck" or "dpt" or "quantum" or "dptquantumpc2" or "dpt_quantum_pc2"
+            or "ultra" or "максимум";
+        if (!known)
+        {
+            Log.Warning("SeamlessSystemView", $"Неизвестный пресет качества «{text}»; используется авто-выбор.");
+        }
+
+        return known;
+    }
+
+    private static WorldQualityPreset PresetForLegacy(SeamlessQuality quality) => quality switch
+    {
+        SeamlessQuality.LowSpec => WorldQualityPreset.PotatoPc,
+        SeamlessQuality.Normal => WorldQualityPreset.Gadalka,
+        _ => WorldQualityPreset.HighSchool,
+    };
+
+    private static SeamlessQuality LegacyQualityLabel(WorldQualityPreset preset) => preset switch
+    {
+        WorldQualityPreset.PotatoPc or WorldQualityPreset.IlyaAnbernic or WorldQualityPreset.Easy => SeamlessQuality.LowSpec,
+        WorldQualityPreset.Gadalka => SeamlessQuality.Normal,
+        _ => SeamlessQuality.High,
+    };
+
+    /// <summary>Быстрый уровень 1/2/3: псевдоним пресета качества мира.</summary>
+    private void ApplyQuality(SeamlessQuality quality)
+        => ApplyPreset(PresetForLegacy(quality), flush: _captureMode || _selfTest);
+
+    /// <summary>
+    /// Применяет пресет качества мира: пересобирает план и, если <paramref name="flush"/>,
+    /// сразу доводит очередь мешей до конца (стенд кадров/селфтест), иначе — потоково по бюджету.
+    /// </summary>
+    private void ApplyPreset(WorldQualityPreset preset, bool flush)
+    {
+        SeamlessRenderSettings plan = QualityRenderPlan.FromPreset(preset, PlatformProfile.LowSpec);
+        ApplyPlan(plan, flush);
+    }
+
+    /// <summary>
+    /// Применяет план качества к сцене: viewport/лимит FPS/тени — сразу, материалы и видимость — сразу,
+    /// тяжёлые меши — задачами в <see cref="SeamlessGenerationQueue"/> с бюджетом пресета.
+    /// </summary>
+    private void ApplyPlan(SeamlessRenderSettings plan, bool flush)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        _plan = plan;
+        _quality = LegacyQualityLabel(plan.Preset);
+        ApplyViewportSettings(plan);
+        ApplyMaterialQuality(plan);
+        ApplySceneVisibility(plan);
+        ApplyShadowCasting(plan);
+        EnqueueBuildJobs(plan);
+        if (flush)
+        {
+            FlushGeneration();
+        }
+
+        _activeBodiesRendered = Math.Min(plan.MaxActiveBodies, _planets.Count);
+        Log.Info("SeamlessSystemView", $"Применён {plan.Describe()}");
+    }
+
+    /// <summary>Масштаб рендера (<c>Scaling3DScale</c>), лимит FPS и тени направленного света.</summary>
+    private void ApplyViewportSettings(SeamlessRenderSettings plan)
+    {
+        Viewport? viewport = GetViewport();
+        if (viewport is not null)
+        {
+            viewport.Scaling3DMode = Viewport.Scaling3DModeEnum.Bilinear;
+            viewport.Scaling3DScale = (float)Math.Clamp(plan.RenderScale, 0.5, 1.0);
+        }
+
+        Engine.MaxFps = Math.Clamp(plan.FpsLimit, WorldQualitySettings.MinFpsLimit, WorldQualitySettings.MaxFpsLimit);
+        if (_sunLight is not null)
+        {
+            _sunLight.ShadowEnabled = plan.Shadows > 0;
+            _sunLight.DirectionalShadowMode = plan.ShadowSplits switch
+            {
+                1 => DirectionalLight3D.ShadowMode.Orthogonal,
+                4 => DirectionalLight3D.ShadowMode.Parallel4Splits,
+                _ => DirectionalLight3D.ShadowMode.Parallel2Splits,
+            };
+            _sunLight.DirectionalShadowMaxDistance = Math.Max(1.0f, plan.ShadowMaxDistance);
+        }
+    }
+
+    /// <summary>Юниформы шейдеров: звёзды/пыль/октавы неба, октавы планет, микродеталь террейна.</summary>
+    private void ApplyMaterialQuality(SeamlessRenderSettings plan)
+    {
+        float lowSpecShader = plan.LowSpecShaders ? 1.0f : 0.0f;
+        if (_skyMaterial is not null)
+        {
+            _skyMaterial.SetShaderParameter("star_threshold", (float)plan.StarPresenceThreshold);
+            _skyMaterial.SetShaderParameter("bright_threshold", (float)plan.BrightStarPresenceThreshold);
+            _skyMaterial.SetShaderParameter("dust_amount", (float)plan.DustAmount);
+            _skyMaterial.SetShaderParameter("nebula_octaves", plan.NebulaOctaves);
+            _skyMaterial.SetShaderParameter("cloud_octaves", plan.CloudOctaves);
+            _skyMaterial.SetShaderParameter("low_spec", lowSpecShader);
+        }
 
         foreach (PlanetNode planet in _planets)
         {
-            planet.Atmosphere.Mesh = _atmosphereMesh;
-            planet.Marker.Mesh = _markerQuad;
-            planet.Surface.SetShaderParameter("octaves", octaves);
-            planet.Surface.SetShaderParameter("low_spec", (float)lowSpec);
-            planet.CurrentLod = -1;
-            planet.Sphere.Mesh = _lodMeshes[0];
-        }
-
-        if (_starGlare is not null)
-        {
-            _starGlare.Mesh = _markerQuad;
-        }
-
-        if (_stationMarker is not null)
-        {
-            _stationMarker.Mesh = _markerQuad;
-        }
-
-        if (_skyMaterial is not null)
-        {
-            _skyMaterial.SetShaderParameter("low_spec", (float)lowSpec);
+            planet.Surface.SetShaderParameter("octaves", plan.PlanetOctaves);
+            planet.Surface.SetShaderParameter("low_spec", lowSpecShader);
         }
 
         if (_terrainMaterial is not null)
         {
-            _terrainMaterial.SetShaderParameter("low_spec", (float)lowSpec);
-            _terrainMaterial.SetShaderParameter("detail_strength", quality == SeamlessQuality.High ? 1.0f : quality == SeamlessQuality.Normal ? 0.65f : 0.35f);
+            _terrainMaterial.SetShaderParameter("detail_strength", (float)plan.TerrainDetailStrength);
+            _terrainMaterial.SetShaderParameter("low_spec", lowSpecShader);
         }
+    }
 
-        if (_terrainNode is not null && _terrain is not null)
+    /// <summary>Видимость камней, огней площадки, маяков станции и мигающих огней корабля.</summary>
+    private void ApplySceneVisibility(SeamlessRenderSettings plan)
+    {
+        if (_rocksNode is not null)
         {
-            (int rings, int segments) = quality switch
-            {
-                SeamlessQuality.High => (48, 128),
-                SeamlessQuality.Normal => (36, 96),
-                _ => (24, 48),
-            };
-            _terrainNode.Mesh = _terrain.BuildPatchMesh(rings, segments, _patchRadiusKm, _targetPalette, _targetPalette.HasWater);
+            _rocksNode.Visible = plan.ShowRockField && plan.RockCount > 0;
         }
 
-        Log.Info("SeamlessSystemView", $"Применено качество {quality}: сфера {farSeg}/{midSeg}/{nearSeg}, атмосфера {atmoSeg}, октавы {octaves}.");
+        for (int i = 0; i < _rocks.Count; i++)
+        {
+            _rocks[i].Visible = plan.ShowRockField && i < plan.RockCount;
+        }
+
+        for (int i = 0; i < _padLights.Count; i++)
+        {
+            _padLights[i].Visible = i < plan.PadLightCount;
+        }
+
+        for (int i = 0; i < _stationBeacons.Count; i++)
+        {
+            _stationBeacons[i].Visible = i < plan.StationBeaconCount;
+        }
+
+        if (_shipModel is not null)
+        {
+            foreach (MeshInstance3D light in _shipModel.BlinkLights)
+            {
+                light.Visible = plan.ShowShipBlinkLights;
+            }
+        }
+    }
+
+    /// <summary>Включает/выключает отбрасывание теней для рельефа, площадки, станции и корабля.</summary>
+    private void ApplyShadowCasting(SeamlessRenderSettings plan)
+    {
+        GeometryInstance3D.ShadowCastingSetting mode = plan.Shadows > 0
+            ? GeometryInstance3D.ShadowCastingSetting.On
+            : GeometryInstance3D.ShadowCastingSetting.Off;
+        SetShadowCastingRecursive(_terrainAnchor, mode);
+        SetShadowCastingRecursive(_stationNode, mode);
+        SetShadowCastingRecursive(_shipRig, mode);
+    }
+
+    private static void SetShadowCastingRecursive(Node? node, GeometryInstance3D.ShadowCastingSetting mode)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        if (node is GeometryInstance3D geometry)
+        {
+            geometry.CastShadow = mode;
+        }
+
+        foreach (Node child in node.GetChildren())
+        {
+            SetShadowCastingRecursive(child, mode);
+        }
+    }
+
+    /// <summary>Ставит в очередь сборку мешей по плану (приоритет: LOD → атмосфера → террейн → орбиты).</summary>
+    private void EnqueueBuildJobs(SeamlessRenderSettings plan)
+    {
+        _buildQueue.Clear();
+        _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.FarLod, plan, 100.0));
+        _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.MidLod, plan, 90.0));
+        if (plan.BuildNearLod)
+        {
+            _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.NearLod, plan, 80.0));
+        }
+
+        _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.Atmosphere, plan, 70.0));
+        _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.TerrainPatch, plan, 60.0));
+        _buildQueue.Enqueue(CreateBuildTask(SeamlessBuildJobKind.OrbitPaths, plan, 50.0));
+    }
+
+    private SeamlessGenerationTask CreateBuildTask(SeamlessBuildJobKind kind, SeamlessRenderSettings plan, double priority)
+    {
+        (int chunks, int triangles, long memory) = BuildJobCost(kind, plan);
+        SeamlessLodClass lodClass = kind switch
+        {
+            SeamlessBuildJobKind.TerrainPatch => SeamlessLodClass.Surface,
+            SeamlessBuildJobKind.OrbitPaths => SeamlessLodClass.Star,
+            _ => SeamlessLodClass.Planet,
+        };
+        return new SeamlessGenerationTask(
+            AnchorFor(kind),
+            lodClass,
+            (int)kind,
+            0.5,
+            priority,
+            chunks,
+            triangles,
+            memory,
+            _generationFrame);
+    }
+
+    private (int Chunks, int Triangles, long Memory) BuildJobCost(SeamlessBuildJobKind kind, SeamlessRenderSettings plan)
+    {
+        switch (kind)
+        {
+            case SeamlessBuildJobKind.TerrainPatch:
+            {
+                long vertices = 1L + ((long)plan.TerrainRings * plan.TerrainSegments);
+                long triangles = Math.Max(1L, (long)plan.TerrainRings * plan.TerrainSegments * 2L);
+                return (1, ClampToInt(triangles), Math.Max(1L, vertices * 40L));
+            }
+
+            case SeamlessBuildJobKind.OrbitPaths:
+            {
+                int bodies = Math.Max(1, _model?.BodyCount ?? 1);
+                int samples = Math.Clamp(plan.OrbitSamples, 8, 512);
+                long triangles = Math.Max(1L, (long)bodies * samples * 2L);
+                return (1, ClampToInt(triangles), Math.Max(1L, (long)bodies * samples * 32L));
+            }
+
+            default:
+            {
+                (int segments, int rings) = kind switch
+                {
+                    SeamlessBuildJobKind.FarLod => (plan.FarSegments, plan.FarRings),
+                    SeamlessBuildJobKind.MidLod => (plan.MidSegments, plan.MidRings),
+                    SeamlessBuildJobKind.NearLod => (plan.NearSegments, plan.NearRings),
+                    _ => (plan.AtmosphereSegments, plan.AtmosphereRings),
+                };
+                long triangles = Math.Max(1L, (long)segments * rings * 2L);
+                long memory = Math.Max(1L, (long)segments * (rings + 1L) * 32L);
+                return (1, ClampToInt(triangles), memory);
+            }
+        }
+    }
+
+    private static int ClampToInt(long value)
+        => (int)Math.Clamp(value, 1L, SeamlessStreamingBudget.MaxTrianglesPerFrameCap);
+
+    /// <summary>
+    /// Потоковая обработка очереди мешей: не более <see cref="SeamlessRenderSettings.ChunkBudget"/>
+    /// задач за кадр и не чаще <see cref="SeamlessRenderSettings.GenerationRatePerSecond"/>
+    /// (энергосбережение снижает темп вдвое).
+    /// </summary>
+    private void PumpGeneration(double dt)
+    {
+        if (_buildQueue.Count == 0)
+        {
+            return;
+        }
+
+        double rate = Math.Max(0.0, _plan.GenerationRatePerSecond) * (_plan.PowerSaving ? 0.5 : 1.0);
+        double cap = Math.Max(1.0, _plan.ChunkBudget);
+        _generationCredits = Math.Min(_generationCredits + (rate * Math.Max(0.0, dt)), cap);
+        int allowed = (int)Math.Floor(_generationCredits + 1e-9);
+        if (allowed <= 0)
+        {
+            return;
+        }
+
+        allowed = Math.Min(allowed, (int)cap);
+        SeamlessGenerationBatch batch = _buildQueue.Drain(_plan.ToStreamingBudget(), _generationFrame++);
+        int applied = 0;
+        foreach (SeamlessGenerationTask task in batch.Started)
+        {
+            if (applied >= allowed)
+            {
+                _buildQueue.Enqueue(task);
+                continue;
+            }
+
+            ApplyBuildJob(task);
+            applied++;
+        }
+
+        _generationCredits = Math.Max(0.0, _generationCredits - applied);
+    }
+
+    /// <summary>Доводит очередь мешей до конца без бюджета (стенд кадров, селфтест, первый кадр).</summary>
+    private void FlushGeneration()
+    {
+        var budget = new SeamlessStreamingBudget
+        {
+            MaxObjectsPerFrame = SeamlessStreamingBudget.MaxObjectsPerFrameCap,
+            MaxChunksPerFrame = SeamlessStreamingBudget.MaxChunksPerFrameCap,
+            MaxTrianglesPerFrame = SeamlessStreamingBudget.MaxTrianglesPerFrameCap,
+            MaxMemoryBytesPerFrame = SeamlessStreamingBudget.MaxMemoryBytesPerFrameCap,
+            MaxCachedObjects = SeamlessStreamingBudget.MaxCachedObjectsCap,
+            MaxCachedChunks = SeamlessStreamingBudget.MaxCachedChunksCap,
+            MaxCachedTriangles = SeamlessStreamingBudget.MaxCachedTrianglesCap,
+            MaxCachedMemoryBytes = SeamlessStreamingBudget.MaxCachedMemoryBytesCap,
+            GenerationSpeedMultiplier = 1.0,
+            LodDetailScale = 1.0,
+        };
+
+        for (int guard = 0; guard < 32 && _buildQueue.Count > 0; guard++)
+        {
+            SeamlessGenerationBatch batch = _buildQueue.Drain(budget, _generationFrame++);
+            if (batch.Started.Count == 0)
+            {
+                break;
+            }
+
+            foreach (SeamlessGenerationTask task in batch.Started)
+            {
+                ApplyBuildJob(task);
+            }
+        }
+
+        _generationCredits = 0.0;
+    }
+
+    private void ApplyBuildJob(SeamlessGenerationTask task)
+    {
+        if (!_buildJobs.TryGetValue(task.AnchorId, out SeamlessBuildJobKind kind))
+        {
+            return;
+        }
+
+        switch (kind)
+        {
+            case SeamlessBuildJobKind.FarLod:
+                BuildLodSphere(0);
+                break;
+            case SeamlessBuildJobKind.MidLod:
+                BuildLodSphere(1);
+                break;
+            case SeamlessBuildJobKind.NearLod:
+                BuildLodSphere(2);
+                break;
+            case SeamlessBuildJobKind.Atmosphere:
+                BuildAtmosphereSphere();
+                break;
+            case SeamlessBuildJobKind.TerrainPatch:
+                BuildTerrainPatch();
+                break;
+            case SeamlessBuildJobKind.OrbitPaths:
+                RebuildOrbitPaths();
+                break;
+        }
+    }
+
+    private void BuildLodSphere(int lod)
+    {
+        (int segments, int rings) = lod switch
+        {
+            0 => (_plan.FarSegments, _plan.FarRings),
+            1 => (_plan.MidSegments, _plan.MidRings),
+            _ => (_plan.NearSegments, _plan.NearRings),
+        };
+
+        if (lod == 2 && !_plan.BuildNearLod)
+        {
+            // Бюджет ОЗУ мал (Potato PC/Илья Anbernic): ближний LOD использует средний меш.
+            _lodMeshes[2] = _lodMeshes[1] ?? new SphereMesh
+            {
+                Radius = 1.0f,
+                Height = 2.0f,
+                RadialSegments = _plan.MidSegments,
+                Rings = _plan.MidRings,
+            };
+        }
+        else
+        {
+            _lodMeshes[lod] = new SphereMesh
+            {
+                Radius = 1.0f,
+                Height = 2.0f,
+                RadialSegments = Math.Clamp(segments, SeamlessRenderSettings.MinPlanetSegments, SeamlessRenderSettings.MaxPlanetSegments),
+                Rings = Math.Max(4, rings),
+            };
+            if (lod == 1 && !_plan.BuildNearLod)
+            {
+                // Бюджет ОЗУ мал: ближний LOD переиспользует средний меш (ближняя задача не ставилась).
+                _lodMeshes[2] = _lodMeshes[1];
+            }
+        }
+
+        foreach (PlanetNode planet in _planets)
+        {
+            planet.CurrentLod = -1;
+            planet.Sphere.Mesh = _lodMeshes[0];
+        }
+    }
+
+    private void BuildAtmosphereSphere()
+    {
+        _atmosphereMesh = new SphereMesh
+        {
+            Radius = 1.0f,
+            Height = 2.0f,
+            RadialSegments = Math.Clamp(_plan.AtmosphereSegments, SeamlessRenderSettings.MinPlanetSegments, SeamlessRenderSettings.MaxPlanetSegments),
+            Rings = Math.Max(4, _plan.AtmosphereRings),
+        };
+        foreach (PlanetNode planet in _planets)
+        {
+            planet.Atmosphere.Mesh = _atmosphereMesh;
+        }
+    }
+
+    private void BuildTerrainPatch()
+    {
+        if (_terrainNode is null || _terrain is null)
+        {
+            return;
+        }
+
+        _effectivePatchRadiusKm = _patchRadiusKm * _plan.TerrainPatchScale;
+        _terrainNode.Mesh = _terrain.BuildPatchMesh(
+            Math.Clamp(_plan.TerrainRings, SeamlessRenderSettings.MinTerrainRings, SeamlessRenderSettings.MaxTerrainRings),
+            Math.Clamp(_plan.TerrainSegments, SeamlessRenderSettings.MinTerrainSegments, SeamlessRenderSettings.MaxTerrainSegments),
+            _effectivePatchRadiusKm,
+            _targetPalette,
+            _targetPalette.HasWater);
+    }
+
+    private void RebuildOrbitPaths()
+    {
+        _orbitPaths.Clear();
+        _orbitColors.Clear();
+        PrecomputeOrbitPaths();
     }
 
     private void ToggleManualMode()
@@ -1365,6 +1904,9 @@ public partial class SeamlessSystemView : Node3D
         {
             return;
         }
+
+        PumpGeneration(dt);
+        bool throttleBackground = _plan.PowerSaving && !_captureMode && !_selfTest && ((_powerFrame++ & 1) == 1);
 
         SeamlessAutoState auto = default;
         Vector3D camPosAu;
@@ -1545,7 +2087,7 @@ public partial class SeamlessSystemView : Node3D
             Mathf.Clamp((atmoColor.G * 0.86f) + 0.08f, 0.0f, 1.0f),
             Mathf.Clamp((atmoColor.B * 0.94f) + 0.04f, 0.0f, 1.0f));
         Color fogColor = horizonColor.Darkened(0.10f);
-        float lowSpec = _quality == SeamlessQuality.LowSpec ? 1.0f : 0.0f;
+        float lowSpec = _plan.LowSpecShaders ? 1.0f : 0.0f;
         Vector3 sunDirWorld = ToGodot((camPosAu * -1.0).Normalized());
 
         _skyMaterial.SetShaderParameter("seed", (float)(_worldSeed % 100000UL));
@@ -1559,7 +2101,11 @@ public partial class SeamlessSystemView : Node3D
         _skyMaterial.SetShaderParameter("cloud_amount", focusBody.Planet.Type == PlanetType.GasGiant ? 0.0f : focusPalette.Clouds);
         _skyMaterial.SetShaderParameter("star_brightness", 1.0f);
         _skyMaterial.SetShaderParameter("entry_heat", (float)Math.Clamp(entryHeat, 0.0, 1.0));
-        _skyMaterial.SetShaderParameter("anim_time", (float)_animTime);
+        if (!throttleBackground)
+        {
+            _skyMaterial.SetShaderParameter("anim_time", (float)_animTime);
+        }
+
         _skyMaterial.SetShaderParameter("low_spec", lowSpec);
 
         Vector3 toStarGodot = sunDirWorld;
@@ -1572,7 +2118,7 @@ public partial class SeamlessSystemView : Node3D
         double fogFarKm;
         if (focusAltKm < focusAtmoTopKm * 1.4 && atmoDensity > 0.01)
         {
-            double baseFar = Math.Max(30.0, Math.Min(180.0, _patchRadiusKm * 0.80));
+            double baseFar = Math.Max(30.0, Math.Min(180.0, _effectivePatchRadiusKm * 0.80));
             fogNearKm = 3.5 + (focusAltKm * 0.3);
             fogFarKm = baseFar + (focusAltKm * 3.5);
         }
@@ -1616,9 +2162,53 @@ public partial class SeamlessSystemView : Node3D
         double sinkKm = 0.25 * sinkFactor;
         double targetDetail = 0.2 + (0.8 * (1.0 - SeamlessDeterministic.SmoothStep(0.0, Math.Max(_geometry.AtmoTopKm * 2.5, 1.0), targetAltKm)));
 
+        // Лимит активных объектов (MaxActiveObjects): полностью рендерятся только ближайшие тела,
+        // остальные остаются орбитальными маркерами.
+        if (_bodyDistances.Length != bodyCount)
+        {
+            _bodyDistances = new double[bodyCount];
+            _bodyOrder = new int[bodyCount];
+            _bodyActiveMask = new bool[bodyCount];
+        }
+
+        for (int i = 0; i < bodyCount; i++)
+        {
+            _bodyDistances[i] = (_bodyPositions[i] - camPosAu).Length;
+            _bodyOrder[i] = i;
+            _bodyActiveMask[i] = false;
+        }
+
+        for (int a = 1; a < bodyCount; a++)
+        {
+            int key = _bodyOrder[a];
+            double keyDistance = _bodyDistances[key];
+            int b = a - 1;
+            while (b >= 0 && _bodyDistances[_bodyOrder[b]] > keyDistance)
+            {
+                _bodyOrder[b + 1] = _bodyOrder[b];
+                b--;
+            }
+
+            _bodyOrder[b + 1] = key;
+        }
+
+        int fullBodies = Math.Clamp(_plan.MaxActiveBodies, 1, bodyCount);
+        for (int k = 0; k < fullBodies; k++)
+        {
+            _bodyActiveMask[_bodyOrder[k]] = true;
+        }
+
+        _activeBodiesRendered = fullBodies;
+        double objectDistanceScale = Math.Clamp(_plan.ObjectDistanceScale, WorldQualitySettings.MinObjectDistance / 100.0, WorldQualitySettings.MaxObjectDistance / 100.0);
+        // Пороги LOD и видимости калиброваны по High School (150%): меньше дальность — раньше упрощение.
+        double objectLodFactor = 1.5 / objectDistanceScale;
+        double objectVisibility = far * 1.6 * (objectDistanceScale / 1.5);
+
         for (int i = 0; i < _planets.Count; i++)
         {
             PlanetNode planet = _planets[i];
+            bool bodyActive = i < _bodyActiveMask.Length && _bodyActiveMask[i];
+            planet.Sphere.Visible = bodyActive;
             Vector3D rel = (_bodyPositions[i] - camPosAu) * unitsPerAu;
             double distRender = rel.Length;
             float radiusRender = (float)(_model.Body(i).Radius * unitsPerAu);
@@ -1632,19 +2222,38 @@ public partial class SeamlessSystemView : Node3D
             planet.Sphere.Scale = Vector3.One * sphereScale;
 
             int lod = 0;
-            if (i == _targetBody)
+            if (i == _targetBody && bodyActive)
             {
                 double angular = radiusRender / Math.Max(distRender, 1e-12);
                 int current = planet.CurrentLod < 0 ? 0 : planet.CurrentLod;
-                double nearThreshold = current >= 2 ? 0.10 : 0.13;
-                double midThreshold = current >= 1 ? 0.016 : 0.022;
+                double nearThreshold = (current >= 2 ? 0.10 : 0.13) * objectLodFactor;
+                double midThreshold = (current >= 1 ? 0.016 : 0.022) * objectLodFactor;
                 lod = angular > nearThreshold ? 2 : angular > midThreshold ? 1 : 0;
             }
 
             if (lod != planet.CurrentLod)
             {
                 planet.CurrentLod = lod;
-                planet.Sphere.Mesh = _lodMeshes[lod];
+                planet.Sphere.Mesh = _lodMeshes[lod] ?? _lodMeshes[0];
+            }
+
+            double angularRadius = radiusRender / Math.Max(distRender, 1e-12);
+            double markerAlpha = (1.0 - SeamlessDeterministic.SmoothStep(0.0028, 0.0075, angularRadius)) * overviewAlpha;
+            bool markerVisible = markerAlpha > 0.01 && distRender < objectVisibility;
+            planet.Marker.Visible = markerVisible;
+
+            if (throttleBackground)
+            {
+                // Энергосбережение: фоновые юниформы планет обновляются через кадр.
+                if (markerVisible)
+                {
+                    planet.Marker.Position = ToGodot(rel);
+                    float halfExtent = (float)Math.Max(radiusRender * 2.0, distRender * 0.055);
+                    planet.Marker.Scale = Vector3.One * halfExtent;
+                    planet.MarkerMaterial.SetShaderParameter("alpha", (float)markerAlpha);
+                }
+
+                continue;
             }
 
             Vector3D starFromPlanet = _bodyPositions[i] * -1.0;
@@ -1661,10 +2270,6 @@ public partial class SeamlessSystemView : Node3D
             double shellBoost = i == focus ? 0.3 * entryHeat : 0.0;
             planet.AtmosphereMaterial.SetShaderParameter("intensity", planet.AtmoBase * (float)(1.1 + shellBoost));
 
-            double angularRadius = radiusRender / Math.Max(distRender, 1e-12);
-            double markerAlpha = (1.0 - SeamlessDeterministic.SmoothStep(0.0028, 0.0075, angularRadius)) * overviewAlpha;
-            bool markerVisible = markerAlpha > 0.01 && distRender < far * 1.6;
-            planet.Marker.Visible = markerVisible;
             if (markerVisible)
             {
                 planet.Marker.Position = ToGodot(rel);
@@ -1680,7 +2285,7 @@ public partial class SeamlessSystemView : Node3D
         {
             Vector3D stRel = (stationPos - camPosAu) * unitsPerAu;
             double stDist = stRel.Length;
-            bool stationVisible = _model.HasStation && unitsPerAu > 200.0;
+            bool stationVisible = _model.HasStation && unitsPerAu > (200.0 * objectLodFactor);
             _stationNode.Visible = stationVisible;
             if (stationVisible)
             {
@@ -1696,7 +2301,7 @@ public partial class SeamlessSystemView : Node3D
             {
                 double stationAngular = (_model.StationRadius * unitsPerAu) / Math.Max(stDist, 1e-12);
                 double stationMarkerAlpha = (1.0 - SeamlessDeterministic.SmoothStep(0.0015, 0.005, stationAngular)) * overviewAlpha;
-                bool stMarkerVisible = _model.HasStation && stationMarkerAlpha > 0.01 && stDist < far * 1.6;
+                bool stMarkerVisible = _model.HasStation && stationMarkerAlpha > 0.01 && stDist < objectVisibility;
                 _stationMarker.Visible = stMarkerVisible;
                 if (stMarkerVisible)
                 {
@@ -1755,7 +2360,7 @@ public partial class SeamlessSystemView : Node3D
             }
 
             _shipRig.Visible = showShip;
-            if (showShip)
+            if (showShip && !throttleBackground && _plan.ShowShipBlinkLights)
             {
                 IReadOnlyList<MeshInstance3D> lights = _shipModel.BlinkLights;
                 for (int k = 0; k < lights.Count; k++)

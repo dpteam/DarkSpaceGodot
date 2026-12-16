@@ -21,6 +21,15 @@ uniform float entry_heat : hint_range(0.0, 1.0) = 0.0;
 uniform float anim_time = 0.0;
 uniform float low_spec : hint_range(0.0, 1.0) = 0.0;
 
+// Качество мира (пресеты из src/Core/UI/WorldQualitySettings.cs).
+// Значения по умолчанию совпадают с прежним поведением шейдера: 800 звёзд (порог 0.972),
+// две октавы туманности / Млечного Пути, три октавы облаков, полная плотность пыли.
+uniform float star_threshold : hint_range(0.0, 1.0) = 0.972;
+uniform float bright_threshold : hint_range(0.0, 1.0) = 0.993;
+uniform float dust_amount : hint_range(0.0, 2.0) = 1.0;
+uniform int nebula_octaves : hint_range(1, 3) = 2;
+uniform int cloud_octaves : hint_range(1, 3) = 3;
+
 float hash13(vec3 p)
 {
     p = fract(p * 0.1031);
@@ -52,10 +61,23 @@ float noise3(vec3 p)
 
 float fbm2d(vec2 p)
 {
+    // Число октав задаётся пресетом качества (cloud_octaves); вес нормируется, чтобы яркость
+    // облаков не «прыгала» при смене качества.
     float v = noise3(vec3(p, 3.7)) * 0.58;
-    v += noise3(vec3((p * 2.03) + vec2(7.1, 2.3), 9.1)) * 0.28;
-    v += noise3(vec3((p * 4.11) + vec2(1.7, 5.9), 4.3)) * 0.14;
-    return v;
+    float weight = 0.58;
+    if (cloud_octaves > 1)
+    {
+        v += noise3(vec3((p * 2.03) + vec2(7.1, 2.3), 9.1)) * 0.28;
+        weight += 0.28;
+    }
+
+    if (cloud_octaves > 2)
+    {
+        v += noise3(vec3((p * 4.11) + vec2(1.7, 5.9), 4.3)) * 0.14;
+        weight += 0.14;
+    }
+
+    return v / weight;
 }
 
 vec3 space_background(vec3 dir)
@@ -65,17 +87,27 @@ vec3 space_background(vec3 dir)
 
     // Глубокий космос: лёгкий градиент и туманность из 3D-шума по направлению.
     vec3 col = mix(vec3(0.004, 0.006, 0.014), vec3(0.012, 0.016, 0.030), dir.y * 0.5 + 0.5);
-    int nebOct = low_spec > 0.5 ? 1 : 2;
+    int nebOct = nebula_octaves;
+    if (low_spec > 0.5)
+    {
+        nebOct = min(nebOct, 1);
+    }
+
     float neb = noise3((dir * 2.25) + sOff);
     if (nebOct > 1)
     {
         neb = (neb * 0.62) + (noise3((dir * 4.9) + sOff.yzx) * 0.38);
     }
 
+    if (nebOct > 2)
+    {
+        neb = (neb * 0.82) + (noise3((dir * 9.3) + sOff.zxy) * 0.18);
+    }
+
     float region = smoothstep(0.42, 0.72, noise3((dir * 0.9) + sOff.zxy));
     float wisp = smoothstep(0.46, 0.68, neb) * region;
     vec3 nebCol = mix(vec3(0.10, 0.26, 0.38), vec3(0.38, 0.16, 0.42), smoothstep(0.35, 0.75, neb + dir.x * 0.1));
-    col += nebCol * wisp * 0.45;
+    col += nebCol * wisp * 0.45 * dust_amount;
 
     // Млечный Путь: широкая наклонная полоса с зернистостью.
     vec3 mwN = normalize(vec3(0.52 + (fract(seed * 0.0173) - 0.5) * 0.4, 0.70, 0.49 + (fract(seed * 0.0291) - 0.5) * 0.4));
@@ -83,7 +115,7 @@ vec3 space_background(vec3 dir)
     float band = exp(-(lat * lat) / 0.075);
     float halo = exp(-(lat * lat) / 0.45);
     float mwCloud = smoothstep(0.34, 0.66, neb + (region * 0.25));
-    col += vec3(0.46, 0.56, 0.86) * ((band * (0.25 + 0.75 * mwCloud)) + (halo * 0.12)) * 0.30;
+    col += vec3(0.46, 0.56, 0.86) * ((band * (0.25 + 0.75 * mwCloud)) + (halo * 0.12)) * 0.30 * dust_amount;
 
     // Звёзды: две хэш-сетки направлений (мелкие и редкие яркие).
     vec3 grid = (dir * 230.0) + seed3;
@@ -91,7 +123,7 @@ vec3 space_background(vec3 dir)
     vec3 local = fract(grid) - 0.5;
     float presence = hash13(cell);
     float point = smoothstep(0.20, 0.03, length(local));
-    if (presence > 0.972 && point > 0.0)
+    if (presence > star_threshold && point > 0.0)
     {
         float mag = hash13(cell + vec3(7.1, 3.7, 1.9));
         float temp = hash13(cell + vec3(13.0, 21.0, 5.0));
@@ -102,7 +134,7 @@ vec3 space_background(vec3 dir)
     vec3 brightGrid = (dir * 44.0) + seed3.zxy;
     vec3 bcell = floor(brightGrid);
     vec3 blocal = fract(brightGrid) - 0.5;
-    if (hash13(bcell) > 0.993)
+    if (hash13(bcell) > bright_threshold)
     {
         float halo2 = smoothstep(0.34, 0.0, length(blocal));
         col += vec3(0.78, 0.88, 1.0) * halo2 * halo2 * 1.4 * star_brightness;
