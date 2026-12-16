@@ -698,16 +698,17 @@ public partial class StationMissionBoardPanel : Control
             StationHubUiTheme.Green);
         DrawString(
             font,
-            new Vector2(box.Position.X + box.Size.X - 88f, box.Position.Y + 16f),
+            new Vector2(box.Position.X + box.Size.X - 96f, box.Position.Y + 16f),
             $"Срок {StationHubUiTheme.Time(deadlineRemaining)}",
             HorizontalAlignment.Right,
-            78f,
+            86f,
             CardSmallFont,
-            deadlineRemaining <= 30.0 ? StationHubUiTheme.Yellow : StationHubUiTheme.TextMain);
+            QuickWinUi.DeadlineColor(deadlineRemaining, offer.DeadlineSeconds));
 
         string line2 = mission.Status == MissionStatus.ReadyToReport
             ? $"Статус: готово к сдаче · Цель: {offer.TargetPlanetName}"
-            : $"Статус: {StationHubUiTheme.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName} · {offer.RewardCredits} кр";
+            : $"Статус: {StationHubUiTheme.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}"
+                + $" · осталось {StationHubUiTheme.DeadlineSpan(deadlineRemaining)} · {offer.RewardCredits} кр";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + 31f),
@@ -902,11 +903,11 @@ public partial class StationMissionBoardPanel : Control
         return offer.Type switch
         {
             MissionType.Delivery =>
-                $"Доставить: {offer.Quantity} ед. «{commodity}» · срок {StationHubUiTheme.Time(offer.DeadlineSeconds)}",
+                $"Доставить: {offer.Quantity} ед. «{commodity}» · {StationHubUiTheme.DeadlineLabel(offer.DeadlineSeconds)}",
             MissionType.Survey =>
-                $"Сканирование: {StationHubUiTheme.Decimal1(offer.HoldSeconds)} с у планеты · срок {StationHubUiTheme.Time(offer.DeadlineSeconds)}",
+                $"Сканирование: {StationHubUiTheme.Decimal1(offer.HoldSeconds)} с у планеты · {StationHubUiTheme.DeadlineLabel(offer.DeadlineSeconds)}",
             MissionType.Supply =>
-                $"Купить: {offer.Quantity} ед. «{commodity}» · в трюме {CargoCountFor(offer.CommodityId)} · срок {StationHubUiTheme.Time(offer.DeadlineSeconds)}",
+                $"Купить: {offer.Quantity} ед. «{commodity}» · в трюме {CargoCountFor(offer.CommodityId)} · {StationHubUiTheme.DeadlineLabel(offer.DeadlineSeconds)}",
             _ => offer.Title,
         };
     }
@@ -973,7 +974,7 @@ public partial class StationMissionBoardPanel : Control
 
         string details =
             $"Награда: {offer.RewardCredits} кр · Репутация: +{offer.RewardReputation} ({StationHubUiTheme.FactionName(offer.Faction)})"
-            + $" · Срок: {StationHubUiTheme.Time(offer.DeadlineSeconds)} · Заказ №{offer.OfferIndex}";
+            + $" · {StationHubUiTheme.DeadlineLabel(offer.DeadlineSeconds)} · Заказ №{offer.OfferIndex}";
         DrawString(
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + box.Size.Y - 7f),

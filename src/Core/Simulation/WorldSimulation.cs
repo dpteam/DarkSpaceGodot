@@ -166,6 +166,7 @@ public sealed partial class WorldSimulation
     private bool _time10Warned;
     private bool _lowFuelWarned;
     private bool _fuelEmptyNotified;
+    private bool _missionDeadlineWarned;
 
     // Разовые уведомления редких контрактов-обёрток (не входят в снимок, сбрасываются на контракт/смену).
     private bool _rareFlightNoticed;
@@ -2092,6 +2093,7 @@ public sealed partial class WorldSimulation
         _time10Warned = false;
         _lowFuelWarned = false;
         _fuelEmptyNotified = false;
+        _missionDeadlineWarned = false;
         ResetRareNoticeFlags();
         _bar.ResetRunCounters();
     }
@@ -2419,9 +2421,28 @@ public sealed partial class WorldSimulation
                 MissionExpiredReputationPenalty,
                 "mission-expired",
                 "Срок контракта истёк: «" + expiring.Offer.Title
-                + "». Заказчик уже написал жалобу. В трёх экземплярах. Репутация −"
+                + "» (срок " + MissionDeadline.Format(expiring.Offer.DeadlineSeconds)
+                + "). Заказчик уже написал жалобу. В трёх экземплярах. Репутация −"
                 + InvariantText.Int(MissionExpiredReputationPenalty) + ".",
                 NoticeKind.Danger);
+        }
+
+        // Предупреждение о скором истечении: один раз за контракт, по доле срока (25 % / 10 %).
+        if (_activeMission is { } ticking && !_missionDeadlineWarned)
+        {
+            double remaining = Math.Max(0.0, ticking.DeadlineSimTime - SimTime);
+            MissionDeadline.Level level = MissionDeadline.LevelFor(remaining, ticking.Offer.DeadlineSeconds);
+            if (level is MissionDeadline.Level.Warning or MissionDeadline.Level.Urgent)
+            {
+                _missionDeadlineWarned = true;
+                AddNotice(
+                    NoticeKind.Warning,
+                    "mission-deadline-soon",
+                    "Срок контракта «" + ticking.Offer.Title + "»: "
+                    + MissionDeadline.DescribeRemaining(remaining)
+                    + ". Вернитесь на станцию (G) — иначе репутация −"
+                    + InvariantText.Int(MissionExpiredReputationPenalty) + ".");
+            }
         }
 
         // Редкие контракты-обёртки: шутливые уведомления о тряске и спешке (разово за контракт).
@@ -2562,6 +2583,7 @@ public sealed partial class WorldSimulation
             SimTime,
             SimTime + selected.DeadlineSeconds,
             0.0);
+        _missionDeadlineWarned = false;
         ResetRareNoticeFlags();
         TargetBodyIndex = selected.TargetBodyIndex;
         _offerCursor = selected.OfferIndex + 1;
@@ -2742,21 +2764,22 @@ public sealed partial class WorldSimulation
 
     private static string MissionAcceptedText(MissionOffer selected)
     {
-        switch (selected.Type)
+        string body = selected.Type switch
         {
-            case MissionType.Delivery:
-                return "Контракт принят: доставка «" + CommodityName(selected.CommodityId) + "» → "
-                    + selected.TargetPlanetName + ". Стыкуйтесь с планетой: F.";
+            MissionType.Delivery =>
+                "Контракт принят: доставка «" + CommodityName(selected.CommodityId) + "» → "
+                + selected.TargetPlanetName + ". Стыкуйтесь с планетой: F.",
+            MissionType.Survey =>
+                "Контракт принят: разведка " + selected.TargetPlanetName
+                + ". Держитесь в зоне сканирования " + InvariantText.Number(selected.HoldSeconds) + " с.",
+            _ =>
+                "Контракт принят: снабжение " + selected.TargetPlanetName + ". Купите "
+                + InvariantText.Int(selected.Quantity) + " ед. «" + CommodityName(selected.CommodityId)
+                + "» на рынке (M).",
+        };
 
-            case MissionType.Survey:
-                return "Контракт принят: разведка " + selected.TargetPlanetName
-                    + ". Держитесь в зоне сканирования " + InvariantText.Number(selected.HoldSeconds) + " с.";
-
-            default:
-                return "Контракт принят: снабжение " + selected.TargetPlanetName + ". Купите "
-                    + InvariantText.Int(selected.Quantity) + " ед. «" + CommodityName(selected.CommodityId)
-                    + "» на рынке (M).";
-        }
+        // Срок всегда называем числом при принятии: игрок должен видеть запас времени, а не узнавать о нём на HUD.
+        return body + " " + MissionDeadline.Describe(selected.DeadlineSeconds) + ".";
     }
 
     /// <summary>

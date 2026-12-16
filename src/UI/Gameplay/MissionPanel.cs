@@ -172,16 +172,17 @@ public partial class MissionPanel : Control
             -1f,
             CardTitleFont,
             RunUiFormat.Green);
-        bool urgent = deadlineRemaining <= QuickWinUi.DeadlineUrgentSeconds;
-        string deadlineText = (urgent ? "! " : "Срок ") + RunUiFormat.Time(deadlineRemaining);
+        bool urgent = MissionDeadline.LevelFor(deadlineRemaining, offer.DeadlineSeconds) is
+            MissionDeadline.Level.Urgent or MissionDeadline.Level.Expired;
+        string deadlineText = (urgent ? "! " : "Срок ") + RunUiFormat.Deadline(deadlineRemaining);
         DrawString(
             font,
-            new Vector2(box.Position.X + box.Size.X - 78f, box.Position.Y + 16f),
+            new Vector2(box.Position.X + box.Size.X - 86f, box.Position.Y + 16f),
             deadlineText,
             HorizontalAlignment.Right,
-            70f,
+            78f,
             SmallFont,
-            QuickWinUi.DeadlineColor(deadlineRemaining));
+            QuickWinUi.DeadlineColor(deadlineRemaining, offer.DeadlineSeconds));
 
         string line2;
         if (mission.Status == MissionStatus.ReadyToReport)
@@ -200,7 +201,8 @@ public partial class MissionPanel : Control
         }
         else
         {
-            line2 = $"Статус: {RunUiFormat.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}";
+            line2 = $"Статус: {RunUiFormat.StatusLabel(mission.Status)} · Цель: {offer.TargetPlanetName}"
+                + $" · осталось {RunUiFormat.DeadlineSpan(deadlineRemaining)}";
             if (urgent)
             {
                 line2 = "СРОЧНО! " + line2;
@@ -339,9 +341,9 @@ public partial class MissionPanel : Control
     private string BuildOfferObligation(SimulationSnapshot snapshot, MissionOffer offer) => offer.Type switch
     {
         MissionType.Delivery =>
-            $"Доставить: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · срок {RunUiFormat.Time(offer.DeadlineSeconds)}",
+            $"Доставить: {offer.Quantity} ед. «{RunUiFormat.CommodityName(offer.CommodityId)}» · {RunUiFormat.DeadlineLabel(offer.DeadlineSeconds)}",
         MissionType.Survey =>
-            $"Сканирование: удержание {RunUiFormat.Decimal1(offer.HoldSeconds)} с у планеты · срок {RunUiFormat.Time(offer.DeadlineSeconds)}",
+            $"Сканирование: удержание {RunUiFormat.Decimal1(offer.HoldSeconds)} с у планеты · {RunUiFormat.DeadlineLabel(offer.DeadlineSeconds)}",
         MissionType.Supply => BuildSupplyObligation(snapshot, offer),
         _ => offer.Title,
     };
@@ -352,7 +354,7 @@ public partial class MissionPanel : Control
         string name = RunUiFormat.CommodityName(offer.CommodityId);
         int price = PriceFor(snapshot, offer.CommodityId);
         int missing = Math.Max(0, offer.Quantity - have);
-        return $"Купить: {offer.Quantity} ед. «{name}» · в трюме {have}/{offer.Quantity} · докупить {missing} ≈ {QuickWinUi.Int((long)missing * price)} кр · срок {RunUiFormat.Time(offer.DeadlineSeconds)}";
+        return $"Купить: {offer.Quantity} ед. «{name}» · в трюме {have}/{offer.Quantity} · докупить {missing} ≈ {QuickWinUi.Int((long)missing * price)} кр · {RunUiFormat.DeadlineLabel(offer.DeadlineSeconds)}";
     }
 
     private static int PriceFor(SimulationSnapshot snapshot, int commodityId)
@@ -428,7 +430,7 @@ public partial class MissionPanel : Control
         string expiredPenalty = QuickWinUi.Int(WorldSimulation.MissionExpiredReputationPenalty);
         float detailsBaseline = box.Position.Y + box.Size.Y - (supplyOffer ? 29f : 15f);
         string details =
-            $"Награда: {offer.RewardCredits} кр · Реп.: +{offer.RewardReputation} ({faction}) · Срок: {RunUiFormat.Time(offer.DeadlineSeconds)}"
+            $"Награда: {offer.RewardCredits} кр · Реп.: +{offer.RewardReputation} ({faction}) · {RunUiFormat.DeadlineLabel(offer.DeadlineSeconds)}"
             + $" · Просрочка: реп. −{expiredPenalty} · Расторжение: реп. −{abandonPenalty}";
         DrawString(
             font,

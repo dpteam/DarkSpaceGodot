@@ -188,8 +188,9 @@ public partial class RunHudOverlay : Control
     }
 
     /// <summary>
-    /// C4: локальное предупреждение за 30 секунд до дедлайна контракта (один раз на контракт).
-    /// Раньше игрок узнавал о штрафе только из уведомления ядра после провала.
+    /// C4: локальное предупреждение о скором дедлайне контракта (один раз на контракт).
+    /// Порог считается по доле срока (25 %, но не позже 60 с), иначе длинный контракт
+    /// предупреждал бы игрока уже на последних секундах.
     /// </summary>
     private void CheckDeadlineWarning(SimulationSnapshot snapshot)
     {
@@ -213,12 +214,13 @@ public partial class RunHudOverlay : Control
         }
 
         double remaining = Math.Max(0.0, mission.DeadlineSimTime - snapshot.SimTime);
-        if (remaining <= QuickWinUi.DeadlineUrgentSeconds && remaining > 0.0)
+        if (remaining > 0.0
+            && remaining <= MissionDeadline.WarningThreshold(mission.Offer.DeadlineSeconds))
         {
             _deadlineWarnedMissionKey = key;
             PushLocalToast(
                 NoticeKind.Warning,
-                $"Дедлайн контракта «{mission.Offer.Title}»: осталось {RunUiFormat.Time(remaining)} с! "
+                $"Дедлайн контракта «{mission.Offer.Title}»: {RunUiFormat.RemainingLabel(remaining)}! "
                 + "Сдайте контракт на станции (G) — иначе репутация −"
                 + QuickWinUi.Int(WorldSimulation.MissionExpiredReputationPenalty) + ".");
         }
@@ -434,20 +436,22 @@ public partial class RunHudOverlay : Control
             -1f,
             TrackerFont,
             rare ? RunUiFormat.Yellow : RunUiFormat.Green);
-        Color deadlineColor = QuickWinUi.DeadlineColor(deadlineRemaining);
-        if (deadlineRemaining <= QuickWinUi.DeadlineUrgentSeconds)
+        Color deadlineColor = QuickWinUi.DeadlineColor(deadlineRemaining, offer.DeadlineSeconds);
+        bool deadlineUrgent = MissionDeadline.LevelFor(deadlineRemaining, offer.DeadlineSeconds)
+            is MissionDeadline.Level.Urgent or MissionDeadline.Level.Expired;
+        if (deadlineUrgent)
         {
-            // Красное мигание на пороге 30 секунд — как у таймера смены на 10 секундах.
+            // Красное мигание на срочном пороге (10 % срока, но не позже 30 с) — как у таймера смены.
             bool bright = (int)(_blinkTime / (float)TimerBlinkPeriod) % 2 == 0;
             deadlineColor = bright ? RunUiFormat.Red : new Color(0.48f, 0.1f, 0.1f);
         }
 
         DrawString(
             font,
-            new Vector2(x + w - 88f, y + 15f),
-            $"Срок {RunUiFormat.Time(deadlineRemaining)}",
+            new Vector2(x + w - 96f, y + 15f),
+            $"Срок {RunUiFormat.Deadline(deadlineRemaining)}",
             HorizontalAlignment.Right,
-            80f,
+            88f,
             TrackerSmallFont,
             deadlineColor);
 

@@ -119,7 +119,10 @@ public sealed class MissionGeneratorTests
                         case MissionType.Delivery:
                             Assert.InRange(offer.RewardCredits, MissionGenerator.DeliveryMinReward, MissionGenerator.DeliveryMaxReward);
                             Assert.InRange(offer.RewardReputation, MissionGenerator.DeliveryRepMin, MissionGenerator.DeliveryRepMax);
-                            Assert.InRange(offer.DeadlineSeconds, 150.0, 300.0);
+                            Assert.InRange(
+                                offer.DeadlineSeconds,
+                                MissionGenerator.DeliveryDeadlineMinSeconds,
+                                MissionGenerator.DeliveryDeadlineMaxSeconds);
                             Assert.Equal(0.0, offer.HoldSeconds);
                             Assert.InRange(offer.Quantity, 1, 10);
                             Assert.InRange(offer.CommodityId, 0, CommodityCatalog.Count - 1);
@@ -127,7 +130,10 @@ public sealed class MissionGeneratorTests
                         case MissionType.Survey:
                             Assert.InRange(offer.RewardCredits, MissionGenerator.SurveyMinReward, MissionGenerator.SurveyMaxReward);
                             Assert.InRange(offer.RewardReputation, MissionGenerator.SurveyRepMin, MissionGenerator.SurveyRepMax);
-                            Assert.InRange(offer.DeadlineSeconds, 180.0, 330.0);
+                            Assert.InRange(
+                                offer.DeadlineSeconds,
+                                MissionGenerator.SurveyDeadlineMinSeconds,
+                                MissionGenerator.SurveyDeadlineMaxSeconds);
                             Assert.Equal(WorldSimulation.SurveyHoldSeconds, offer.HoldSeconds);
                             Assert.Equal(-1, offer.CommodityId);
                             Assert.Equal(0, offer.Quantity);
@@ -135,7 +141,10 @@ public sealed class MissionGeneratorTests
                         case MissionType.Supply:
                             Assert.InRange(offer.RewardCredits, MissionGenerator.SupplyMinReward, MissionGenerator.SupplyMaxReward);
                             Assert.InRange(offer.RewardReputation, MissionGenerator.DeliveryRepMin, MissionGenerator.DeliveryRepMax);
-                            Assert.InRange(offer.DeadlineSeconds, 240.0, 360.0);
+                            Assert.InRange(
+                                offer.DeadlineSeconds,
+                                MissionGenerator.SupplyDeadlineMinSeconds,
+                                MissionGenerator.SupplyDeadlineMaxSeconds);
                             Assert.Equal(0.0, offer.HoldSeconds);
                             Assert.InRange(offer.CommodityId, 0, CommodityCatalog.Count - 1);
                             Assert.InRange(offer.Quantity, 1, 10);
@@ -189,6 +198,128 @@ public sealed class MissionGeneratorTests
         farAverage /= samples.Count - half;
         Assert.True(farAverage > nearAverage,
             $"Средний дедлайн дальней половины ({farAverage}) должен быть больше ближней ({nearAverage}).");
+    }
+
+    /// <summary>Срок растёт с дистанцией: у дальней планеты запас времени больше, чем у соседней.</summary>
+    [Fact]
+    public void DeadlineFor_GrowsWithOrbitDistance_AndStaysWithinTypeBounds()
+    {
+        double previous = -1.0;
+        foreach (double orbit in new[] { 0.0, 0.25, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0 })
+        {
+            double value = MissionGenerator.DeadlineFor(MissionType.Delivery, orbit);
+            Assert.True(value >= previous, $"Срок не должен уменьшаться с ростом орбиты: {orbit} AU → {value} с.");
+            Assert.InRange(
+                value,
+                MissionGenerator.DeliveryDeadlineMinSeconds,
+                MissionGenerator.DeliveryDeadlineMaxSeconds);
+            previous = value;
+        }
+
+        Assert.True(
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 10.0)
+                > MissionGenerator.DeadlineFor(MissionType.Delivery, 1.0),
+            "Дальняя планета должна получать строго больший срок.");
+        Assert.True(
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 1.0)
+                >= MissionGenerator.DeadlineFor(MissionType.Delivery, 0.0),
+            "Ближняя планета не должна получать больше дальней.");
+    }
+
+    /// <summary>Границы типов соблюдаются, включая вырожденные орбиты и максимальный джиттер.</summary>
+    [Fact]
+    public void DeadlineFor_ClampsToDocumentedBounds()
+    {
+        foreach (MissionType type in new[] { MissionType.Delivery, MissionType.Survey, MissionType.Supply })
+        {
+            (double min, double max) = type switch
+            {
+                MissionType.Delivery => (MissionGenerator.DeliveryDeadlineMinSeconds, MissionGenerator.DeliveryDeadlineMaxSeconds),
+                MissionType.Survey => (MissionGenerator.SurveyDeadlineMinSeconds, MissionGenerator.SurveyDeadlineMaxSeconds),
+                _ => (MissionGenerator.SupplyDeadlineMinSeconds, MissionGenerator.SupplyDeadlineMaxSeconds),
+            };
+
+            Assert.Equal(min, MissionGenerator.DeadlineFor(type, 0.0), precision: 9);
+            Assert.Equal(min, MissionGenerator.DeadlineFor(type, -5.0), precision: 9);
+            Assert.Equal(min, MissionGenerator.DeadlineFor(type, double.NaN), precision: 9);
+            Assert.Equal(min, MissionGenerator.DeadlineFor(type, double.PositiveInfinity), precision: 9);
+            Assert.Equal(max, MissionGenerator.DeadlineFor(type, 400.0, 30), precision: 9);
+
+            for (double orbit = 0.0; orbit <= 45.0; orbit += 0.5)
+            {
+                Assert.InRange(MissionGenerator.DeadlineFor(type, orbit), min, max);
+            }
+        }
+    }
+
+    /// <summary>Тиры по типу контракта: снабжение &gt; доставка &gt; разведка на любой орбите.</summary>
+    [Fact]
+    public void DeadlineFor_TypeTiers_SupplyLongest_SurveyShortest()
+    {
+        foreach (double orbit in new[] { 0.0, 0.5, 1.5, 5.0, 10.0, 20.0, 40.0 })
+        {
+            double delivery = MissionGenerator.DeadlineFor(MissionType.Delivery, orbit);
+            double survey = MissionGenerator.DeadlineFor(MissionType.Survey, orbit);
+            double supply = MissionGenerator.DeadlineFor(MissionType.Supply, orbit);
+            Assert.True(supply > delivery, $"Снабжение ({supply}) должно быть строже доставки ({delivery}) при {orbit} AU.");
+            Assert.True(delivery > survey, $"Доставка ({delivery}) должна быть строже разведки ({survey}) при {orbit} AU.");
+        }
+    }
+
+    /// <summary>Формула детерминирована, а джиттер зажимается в 0..30 с.</summary>
+    [Fact]
+    public void DeadlineFor_IsDeterministic_AndJitterIsBounded()
+    {
+        for (double orbit = 0.0; orbit <= 12.0; orbit += 0.75)
+        {
+            double first = MissionGenerator.DeadlineFor(MissionType.Supply, orbit, 12);
+            double second = MissionGenerator.DeadlineFor(MissionType.Supply, orbit, 12);
+            Assert.Equal(first, second, precision: 12);
+        }
+
+        // Джиттер не может уменьшить срок ниже значения без джиттера и не может выйти за верх диапазона.
+        Assert.Equal(
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0),
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0, -100),
+            precision: 9);
+        Assert.Equal(
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0, 30),
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0, 999),
+            precision: 9);
+        Assert.True(
+            MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0, 30)
+                > MissionGenerator.DeadlineFor(MissionType.Delivery, 6.0, 0),
+            "Джиттер должен увеличивать срок внутри незажатого диапазона.");
+    }
+
+    /// <summary>Сгенерированные сроки совпадают с формулой по орбите цели и попадают в границы типа.</summary>
+    [Fact]
+    public void GenerateOffers_DeadlinesMatchFormulaForTargetOrbit()
+    {
+        StarSystemModel model = StationModel(out ulong seed, out int systemIndex);
+        for (int runIndex = 0; runIndex < 8; runIndex++)
+        {
+            for (int offerIndex = 0; offerIndex < 12; offerIndex++)
+            {
+                MissionOffer offer = MissionGenerator.GenerateOffer(seed, 0, systemIndex, runIndex, offerIndex, model);
+                double orbit = model.Body(offer.TargetBodyIndex).Orbit.SemiMajorAxis;
+                (double min, double max) = offer.Type switch
+                {
+                    MissionType.Delivery => (MissionGenerator.DeliveryDeadlineMinSeconds, MissionGenerator.DeliveryDeadlineMaxSeconds),
+                    MissionType.Survey => (MissionGenerator.SurveyDeadlineMinSeconds, MissionGenerator.SurveyDeadlineMaxSeconds),
+                    _ => (MissionGenerator.SupplyDeadlineMinSeconds, MissionGenerator.SupplyDeadlineMaxSeconds),
+                };
+                Assert.InRange(offer.DeadlineSeconds, min, max);
+                bool isCake = RareContractWrappers.Classify(offer) == RareContractKind.SpecialCake;
+                if (!isCake)
+                {
+                    double low = MissionGenerator.DeadlineFor(offer.Type, orbit);
+                    double high = MissionGenerator.DeadlineFor(offer.Type, orbit, 30);
+                    // Джиттер неизвестен, но срок обязан лежать между формулой без джиттера и с максимальным джиттером.
+                    Assert.InRange(offer.DeadlineSeconds, Math.Min(low, high), Math.Max(low, high));
+                }
+            }
+        }
     }
 
     [Fact]

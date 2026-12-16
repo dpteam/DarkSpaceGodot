@@ -21,6 +21,12 @@ public sealed class SimulationReplayTests
     // Fuel = 45.0 because 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned.
     // Compared the v8 and v9 JSON at tick 660. Only Expedition was added: starting kit (9.7 kg),
     // empty hold, full suit, no surface walk or collected nodes. The format version also changed.
+    // v9 deadline rebalance (2026-12-16, docs/contract-deadlines.md): the ONLY delta versus the previous v9
+    // fixture is DeadlineSeconds of the three initial offers (150/180/240 → 300/240/360 s) because
+    // MissionGenerator.DeadlineFor now scales the term with target orbit and contract type. Verified by
+    // reverting only DeadlineSeconds to the old formula in a probe: the digest reproduced the previous v9
+    // hash below, so speed/fuel/position/landing/run/notices/expedition are byte-identical.
+    // Previous v9 golden (before deadline rebalance): 8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff
     // v8 golden: e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
     // v7 golden: a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e
     // v6 golden: 933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e
@@ -28,7 +34,7 @@ public sealed class SimulationReplayTests
     // v5 golden: 413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d
     // v4 golden (variant C, SU units): e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8
     // Never update this literal automatically.
-    private const string EliteGolden = "8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff";
+    private const string EliteGolden = "7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]

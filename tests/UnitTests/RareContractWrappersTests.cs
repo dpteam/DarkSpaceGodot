@@ -225,7 +225,10 @@ public sealed class RareContractWrappersTests
         RareFinding finding = FindRare(RareContractKind.SpecialCake, MissionType.Delivery);
         MissionOffer offer = finding.Offer;
         Assert.True(offer.DeadlineSeconds > 0.0);
-        Assert.InRange(offer.DeadlineSeconds, 150.0, 300.0);
+        Assert.InRange(
+            offer.DeadlineSeconds,
+            MissionGenerator.DeliveryDeadlineMinSeconds,
+            MissionGenerator.DeliveryDeadlineMaxSeconds);
 
         string json = MessageCodec.EncodePayload(offer);
         MissionOffer? decoded = MessageCodec.DecodePayload<MissionOffer>(json);
@@ -282,6 +285,19 @@ public sealed class RareContractWrappersTests
         // Дедлайн торта сокращается, но остаётся в границах доставки.
         Assert.Equal(170.0, RareContractWrappers.ApplyCakeDeadline(200.0, 150.0, 300.0));
         Assert.Equal(150.0, RareContractWrappers.ApplyCakeDeadline(160.0, 150.0, 300.0));
+        // На новых границах доставки «торт» от дальней планеты всё ещё выполним (не ниже минимума).
+        Assert.Equal(
+            425.0,
+            RareContractWrappers.ApplyCakeDeadline(
+                500.0,
+                MissionGenerator.DeliveryDeadlineMinSeconds,
+                MissionGenerator.DeliveryDeadlineMaxSeconds));
+        Assert.Equal(
+            MissionGenerator.DeliveryDeadlineMinSeconds,
+            RareContractWrappers.ApplyCakeDeadline(
+                MissionGenerator.DeliveryDeadlineMinSeconds,
+                MissionGenerator.DeliveryDeadlineMinSeconds,
+                MissionGenerator.DeliveryDeadlineMaxSeconds));
     }
 
     [Theory]
