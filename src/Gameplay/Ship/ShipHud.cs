@@ -83,6 +83,12 @@ public partial class ShipHud : Control
     /// <summary>Показывать ли маркеры (скрываются в полосе посадки).</summary>
     public bool MarkersVisible = true;
 
+    /// <summary>Строка событий неба планеты (метеоры, корабли, сияние, буря) или пустая.</summary>
+    public string SkyEventLine = string.Empty;
+
+    /// <summary>Уровень опасности события неба 0..3 (цвет строки).</summary>
+    public int SkyEventDanger;
+
     private const float DashboardHeight = 104f;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
     private static readonly Color Cyan = new(0.0f, 0.9f, 0.9f);
@@ -98,8 +104,23 @@ public partial class ShipHud : Control
     {
         Vector2 size = Size;
         DrawSkyMarkers();
+        DrawSkyEventLine(size);
         DrawCrosshair(size);
         DrawDashboard(size);
+    }
+
+    private void DrawSkyEventLine(Vector2 size)
+    {
+        if (string.IsNullOrEmpty(SkyEventLine))
+        {
+            return;
+        }
+
+        // Строка над приборной панелью слева: не перекрывает прицел, маркеры и подсказку помощи.
+        Color color = SkyEventDanger >= 2 ? new Color(1f, 0.55f, 0.32f)
+            : SkyEventDanger == 1 ? Gold
+            : Cyan;
+        DrawTextSmall(new Vector2(14f, size.Y - DashboardHeight - 8f), SkyEventLine, color);
     }
 
     private void DrawSkyMarkers()

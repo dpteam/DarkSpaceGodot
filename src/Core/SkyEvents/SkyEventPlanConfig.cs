@@ -1,0 +1,91 @@
+using System;
+
+namespace DarkSpace.Core.SkyEvents;
+
+/// <summary>
+/// Настройки планировщика событий неба: длина слота, окно планирования и вероятность события
+/// в слоте.
+/// </summary>
+/// <remarks>
+/// Расписание строится по глобальной сетке слотов: слот <c>k</c> покрывает
+/// <c>[k·SlotSeconds; (k+1)·SlotSeconds)</c> и содержит не более одного события. Поэтому одно и
+/// то же событие появляется независимо от того, в каком окне его запросили.
+/// </remarks>
+public sealed record SkyEventPlanConfig
+{
+    /// <summary>Длительность слота по умолчанию, секунды.</summary>
+    public const double DefaultSlotSeconds = 120.0;
+
+    /// <summary>Длительность окна планирования по умолчанию, секунды.</summary>
+    public const double DefaultWindowSeconds = 960.0;
+
+    /// <summary>Вероятность события в слоте по умолчанию, базисные пункты (30 %).</summary>
+    public const int DefaultEventChanceBasisPoints = 3000;
+
+    /// <summary>Минимальная длительность слота, секунды.</summary>
+    public const double MinSlotSeconds = 20.0;
+
+    /// <summary>Максимальная длительность слота, секунды.</summary>
+    public const double MaxSlotSeconds = 600.0;
+
+    /// <summary>Длительность слота, секунды.</summary>
+    public double SlotSeconds { get; init; } = DefaultSlotSeconds;
+
+    /// <summary>Длительность окна планирования, секунды (кратна слоту).</summary>
+    public double WindowSeconds { get; init; } = DefaultWindowSeconds;
+
+    /// <summary>Вероятность появления события в слоте, базисные пункты 0..10000.</summary>
+    public int EventChanceBasisPoints { get; init; } = DefaultEventChanceBasisPoints;
+
+    /// <summary>Настройки по умолчанию (слот 120 с, окно 960 с, шанс 30 %).</summary>
+    public static SkyEventPlanConfig Default { get; } = new();
+
+    /// <summary>Проверяет инварианты настроек.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">Если слот, окно или шанс вне диапазона.</exception>
+    /// <exception cref="ArgumentException">Если окно не кратно слоту.</exception>
+    public void Validate()
+    {
+        if (!double.IsFinite(SlotSeconds) || SlotSeconds < MinSlotSeconds || SlotSeconds > MaxSlotSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(SlotSeconds),
+                SlotSeconds,
+                $"Длительность слота должна быть {MinSlotSeconds}..{MaxSlotSeconds} с.");
+        }
+
+        if (!double.IsFinite(WindowSeconds) || WindowSeconds < SlotSeconds * 2.0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(WindowSeconds),
+                WindowSeconds,
+                "Окно планирования должно быть не меньше двух слотов.");
+        }
+
+        double slots = WindowSeconds / SlotSeconds;
+        if (Math.Abs(slots - Math.Round(slots)) > 1e-9)
+        {
+            throw new ArgumentException("Окно планирования должно быть кратно длительности слота.", nameof(WindowSeconds));
+        }
+
+        if (EventChanceBasisPoints is < 0 or > 10000)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(EventChanceBasisPoints),
+                EventChanceBasisPoints,
+                "Шанс события в слоте задаётся в базисных пунктах 0..10000.");
+        }
+    }
+
+    /// <summary>Номер слота, содержащего момент времени.</summary>
+    /// <param name="timeSeconds">Игровое время, секунды.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Если время не конечно.</exception>
+    public long SlotIndexAt(double timeSeconds)
+    {
+        if (!double.IsFinite(timeSeconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeSeconds), timeSeconds, "Время должно быть конечным.");
+        }
+
+        return (long)Math.Floor(timeSeconds / SlotSeconds);
+    }
+}

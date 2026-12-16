@@ -45,6 +45,12 @@ public partial class SurfaceHudOverlay : Control
     /// <summary>Строка смены/находок в правом верхнем углу.</summary>
     public string ShiftLine { get; set; } = string.Empty;
 
+    /// <summary>Строка событий неба (метеоры, корабли, сияние, буря) или пустая.</summary>
+    public string SkyLine { get; set; } = string.Empty;
+
+    /// <summary>Уровень опасности события неба 0..3 (цвет строки).</summary>
+    public int SkyDanger { get; set; }
+
     /// <summary>Строка находок в правом верхнем углу.</summary>
     public string CollectedLine { get; set; } = string.Empty;
 
@@ -159,6 +165,13 @@ public partial class SurfaceHudOverlay : Control
         if (!string.IsNullOrEmpty(CollectedLine))
         {
             DrawTextRight(font, 630.0f, 37.0f, CollectedLine, 9, ColCyanBright);
+        }
+
+        if (!string.IsNullOrEmpty(SkyLine))
+        {
+            // Небо: спокойные явления — циан, опасные (пираты, бури, радиация) — амбра.
+            Color color = SkyDanger >= 2 ? ColAmber : ColTextDim;
+            DrawTextRight(font, 630.0f, 51.0f, SkyLine, 9, color);
         }
     }
 

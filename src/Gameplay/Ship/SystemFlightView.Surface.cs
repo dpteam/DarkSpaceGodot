@@ -229,6 +229,7 @@ public partial class SystemFlightView
 
         SyncLandingFlightLight(present);
         _lastSeenLandingPhase = phase;
+        UpdateSkyEvents(present);
     }
 
     /// <summary>
@@ -805,5 +806,6 @@ public partial class SystemFlightView
 
         _surfaceWorld?.SetPlayerVisible(false);
         _surfaceWorld?.StopSurfaceAudio();
+        ResetSkyEvents();
     }
 }
