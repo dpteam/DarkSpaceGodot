@@ -949,6 +949,7 @@ public partial class SystemFlightView : Node3D
             }
         }
 
+        BuildOrbitalStormLayers();
         BuildStation();
         _camera = new Camera3D
         {
@@ -4115,6 +4116,9 @@ public partial class SystemFlightView : Node3D
             atmosphereNode.Visible = hostVisible;
         }
 
+        // Грозовые облака и молнии: те же правила видимости, что у атмосферной оболочки.
+        UpdateOrbitalStormLayers(time, band, planetFarKm);
+
         // Станция: геометрия в км; видна только в полосе P (в O её заменяет маркер HUD).
         bool stationVisible = planetBand && _model.HasStation && SeamlessStationVisible;
         _stationNode.Visible = stationVisible;
@@ -4556,6 +4560,7 @@ public partial class SystemFlightView : Node3D
 
             string targetLine = $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}";
             targetLine = AppendPlanetAnomalyBadge(s.TargetBodyIndex, targetLine);
+            targetLine = AppendStormBadge(s.TargetBodyIndex, targetLine);
             return targetLine + prompt;
         }
 
