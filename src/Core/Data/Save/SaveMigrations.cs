@@ -1,3 +1,5 @@
+using DarkSpace.Core.ShipMarket;
+
 namespace DarkSpace.Core.Data.Save;
 
 /// <summary>
@@ -51,6 +53,13 @@ public static class SaveMigrations
         if (save.Metadata.PlanetIndex < -1)
         {
             save.Metadata.PlanetIndex = -1;
+        }
+
+        // Аддитивный блок гаража верфи: несовместимая схема не ломает загрузку сохранения —
+        // гараж отбрасывается и восстановится как пустой/из legacy-файла.
+        if (save.Shipyard is { } shipyard && shipyard.SchemaVersion != ShipMarketSaveState.CurrentSchemaVersion)
+        {
+            save.Shipyard = null;
         }
 
         save.Expedition?.Validate();

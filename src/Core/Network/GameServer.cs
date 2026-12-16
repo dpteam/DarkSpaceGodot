@@ -75,6 +75,17 @@ public sealed class GameServer
     /// <summary>Текущий снимок состояния мира.</summary>
     public SimulationSnapshot CurrentSnapshot => _simulation.CaptureSnapshot();
 
+    /// <summary>Кредиты текущей смены (лёгкое чтение без сборки снимка).</summary>
+    public double Credits => _simulation.Credits;
+
+    /// <summary>
+    /// Изменяет кредиты смены для транзакций верфи в доковом хабе (покупка/ремонт/сбор/витрина —
+    /// отрицательная дельта, продажа — положительная). Формат снимка и сетевые команды не меняются.
+    /// </summary>
+    /// <param name="deltaCredits">Дельта в кредитах.</param>
+    /// <returns><see langword="true"/>, если изменение применено.</returns>
+    public bool TryAdjustShipyardCredits(double deltaCredits) => _simulation.TryAdjustShipyardCredits(deltaCredits);
+
     /// <summary>
     /// Административно переставляет корабль игрока (точка спавна/загрузка/тесты):
     /// делегирует <see cref="WorldSimulation.InitializeShip(DarkSpace.Core.Data.Vector3D, DarkSpace.Core.Data.Vector3D)"/>.

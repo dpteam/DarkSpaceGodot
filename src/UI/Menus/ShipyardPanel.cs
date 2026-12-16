@@ -29,8 +29,10 @@ namespace DarkSpace.UI.Menus;
 /// </para>
 /// <para>
 /// Чистая логика (генерация витрины, цены, покупка/продажа/ремонт, сохранение) живёт в
-/// <c>DarkSpace.Core.ShipMarket</c>; панель только вызывает её и показывает результат. Счёт и гараж
-/// сохраняются в JSON через <see cref="ShipMarketLedgerFileStore"/> после каждой успешной операции.
+/// <c>DarkSpace.Core.ShipMarket</c>; панель только вызывает её и показывает результат. В игре
+/// счёт/гараж общие с сессией (<see cref="LedgerProvider"/>: кошелёк хаба или кредиты смены),
+/// а сохранение делает игра в <c>SaveGame.Shipyard</c>. Без провайдера панель работает автономно
+/// с JSON-файлом через <see cref="ShipMarketLedgerFileStore"/>.
 /// </para>
 /// <para>
 /// Ввод: клавиатура (стрелки/WASD, Tab, Enter, Q/E, R, Delete, Esc), мышь (вкладки, строки,
@@ -245,7 +247,23 @@ public partial class ShipyardPanel : Control
     public bool UiSoundsEnabled { get; set; } = true;
 
     /// <summary>Поставщик пути к JSON-файлу гаража; по умолчанию — <c>user://saves/shipyard-garage.json</c>.</summary>
+    /// <remarks>
+    /// Используется только автономным режимом панели (legacy-файл). В игре хаб задаёт
+    /// <see cref="LedgerProvider"/> и панель работает с общим счётом/гаражом сессии.
+    /// </remarks>
     public Func<string> FilePathProvider { get; set; } = () => ProjectSettings.GlobalizePath("user://saves/shipyard-garage.json");
+
+    /// <summary>
+    /// Поставщик общего счёта верфи (кошелёк игры и гараж сессии). Если задан, файловый стор
+    /// не используется: панель читает и меняет живой счёт, а сохранение делает игра.
+    /// </summary>
+    public Func<ShipMarketLedger>? LedgerProvider { get; set; }
+
+    /// <summary>
+    /// Уведомление хосту об успешной операции (покупка, продажа, ремонт, сборка, витрина):
+    /// удобно помечать прогресс изменённым или обновлять подписи хаба.
+    /// </summary>
+    public Action? LedgerChanged { get; set; }
 
     /// <summary>Построена ли 3D-сцена превью (создаётся лениво при первом открытии).</summary>
     public bool PreviewBuilt => _preview is not null;
@@ -286,8 +304,8 @@ public partial class ShipyardPanel : Control
     }
 
     /// <summary>
-    /// Открывает панель для станции: загружает счёт/гараж с диска, строит витрину по ключу станции
-    /// и запускает портальный переход.
+    /// Открывает панель для станции: подключает общий счёт/гараж игры (или legacy-файл), строит
+    /// витрину по ключу станции и запускает портальный переход.
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="systemIndex">Индекс системы станции.</param>
@@ -299,7 +317,7 @@ public partial class ShipyardPanel : Control
             return;
         }
 
-        EnsureLedger();
+        EnsureLedger(reload: true);
         _worldSeed = worldSeed;
         _systemIndex = Math.Max(0, systemIndex);
         _stationName = string.IsNullOrWhiteSpace(stationName) ? "Станция" : stationName.Trim();
@@ -391,6 +409,8 @@ public partial class ShipyardPanel : Control
     /// <returns><see langword="true"/>, если запись удалась или стор не используется.</returns>
     public bool SaveNow()
     {
+        // Общий счёт игры сохраняется её собственными слотами/автосейвами: здесь только уведомляем хост.
+        LedgerChanged?.Invoke();
         if (_store is null)
         {
             return true;
@@ -1726,7 +1746,9 @@ public partial class ShipyardPanel : Control
                 bool affordable = _ledger.CanAfford(offer.PriceCredits);
                 string price = owned
                     ? "КУПЛЕН · В ГАРАЖЕ"
-                    : (affordable ? "ЦЕНА: " + FormatCredits(offer.PriceCredits) : "ЦЕНА: " + FormatCredits(offer.PriceCredits) + " · НЕ ХВАТАЕТ");
+                    : affordable
+                        ? "ЦЕНА: " + FormatCredits(offer.PriceCredits) + " · ПОСЛЕ: " + FormatCredits(_ledger.Credits - offer.PriceCredits)
+                        : "ЦЕНА: " + FormatCredits(offer.PriceCredits) + " · НЕ ХВАТАЕТ " + FormatCredits(offer.PriceCredits - _ledger.Credits) + " кр.";
                 Color priceColor = owned ? PsxMenuTheme.Cyan : (affordable ? PsxMenuTheme.Green : ErrorColor);
                 string meta = $"{offer.ClassName} · {ShipMarketNames.RarityName(offer.Rarity)} · {ShipMarketNames.ConditionName(offer.Condition)} {FormatPercent(offer.ConditionPercent)}%";
                 return new InfoModel($"«{offer.Name}» {offer.RegistryCode}", meta, price, priceColor, offer.Pitch, offer.Stats, offer.ConditionPercent, null, null);
@@ -1749,7 +1771,9 @@ public partial class ShipyardPanel : Control
                 {
                     double cost = ShipMarketPricing.ComputeCommissionPrice(evaluation.Stats);
                     bool affordable = _ledger.CanAfford(cost);
-                    price = (affordable ? "СБОРКА: " : "СБОРКА: ") + FormatCredits(cost) + (affordable ? string.Empty : " · НЕ ХВАТАЕТ");
+                    price = affordable
+                        ? "СБОРКА: " + FormatCredits(cost) + " · ПОСЛЕ: " + FormatCredits(_ledger.Credits - cost)
+                        : "СБОРКА: " + FormatCredits(cost) + " · НЕ ХВАТАЕТ " + FormatCredits(cost - _ledger.Credits) + " кр.";
                     priceColor = affordable ? PsxMenuTheme.Green : ErrorColor;
                 }
 
@@ -1769,7 +1793,11 @@ public partial class ShipyardPanel : Control
                 string title = active ? $"«{ship.Name}» · АКТИВЕН" : $"«{ship.Name}»";
                 string meta = $"{ship.ClassName} · {ShipMarketNames.RarityName(ship.Rarity)} · {ShipMarketNames.ConditionName(ShipMarketNames.ConditionFor(ship.ConditionPercent))} {FormatPercent(ship.ConditionPercent)}%";
                 string price = $"РЕМОНТ: {FormatCredits(ship.RepairPriceCredits)} · ПРОДАЖА: {FormatCredits(ship.SaleValueCredits)}";
-                string note = string.IsNullOrEmpty(ship.StationName) ? $"Куплен за {FormatCredits(ship.PurchasePriceCredits)}" : $"Куплен за {FormatCredits(ship.PurchasePriceCredits)} · {ship.StationName}";
+                bool canRepair = _ledger.CanAfford(ship.RepairPriceCredits);
+                string balance = canRepair
+                    ? "ПОСЛЕ РЕМОНТА: " + FormatCredits(_ledger.Credits - ship.RepairPriceCredits)
+                    : "НЕ ХВАТАЕТ " + FormatCredits(ship.RepairPriceCredits - _ledger.Credits) + " кр. на ремонт";
+                string note = string.IsNullOrEmpty(ship.StationName) ? $"Куплен за {FormatCredits(ship.PurchasePriceCredits)} · {balance}" : $"Куплен за {FormatCredits(ship.PurchasePriceCredits)} · {ship.StationName} · {balance}";
                 ShipDerivedStats stats = ship.ComputeStats();
                 return new InfoModel(title, meta, price, Yellow, note, stats, ship.ConditionPercent, null, null);
             }
@@ -2212,9 +2240,17 @@ public partial class ShipyardPanel : Control
 
     // ------------------------------------------------------------------ Сохранение и утилиты
 
-    private void EnsureLedger()
+    private void EnsureLedger(bool reload = false)
     {
-        if (_store is not null)
+        if (LedgerProvider is { } provider)
+        {
+            // Живой счёт сессии: кошелёк и гараж общие с игрой, файловый стор не нужен.
+            _store = null;
+            _ledger = provider() ?? new ShipMarketLedger();
+            return;
+        }
+
+        if (_store is not null && !reload)
         {
             return;
         }

@@ -25,7 +25,7 @@ public sealed record PreRunHubState(double Credits, BuffetSnapshot Buffet);
 /// текущую сессию здесь, не завися от порядка загрузки сцен и без Autoload-синглтона.
 /// Не хранит игровые данные сверх необходимого: только сессию и каталог сохранений.
 /// </remarks>
-public static class GameContext
+public static partial class GameContext
 {
     /// <summary>Мировой сид по умолчанию (используется, если сессия ещё не создана).</summary>
     public const ulong DefaultWorldSeed = 0x4F4459414C555441UL; // "ODYALUTA"

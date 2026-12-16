@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.ShipMarket;
 using DarkSpace.Core.Utils.Logging;
 
 namespace DarkSpace.Gameplay;
@@ -30,6 +31,15 @@ public sealed class GameSession
 
     /// <summary>Снаряжение пилота для старта одиночного рейса после «Продолжить».</summary>
     public ExpeditionSaveState? InitialExpedition => _progress?.Expedition;
+
+    /// <summary>Есть ли загруженный прогресс (для «Продолжить» и восстановления гаража).</summary>
+    public bool HasProgress => _progress is not null;
+
+    /// <summary>
+    /// Гараж верфи из загруженного сохранения (<c>SaveGame.Shipyard</c>) или <see langword="null"/>
+    /// у новой игры/старой версии сохранения.
+    /// </summary>
+    public ShipMarketSaveState? InitialShipyard => _progress?.Shipyard;
 
     /// <summary>
     /// Сохранённый розыск профиля (JSON модуля права) или <see langword="null"/>, если розыска нет.
@@ -59,7 +69,15 @@ public sealed class GameSession
     /// <param name="patch">
     /// Необязательное заполнение метаданных (система/планета/станция, смена, digest снимка).
     /// </param>
-    public SaveGame CaptureProgress(ExpeditionSaveState expedition, double credits, System.Action<SaveMetadata>? patch = null)
+    /// <param name="shipyard">
+    /// Гараж верфи на момент записи (<c>SaveGame.Shipyard</c>); <see langword="null"/> — оставить
+    /// ранее записанный блок.
+    /// </param>
+    public SaveGame CaptureProgress(
+        ExpeditionSaveState expedition,
+        double credits,
+        System.Action<SaveMetadata>? patch = null,
+        ShipMarketSaveState? shipyard = null)
     {
         ArgumentNullException.ThrowIfNull(expedition);
 
@@ -69,6 +87,8 @@ public sealed class GameSession
         save.Player.Health = expedition.Inventory.Survival?.Health ?? save.Player.Health;
         // Розыск не затирается, если в этом вызове его не передали (например, сохранение без сессии).
         save.Wanted = PendingWantedJson ?? save.Wanted;
+        // Гараж верфи — аддитивный блок: снимок передаёт слой игры, старый блок не затирается пустым.
+        save.Shipyard = shipyard ?? save.Shipyard;
         save.Metadata.Credits = credits;
         patch?.Invoke(save.Metadata);
         return save;

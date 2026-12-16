@@ -63,6 +63,22 @@ public sealed partial class ShipMarketLedger
     public static ShipMarketLedger FromSave(ShipMarketSaveState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        // Автономное восстановление: кредиты берутся из сохранения (legacy-файл гаража).
+        return FromSave(state, new LocalShipyardWallet(state.Credits));
+    }
+
+    /// <summary>
+    /// Восстанавливает гараж из DTO поверх общего кошелька игры: сохранённые кредиты
+    /// игнорируются (источник истины — <paramref name="wallet"/>), гараж нормализуется.
+    /// </summary>
+    /// <param name="state">Состояние гаража.</param>
+    /// <param name="wallet">Кошелёк игры (предрейсовый хаб или кредиты текущей смены).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="state"/> или <paramref name="wallet"/> равны <see langword="null"/>.</exception>
+    /// <exception cref="InvalidDataException">Если версия схемы несовместима.</exception>
+    public static ShipMarketLedger FromSave(ShipMarketSaveState state, IShipyardWallet wallet)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(wallet);
         if (state.SchemaVersion != ShipMarketSaveState.CurrentSchemaVersion)
         {
             throw new InvalidDataException(string.Create(
@@ -71,7 +87,7 @@ public sealed partial class ShipMarketLedger
         }
 
         int capacity = state.GarageCapacity <= 0 ? ShipMarketGarage.DefaultCapacity : state.GarageCapacity;
-        var ledger = new ShipMarketLedger(state.Credits, capacity)
+        var ledger = new ShipMarketLedger(wallet, capacity)
         {
             _nextCustomNumber = Math.Max(1, state.NextCustomNumber),
         };
@@ -170,6 +186,26 @@ public sealed partial class ShipMarketLedger
         }
     }
 
+    /// <summary>
+    /// Пытается восстановить гараж из JSON поверх общего кошелька игры без исключения
+    /// (legacy-файл гаража; кредиты файла не применяются).
+    /// </summary>
+    /// <param name="json">JSON состояния гаража.</param>
+    /// <param name="wallet">Кошелёк игры.</param>
+    /// <param name="ledger">Восстановленный счёт или <see langword="null"/>.</param>
+    /// <returns><see langword="true"/>, если JSON разобран и версия схемы совместима.</returns>
+    public static bool TryReadJson(string? json, IShipyardWallet wallet, out ShipMarketLedger? ledger)
+    {
+        ledger = null;
+        ArgumentNullException.ThrowIfNull(wallet);
+        if (!ShipMarketSaveState.TryFromJson(json, out ShipMarketSaveState? state) || state is null)
+        {
+            return false;
+        }
+
+        return TryFromSave(state, wallet, out ledger);
+    }
+
     /// <summary>Пытается восстановить счёт из DTO без исключения (несовместимая схема — <see langword="false"/>).</summary>
     /// <param name="state">Состояние гаража.</param>
     /// <param name="ledger">Восстановленный счёт или <see langword="null"/>.</param>
@@ -184,6 +220,34 @@ public sealed partial class ShipMarketLedger
         try
         {
             ledger = FromSave(state);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Пытается восстановить гараж из DTO поверх кошелька игры без исключения
+    /// (несовместимая схема — <see langword="false"/>).
+    /// </summary>
+    /// <param name="state">Состояние гаража.</param>
+    /// <param name="wallet">Кошелёк игры.</param>
+    /// <param name="ledger">Восстановленный счёт или <see langword="null"/>.</param>
+    /// <returns><see langword="true"/>, если состояние совместимо.</returns>
+    public static bool TryFromSave(ShipMarketSaveState? state, IShipyardWallet wallet, out ShipMarketLedger? ledger)
+    {
+        ledger = null;
+        ArgumentNullException.ThrowIfNull(wallet);
+        if (state is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            ledger = FromSave(state, wallet);
             return true;
         }
         catch (InvalidDataException)

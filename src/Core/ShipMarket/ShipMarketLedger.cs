@@ -10,19 +10,24 @@ namespace DarkSpace.Core.ShipMarket;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Счёт верфи в этой фазе отдельный от предрейсового кошелька хаба (<c>GameContext.HubCredits</c>)
-/// и стартует с <see cref="StartingCredits"/>; продажа возвращает <see cref="ShipMarketPricing.SaleFraction"/>
-/// цены приобретения (см. <see cref="ShipMarketPricing.ComputeSaleValue"/>). Состояние сериализуется
-/// в JSON через <see cref="CaptureSave"/> / <see cref="FromSave"/> и совместимо с файловым стором
-/// <see cref="ShipMarketLedgerFileStore"/>.
+/// Кредиты берутся из переданного <see cref="IShipyardWallet"/>: слой игры подключает общий
+/// кошелёк (предрейсовый хаб или кредиты текущей смены), поэтому покупка/продажа/ремонт/сбор
+/// тратят те же кредиты, что и остальная игра. Без кошелька счёт работает автономно
+/// (<see cref="LocalShipyardWallet"/>, стартовый капитал <see cref="StartingCredits"/>).
+/// Продажа возвращает <see cref="ShipMarketPricing.SaleFraction"/> цены приобретения
+/// (см. <see cref="ShipMarketPricing.ComputeSaleValue"/>). Состояние сериализуется в JSON через
+/// <see cref="CaptureSave"/> / <see cref="FromSave(ShipMarketSaveState)"/> и совместимо с файловым
+/// стором <see cref="ShipMarketLedgerFileStore"/>.
 /// </para>
 /// <para>
-/// Все операции транзакционны: при отказе кредиты, гараж и выбор не меняются.
+/// Все операции транзакционны: при отказе кредиты, гараж и выбор не меняются. Списание идёт
+/// через кошелёк: сначала проверяется баланс, затем деньги списываются, затем меняется гараж
+/// (при сбое гаражного шага сумма возвращается).
 /// </para>
 /// </remarks>
 public sealed partial class ShipMarketLedger
 {
-    /// <summary>Стартовый капитал счёта верфи, кредиты.</summary>
+    /// <summary>Стартовый капитал автономного счёта верфи, кредиты.</summary>
     public const double StartingCredits = 26000.0;
 
     /// <summary>Сбор за обновление витрины станции, кредиты.</summary>
@@ -30,18 +35,33 @@ public sealed partial class ShipMarketLedger
 
     private const int FallbackNameLength = ShipyardRules.MaxNameLength;
 
-    /// <summary>Создаёт счёт верфи с указанными кредитами и вместимостью гаража.</summary>
+    private readonly IShipyardWallet _wallet;
+
+    /// <summary>Создаёт автономный счёт верфи с указанными кредитами и вместимостью гаража.</summary>
     /// <param name="credits">Кредиты (отрицательные и нечисловые приравниваются к нулю).</param>
     /// <param name="garageCapacity">Вместимость гаража (клампится в 1..<see cref="ShipMarketGarage.MaxCapacity"/>).</param>
     public ShipMarketLedger(double credits = StartingCredits, int garageCapacity = ShipMarketGarage.DefaultCapacity)
+        : this(new LocalShipyardWallet(credits), garageCapacity)
     {
-        Credits = NormalizeCredits(credits);
+    }
+
+    /// <summary>Создаёт счёт верфи поверх общего кошелька игры.</summary>
+    /// <param name="wallet">Кошелёк, из которого тратятся и в который начисляются кредиты.</param>
+    /// <param name="garageCapacity">Вместимость гаража (клампится в 1..<see cref="ShipMarketGarage.MaxCapacity"/>).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="wallet"/> равен <see langword="null"/>.</exception>
+    public ShipMarketLedger(IShipyardWallet wallet, int garageCapacity = ShipMarketGarage.DefaultCapacity)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        _wallet = wallet;
         Garage = new ShipMarketGarage(garageCapacity);
         _nextCustomNumber = 1;
     }
 
-    /// <summary>Кредиты на счёте верфи.</summary>
-    public double Credits { get; private set; }
+    /// <summary>Кошелёк, которым пользуется счёт верфи.</summary>
+    public IShipyardWallet Wallet => _wallet;
+
+    /// <summary>Кредиты на общем кошельке верфи (живое значение).</summary>
+    public double Credits => _wallet.BalanceCredits;
 
     /// <summary>Гараж приобретённых кораблей.</summary>
     public ShipMarketGarage Garage { get; }
@@ -66,7 +86,7 @@ public sealed partial class ShipMarketLedger
     /// </summary>
     public ShipMarketResult TryPayRefreshFee()
     {
-        if (!CanAfford(RefreshFeeCredits))
+        if (!CanAfford(RefreshFeeCredits) || !Deduct(RefreshFeeCredits))
         {
             double shortfall = Math.Max(0.0, RefreshFeeCredits - Credits);
             return ShipMarketResult.Fail(
@@ -74,7 +94,6 @@ public sealed partial class ShipMarketLedger
                 string.Create(CultureInfo.InvariantCulture, $"Не хватает {shortfall:0} кр. на обновление витрины."));
         }
 
-        Deduct(RefreshFeeCredits);
         return ShipMarketResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"Сбор за обновление витрины: {RefreshFeeCredits:0} кр."));
     }
@@ -133,14 +152,23 @@ public sealed partial class ShipMarketLedger
             Build = ShipyardSystem.CaptureSave(build),
             ConditionPercent = build.HullConditionPercent,
         };
+        // Сначала деньги, затем гараж: при сбое гаражного шага сумма честно возвращается.
+        if (!Deduct(offer.PriceCredits))
+        {
+            double shortfall = Math.Max(0.0, offer.PriceCredits - Credits);
+            return ShipMarketResult.Fail(
+                ShipMarketIssueCode.InsufficientCredits,
+                string.Create(CultureInfo.InvariantCulture, $"Не хватает {shortfall:0} кр. на «{offer.Name}»."));
+        }
+
         if (!Garage.TryAdd(ship))
         {
+            _wallet.Receive(offer.PriceCredits);
             return ShipMarketResult.Fail(
                 ShipMarketIssueCode.GarageFull,
                 string.Create(CultureInfo.InvariantCulture, $"Гараж заполнен ({Garage.Count} / {Garage.Capacity})."));
         }
 
-        Deduct(offer.PriceCredits);
         return ShipMarketResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"Куплен корабль «{offer.Name}» за {offer.PriceCredits:0} кр."),
             ship);
@@ -173,7 +201,7 @@ public sealed partial class ShipMarketLedger
         }
 
         double price = ShipMarketPricing.ComputeCommissionPrice(evaluation.Stats);
-        if (!CanAfford(price))
+        if (!CanAfford(price) || !Deduct(price))
         {
             double shortfall = Math.Max(0.0, price - Credits);
             return ShipMarketResult.Fail(
@@ -202,12 +230,12 @@ public sealed partial class ShipMarketLedger
         };
         if (!Garage.TryAdd(ship))
         {
+            _wallet.Receive(price);
             return ShipMarketResult.Fail(
                 ShipMarketIssueCode.GarageFull,
                 string.Create(CultureInfo.InvariantCulture, $"Гараж заполнен ({Garage.Count} / {Garage.Capacity})."));
         }
 
-        Deduct(price);
         return ShipMarketResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"Сборка «{copy.Name}» принята в гараж за {price:0} кр."),
             ship);
@@ -232,7 +260,7 @@ public sealed partial class ShipMarketLedger
             return ShipMarketResult.Fail(ShipMarketIssueCode.UnknownShip, "Корабль не найден в гараже.");
         }
 
-        Credits = NormalizeCredits(Credits + value);
+        _wallet.Receive(value);
         return ShipMarketResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"Корабль «{ship.Name}» продан за {value:0} кр."),
             ship);
@@ -276,7 +304,7 @@ public sealed partial class ShipMarketLedger
         }
 
         double price = ShipMarketPricing.ComputeRepairPrice(ShipyardSystem.ComputeStats(build), build.HullConditionPercent);
-        if (!CanAfford(price))
+        if (!CanAfford(price) || !Deduct(price))
         {
             double shortfall = Math.Max(0.0, price - Credits);
             return ShipMarketResult.Fail(
@@ -288,6 +316,7 @@ public sealed partial class ShipMarketLedger
         ShipyardOperationResult repaired = ShipyardSystem.SetCondition(build, 100.0);
         if (!repaired.Accepted)
         {
+            _wallet.Receive(price);
             return ShipMarketResult.Fail(ShipMarketIssueCode.InvalidData, repaired.Message, ship);
         }
 
@@ -298,10 +327,10 @@ public sealed partial class ShipMarketLedger
         };
         if (!Garage.Replace(updated))
         {
+            _wallet.Receive(price);
             return ShipMarketResult.Fail(ShipMarketIssueCode.UnknownShip, "Корабль не найден в гараже.", ship);
         }
 
-        Deduct(price);
         return ShipMarketResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"Корпус «{ship.Name}» отремонтирован за {price:0} кр."),
             updated);
@@ -360,12 +389,11 @@ public sealed partial class ShipMarketLedger
         return candidate;
     }
 
-    private void Deduct(double amount)
-    {
-        Credits = NormalizeCredits(Credits - amount);
-    }
+    private bool Deduct(double amount) => _wallet.TrySpend(amount);
 
-    private static double NormalizeCredits(double value)
+    /// <summary>Нормализует денежную сумму: нечисловые и отрицательные значения → 0.</summary>
+    /// <param name="value">Сумма, кредиты.</param>
+    internal static double NormalizeCredits(double value)
     {
         if (!double.IsFinite(value) || value <= 0.0)
         {

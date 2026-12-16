@@ -40,6 +40,9 @@ public partial class SystemFlightView
 
     private async Task FlushExpeditionAsync()
     {
+        // Выход из полёта (в т.ч. загрузка слота) всегда отдаёт верфи предрейсовый кошелёк:
+        // иначе панель после загрузки читала бы кредиты уже освобождённой симуляции.
+        DetachShipyardDockedWallet();
         if (_netMode != NetSessionMode.Off || _loadRequested)
         {
             return;
@@ -62,6 +65,8 @@ public partial class SystemFlightView
     /// </summary>
     private void EnsureSaveHotkeys()
     {
+        // Верфь в доковом хабе должна тратить кредиты смены: подключаем кошелёк до открытия панели.
+        AttachShipyardDockedWallet();
         if (_saveHotkeys is not null || !IsInsideTree())
         {
             return;
@@ -501,7 +506,12 @@ public partial class SystemFlightView
         _checkpointWantedJson = session.PendingWantedJson;
         // Снимок вылазки снимается на потоке симуляции; в фон уходит только запись файла.
         ExpeditionSaveState expedition = _server.CaptureExpeditionSave();
-        return session.CaptureProgress(expedition, snapshot.Credits, meta => FillSaveMetadata(meta, snapshot, reason));
+        // Гараж верфи — аддитивный блок SaveGame.Shipyard: купленные корабли, активный и износ.
+        return session.CaptureProgress(
+            expedition,
+            snapshot.Credits,
+            meta => FillSaveMetadata(meta, snapshot, reason),
+            GameContext.CaptureShipyardSave());
     }
 
     private void FillSaveMetadata(SaveMetadata meta, SimulationSnapshot snapshot, string reason)

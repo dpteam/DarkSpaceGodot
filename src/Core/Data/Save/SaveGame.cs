@@ -47,6 +47,23 @@ public sealed class SaveGame
     /// </remarks>
     public string? Wanted { get; set; }
 
+    /// <summary>
+    /// Гараж верфи и активный корабль — аддитивный блок Phase 2.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Поле необязательное: старые сохранения его не содержат (<c>null</c>), тогда гараж
+    /// восстанавливается из legacy-файла или остаётся пустым. Схема <c>SaveGame</c> не меняется
+    /// (тот же <see cref="CurrentVersion"/>): блок пишется как nullable-свойство, а
+    /// сериализатор опускает <c>null</c>.
+    /// </para>
+    /// <para>
+    /// Кредиты внутри блока — снимок кошелька на момент сохранения; при загрузке источником
+    /// истины остаётся <see cref="PlayerState.Credits"/> (общий кошелёк игры).
+    /// </para>
+    /// </remarks>
+    public ShipMarket.ShipMarketSaveState? Shipyard { get; set; }
+
     /// <summary>Создаёт новое сохранение с настройками по умолчанию.</summary>
     public static SaveGame CreateNew(string playerName, ulong worldSeed) => new()
     {
