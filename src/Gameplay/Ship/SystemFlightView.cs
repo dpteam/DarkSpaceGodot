@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Emotes;
 using DarkSpace.Core.Input;
@@ -251,6 +252,7 @@ public partial class SystemFlightView : Node3D
         _help.Text = _lastHelpText;
         BuildScene();
         BuildStardust();
+        SetupCuriosities();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
 
@@ -1456,6 +1458,7 @@ public partial class SystemFlightView : Node3D
         UpdateSkyMarkers(present);
         UpdatePingMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
+        UpdateCuriosities(present);
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
     }
@@ -1850,6 +1853,11 @@ public partial class SystemFlightView : Node3D
 
         _stationNode.Visible = visible;
         _dustNode.Visible = visible;
+        if (!visible)
+        {
+            SetCuriosityWorldVisible(false);
+        }
+
         _camera.Current = visible;
     }
 
@@ -2039,6 +2047,12 @@ public partial class SystemFlightView : Node3D
         _mapOverlay.Visible = false;
         _systemsHud.Visible = false;
         _warpEffects.Visible = false;
+        if (_curiosityOverlay is not null)
+        {
+            _curiosityOverlay.Visible = false;
+        }
+
+        SetCuriosityWorldVisible(false);
         AudioDirector.SetEngineState(0f, 0f, false, false);
         AudioDirector.SetState(AudioState.None, _worldSeed, 0.25f);
         _audioState = AudioState.None;
@@ -2784,7 +2798,9 @@ public partial class SystemFlightView : Node3D
         _mapOverlay.Snapshot = latest;
         _mapOverlay.Model = _model;
         _mapOverlay.SelectedBody = latest?.TargetBodyIndex ?? 0;
+        _mapOverlay.ClearCuriositySelection();
         _mapOverlay.ClampSelection();
+        ResetCuriosityMapKeyState();
         _mapOverlay.Visible = true;
         Controls.Push(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
@@ -2798,6 +2814,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _mapOpen = false;
+        _mapFilterKeyHeld = false;
         _mapOverlay.Visible = false;
         Controls.Pop(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelClose);
@@ -2813,6 +2830,8 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        HandleCuriosityMapFilterKey();
+
         if (Controls.RepeatPressed(InputAction.UiUp) || Controls.RepeatPressed(InputAction.UiLeft))
         {
             _mapOverlay.SelectNext(-1);
@@ -2827,6 +2846,26 @@ public partial class SystemFlightView : Node3D
 
         if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget))
         {
+            CuriosityInstance? selectedCuriosity = _mapOverlay.SelectedCuriosity;
+            if (selectedCuriosity is not null)
+            {
+                // Контракт TargetBodyIndex не меняется: для аномальной планеты назначаем целью
+                // планету-хозяина, для космического объекта цель не трогаем (только просмотр).
+                if (selectedCuriosity.Kind == CuriosityKind.PlanetAnomaly
+                    && selectedCuriosity.HostBodyIndex >= 0
+                    && selectedCuriosity.HostBodyIndex < _model.BodyCount)
+                {
+                    SendCommand(new SetTargetCommand(1, _commandSequence++, selectedCuriosity.HostBodyIndex));
+                    AudioDirector.PlayUi(UiCue.Confirm);
+                }
+                else
+                {
+                    AudioDirector.PlayUi(UiCue.Click, -6f);
+                }
+
+                return;
+            }
+
             if (_mapOverlay.SelectedBody >= 0 || _mapOverlay.SelectedBody == WorldSimulation.StationTargetIndex)
             {
                 SendCommand(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
@@ -3691,6 +3730,7 @@ public partial class SystemFlightView : Node3D
 
             _stationNode.Visible = false;
             _dustNode.Visible = false;
+            UpdateCuriosityScene(s, FlightRenderBand.Landing, 1.0, true, false);
             return;
         }
 
@@ -3774,6 +3814,7 @@ public partial class SystemFlightView : Node3D
         }
 
         UpdateFlightDockedShip(s, stationVisible);
+        UpdateCuriosityScene(s, band, unitsPerAu, false, orbitBand);
     }
 
     private void UpdateCamera(SimulationSnapshot s, double delta)
@@ -4170,7 +4211,9 @@ public partial class SystemFlightView : Node3D
                 prompt = string.Empty;
             }
 
-            return $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}{prompt}";
+            string targetLine = $"Цель: {body.Planet.Name} · {FlightScaleBands.FormatDistanceAu(distance)}";
+            targetLine = AppendPlanetAnomalyBadge(s.TargetBodyIndex, targetLine);
+            return targetLine + prompt;
         }
 
         return Controls.Format("Цель не выбрана ({target_next})");
@@ -4236,6 +4279,8 @@ public partial class SystemFlightView : Node3D
                 (float)local.strafe, (float)local.forward, (float)local.lift, (float)rel.Length,
                 local.forward > 0, s.TargetBodyIndex == WorldSimulation.StationTargetIndex));
         }
+
+        AddCuriosityBlips(s);
 
         if (landing.Phase == LandingPhase.Descent || landing.Phase == LandingPhase.Takeoff)
         {

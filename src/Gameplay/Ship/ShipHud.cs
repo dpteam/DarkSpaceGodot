@@ -25,13 +25,15 @@ public partial class ShipHud : Control
     /// <param name="Distance">Расстояние до объекта в игровых единицах.</param>
     /// <param name="Ahead">Объект впереди корабля (для отрисовки).</param>
     /// <param name="IsTarget">Объект является текущей целью.</param>
+    /// <param name="IsCuriosity">Блип диковинки космоса (рисуется отдельным цветом/ромбом).</param>
     public readonly record struct ScannerBlip(
         float Right,
         float Forward,
         float Up,
         float Distance,
         bool Ahead,
-        bool IsTarget);
+        bool IsTarget,
+        bool IsCuriosity = false);
 
     /// <summary>Текущая тяга (0..1) для индикатора.</summary>
     public float ThrustLevel;
@@ -84,6 +86,7 @@ public partial class ShipHud : Control
     private const float DashboardHeight = 104f;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
     private static readonly Color Cyan = new(0.0f, 0.9f, 0.9f);
+    private static readonly Color Gold = new(1.0f, 0.82f, 0.32f);
     private static readonly Color PanelBg = new(0.015f, 0.02f, 0.035f, 0.94f);
     private static readonly Color DimGreen = new(0.2f, 0.5f, 0.2f, 0.8f);
 
@@ -338,9 +341,26 @@ public partial class ShipHud : Control
                 blip.Ahead ? center.Y - (nf * ry) : center.Y + ry,
                 sy + 3f, sy + sh - 3f);
 
-            Color col = blip.IsTarget ? Green : Cyan;
+            Color col = blip.IsTarget ? Green : blip.IsCuriosity ? Gold : Cyan;
             float r = blip.IsTarget ? 2.5f : 1.8f;
-            DrawRect(new Rect2(bx - r, by - r, r * 2f, r * 2f), col);
+            if (blip.IsCuriosity)
+            {
+                // Диковинка на сканере — маленький повёрнутый ромбик, чтобы не путалась с планетами.
+                float rr = 2.4f;
+                DrawColoredPolygon(
+                    new[]
+                    {
+                        new Vector2(bx, by - rr),
+                        new Vector2(bx + rr, by),
+                        new Vector2(bx, by + rr),
+                        new Vector2(bx - rr, by),
+                    },
+                    col);
+            }
+            else
+            {
+                DrawRect(new Rect2(bx - r, by - r, r * 2f, r * 2f), col);
+            }
 
             // Высота объекта: короткий штрих вверх или вниз от блипа.
             float up = NormalizeScannerValue(blip.Up);

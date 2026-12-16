@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -222,6 +224,24 @@ public partial class SystemMapOverlay : Control
     /// <summary>Индекс выбранного на карте тела (0..BodyCount-1), либо -1.</summary>
     public int SelectedBody { get; set; }
 
+    /// <summary>Диковинки текущей системы (для маркеров и панели сведений).</summary>
+    public IReadOnlyList<CuriosityInstance> Curiosities { get; set; } = Array.Empty<CuriosityInstance>();
+
+    /// <summary>Журнал открытий сессии (для статуса «открыто/не открыто» и фильтра).</summary>
+    public CuriosityDiscoveryLog? DiscoveryLog { get; set; }
+
+    /// <summary>Текущий фильтр отображения диковинок на карте.</summary>
+    public CuriosityMapFilter Filter { get; set; } = CuriosityMapFilter.All;
+
+    /// <summary>Индекс выбранной диковинки в <see cref="Curiosities"/> или −1, если выбрано тело/станция.</summary>
+    public int SelectedCuriosityIndex { get; set; } = -1;
+
+    /// <summary>Выбранная диковинка или <see langword="null"/>, если выбрано тело/станция.</summary>
+    public CuriosityInstance? SelectedCuriosity
+        => SelectedCuriosityIndex >= 0 && SelectedCuriosityIndex < Curiosities.Count
+            ? Curiosities[SelectedCuriosityIndex]
+            : null;
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -231,55 +251,137 @@ public partial class SystemMapOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
 
+    /// <summary>Снимает выбор диковинки (возврат к телам/станции).</summary>
+    public void ClearCuriositySelection()
+    {
+        SelectedCuriosityIndex = -1;
+    }
+
+    /// <summary>Переключает фильтр диковинок по кругу и корректирует выбор.</summary>
+    public void CycleFilter()
+    {
+        Filter = (CuriosityMapFilter)(((int)Filter + 1) % 4);
+        if (SelectedCuriosityIndex < 0)
+        {
+            return;
+        }
+
+        if (SelectedCuriosity is { } current && MatchesCuriosityFilter(current))
+        {
+            return;
+        }
+
+        List<int> visible = VisibleCuriosityIndices();
+        if (visible.Count > 0)
+        {
+            SelectedCuriosityIndex = visible[0];
+            SelectedBody = -1;
+        }
+        else
+        {
+            SelectedCuriosityIndex = -1;
+            ClampSelection();
+        }
+    }
+
     /// <summary>Сколько слотов выбора: тела системы + станция (если есть).</summary>
     private int SelectableCount => Model is null ? 0 : Model.BodyCount + (Model.HasStation ? 1 : 0);
 
-    private int SelectedSlot()
+    private bool IsCuriosityDiscovered(ulong curiosityId)
+        => DiscoveryLog is not null && DiscoveryLog.IsDiscovered(curiosityId);
+
+    private bool MatchesCuriosityFilter(CuriosityInstance item)
+        => CuriositySession.MatchesFilter(item, DiscoveryLog, Filter);
+
+    private List<int> VisibleCuriosityIndices()
     {
-        if (Model is null)
+        var result = new List<int>(Curiosities.Count);
+        for (int i = 0; i < Curiosities.Count; i++)
         {
-            return -1;
+            if (MatchesCuriosityFilter(Curiosities[i]))
+            {
+                result.Add(i);
+            }
         }
 
-        if (SelectedBody == WorldSimulation.StationTargetIndex && Model.HasStation)
-        {
-            return Model.BodyCount;
-        }
-
-        return SelectedBody >= 0 && SelectedBody < Model.BodyCount ? SelectedBody : -1;
+        return result;
     }
 
-    private void SetSlot(int slot)
-    {
-        if (Model is null)
-        {
-            SelectedBody = -1;
-            return;
-        }
-
-        SelectedBody = slot >= Model.BodyCount ? WorldSimulation.StationTargetIndex : slot;
-    }
-
-    /// <summary>Сдвигает выбор по списку тел и станции (последний слот) с закольцовыванием.</summary>
+    /// <summary>Сдвигает выбор по списку тел, станции и видимых диковинок с закольцовыванием.</summary>
     /// <param name="delta">Шаг выбора: +1 — следующий слот, -1 — предыдущий.</param>
     public void SelectNext(int delta)
     {
-        int count = SelectableCount;
-        if (Model is null || count == 0)
+        if (Model is null)
         {
             SelectedBody = -1;
+            SelectedCuriosityIndex = -1;
             return;
         }
 
-        int current = SelectedSlot();
-        int slot = current < 0 ? 0 : current;
-        int next = ((slot + delta) % count + count) % count;
-        SetSlot(next);
+        int bodyCount = Model.BodyCount;
+        bool hasStation = Model.HasStation;
+        List<int> visible = VisibleCuriosityIndices();
+        int fixedCount = bodyCount + (hasStation ? 1 : 0);
+        int total = fixedCount + visible.Count;
+        if (total == 0)
+        {
+            SelectedBody = -1;
+            SelectedCuriosityIndex = -1;
+            return;
+        }
+
+        int currentSlot = -1;
+        if (SelectedCuriosityIndex >= 0)
+        {
+            int k = visible.IndexOf(SelectedCuriosityIndex);
+            if (k >= 0)
+            {
+                currentSlot = fixedCount + k;
+            }
+        }
+        else if (SelectedBody == WorldSimulation.StationTargetIndex && hasStation)
+        {
+            currentSlot = bodyCount;
+        }
+        else if (SelectedBody >= 0 && SelectedBody < bodyCount)
+        {
+            currentSlot = SelectedBody;
+        }
+
+        int slot = currentSlot < 0 ? 0 : currentSlot;
+        int next = ((slot + delta) % total + total) % total;
+        if (next < bodyCount)
+        {
+            SelectedBody = next;
+            SelectedCuriosityIndex = -1;
+        }
+        else if (hasStation && next == bodyCount)
+        {
+            SelectedBody = WorldSimulation.StationTargetIndex;
+            SelectedCuriosityIndex = -1;
+        }
+        else
+        {
+            int k = next - fixedCount;
+            SelectedCuriosityIndex = visible[k];
+            SelectedBody = -1;
+        }
     }
 
-    /// <summary>Гарантирует, что выбранное тело/станция принадлежит текущей модели.</summary>
+    /// <summary>Гарантирует, что выбранное тело/станция/диковинка принадлежит текущей модели и фильтру.</summary>
     public void ClampSelection()
     {
+        if (SelectedCuriosityIndex >= 0)
+        {
+            if (SelectedCuriosity is { } selected && MatchesCuriosityFilter(selected))
+            {
+                SelectedBody = -1;
+                return;
+            }
+
+            SelectedCuriosityIndex = -1;
+        }
+
         int count = SelectableCount;
         if (Model is null || count == 0)
         {
@@ -327,6 +429,13 @@ public partial class SystemMapOverlay : Control
         DrawInfo(font, model, snapshot);
         DrawFooter(font);
     }
+
+    private static Color CuriosityRarityColor(CuriosityRarity rarity) => rarity switch
+    {
+        CuriosityRarity.Legendary => new Color(1.0f, 0.38f, 0.82f, 1f),
+        CuriosityRarity.Rare => new Color(1.0f, 0.78f, 0.28f, 1f),
+        _ => new Color(0.42f, 0.95f, 0.95f, 1f),
+    };
 
     // ---------------------------------------------------------------------
     // Шапка
@@ -393,11 +502,12 @@ public partial class SystemMapOverlay : Control
         DrawGrid();
 
         Vector2 center = MapCenter;
-        float scale = ComputeScale(model);
+        float scale = ComputeScale(model, Curiosities);
         double time = snapshot.SimTime;
         int targetIndex = snapshot.TargetBodyIndex;
 
         DrawOrbits(model, center, scale, targetIndex);
+        DrawSelectedCuriosityOrbit(center, scale, time);
 
         Rect2 iconBounds = MapRect.Grow(-MapIconInset);
         var planetPoints = new Vector2[model.BodyCount];
@@ -410,6 +520,7 @@ public partial class SystemMapOverlay : Control
         DrawStar(center, model.System.Star);
         DrawPlanets(model, planetPoints, targetIndex);
         DrawStation(model, center, scale, time, iconBounds, targetIndex);
+        DrawCuriosities(center, scale, time, iconBounds);
         DrawShip(snapshot, center, scale, iconBounds);
 
         (Rect2 selectedChip, string selectedText) = LayoutSelectedChip(font, model);
@@ -484,7 +595,7 @@ public partial class SystemMapOverlay : Control
         }
     }
 
-    private static float ComputeScale(StarSystemModel model)
+    private static float ComputeScale(StarSystemModel model, IReadOnlyList<CuriosityInstance> curiosities)
     {
         double maxApoapsis = 1.0;
         for (int i = 0; i < model.BodyCount; i++)
@@ -497,7 +608,134 @@ public partial class SystemMapOverlay : Control
             }
         }
 
+        for (int i = 0; i < curiosities.Count; i++)
+        {
+            if (curiosities[i].Orbit is { } orbit)
+            {
+                double apoapsis = orbit.SemiMajorAxis * (1.0 + orbit.Eccentricity);
+                if (apoapsis > maxApoapsis)
+                {
+                    maxApoapsis = apoapsis;
+                }
+            }
+        }
+
         return ((MapSize * 0.5f) - MapPadding) / (float)maxApoapsis;
+    }
+
+    private void DrawSelectedCuriosityOrbit(Vector2 center, float scale, double time)
+    {
+        if (SelectedCuriosity is not { Orbit: { } orbit } selected)
+        {
+            return;
+        }
+
+        Rect2 clip = MapRect.Grow(-MapInnerInset);
+        var points = new Vector2[OrbitSamples + 1];
+        for (int sample = 0; sample <= OrbitSamples; sample++)
+        {
+            double t = orbit.PeriodSeconds * sample / OrbitSamples;
+            Vector2 point = MapPoint(OrbitalMechanics.PositionAt(orbit, t), center, scale);
+            points[sample] = ClampPoint(point, clip);
+        }
+
+        DrawPolyline(points, OrbitSelectedColor, 1f);
+    }
+
+    private void DrawCuriosities(Vector2 center, float scale, double time, Rect2 iconBounds)
+    {
+        StarSystemModel? model = Model;
+        if (model is null || Curiosities.Count == 0)
+        {
+            return;
+        }
+
+        List<int> visible = VisibleCuriosityIndices();
+        for (int k = 0; k < visible.Count; k++)
+        {
+            int index = visible[k];
+            CuriosityInstance item = Curiosities[index];
+            Vector3D world;
+            if (item.Anchor == CuriosityAnchor.PlanetBody)
+            {
+                if (item.HostBodyIndex < 0 || item.HostBodyIndex >= model.BodyCount)
+                {
+                    continue;
+                }
+
+                world = model.BodyPosition(item.HostBodyIndex, time);
+            }
+            else if (item.Orbit is { } orbit)
+            {
+                world = OrbitalMechanics.PositionAt(orbit, time);
+            }
+            else
+            {
+                continue;
+            }
+
+            Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
+            bool discovered = IsCuriosityDiscovered(item.Id);
+            Color color = CuriosityRarityColor(item.Rarity);
+            bool selected = index == SelectedCuriosityIndex;
+
+            if (item.Kind == CuriosityKind.PlanetAnomaly)
+            {
+                // Аномальная планета: кольцо-аномалия вокруг планеты и ромб-бейдж рядом.
+                DrawArc(
+                    point,
+                    PlanetRadiusLarge + 2.5f,
+                    0f,
+                    Mathf.Tau,
+                    SelectedRingSegments,
+                    discovered ? color : WithAlpha(color, 0.75f),
+                    1.3f);
+                Vector2 badge = point + new Vector2(6f, -6f);
+                DrawCuriosityDiamond(badge, 3.6f, color, discovered);
+            }
+            else
+            {
+                DrawCuriosityDiamond(point, 4.6f, color, discovered);
+            }
+
+            if (selected)
+            {
+                float ringRadius = item.Kind == CuriosityKind.PlanetAnomaly
+                    ? PlanetRadiusLarge + 6.5f
+                    : 8.5f;
+                DrawArc(
+                    point,
+                    ringRadius,
+                    0f,
+                    Mathf.Tau,
+                    SelectedRingSegments,
+                    SelectionColor,
+                    SelectedRingWidth);
+            }
+        }
+    }
+
+    private void DrawCuriosityDiamond(Vector2 center, float radius, Color color, bool discovered)
+    {
+        var points = new[]
+        {
+            center + new Vector2(0f, -radius),
+            center + new Vector2(radius, 0f),
+            center + new Vector2(0f, radius),
+            center + new Vector2(-radius, 0f),
+            center + new Vector2(0f, -radius),
+        };
+        if (discovered)
+        {
+            DrawColoredPolygon(new[] { points[0], points[1], points[2], points[3] }, color);
+            DrawPolyline(points, MarkerOutline, 1.2f);
+            DrawCircle(center, 1.1f, new Color(0.02f, 0.03f, 0.05f, 0.9f));
+        }
+        else
+        {
+            DrawPolyline(points, WithAlpha(color, 0.95f), 1.4f);
+            DrawCircle(center, 1.1f, WithAlpha(color, 0.9f));
+        }
     }
 
     private void DrawOrbits(StarSystemModel model, Vector2 center, float scale, int targetIndex)
@@ -652,11 +890,13 @@ public partial class SystemMapOverlay : Control
 
     private (Rect2 Rect, string Text) LayoutSelectedChip(Font font, StarSystemModel model)
     {
-        string text = SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation
-            ? $"выбрано: станция «{model.Station?.Name ?? "станция"}»"
-            : SelectedBody >= 0 && SelectedBody < model.BodyCount
-                ? $"выбрано: {SelectedBody + 1}. {model.Body(SelectedBody).Planet.Name}"
-                : NoSelectionText;
+        string text = SelectedCuriosity is { } selectedCuriosity
+            ? $"выбрано: ◇ {selectedCuriosity.Name}"
+            : SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation
+                ? $"выбрано: станция «{model.Station?.Name ?? "станция"}»"
+                : SelectedBody >= 0 && SelectedBody < model.BodyCount
+                    ? $"выбрано: {SelectedBody + 1}. {model.Body(SelectedBody).Planet.Name}"
+                    : NoSelectionText;
         float maxTextWidth = MapSize - (2 * MapChipMargin) - (2 * ChipPaddingX);
         text = FitText(font, text, maxTextWidth, SelectedTagFontSize);
         int chipWidth = Mathf.CeilToInt(Measure(font, text, SelectedTagFontSize)) + (2 * ChipPaddingX);
@@ -829,11 +1069,46 @@ public partial class SystemMapOverlay : Control
             stationField,
         };
 
-        // ----- Блок 2: выбранное тело -----
+        // ----- Блок 2: выбранное тело / диковинка -----
         var selectedFields = new List<InfoField>();
         InfoField? selectedTitleField = null;
         InfoField? resourcesField = null;
-        if (SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation && model.Station is { } selectedStation)
+        InfoField? curiosityDescriptionField = null;
+        if (SelectedCuriosity is { } selectedCuriosity)
+        {
+            bool discovered = IsCuriosityDiscovered(selectedCuriosity.Id);
+            Vector3D world = ResolveCuriosityWorld(model, selectedCuriosity, snapshot.SimTime);
+            double distance = (world - snapshot.Position).Length;
+            selectedTitleField = new InfoField(
+                string.Empty,
+                FormatInvariant($"◇ {selectedCuriosity.Name}"),
+                SelectionColor,
+                2,
+                truncatable: true);
+            selectedFields.Add(selectedTitleField);
+            selectedFields.Add(new InfoField(
+                "Тип: ",
+                CuriosityUiText.FormatTypeLine(selectedCuriosity),
+                TextMain,
+                2,
+                truncatable: true));
+            selectedFields.Add(new InfoField("Редкость: ", CuriosityUiText.FormatRarityLine(selectedCuriosity), TextMain, 1));
+            selectedFields.Add(new InfoField(
+                "Статус: ",
+                CuriosityUiText.FormatStatusLabel(discovered),
+                discovered ? Green : TextDim,
+                1));
+            selectedFields.Add(new InfoField("Дистанция: ", FlightScaleBands.FormatDistanceAu(distance), TextMain, 1));
+            curiosityDescriptionField = new InfoField(
+                "Описание: ",
+                selectedCuriosity.Description,
+                TextMain,
+                3,
+                truncatable: true,
+                droppable: true);
+            selectedFields.Add(curiosityDescriptionField);
+        }
+        else if (SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation && model.Station is { } selectedStation)
         {
             double stationDistance = model.DistanceToStation(snapshot.Position, snapshot.SimTime);
             int hostIndex = Math.Clamp(selectedStation.HostBodyIndex, 0, Math.Max(0, model.BodyCount - 1));
@@ -981,7 +1256,8 @@ public partial class SystemMapOverlay : Control
         // до одной строки, затем при необходимости убираем ресурсы и статус стыковки.
         while (CountWrappedLines(font, systemFields, selectedFields, shipFields, contentWidth) > MaxInfoContentLines)
         {
-            if (TruncateField(resourcesField)
+            if (TruncateField(curiosityDescriptionField)
+                || TruncateField(resourcesField)
                 || TruncateField(dockedField)
                 || TruncateField(stationField)
                 || TruncateField(systemNameField)
@@ -990,6 +1266,7 @@ public partial class SystemMapOverlay : Control
                 || DropField(supercruiseField)
                 || DropField(autoNavField)
                 || DropField(cascadeField)
+                || DropField(curiosityDescriptionField)
                 || DropField(resourcesField)
                 || DropField(dockedField))
             {
@@ -1132,7 +1409,8 @@ public partial class SystemMapOverlay : Control
             new Vector2(HeaderRight, FooterSeparatorY),
             FooterLine,
             1f);
-        string hint = FitText(font, Controls.MapHint(), HeaderRight - HeaderLeft, FooterFontSize);
+        string hint = BuildFooterHint();
+        hint = FitText(font, hint, HeaderRight - HeaderLeft, FooterFontSize);
         DrawString(
             font,
             new Vector2(HeaderLeft, FooterBaseline),
@@ -1141,6 +1419,36 @@ public partial class SystemMapOverlay : Control
             -1f,
             FooterFontSize,
             Green);
+    }
+
+    private string BuildFooterHint()
+    {
+        if (Curiosities.Count == 0)
+        {
+            return Controls.MapHint();
+        }
+
+        string filter = CuriosityUiText.FormatMapFilterLabel(Filter);
+        if (SelectedCuriosity is { } selected)
+        {
+            string targetHint = selected.Kind == CuriosityKind.PlanetAnomaly
+                ? "Enter/T — цель планеты-хозяина   "
+                : string.Empty;
+            return "↑↓ / W S — выбор   " + targetHint + "F — фильтр: " + filter + "   Tab/Esc — назад";
+        }
+
+        return Controls.MapHint() + "  ·  F — фильтр: " + filter;
+    }
+
+    private static Vector3D ResolveCuriosityWorld(StarSystemModel model, CuriosityInstance item, double time)
+    {
+        if (item.Anchor == CuriosityAnchor.PlanetBody)
+        {
+            int host = Math.Clamp(item.HostBodyIndex, 0, Math.Max(0, model.BodyCount - 1));
+            return model.BodyCount > 0 ? model.BodyPosition(host, time) : Vector3D.Zero;
+        }
+
+        return item.Orbit is { } orbit ? OrbitalMechanics.PositionAt(orbit, time) : Vector3D.Zero;
     }
 
     // ---------------------------------------------------------------------
