@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **3452 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **3577 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,15 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Религии, культы и верования Phase 0 — 2026-12-16
+
+- **`e428b7c`:** `src/Core/Religion/**` — 12 архетипов религий, пантеоны/догматы/табу/праздники,
+  `ReligionOrgGenerator` (ранги, десятина/казна/земли, влияние/союзы/конфликты, святость/коррупция,
+  `WantedFaithPolicy`), `RitualSystem`/`ReligionCalendar` (11 обрядов, год 360 дней, инквизиция),
+  `FaithProfile`/`FaithReactionRules` (набожность/сомнения/ересь, эффекты на рынок/миссии/розыск/укрытие),
+  `ReligionRelations`/`ReligionEventGenerator` (схизмы/проповеди/слухи), `ReligionState`/JSON schema 1;
+  125 тестов; `docs/religion-phase0.md`.
 
 #### Алхимия и процедурные ресурсы Phase 0 — 2026-12-16
 
