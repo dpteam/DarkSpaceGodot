@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Emotes;
+using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.Station;
+using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -39,6 +42,13 @@ public partial class StationHubView
 
     /// <summary>Сколько удалённых игроков сейчас отображается в хабе.</summary>
     public int RemotePlayerCount => _remotePlayerNodes.Count;
+
+    /// <summary>
+    /// Текущая внешность локального игрока (<see cref="PlayerProfileStore.Current"/>) — готова
+    /// для будущей передачи в <c>hub_presence</c> (JSON <see cref="PilotAppearance.ToJson"/>) и
+    /// применения к ригам удалённых игроков через <see cref="PilotRigAppearance"/>.
+    /// </summary>
+    public PilotAppearance LocalPlayerAppearance => PlayerProfileStore.Current;
 
     private void BuildRemotePlayers()
     {

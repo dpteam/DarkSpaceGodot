@@ -272,6 +272,7 @@ public partial class StationHubView : Node3D
     public override void _ExitTree()
     {
         // Режим мыши — зона ответственности autoload'а Controls (контекстный стек).
+        DarkSpace.UI.Menus.PlayerProfileStore.Changed -= OnPlayerProfileChanged;
     }
 
     private void EnsureGuidePanel()
@@ -365,6 +366,7 @@ public partial class StationHubView : Node3D
 
         BuildProceduralData();
         ApplyProceduralVisuals();
+        ApplyPlayerAppearance();
         ResetForSpawn("start");
         SetupFanCompanion(worldSeed, _fanSystemIndex);
 

@@ -25,6 +25,18 @@ public static class PlayerProfileStore
 
     private static readonly object Sync = new();
     private static PilotProfileFileStore? _store;
+    private static int _revision;
+
+    /// <summary>
+    /// Событие изменения профиля пилота: поднимается после <see cref="Replace"/>,
+    /// <see cref="ResetToDefault"/> и <see cref="Reload"/> (в том числе при правке в редакторе).
+    /// Сцены (хаб, интерьер корабля, поверхность) перечитывают <see cref="Current"/> и обновляют
+    /// модель локального игрока. Обработчики вызываются в главном потоке.
+    /// </summary>
+    public static event Action? Changed;
+
+    /// <summary>Номер версии профиля в текущем процессе (увеличивается при каждом изменении).</summary>
+    public static int Revision => _revision;
 
     /// <summary>Общий файловый стор профиля (ленивая загрузка с диска при первом обращении).</summary>
     public static PilotProfileFileStore Store
@@ -68,10 +80,18 @@ public static class PlayerProfileStore
 
     /// <summary>Заменяет текущий профиль нормализованной копией и помечает его изменённым.</summary>
     /// <param name="appearance">Новая внешность пилота.</param>
-    public static void Replace(PilotAppearance appearance) => Store.Replace(appearance);
+    public static void Replace(PilotAppearance appearance)
+    {
+        Store.Replace(appearance);
+        NotifyChanged();
+    }
 
     /// <summary>Сбрасывает профиль к пресету «Пилот» и помечает его изменённым.</summary>
-    public static void ResetToDefault() => Store.ResetToDefault();
+    public static void ResetToDefault()
+    {
+        Store.ResetToDefault();
+        NotifyChanged();
+    }
 
     /// <summary>Продвигает дебаунс сохранения; вызывается из <c>_Process</c> редактора.</summary>
     /// <param name="delta">Кадровое время, с.</param>
@@ -93,6 +113,17 @@ public static class PlayerProfileStore
         }
 
         EnsureLoaded();
+        NotifyChanged();
+    }
+
+    /// <summary>
+    /// Поднимает <see cref="Changed"/> и увеличивает <see cref="Revision"/>; вызывается после
+    /// любого изменения профиля (не только записи на диск).
+    /// </summary>
+    public static void NotifyChanged()
+    {
+        _revision++;
+        Changed?.Invoke();
     }
 
     /// <summary>
