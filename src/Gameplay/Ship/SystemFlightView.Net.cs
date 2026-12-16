@@ -58,7 +58,8 @@ public partial class SystemFlightView
         // Нейтральные команды сброса (0,0,0) при открытии панелей/чате не считаем попыткой
         // управления и не показываем по ним подсказку.
         bool neutral = command is MoveCommand { Forward: 0.0, Strafe: 0.0, Lift: 0.0 }
-            or RotateCommand { Pitch: 0.0, Yaw: 0.0, Roll: 0.0 };
+            or RotateCommand { Pitch: 0.0, Yaw: 0.0, Roll: 0.0 }
+            or SurfaceMoveCommand { Input: { MoveX: 0.0, MoveForward: 0.0, JumpPressed: false } };
         if (!neutral)
         {
             ShowRoleDeniedHint(type);
@@ -78,7 +79,7 @@ public partial class SystemFlightView
         bool freeAccess = _netSession.FreeAccess;
         bool flightControl = type is CommandType.Move or CommandType.Rotate or CommandType.SetSupercruise
             or CommandType.SetCascadeDrive or CommandType.SetAutoNavigate or CommandType.Dock
-            or CommandType.DockStation or CommandType.TakeOff;
+            or CommandType.DockStation or CommandType.TakeOff or CommandType.Expedition or CommandType.SurfaceMove;
         string key = $"{role}|{freeAccess}|{(flightControl ? "flight" : "other")}";
         if (string.Equals(_roleHintKey, key, StringComparison.Ordinal))
         {

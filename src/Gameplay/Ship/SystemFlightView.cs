@@ -260,6 +260,7 @@ public partial class SystemFlightView : Node3D
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
         SetupSurfaceUi();
+        SetupInventory();
 
         if (_netMode != NetSessionMode.Off)
         {
@@ -683,12 +684,11 @@ public partial class SystemFlightView : Node3D
 
     private void StartLocalHost()
     {
-        ulong worldSeed = GameContext.GetOrCreate().WorldSeed;
+        GameSession session = GameContext.GetOrCreate();
+        ulong worldSeed = session.WorldSeed;
         _worldSeed = worldSeed;
         int? pendingOfferIndex = GameContext.ConsumePendingMissionOffer();
         PreRunHubState hubState = GameContext.ConsumeHubStateForFlight();
-        bool hasHubState = hubState.Credits < WorldSimulation.StartingCredits - 1e-9
-            || hubState.Buffet.OrdersHere + hubState.Buffet.OrdersTakeaway > 0;
 
         _commandSequence = 0;
         _accumulator = 0.0;
@@ -718,7 +718,7 @@ public partial class SystemFlightView : Node3D
         ResetNetworkPresentationState();
 
         // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
-        GalaxyData galaxy = GameContext.GetOrCreate().GetGalaxy(0);
+        GalaxyData galaxy = session.GetGalaxy(0);
         int systemIndex = 0;
         for (int s = 0; s < galaxy.StarCount; s++)
         {
@@ -737,18 +737,13 @@ public partial class SystemFlightView : Node3D
         // иначе (система 0 без станции) доска станции — это доска системы станции, и контракт
         // принимается AcceptMissionCommand на первом же тике.
         bool initialInConstructor = pendingOfferIndex.HasValue && systemIndex == 0;
-        _server = initialInConstructor
-            ? new GameServer(
-                worldSeed,
-                runIndex: 0,
-                initialMissionOfferIndex: pendingOfferIndex,
-                startingCredits: hasHubState ? hubState.Credits : null,
-                initialBuffet: hasHubState ? hubState.Buffet : null)
-            : new GameServer(
-                worldSeed,
-                runIndex: 0,
-                startingCredits: hasHubState ? hubState.Credits : null,
-                initialBuffet: hasHubState ? hubState.Buffet : null);
+        _server = new GameServer(
+            worldSeed,
+            runIndex: 0,
+            initialMissionOfferIndex: initialInConstructor ? pendingOfferIndex : null,
+            startingCredits: hubState.Credits,
+            initialBuffet: hubState.Buffet,
+            initialExpedition: session.InitialExpedition);
         _server.FlightMode = Controls.Settings.FlightProfile.ToFlightMode();
         if (!initialInConstructor)
         {
@@ -1467,6 +1462,7 @@ public partial class SystemFlightView : Node3D
         _lastPresentSnapshot = present;
         UpdateRoleControlHint();
         HandleLandingPhaseTransitions(present);
+        SyncExpedition(currentSnapshot);
         if (_surfaceWalking)
         {
             // Прогулка по поверхности: симуляция/смена продолжают идти (в соло и у хоста),
@@ -1513,7 +1509,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
-        || EmoteWheelOpen || PingWheelOpen
+        || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
     /// <summary>
@@ -1582,6 +1578,11 @@ public partial class SystemFlightView : Node3D
 
             default:
                 _server.Step(dt);
+                if (_client.Latest is { } snapshot)
+                {
+                    CheckpointExpedition(snapshot);
+                }
+
                 break;
         }
     }
@@ -2054,9 +2055,10 @@ public partial class SystemFlightView : Node3D
     }
 
     /// <summary>Выход в главное меню через портал с заморозкой текущего кадра.</summary>
-    private void LeaveToMenu()
+    private async void LeaveToMenu()
     {
         _leaving = true;
+        await FlushExpeditionAsync();
         _pauseOpen = false;
         ResetSurfaceForEnding();
         _surfaceWorld?.Clear();
@@ -2233,7 +2235,7 @@ public partial class SystemFlightView : Node3D
     /// Завершает игру: в сети сначала корректно закрывает комнату/клиента, затем сохраняет настройки
     /// и выходит через короткий таймер (тот же приём, что в главном меню).
     /// </summary>
-    private void RequestQuit()
+    private async void RequestQuit()
     {
         if (_quitting || _leaving)
         {
@@ -2242,6 +2244,7 @@ public partial class SystemFlightView : Node3D
 
         _quitting = true;
         _leaving = true;
+        await FlushExpeditionAsync();
         _pauseOpen = false;
         ResetSurfaceForEnding();
         ClosePhotoMode(playSound: false);
@@ -2443,6 +2446,14 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        if (_surfaceWalking && @event is InputEventKey { Pressed: true, Echo: false } key
+            && key.PhysicalKeycode is >= Key.Key1 and <= Key.Key4)
+        {
+            SendExpeditionAction(ExpeditionAction.QuickUse, (int)key.PhysicalKeycode - (int)Key.Key1);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (@event is InputEventMouseMotion motion)
         {
             if (_surfaceWalking)
@@ -2460,6 +2471,11 @@ public partial class SystemFlightView : Node3D
 
     private void HandleCommands(double delta)
     {
+        if (_inventoryPanel.IsOpen)
+        {
+            return;
+        }
+
         if (_netDisconnected || (_crewOverlay is { } crewOverlay && (crewOverlay.ChatOpen || crewOverlay.DisconnectModalVisible)))
         {
             return;
@@ -2525,6 +2541,14 @@ public partial class SystemFlightView : Node3D
         bool destroyed = latest?.Destroyed ?? false;
         bool landingActive = phase != LandingPhase.None;
 
+        if (Controls.PressedOnce(InputAction.Inventory)
+            || (_surfaceWalking && Controls.LastDevice != InputDeviceKind.KeyboardMouse
+                && Controls.PressedOnce(InputAction.FlightSupercruise)))
+        {
+            OpenInventory();
+            return;
+        }
+
         if (_netMode != NetSessionMode.Off && _crewOverlay is not null
             && Controls.PressedOnce(InputAction.FlightChat))
         {
@@ -2587,7 +2611,7 @@ public partial class SystemFlightView : Node3D
                     || Controls.PressedOnce(InputAction.FlightContext);
                 if (interact)
                 {
-                    EnterSurfaceWalk();
+                    SendExpeditionAction(ExpeditionAction.ExitShip);
                     return;
                 }
 
@@ -3249,6 +3273,10 @@ public partial class SystemFlightView : Node3D
                 OpenComputerPanel(latest);
                 break;
 
+            case PaletteCommand.Inventory:
+                OpenInventory();
+                break;
+
             case PaletteCommand.Guide:
                 OpenGuidePanel();
                 break;
@@ -3304,7 +3332,7 @@ public partial class SystemFlightView : Node3D
 
         if (phase == LandingPhase.Landed)
         {
-            EnterSurfaceWalk();
+            SendExpeditionAction(ExpeditionAction.ExitShip);
             return;
         }
 

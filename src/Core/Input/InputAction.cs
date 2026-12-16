@@ -98,6 +98,9 @@ public enum InputAction
 
     /// <summary>Прогулка внутри корабля в полёте/доке (выйти из кокпита и вернуться).</summary>
     ShipInterior,
+
+    /// <summary>Личный рюкзак, склад корабля и изготовление предметов.</summary>
+    Inventory,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -179,6 +182,7 @@ public static class InputActionNames
         InputAction.FlightPing => "flight_ping",
         InputAction.PhotoMode => "photo_mode",
         InputAction.ShipInterior => "ship_interior",
+        InputAction.Inventory => "inventory",
         _ => action.ToString().ToLowerInvariant(),
     };
 

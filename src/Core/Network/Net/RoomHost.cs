@@ -1517,9 +1517,10 @@ public sealed class RoomHost : IDisposable
 
             if (_phase == RoomPhase.Playing && _simulation is not null && (session.Role == NetRole.Pilot || _freeAccess))
             {
-                // Сбрасываем активные органы управления ушедшего, чтобы корабль не «залип» с тягой.
+                // Ушедший пилот не должен оставлять корабль под тягой или персонажа в беге.
                 _simulation.Enqueue(new MoveCommand(playerId, 0, 0.0, 0.0, 0.0));
                 _simulation.Enqueue(new RotateCommand(playerId, 0, 0.0, 0.0, 0.0));
+                _simulation.Enqueue(new SurfaceMoveCommand(playerId, 0, default));
             }
 
             _arcade.Disconnect(playerId);

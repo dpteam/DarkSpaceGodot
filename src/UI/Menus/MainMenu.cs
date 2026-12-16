@@ -1166,10 +1166,10 @@ public partial class MainMenu : Control
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
 
-            GameContext.StartNew(save.World.WorldSeed);
             Log.Info("MainMenu", $"Продолжение игры. Игрок «{save.Metadata.PlayerName}».");
             if (networkSession)
             {
+                GameContext.StartNew(save.World.WorldSeed);
                 // Сетевая сессия продолжает стартовать сразу в полёт (лобби/комната не меняются).
                 if (!_warp.SwapSceneAndRelease(GameScene, WarpOverlay.DefaultRelease))
                 {
@@ -1179,6 +1179,7 @@ public partial class MainMenu : Control
             else
             {
                 // Одиночное «Продолжить» идёт тем же путём, что «Новая игра»: сначала 3D-хаб станции.
+                GameContext.ContinueOffline(save);
                 ulong seed = save.World.WorldSeed;
                 (string stationName, PlanetType planetType, int systemIndex) = ResolveHubPlace(seed);
                 StartHub(seed, stationName, planetType, systemIndex, fromContinue: true);

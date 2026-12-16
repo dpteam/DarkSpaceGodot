@@ -15,11 +15,29 @@ namespace DarkSpace.Gameplay;
 /// </remarks>
 public sealed class GameSession
 {
+    private SaveGame? _progress;
+
     /// <summary>Мировой сид текущей вселенной.</summary>
     public ulong WorldSeed { get; }
 
     /// <summary>Менеджер сохранений сессии.</summary>
     public SaveManager SaveManager { get; }
+
+    /// <summary>Снаряжение пилота для старта одиночного рейса после «Продолжить».</summary>
+    public ExpeditionSaveState? InitialExpedition => _progress?.Expedition;
+
+    internal void RestoreProgress(SaveGame save) => _progress = save;
+
+    // Вызывается последовательно из локального полёта. Не теряем остальные поля ранее загруженного сейва.
+    internal async Task SaveExpeditionAsync(ExpeditionSaveState expedition, double credits)
+    {
+        SaveGame save = _progress ?? SaveGame.CreateNew("Пилот без имени", WorldSeed);
+        save.Expedition = expedition;
+        save.Player.Credits = credits;
+        save.Player.Health = expedition.Inventory.Survival!.Health;
+        await SaveManager.SaveAsync(save, newWorld: _progress is null).ConfigureAwait(false);
+        _progress = save;
+    }
 
     /// <summary>
     /// Создаёт новую игровую сессию.

@@ -1,5 +1,7 @@
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Inventory;
+using DarkSpace.Core.Network;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
@@ -55,6 +57,91 @@ public sealed class SaveManagerTests : IDisposable
         await manager.SaveAsync(SaveGame.CreateNew("Второй", 1));
 
         Assert.Single(manager.ListBackups());
+    }
+
+    /// <summary>После «Продолжить» сервер получает прежние слоты, скафандр и маски выработки без повторной выдачи.</summary>
+    [Fact]
+    public async Task Expedition_ContinuesAtStationWithLootAndDepletedSites()
+    {
+        var manager = new SaveManager(_directory);
+        var kit = StarterKit.CreateNewGame();
+        Assert.True(kit.Personal.Remove(1, 1).Success);
+        Assert.True(kit.Personal.EquipQuickSlot(2, 3).Success);
+        Assert.True(kit.Personal.Add(ItemDefs.CopperId, 2).Success);
+        Assert.True(kit.Personal.MoveSlot(1, 8, 2).Success);
+        Assert.True(kit.ShipHold.TryAdd(ItemDefs.IronOreId, 4).Success);
+        kit.Survival.Health = 79.5;
+        kit.Survival.OxygenSeconds = 150.25;
+        kit.Survival.SuitEnergy = 48;
+        kit.Survival.RadiationDose = 23;
+        kit.Survival.EvacuationCount = 1;
+        var save = SaveGame.CreateNew("Пилот", 42);
+        save.Player.Credits = 1245;
+        save.Expedition = new ExpeditionSaveState
+        {
+            Inventory = kit.CaptureSave(),
+            DepletedSites = new() { [ulong.MaxValue] = 0b101, [7] = 0b110 },
+        };
+        await manager.SaveAsync(save);
+        var loaded = Assert.IsType<SaveGame>((await manager.LoadAsync()).Save);
+        var server = new GameServer(loaded.World.WorldSeed, startingCredits: loaded.Player.Credits,
+            initialExpedition: loaded.Expedition);
+        ExpeditionSaveState restored = server.CaptureExpeditionSave();
+        Assert.Equal(kit.ToJson(), InventorySaveState.ToJson(restored.Inventory));
+        Assert.Equal(save.Expedition.DepletedSites, restored.DepletedSites);
+        Assert.Equal(save.Player.Credits, server.CurrentSnapshot.Credits);
+        Assert.False(server.CurrentSnapshot.Expedition.Outside);
+    }
+
+    /// <summary>Быстрые записи инвентаря не вытесняют сохранение предыдущего мира.</summary>
+    [Fact]
+    public async Task NewWorld_ArchivesPreviousGameSeparatelyFromAutosaveRotation()
+    {
+        var manager = new SaveManager(_directory, maxBackups: 1);
+        await manager.SaveAsync(SaveGame.CreateNew("Старый", 42));
+        var next = SaveGame.CreateNew("Новый", 77);
+        await manager.SaveAsync(next, newWorld: true);
+        await manager.SaveAsync(next);
+
+        string archive = Path.Combine(_directory, SaveManager.PreviousWorldsDirectoryName);
+        string oldFile = Assert.Single(Directory.GetFiles(archive));
+        Assert.Equal(42UL, SaveSerializer.FromJson(await File.ReadAllTextAsync(oldFile))!.World.WorldSeed);
+        Assert.Equal(77UL, (await manager.LoadAsync()).Save!.World.WorldSeed);
+    }
+
+    /// <summary>Старый формат не использовал слоты, поэтому он получает обычный стартовый комплект.</summary>
+    [Fact]
+    public async Task Expedition_V1PreservesLegacyPlayerAndStartsWithFreshKit()
+    {
+        var manager = new SaveManager(_directory);
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(manager.SavePath, """
+            {"Version":1,"Player":{"Credits":875,"Inventory":{"Лёд":7}},"World":{"WorldSeed":42}}
+            """);
+        var migrated = Assert.IsType<SaveGame>((await manager.LoadAsync()).Save);
+        Assert.Equal(SaveGame.CurrentVersion, migrated.Version);
+        Assert.Equal(875, migrated.Player.Credits);
+        Assert.Equal(7, migrated.Player.Inventory["Лёд"]);
+        Assert.Null(migrated.Expedition);
+        var server = new GameServer(migrated.World.WorldSeed, initialExpedition: migrated.Expedition);
+        var kit = InventorySystem.FromSave(server.CaptureExpeditionSave().Inventory);
+        Assert.Equal(1, kit.Personal.Container.CountOf(ItemDefs.MultitoolMkIId));
+    }
+
+    /// <summary>Повреждённая схема не должна тихо заменять рюкзак новым.</summary>
+    [Fact]
+    public async Task Expedition_BrokenSchemaRecoversBackup()
+    {
+        var manager = new SaveManager(_directory);
+        var save = SaveGame.CreateNew("Пилот", 42);
+        save.Expedition = new ExpeditionSaveState { Inventory = StarterKit.CreateNewGame().CaptureSave() };
+        await manager.SaveAsync(save);
+        await manager.CreateBackupAsync();
+        save.Expedition.Inventory.SchemaVersion++;
+        await File.WriteAllTextAsync(manager.SavePath, SaveSerializer.ToJson(save));
+        SaveLoadResult recovered = await manager.LoadAsync();
+        Assert.Equal(SaveLoadStatus.Recovered, recovered.Status);
+        Assert.Equal(InventorySaveState.CurrentSchemaVersion, recovered.Save!.Expedition!.Inventory.SchemaVersion);
     }
 
     [Fact]

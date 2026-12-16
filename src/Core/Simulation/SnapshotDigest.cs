@@ -20,6 +20,7 @@ public static class SnapshotDigest
 {
     /// <summary>
     /// Идентификатор схемы канонизации; изменения формата требуют новой версии и review golden.
+    /// v9: состояние вылазки <c>Expedition</c> (рюкзак, трюм, скафандр, прогулка и добыча).
     /// v8: поле буфета <c>Buffet</c> (<c>SpentCredits</c>, <c>OrdersHere</c>, <c>OrdersTakeaway</c>,
     /// <c>OrdersByItem</c>, <c>TakeawayItems</c>); по-прежнему 12 знаков после запятой (1e-12 AU ≈ 0.15 м).
     /// v7: поля систем полёта (<c>SpeedMode</c>, <c>CascadeDrive</c>, <c>AutoNav</c>); по-прежнему 12 знаков
@@ -28,7 +29,7 @@ public static class SnapshotDigest
     /// <c>Reputation</c>, <c>TradeCargoCapacity</c>); по-прежнему 12 знаков после запятой (1e-12 AU ≈ 0.15 м).
     /// v5: реалистичный масштаб AU/κ-сжатие, поле <c>Landing</c> в снимке, 12 знаков после запятой.
     /// </summary>
-    public const string FormatVersion = "darkspace-snapshot-v8";
+    public const string FormatVersion = "darkspace-snapshot-v9";
 
     /// <summary>
     /// Сколько знаков после запятой сохраняется у вещественных чисел снимка (12: квант 1e-12 AU ≈ 0.15 м).

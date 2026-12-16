@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using DarkSpace.Core.Inventory;
+using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Surface;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Landing;
@@ -23,6 +26,18 @@ public partial class SurfaceHudOverlay : Control
 
     /// <summary>Активен ли HUD прогулки (в кокпите/полёте скрыт).</summary>
     public bool Active { get; set; }
+
+    /// <summary>Снимок пилота и приборов скафандра.</summary>
+    public ExpeditionSnapshot? Expedition { get; set; }
+
+    /// <summary>Площадка для локатора доступных находок.</summary>
+    public SurfaceLayout? Site { get; set; }
+
+    /// <summary>Курс камеры в радианах, верх локатора совпадает с направлением взгляда.</summary>
+    public double CameraYaw { get; set; }
+
+    /// <summary>Клавиши рюкзака с учётом устройства ввода.</summary>
+    public string PackHint { get; set; } = string.Empty;
 
     /// <summary>Строка состояния поверхности (планета, координаты, гравитация, температура, высота, скорость).</summary>
     public string StatusLine { get; set; } = string.Empty;
@@ -87,6 +102,11 @@ public partial class SurfaceHudOverlay : Control
 
         DrawStatus(font);
         DrawTopRight(font);
+        if (Expedition is { Outside: true } expedition && Site is not null)
+        {
+            DrawSuit(font, expedition);
+            DrawLocator(font, Site, expedition);
+        }
         DrawCrosshair(font);
         DrawPrompt(font);
         DrawToast(font);
@@ -130,6 +150,92 @@ public partial class SurfaceHudOverlay : Control
         {
             DrawTextRight(font, 630.0f, 37.0f, CollectedLine, 9, ColCyanBright);
         }
+    }
+
+    private void DrawSuit(Font font, ExpeditionSnapshot expedition)
+    {
+        SurvivalSnapshot suit = expedition.Survival;
+        ContainerSnapshot pack = expedition.Personal;
+        DrawRect(new Rect2(8, 388, 624, 64), WithA(ColDark, 0.84f));
+        DrawMeter(font, 18, "ЗДОРОВЬЕ", $"{suit.Health:0}", suit.Health / SurvivalState.MaxHealthValue);
+        DrawMeter(font, 170, suit.AirConverterActive ? "КОНВЕРТОР" : "O2  БАЛЛОН",
+            SurfaceHudFormatter.TimeRemaining(suit.OxygenSeconds), suit.OxygenSeconds / suit.MaxOxygenSeconds);
+        DrawMeter(font, 322, "ЭНЕРГИЯ", $"{suit.SuitEnergy:0}", suit.SuitEnergy / suit.MaxSuitEnergy);
+        DrawMeter(font, 474, "РЮКЗАК", $"{pack.WeightKg:0.#}/{pack.MaxWeightKg:0.#} кг",
+            pack.WeightKg / pack.MaxWeightKg, load: true);
+        DrawText(font, 18, 442, PackHint, 10, ColCyanBright);
+        if (expedition.Environment is { } env)
+        {
+            string weather = env.Weather switch
+            {
+                WeatherKind.DustStorm => "Пыльная буря",
+                WeatherKind.Snowstorm => "Метель",
+                WeatherKind.Rain => "Дождь",
+                WeatherKind.AcidRain => "Кислотный дождь",
+                WeatherKind.AshFall => "Пеплопад",
+                WeatherKind.ToxicFog => "Ядовитый туман",
+                WeatherKind.RadiationBurst => "Радиационная буря",
+                WeatherKind.ExoticAnomaly => "Аномалия",
+                _ => "Ясно",
+            };
+            bool danger = env.ToxicityLevel > 0 || suit.RadiationDose > SurvivalSystem.RadiationDoseDamageThreshold;
+            string exposure = $"{weather}  ·  {env.PressureKPa:0.#} кПа  ·  Токсины {env.ToxicityLevel:P0}  ·  Доза {suit.RadiationDose:0.#}";
+            DrawTextRight(font, 620, 442, exposure, 9, danger ? ColAmber : ColHudText);
+        }
+    }
+
+    private void DrawMeter(Font font, int x, string name, string value, double fraction, bool load = false)
+    {
+        const int width = 138;
+        float fill = Mathf.Clamp((float)fraction, 0, 1);
+        bool warning = load ? fill >= 0.9f : fill <= 0.2f;
+        Color color = warning ? ColAmber : ColCyan;
+        DrawText(font, x, 405, name, 9, ColHudText);
+        DrawTextRight(font, x + width, 405, value, 10, warning ? ColAmber : ColCyanBright);
+        DrawRect(new Rect2(x, 412, width, 4), WithA(color, 0.18f));
+        DrawRect(new Rect2(x, 412, width * fill, 4), color);
+    }
+
+    private void DrawLocator(Font font, SurfaceLayout site, ExpeditionSnapshot expedition)
+    {
+        const float radius = 44f;
+        const float rangeMeters = 80f;
+        var center = new Vector2(580, 100);
+        WalkerSnapshot walker = expedition.Walker;
+        DrawCircle(center, radius, WithA(ColDark, 0.75f));
+        DrawArc(center, radius, 0, Mathf.Tau, 48, WithA(ColCyan, 0.64f));
+        DrawArc(center, radius / 2, 0, Mathf.Tau, 32, WithA(ColCyan, 0.22f));
+        DrawLine(center, center + Vector2.Up * radius, WithA(ColCyan, 0.3f));
+
+        Vector2 Blip(double x, double z)
+        {
+            var delta = new Vector2((float)(x - walker.X), (float)(z - walker.Z));
+            return center + (delta.Rotated((float)CameraYaw) * (radius / rangeMeters)).LimitLength(radius - 3);
+        }
+
+        for (int i = 0; i < site.Points.Count; i++)
+        {
+            SurfacePointOfInterest point = site.Points[i];
+            if (point.Collectible && (expedition.CollectedMask & (1UL << i)) == 0)
+            {
+                Vector2 pos = Blip(point.X, point.Z);
+                if (point.Kind == SurfacePoiKind.Crate)
+                {
+                    DrawRect(new Rect2(pos - Vector2.One * 3, Vector2.One * 6), ColAmber, false);
+                }
+                else
+                {
+                    DrawCircle(pos, 2, ColAmber);
+                }
+            }
+        }
+
+        Vector2 ship = Blip(site.HatchX, site.HatchZ);
+        DrawRect(new Rect2(ship - Vector2.One * 4, Vector2.One * 8), ColCyan, false, 2f);
+        DrawCircle(center, 2, Colors.White);
+        double distance = Math.Sqrt(Math.Pow(site.HatchX - walker.X, 2) + Math.Pow(site.HatchZ - walker.Z, 2));
+        DrawTextCentered(font, center.X, 158, $"Корабль  {distance:0} м", 10, ColCyanBright);
+        DrawTextCentered(font, center.X, 171, "Добыча  ·  □ ящик", 9, ColAmber);
     }
 
     private void DrawCrosshair(Font font)

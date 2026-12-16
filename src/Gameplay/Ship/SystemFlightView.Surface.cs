@@ -123,6 +123,7 @@ public partial class SystemFlightView
             _surfaceSiteSeed = landing.SiteSeed;
             _surfacePlanetType = planet.Type;
             _surfaceGravityG = landing.SurfaceGravityG;
+            _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
             _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor, _surfaceVisual);
             Log.Info(
@@ -207,7 +208,8 @@ public partial class SystemFlightView
 
         if (_lastSeenLandingPhase == LandingPhase.None && phase == LandingPhase.Descent)
         {
-            // Новый заход на посадку: участок исследования сбрасывается, точки снова доступны.
+            // Маска уже собранных точек придёт из симуляции при касании.
+            _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
             _surfaceWorld?.ShowAllPoints();
         }
@@ -382,6 +384,7 @@ public partial class SystemFlightView
         }
 
         _surfaceLookDelta = Vector2.Zero;
+        _lastWalkInput = default;
         _surfaceToast = string.Empty;
         _surfaceToastTimer = 0.0;
         _surfaceWorld?.SetPlayerVisible(false);
@@ -428,7 +431,7 @@ public partial class SystemFlightView
 
         if (Controls.PressedOnce(InputAction.UiInteract))
         {
-            SurfaceInteractTarget? target = _surfacePresence.FindCandidate(_surfaceLayout);
+            SurfaceInteractTarget? target = FindSurfaceTarget(latest.Expedition);
             if (target is { } interactTarget)
             {
                 HandleSurfaceInteract(interactTarget);
@@ -459,25 +462,20 @@ public partial class SystemFlightView
 
         if (target.Kind == SurfaceInteractKind.Ship)
         {
-            ExitSurfaceWalk();
+            SendExpeditionAction(ExpeditionAction.BoardShip);
+            return;
+        }
+
+        if (target.Collectible)
+        {
+            SendExpeditionAction(ExpeditionAction.Collect, SurfacePointIndex(target.Id));
             return;
         }
 
         SurfaceInteractResult result = _surfacePresence.Interact(_surfaceLayout, target);
-        if (result.EnterShip)
-        {
-            ExitSurfaceWalk();
-            return;
-        }
-
-        if (result.CollectedNow)
-        {
-            _surfaceWorld?.SetPoiCollected(target.Id, true);
-        }
-
         _surfaceToast = result.Message;
         _surfaceToastTimer = SurfaceToastSeconds;
-        AudioDirector.PlayUi(result.CollectedNow ? UiCue.Confirm : UiCue.MapPing, -4f);
+        AudioDirector.PlayUi(UiCue.MapPing, -4f);
         Controls.Vibrate(0.15f, 0.10f, 0.08f);
     }
 
@@ -537,9 +535,10 @@ public partial class SystemFlightView
             blocked ? 0.0 : move.Forward,
             _surfacePresence.CameraYaw,
             !blocked && Controls.IsPressed(InputAction.Sprint),
-            false);
-        _surfacePresence.Step(_surfaceLayout, input, dt);
-        SurfaceWalker walker = _surfacePresence.Walker;
+            !blocked && _surfacePresence.JumpQueued);
+        _surfacePresence.JumpQueued = false;
+        SendWalkInput(input);
+        WalkerSnapshot walker = present.Expedition.Walker;
         if (_surfaceToastTimer > 0.0)
         {
             _surfaceToastTimer = Math.Max(0.0, _surfaceToastTimer - delta);
@@ -569,7 +568,7 @@ public partial class SystemFlightView
             _flightEnvironment.Environment = _surfaceWorld.Environment;
         }
 
-        SurfaceInteractTarget? target = _surfacePresence.FindCandidate(_surfaceLayout);
+        SurfaceInteractTarget? target = FindSurfaceTarget(currentSnapshot.Expedition);
         UpdateSurfaceHud(present, currentSnapshot, target);
         _landingOverlay.HideOverlay();
         UpdateFlightAudio(currentSnapshot, delta);
@@ -593,14 +592,21 @@ public partial class SystemFlightView
         double temperature = landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount
             ? _model.Body(landing.BodyIndex).Planet.TemperatureCelsius
             : 0.0;
-        SurfaceWalker walker = _surfacePresence.Walker;
+        ExpeditionSnapshot expedition = currentSnapshot.Expedition;
+        WalkerSnapshot walker = expedition.Walker;
+        _surfaceHud.Expedition = expedition;
+        _surfaceHud.Site = _surfaceLayout;
+        _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
+        _surfaceHud.PackHint = Controls.HintDevice == InputDeviceKind.KeyboardMouse
+            ? "[I] Рюкзак   [1–4] Быстрые слоты"
+            : Controls.Prompt(InputAction.FlightSupercruise) + " Рюкзак";
         _surfaceHud.Active = true;
         _surfaceHud.StatusLine = SurfaceHudFormatter.StatusLine(
             planetName,
             landing.SiteLatitudeDeg,
             landing.SiteLongitudeDeg,
             landing.SurfaceGravityG,
-            temperature,
+            expedition.Environment?.TemperatureC ?? temperature,
             walker.Y,
             walker.HorizontalSpeed);
         _surfaceHud.ShiftLine = currentSnapshot.Run.Status == DarkSpace.Core.Simulation.Run.RunStatus.Active
@@ -610,7 +616,7 @@ public partial class SystemFlightView
             _surfacePresence.Exploration.CollectedCount,
             SurfaceInteraction.TotalCollectibles(_surfaceLayout));
         _surfaceHud.PromptLine = target is { } candidate
-            ? SurfaceHudFormatter.Prompt(candidate.Prompt, InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
+            ? SurfaceHudFormatter.Prompt(DescribeTarget(candidate), InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
             : string.Empty;
         _surfaceHud.HintLine = SurfaceHudFormatter.ControlsHint(Controls.HintDevice, Controls.AsciiFallback);
         _surfaceHud.Toast = _surfaceToast;
@@ -650,7 +656,7 @@ public partial class SystemFlightView
             canTakeOff,
             Controls.HintDevice,
             Controls.AsciiFallback);
-        bool show = !_summaryOpen && !_pauseOpen && !_leaving && !_photoOpen && !_surfaceWalking;
+        bool show = !_summaryOpen && !_pauseOpen && !_leaving && !_photoOpen && !_surfaceWalking && !_inventoryPanel.IsOpen;
         _landingHud.State = state;
         _landingHud.Visible = show;
         _landingHud.QueueRedraw();
@@ -660,6 +666,7 @@ public partial class SystemFlightView
     /// <summary>Выход из прогулки/сброс визуала поверхности при завершении смены, разрыве или уходе в меню.</summary>
     private void ResetSurfaceForEnding()
     {
+        _inventoryPanel.Close();
         if (_surfaceWalking)
         {
             ExitSurfaceWalk();

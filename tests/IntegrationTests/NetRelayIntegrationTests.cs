@@ -305,9 +305,13 @@ public sealed class NetRelayIntegrationTests
             int before = accepted.Count;
             c1.SubmitCommand(new MoveCommand(1, c1.NextSequence(), 0.7, 0.0, 0.0));
             c1.SubmitCommand(new RotateCommand(1, c1.NextSequence(), 0.0, 0.4, 0.0));
-            await WaitUntilAsync(() => accepted.Count >= before + 2, "relay: Пилот принят");
+            // Слоты вылазки общие для экипажа. Клавише 4 назначаем батарею из третьей ячейки.
+            Assert.Equal(3, c1.LatestSnapshot!.Expedition.QuickSlots[3]);
+            c1.SubmitCommand(new ExpeditionCommand(1, c1.NextSequence(), ExpeditionAction.BindQuick, 2, 3));
+            await WaitUntilAsync(() => accepted.Count >= before + 3, "relay: Пилот принят");
             Assert.Contains((2, CommandType.Move), accepted);
             Assert.Contains((2, CommandType.Rotate), accepted);
+            Assert.Contains((2, CommandType.Expedition), accepted);
 
             for (int i = 0; i < 3; i++)
             {
@@ -317,6 +321,9 @@ public sealed class NetRelayIntegrationTests
             await WaitUntilAsync(() => c1.LatestSnapshot?.Tick == 3 && c2.LatestSnapshot?.Tick == 3, "relay: tick 3");
             Assert.True(c1.LatestSnapshot!.Thrust.Length > 0.0);
             Assert.True(c2.LatestSnapshot!.Rotation.Length > 0.0);
+            Assert.Equal(2, host.LatestSnapshot!.Expedition.QuickSlots[3]);
+            Assert.Equal(2, c1.LatestSnapshot.Expedition.QuickSlots[3]);
+            Assert.Equal(2, c2.LatestSnapshot.Expedition.QuickSlots[3]);
             Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c1.LatestSnapshot!));
             Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot!), SnapshotDigest.Compute(c2.LatestSnapshot!));
 

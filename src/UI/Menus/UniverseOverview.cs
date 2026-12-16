@@ -175,8 +175,10 @@ public partial class UniverseOverview : Control
         save.Player.Credits = 1500;
         save.Ship.Name = "«Утренняя Звезда»";
 
-        await session.SaveManager.SaveAsync(save);
-        SaveLoadResult result = await session.SaveManager.LoadAsync();
+        // Демонстрационный пример не должен перезаписывать реальный рюкзак пилота.
+        var demo = new SaveManager(System.IO.Path.Combine(session.SaveManager.BaseDirectory, "demo"));
+        await demo.SaveAsync(save);
+        SaveLoadResult result = await demo.LoadAsync();
 
         if (result.Status is SaveLoadStatus.Loaded or SaveLoadStatus.Recovered && result.Save is { } loaded)
         {

@@ -10,7 +10,7 @@ public enum NetRole
     /// <summary>Наблюдатель/экипаж без прав на команды корабля.</summary>
     Crew = 0,
 
-    /// <summary>Пилот: ручное управление, док/посадка/взлёт, цель, суперкруиз, «Каскадёр», автопилот.</summary>
+    /// <summary>Пилот: ручное управление, док/посадка/взлёт, вылазка, цель, суперкруиз, «Каскадёр», автопилот.</summary>
     Pilot = 1,
 
     /// <summary>Штурман: цель, автопилот, «Каскадёр», бортовой ПК.</summary>
@@ -90,6 +90,8 @@ public static class RolePolicy
         CommandType.Dock,
         CommandType.DockStation,
         CommandType.TakeOff,
+        CommandType.Expedition,
+        CommandType.SurfaceMove,
         CommandType.SetTarget,
     };
 

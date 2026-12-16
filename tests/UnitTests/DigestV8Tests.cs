@@ -13,9 +13,9 @@ public sealed class DigestV8Tests
     private const ulong Seed = 0x51A7UL;
 
     [Fact]
-    public void Digest_FormatVersion_IsV8_AndBuffetFieldsAffectHash()
+    public void Digest_FormatVersion_IsV9_AndBuffetFieldsAffectHash()
     {
-        Assert.Equal("darkspace-snapshot-v8", SnapshotDigest.FormatVersion);
+        Assert.Equal("darkspace-snapshot-v9", SnapshotDigest.FormatVersion);
         Assert.Equal(12, SnapshotDigest.DecimalPlaces);
         SimulationSnapshot snapshot = new WorldSimulation(Seed).CaptureSnapshot();
 

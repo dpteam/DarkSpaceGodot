@@ -65,6 +65,7 @@ public static class PromptFormatter
                 InputAction.FlightPing => "P",
                 InputAction.PhotoMode => "F9",
                 InputAction.ShipInterior => "K",
+                InputAction.Inventory => "I",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -154,6 +155,7 @@ public static class PromptFormatter
                     InputAction.FlightBoost => "—",
                     InputAction.PhotoMode => "—",
                     InputAction.ShipInterior => "L3",
+                    InputAction.Inventory => "—",
                     _ => "?",
                 };
             }
@@ -194,6 +196,7 @@ public static class PromptFormatter
                 InputAction.FlightBoost => "—",
                 InputAction.PhotoMode => "—",
                 InputAction.ShipInterior => "L3",
+                InputAction.Inventory => "—",
                 _ => "?",
             };
         }
@@ -235,6 +238,7 @@ public static class PromptFormatter
             InputAction.FlightBoost => "—",
             InputAction.PhotoMode => "—",
             InputAction.ShipInterior => "L3",
+            InputAction.Inventory => "—",
             _ => "?",
         };
     }
@@ -262,6 +266,7 @@ public static class PromptFormatter
         InputAction.FlightPing => "пинг-маяк",
         InputAction.PhotoMode => "фоторежим",
         InputAction.ShipInterior => "прогулка по кораблю",
+        InputAction.Inventory => "рюкзак",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",

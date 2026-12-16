@@ -63,6 +63,7 @@ public sealed partial class WorldSimulation
 
     private void ResetLanding()
     {
+        _expedition.LeaveSite();
         _landingPhase = LandingPhase.None;
         _landingBodyIndex = -1;
         _landingElapsed = 0.0;
@@ -250,6 +251,12 @@ public sealed partial class WorldSimulation
     /// </summary>
     private void ApplyTakeOff()
     {
+        if (_expedition.Outside)
+        {
+            AddNotice(NoticeKind.Warning, "expedition-denied", "Сначала вернитесь в корабль.");
+            return;
+        }
+
         if (Destroyed || CascadeBusy || _landingPhase != LandingPhase.Landed)
         {
             return;
@@ -265,6 +272,7 @@ public sealed partial class WorldSimulation
             return;
         }
 
+        _expedition.LeaveSite();
         Fuel = Math.Max(0.0, Fuel - LandingProfile.TakeoffFuelCost);
         _landingPhase = LandingPhase.Takeoff;
         _landingElapsed = 0.0;
@@ -365,6 +373,7 @@ public sealed partial class WorldSimulation
     {
         int bodyIndex = _landingBodyIndex;
         _landingPhase = LandingPhase.Landed;
+        _expedition.Land(SystemModel.Body(bodyIndex).Planet, CaptureLandingSnapshot());
         DockedBodyIndex = bodyIndex;
         DockedStation = false;
         _dockOffset = _landingSiteDir * (SystemModel.BodyRadius(bodyIndex) + _landingSite.ElevationAu);

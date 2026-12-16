@@ -13,22 +13,22 @@ public sealed class SimulationReplayTests
     private const double Dt = 1.0 / 60.0;
     private const int Ticks = 660;
 
-    // Reviewed fixture v8 (darkspace-snapshot-v8, 12 decimals, + BuffetSnapshot Buffet).
+    // Reviewed fixture v9 (darkspace-snapshot-v9, 12 decimals, + ExpeditionSnapshot Expedition).
     // Scenario: accelerate 60% for 5 s, pitch+roll 1..3 s, brake 60% for 5 s, coast 1 s.
-    // Physics/flight state is identical to v5/v6/v7 (speed 0.0010601398425966898 AU/s, fuel 45.0, position unchanged):
+    // Physics/flight state is identical to v5/v6/v7/v8 (speed 0.0010601398425966898 AU/s, fuel 45.0, position unchanged):
     // the ship starts 20 km from the station in the host planet's local frame, leaves that frame near tick ~55,
     // the approach limiter holds speed near 0.015 AU/s, and 5 s of braking at 60% leaves Speed ≈ 0.001060 AU/s;
-    // Fuel = 45.0 because 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned. The hash changed only because
-    // the snapshot schema gained the deterministic Buffet field (SpentCredits = 0, OrdersHere = 0,
-    // OrdersTakeaway = 0, OrdersByItem/TakeawayItems = {0..4: 0}) and the format version was bumped to v8;
-    // flight-system and M0 «Смена» fields are unchanged.
+    // Fuel = 45.0 because 10 s × 0.6 throttle × (0.45/0.54) = 5.0 mass is burned.
+    // Compared the v8 and v9 JSON at tick 660. Only Expedition was added: starting kit (9.7 kg),
+    // empty hold, full suit, no surface walk or collected nodes. The format version also changed.
+    // v8 golden: e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
     // v7 golden: a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e
     // v6 golden: 933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e
     // Intermediate local v6 hash with culture-dependent descriptions: 5c5f1d0f738feb5f7584f67e5c1967be70a23daf0e7ea3160109aa3279a94436
     // v5 golden: 413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d
     // v4 golden (variant C, SU units): e8b1b987e593fae67129462f08bdd52e46760ae307a3605bd2e11ed46c7844a8
     // Never update this literal automatically.
-    private const string EliteGolden = "e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492";
+    private const string EliteGolden = "8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff";
 
     [Theory]
     [InlineData(FlightMode.EliteAligned)]
@@ -62,7 +62,7 @@ public sealed class SimulationReplayTests
     {
         ReplayResult result = SimulationReplay.Run(Seed, Dt, Ticks, FlightScript());
         Assert.True(result.SnapshotHash == EliteGolden,
-            $"Observed golden v8: {result.SnapshotHash}; speed={result.Snapshot.Speed:R}; fuel={result.Snapshot.Fuel:R}; " +
+            $"Observed golden v9: {result.SnapshotHash}; speed={result.Snapshot.Speed:R}; fuel={result.Snapshot.Fuel:R}; " +
             $"pos={result.Snapshot.Position}; landing={result.Snapshot.Landing.Phase}; destroyed={result.Snapshot.Destroyed}; " +
             $"run={result.Snapshot.Run.Status}; offers={result.Snapshot.MissionOffers.Count}; notices={result.Snapshot.Notices.Count}");
         // Reviewed V2 scenario values (see comment at EliteGolden): остаточная скорость после 5 с торможения
@@ -104,6 +104,17 @@ public sealed class SimulationReplayTests
         Assert.Equal(5, result.Snapshot.Buffet.TakeawayItems.Count);
         Assert.All(result.Snapshot.Buffet.OrdersByItem.Values, value => Assert.Equal(0, value));
         Assert.All(result.Snapshot.Buffet.TakeawayItems.Values, value => Assert.Equal(0, value));
+        // v9 starts fully equipped, without consuming suit resources during flight.
+        ExpeditionSnapshot gear = result.Snapshot.Expedition;
+        Assert.Equal(new[] { 0, 1, 2, 3 }, gear.QuickSlots);
+        Assert.Equal(9.7, gear.Personal.WeightKg, precision: 9);
+        Assert.All(gear.ShipHold.Slots, Assert.Null);
+        Assert.Equal(600.0, gear.Survival.OxygenSeconds);
+        Assert.Equal(100.0, gear.Survival.SuitEnergy);
+        Assert.Equal(100.0, gear.Survival.Health);
+        Assert.False(gear.Outside);
+        Assert.Null(gear.Environment);
+        Assert.Equal(0UL, gear.CollectedMask);
     }
 
     [Fact]

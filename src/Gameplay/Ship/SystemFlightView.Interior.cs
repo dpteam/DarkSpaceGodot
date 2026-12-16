@@ -741,6 +741,13 @@ public partial class SystemFlightView
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
+        if (_inventoryPanel.IsOpen)
+        {
+            _inventoryPanel.HandleInput(@event);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (!_interiorOpen)
         {
             return;

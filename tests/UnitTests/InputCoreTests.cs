@@ -476,7 +476,8 @@ public class PaletteModelTests
             CascadePhase: CascadeDrivePhase.Idle,
             HasTarget: true);
         IReadOnlyList<PaletteEntry> entries = PaletteModel.Build(state);
-        Assert.Equal(12, entries.Count);
+        Assert.Equal(13, entries.Count);
+        Assert.True(entries.First(e => e.Command == PaletteCommand.Inventory).Enabled);
 
         Assert.Equal("Рынок", entries.First(e => e.Command == PaletteCommand.Market).Title);
         Assert.False(entries.First(e => e.Command == PaletteCommand.Market).Enabled);

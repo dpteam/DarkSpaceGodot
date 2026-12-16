@@ -35,6 +35,7 @@ public partial class Controls : Node
         InputAction.UiRetryNextRun,
         InputAction.PhotoMode,
         InputAction.ShipInterior,
+        InputAction.Inventory,
     };
 
     private static readonly InputAction[] RepeatableActions =

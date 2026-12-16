@@ -291,6 +291,7 @@ public static class BindingTable
         Add(InputAction.FlightPing, Binding.Key(KeyId.P));
         Add(InputAction.PhotoMode, Binding.Key(KeyId.F9));
         Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
+        Add(InputAction.Inventory, Binding.Key(KeyId.I));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));

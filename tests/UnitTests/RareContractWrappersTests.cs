@@ -236,10 +236,10 @@ public sealed class RareContractWrappersTests
     }
 
     [Fact]
-    public void GoldenSeed_InitialBoardHasNoRareWrappers_AndDigestStaysV8()
+    public void GoldenSeed_InitialBoardHasNoRareWrappers_AndDigestStaysV9()
     {
         SimulationSnapshot snapshot = new WorldSimulation(0x51A7UL).CaptureSnapshot();
-        Assert.Equal("darkspace-snapshot-v8", SnapshotDigest.FormatVersion);
+        Assert.Equal("darkspace-snapshot-v9", SnapshotDigest.FormatVersion);
         Assert.Equal(3, snapshot.MissionOffers.Count);
         foreach (MissionOffer offer in snapshot.MissionOffers)
         {

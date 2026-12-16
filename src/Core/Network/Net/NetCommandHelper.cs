@@ -41,6 +41,8 @@ internal static class NetCommandHelper
             SetAutoNavigateCommand c => new SetAutoNavigateCommand(playerId, c.Sequence, c.Engage),
             SetCascadeDriveCommand c => new SetCascadeDriveCommand(playerId, c.Sequence, c.Engage),
             BarOrderCommand c => new BarOrderCommand(playerId, c.Sequence, c.ItemId, c.Takeaway),
+            ExpeditionCommand c => c with { PlayerId = playerId },
+            SurfaceMoveCommand c => c with { PlayerId = playerId },
             _ => throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}."),
         };
     }
@@ -52,6 +54,8 @@ internal static class NetCommandHelper
         {
             MoveCommand c => double.IsFinite(c.Forward) && double.IsFinite(c.Strafe) && double.IsFinite(c.Lift),
             RotateCommand c => double.IsFinite(c.Pitch) && double.IsFinite(c.Yaw) && double.IsFinite(c.Roll),
+            SurfaceMoveCommand c => double.IsFinite(c.Input.MoveX) && double.IsFinite(c.Input.MoveForward)
+                && double.IsFinite(c.Input.CameraYaw),
             _ => true,
         };
     }

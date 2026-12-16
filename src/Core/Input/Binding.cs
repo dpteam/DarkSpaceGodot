@@ -62,6 +62,7 @@ public enum KeyId
     V,
     F9,
     K,
+    I,
 }
 
 /// <summary>Кнопки мыши.</summary>

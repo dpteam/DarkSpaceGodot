@@ -123,7 +123,7 @@ public sealed class ContextResolver
                 return IsFlightAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
-                        or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior;
+                        or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior or InputAction.Inventory;
 
             case InputContext.ShipInterior:
                 return IsStationAction(action) || IsUiNavigation(action)

@@ -305,6 +305,20 @@ public sealed class PlayerInventory
         return UseSlot(slotIndex, survival);
     }
 
+    /// <summary>Выбирает мультитул без переназначения быстрых слотов.</summary>
+    public InventoryResult EquipTool(int slotIndex)
+    {
+        if (!IsMultitoolSlot(slotIndex))
+        {
+            return InventoryResult.Fail(InventoryErrorCode.NoToolEquipped, InventoryMessages.NoToolEquipped);
+        }
+
+        ItemDef tool = ItemDefs.GetById(_container.GetSlot(slotIndex)!.ItemId);
+        _activeToolSlot = slotIndex;
+        _activeToolMode = DefaultToolMode(tool);
+        return InventoryResult.Ok(tool.Id, 1);
+    }
+
     /// <summary>Привязывает слот инвентаря к быстрому слоту 1–4.</summary>
     /// <param name="slotIndex">Индекс слота инвентаря.</param>
     /// <param name="quickSlot">Индекс быстрого слота 0..3.</param>
@@ -339,8 +353,7 @@ public sealed class PlayerInventory
         _quickSlots[quickSlot] = slotIndex;
         if (def.IsMultitool)
         {
-            _activeToolSlot = slotIndex;
-            _activeToolMode = DefaultToolMode(def);
+            return EquipTool(slotIndex);
         }
 
         return InventoryResult.Ok(stack.ItemId, 1);

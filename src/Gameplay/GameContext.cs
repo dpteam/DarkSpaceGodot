@@ -183,6 +183,15 @@ public static class GameContext
         return Session;
     }
 
+    /// <summary>Возвращает пилота на станцию с сохранённым кошельком и снаряжением для следующего рейса.</summary>
+    /// <param name="save">Локальное сохранение, проверенное при загрузке.</param>
+    public static void ContinueOffline(SaveGame save)
+    {
+        GameSession session = StartNew(save.World.WorldSeed);
+        session.RestoreProgress(save);
+        HubCredits = save.Player.Credits;
+    }
+
     /// <summary>Возвращает текущую сессию, создавая её с сидом по умолчанию при необходимости.</summary>
     public static GameSession GetOrCreate()
         => Session ?? StartNew(DefaultWorldSeed);

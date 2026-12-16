@@ -26,6 +26,9 @@ public sealed class SaveManager
     /// <summary>Имя подкаталога для бэкапов.</summary>
     public const string BackupDirectoryName = "backups";
 
+    /// <summary>Отдельная ротация предшествующих миров, чтобы их не вытеснили автосохранения одной вылазки.</summary>
+    public const string PreviousWorldsDirectoryName = "previous-worlds";
+
     private const string TempFileName = "savegame.tmp.json";
 
     private readonly SaveBackupManager _backupManager;
@@ -59,8 +62,9 @@ public sealed class SaveManager
     /// Сохраняет игру: создаёт бэкап текущего файла, затем атомарно записывает новое сохранение.
     /// </summary>
     /// <param name="save">Состояние игры для записи.</param>
+    /// <param name="newWorld">При первой записи новой игры дополнительно архивировать предыдущий мир.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="save"/> равен <see langword="null"/>.</exception>
-    public async Task SaveAsync(SaveGame save)
+    public async Task SaveAsync(SaveGame save, bool newWorld = false)
     {
         ArgumentNullException.ThrowIfNull(save);
 
@@ -69,6 +73,12 @@ public sealed class SaveManager
         // Бэкап предыдущего сохранения перед перезаписью.
         if (File.Exists(SavePath))
         {
+            if (newWorld)
+            {
+                string archive = Path.Combine(BaseDirectory, PreviousWorldsDirectoryName);
+                await _backupManager.CreateBackupAsync(SavePath, archive).ConfigureAwait(false);
+            }
+
             await _backupManager.CreateBackupAsync(SavePath, BackupDirectory).ConfigureAwait(false);
         }
 

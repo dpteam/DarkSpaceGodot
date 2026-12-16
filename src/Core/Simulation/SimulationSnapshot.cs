@@ -99,4 +99,8 @@ public sealed record SimulationSnapshot(
     FlightSpeedMode SpeedMode,
     CascadeDriveSnapshot CascadeDrive,
     AutoNavSnapshot AutoNav,
-    BuffetSnapshot Buffet);
+    BuffetSnapshot Buffet)
+{
+    /// <summary>Снаряжение, состояние скафандра и текущая вылазка экипажа (v9).</summary>
+    public ExpeditionSnapshot Expedition { get; init; } = ExpeditionSnapshot.Starter;
+}

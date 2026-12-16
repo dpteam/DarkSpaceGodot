@@ -15,7 +15,7 @@ public static class SaveMigrations
     /// <param name="save">Загруженное сохранение.</param>
     /// <returns>То же сохранение, обновлённое до <see cref="SaveGame.CurrentVersion"/>.</returns>
     /// <exception cref="System.ArgumentNullException">Если <paramref name="save"/> равен <see langword="null"/>.</exception>
-    /// <exception cref="SaveCorruptedException">Если версия сохранения новее, чем поддерживает текущая сборка.</exception>
+    /// <exception cref="SaveCorruptedException">Если версия или данные для продолжения игры недопустимы.</exception>
     public static SaveGame Migrate(SaveGame save)
     {
         System.ArgumentNullException.ThrowIfNull(save);
@@ -27,11 +27,20 @@ public static class SaveMigrations
                 "Обновите игру или удалите сохранение.");
         }
 
-        // Пример последовательных миграций:
-        // if (save.Version < 1) { ...; save.Version = 1; }
-        // if (save.Version < 2) { ...; save.Version = 2; }
+        if (save.Version < 2)
+        {
+            // В v1 словарь Player.Inventory с произвольными именами не участвовал в игре.
+            // Сохраняем его без потерь, стартовый комплект создаст симуляция при запуске.
+            save.Expedition = null;
+            save.Version = 2;
+        }
 
-        save.Version = SaveGame.CurrentVersion;
+        if (!double.IsFinite(save.Player.Credits) || save.Player.Credits < 0)
+        {
+            throw new SaveCorruptedException("Недопустимый баланс пилота.");
+        }
+
+        save.Expedition?.Validate();
         return save;
     }
 }

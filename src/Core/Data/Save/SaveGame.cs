@@ -11,7 +11,7 @@ namespace DarkSpace.Core.Data.Save;
 public sealed class SaveGame
 {
     /// <summary>Текущая версия схемы сохранения.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     /// <summary>Версия схемы сохранения. Обязательное поле.</summary>
     public int Version { get; set; } = CurrentVersion;
@@ -27,6 +27,9 @@ public sealed class SaveGame
 
     /// <summary>Состояние мира.</summary>
     public WorldState World { get; set; } = new();
+
+    /// <summary>Последняя вылазка. Пока её нет, симуляция выдаёт стартовый набор.</summary>
+    public ExpeditionSaveState? Expedition { get; set; }
 
     /// <summary>Создаёт новое сохранение с настройками по умолчанию.</summary>
     public static SaveGame CreateNew(string playerName, ulong worldSeed) => new()

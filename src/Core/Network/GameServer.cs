@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 
@@ -42,20 +43,26 @@ public sealed class GameServer
     /// <param name="initialBuffet">
     /// Необязательное стартовое состояние буфета (счётчики и запас «с собой» из предрейсового хаба; <see langword="null"/> — пусто).
     /// </param>
+    /// <param name="initialExpedition">Снаряжение и выработка узлов из одиночного сохранения.</param>
     public GameServer(
         ulong worldSeed,
         int runIndex = 0,
         int? initialMissionOfferIndex = null,
         double? startingCredits = null,
-        DarkSpace.Core.Simulation.Buffet.BuffetSnapshot? initialBuffet = null)
+        DarkSpace.Core.Simulation.Buffet.BuffetSnapshot? initialBuffet = null,
+        ExpeditionSaveState? initialExpedition = null)
     {
         _simulation = new WorldSimulation(
             worldSeed,
             runIndex: runIndex,
             initialMissionOfferIndex: initialMissionOfferIndex,
             startingCredits: startingCredits,
-            initialBuffet: initialBuffet);
+            initialBuffet: initialBuffet,
+            initialExpedition: initialExpedition);
     }
+
+    /// <summary>Отделённая от мира копия данных вылазки для записи в локальное сохранение.</summary>
+    public ExpeditionSaveState CaptureExpeditionSave() => _simulation.CaptureExpeditionSave();
 
     /// <summary>
     /// Перемещает авторитарную симуляцию сервера в заданную систему галактики.

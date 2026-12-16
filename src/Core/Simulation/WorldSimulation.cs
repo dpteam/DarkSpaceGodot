@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
@@ -423,6 +424,7 @@ public sealed partial class WorldSimulation
     /// Необязательное стартовое состояние буфета (счётчики и личный запас «с собой» из предрейсового хаба):
     /// <see langword="null"/> — пусто; иначе переносится в снимок тика 0 (см. <see cref="BuffetSnapshot"/>).
     /// </param>
+    /// <param name="initialExpedition">Снаряжение и уже собранные точки из одиночного сохранения.</param>
     /// <exception cref="ArgumentOutOfRangeException">Если <paramref name="runIndex"/> отрицателен или <paramref name="startingCredits"/> недопустим.</exception>
     /// <exception cref="ArgumentException">Если <paramref name="initialBuffet"/> содержит некорректные данные.</exception>
     public WorldSimulation(
@@ -431,7 +433,8 @@ public sealed partial class WorldSimulation
         int runIndex = 0,
         int? initialMissionOfferIndex = null,
         double? startingCredits = null,
-        BuffetSnapshot? initialBuffet = null)
+        BuffetSnapshot? initialBuffet = null,
+        ExpeditionSaveState? initialExpedition = null)
     {
         if (runIndex < 0)
         {
@@ -444,6 +447,7 @@ public sealed partial class WorldSimulation
         }
 
         WorldSeed = worldSeed;
+        _expedition = new Expedition(initialExpedition);
         _runIndex = runIndex;
         _runSeed = DeriveRunSeed(worldSeed, runIndex);
         _profile = profile ?? ShipPhysicsProfile.Default;
@@ -696,6 +700,10 @@ public sealed partial class WorldSimulation
             else if (LandingPhase is LandingPhase.Descent or LandingPhase.Takeoff)
             {
                 AdvanceLanding(deltaSeconds);
+            }
+            else if (_expedition.Outside)
+            {
+                AdvanceExpedition(deltaSeconds);
             }
             else if (DockedBodyIndex < 0 && !DockedStation
                 && _cascadePhase != CascadeDrivePhase.Stage1
@@ -1268,7 +1276,10 @@ public sealed partial class WorldSimulation
             SpeedMode,
             CaptureCascadeDriveSnapshot(),
             CaptureAutoNavSnapshot(),
-            _bar.Capture());
+            _bar.Capture())
+        {
+            Expedition = _expedition.Capture(),
+        };
     }
 
     /// <summary>Формирует наблюдаемое состояние смены и итогов для снимка.</summary>
@@ -1404,6 +1415,14 @@ public sealed partial class WorldSimulation
     {
         switch (command)
         {
+            case ExpeditionCommand expedition:
+                ApplyExpedition(expedition);
+                break;
+
+            case SurfaceMoveCommand moveOnFoot:
+                _expedition.SetMovement(moveOnFoot.Input);
+                break;
+
             case MoveCommand move:
                 ApplyMove(move);
                 break;
@@ -2287,6 +2306,7 @@ public sealed partial class WorldSimulation
     /// <summary>Закрывает смену (идемпотентно) и добавляет финальное уведомление.</summary>
     private void EndRun(RunStatus status)
     {
+        _expedition.EndWalk();
         if (_runStatus != RunStatus.Active)
         {
             return;
@@ -2937,6 +2957,7 @@ public sealed partial class WorldSimulation
         }
 
         _runIndex++;
+        _expedition.BeginNextRun();
         _runSeed = DeriveRunSeed(WorldSeed, _runIndex);
         Credits = StartingCredits;
         Fuel = _profile.FuelMass;

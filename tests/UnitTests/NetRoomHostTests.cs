@@ -7,6 +7,7 @@ using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Surface;
 using DarkSpace.Core.Systems.Orbital;
 using Xunit;
 
@@ -203,6 +204,35 @@ public sealed class NetRoomHostTests
         Assert.Throws<ArgumentOutOfRangeException>(() => host.Step(-1));
     }
 
+    /// <summary>Пилот управляет вылазкой от своего сетевого id, остальные не меняют общий рюкзак.</summary>
+    [Fact]
+    public void Expedition_ValidatesRoleIdentityAndFiniteCoordinates()
+    {
+        using var host = new RoomHost(Seed);
+        FakePeerLink pilot = JoinClient(host, 1, "Pilot");
+        FakePeerLink quartermaster = JoinClient(host, 2, "Quartermaster");
+        Assert.True(host.SetPlayerRole(2, NetRole.Pilot));
+        Assert.True(host.StartGame());
+        var accepted = new List<(int, CommandType)>();
+        host.CommandAccepted += (id, type) => accepted.Add((id, type));
+
+        var request = new ExpeditionCommand(1, 0, ExpeditionAction.BindQuick, 1, 3);
+        var walk = new SurfaceMoveCommand(1, 1, new SurfaceWalkInput(0, 1, 0, false, false));
+        foreach (IGameCommand command in new IGameCommand[] { request, walk })
+        {
+            var packet = new CommandMessage(EncodeCommand(command));
+            quartermaster.DeliverMessage(packet);
+            Assert.Equal($"command_denied:role:{command.Type}", LastOf<ErrorMessage>(quartermaster).Message);
+            pilot.DeliverMessage(packet);
+        }
+
+        var invalid = walk with { Input = walk.Input with { CameraYaw = double.NaN } };
+        pilot.DeliverMessage(new CommandMessage(EncodeCommand(invalid)));
+        Assert.Equal("command_invalid", LastOf<ErrorMessage>(pilot).Message);
+        Assert.False(host.SubmitLocalCommand(invalid));
+        Assert.Equal(new[] { (2, CommandType.Expedition), (2, CommandType.SurfaceMove) }, accepted);
+    }
+
     [Fact]
     public void RemoteCommands_RespectRolesFreeAccessAndHostOnly()
     {
@@ -382,6 +412,48 @@ public sealed class NetRoomHostTests
         // Во время игры late join закрыт: новый клиент получает reject lobby_full.
         FakePeerLink cara = JoinClient(host, 3, "Cara");
         Assert.Equal("lobby_full", LastOf<RejectMessage>(cara).Reason);
+    }
+
+    /// <summary>Высадка идёт на хосте, при потере связи персонаж тормозит, скафандр продолжает расходовать O2.</summary>
+    [Fact]
+    public void Disconnect_OfPilot_StopsSurfaceWalkButKeepsExpeditionActive()
+    {
+        using var host = new RoomHost(Seed);
+        FakePeerLink pilot = JoinClient(host, 1, "Pilot");
+        Assert.True(host.SetPlayerRole(2, NetRole.Pilot));
+        Assert.True(host.StartGame());
+
+        void Send(IGameCommand command) => pilot.DeliverMessage(new CommandMessage(EncodeCommand(command)));
+        void Advance(int ticks)
+        {
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                host.StepFixed();
+            }
+        }
+
+        // На сиде 123 станция рядом с ледяной планетой 0. Секунда на автопилот и восемь на посадку.
+        Send(new SetTargetCommand(2, 0, 0));
+        Send(new SetAutoNavigateCommand(2, 1, true));
+        Advance(60);
+        Send(new DockCommand(2, 2));
+        Advance(480);
+        Assert.Equal(LandingPhase.Landed, host.LatestSnapshot!.Landing.Phase);
+
+        Send(new ExpeditionCommand(2, 3, ExpeditionAction.ExitShip));
+        Send(new SurfaceMoveCommand(2, 4, new SurfaceWalkInput(1, 0, 0, false, false)));
+        Advance(12);
+        SimulationSnapshot moving = DecodeSnapshot(LastOf<SnapshotMessage>(pilot));
+        Assert.True(moving.Expedition.Outside);
+        Assert.True(moving.Expedition.Walker.HorizontalSpeed > 0);
+        Assert.Equal(SnapshotDigest.Compute(host.LatestSnapshot), SnapshotDigest.Compute(moving));
+
+        pilot.Close("network_lost");
+        Advance(15);
+        ExpeditionSnapshot stopped = host.LatestSnapshot.Expedition;
+        Assert.True(stopped.Outside);
+        Assert.Equal(0, stopped.Walker.HorizontalSpeed);
+        Assert.True(stopped.Survival.OxygenSeconds < moving.Expedition.Survival.OxygenSeconds);
     }
 
     [Fact]

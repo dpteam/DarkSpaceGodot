@@ -5,7 +5,7 @@ namespace DarkSpace.Tests.Unit;
 
 /// <summary>
 /// Юнит-тесты честной подписи «Продолжить»: без сохранения кнопка недоступна и
-/// явно сообщает об этом; с сохранением подпись говорит, что продолжается сид мира.
+/// явно сообщает об этом, с сохранением поясняет точку старта и состав данных.
 /// </summary>
 public sealed class MenuContinueLabelTests
 {
@@ -19,12 +19,13 @@ public sealed class MenuContinueLabelTests
     }
 
     [Fact]
-    public void WithSave_IsEnabledAndMentionsWorldSeed()
+    public void WithSave_IsEnabledAndMentionsStationCheckpoint()
     {
         Assert.True(MenuContinueLabel.IsEnabled(true));
         Assert.Equal(MenuContinueLabel.WithSave, MenuContinueLabel.ButtonText(true));
-        Assert.Contains("сид мира", MenuContinueLabel.ButtonText(true));
-        Assert.Contains("сид", MenuContinueLabel.Tooltip(true));
+        Assert.Contains("со станции", MenuContinueLabel.ButtonText(true));
+        Assert.Contains("рюкзак", MenuContinueLabel.Tooltip(true));
+        Assert.Contains("кредиты", MenuContinueLabel.Tooltip(true));
         Assert.Contains("не восстанавливаются", MenuContinueLabel.Tooltip(true));
     }
 

@@ -19,6 +19,8 @@ public enum PaletteCommand
     LandTakeoff,
     Dock,
     LeaveStation,
+    /// <summary>Рюкзак и склад экспедиции.</summary>
+    Inventory,
 }
 
 /// <summary>Пункт палитры команд: доступность и причина отказа.</summary>
@@ -53,7 +55,7 @@ public static class PaletteModel
     /// <summary>Строит список пунктов палитры для текущего состояния полёта.</summary>
     public static IReadOnlyList<PaletteEntry> Build(PaletteState state)
     {
-        var entries = new List<PaletteEntry>(12);
+        var entries = new List<PaletteEntry>(13);
         bool docked = state.DockedStation;
         bool landing = state.LandingPhase != LandingPhase.None;
         bool destroyed = state.Destroyed;
@@ -62,6 +64,7 @@ public static class PaletteModel
 
         entries.Add(Entry(PaletteCommand.Market, "Рынок", docked, ReasonDockOnly));
         entries.Add(Entry(PaletteCommand.Board, "Доска контрактов", docked, ReasonDockOnly));
+        entries.Add(Entry(PaletteCommand.Inventory, "Рюкзак и снаряжение [I]", !destroyed, ReasonDestroyed));
         entries.Add(Entry(PaletteCommand.Refuel, "Заправка", !destroyed, ReasonDestroyed));
         entries.Add(Entry(PaletteCommand.Computer, "Бортовой ПК", true, ReasonDestroyed));
         entries.Add(Entry(PaletteCommand.Guide, "Путеводитель", true, ReasonDestroyed));

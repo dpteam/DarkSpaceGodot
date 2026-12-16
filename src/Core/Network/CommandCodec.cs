@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Surface;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -107,6 +108,18 @@ public static class CommandCodec
                 obj["itemId"] = barOrder.ItemId;
                 obj["takeaway"] = barOrder.Takeaway;
                 break;
+            case ExpeditionCommand expedition:
+                obj["action"] = expedition.Action.ToString();
+                obj["index"] = expedition.Index;
+                obj["amount"] = expedition.Amount;
+                break;
+            case SurfaceMoveCommand surface:
+                obj["moveX"] = surface.Input.MoveX;
+                obj["moveForward"] = surface.Input.MoveForward;
+                obj["cameraYaw"] = surface.Input.CameraYaw;
+                obj["sprint"] = surface.Input.Sprint;
+                obj["jumpPressed"] = surface.Input.JumpPressed;
+                break;
             default:
                 throw new NotSupportedException($"Неизвестный тип команды: {command.GetType().Name}.");
         }
@@ -173,6 +186,13 @@ public static class CommandCodec
                 CommandType.SetAutoNavigate => new SetAutoNavigateCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 CommandType.SetCascadeDrive => new SetCascadeDriveCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 CommandType.BarOrder => new BarOrderCommand(playerId, sequence, (int?)obj["itemId"] ?? -1, (bool?)obj["takeaway"] ?? false),
+                CommandType.Expedition => DecodeExpedition(obj, playerId, sequence),
+                CommandType.SurfaceMove => new SurfaceMoveCommand(playerId, sequence, new SurfaceWalkInput(
+                    (double?)obj["moveX"] ?? 0.0,
+                    (double?)obj["moveForward"] ?? 0.0,
+                    (double?)obj["cameraYaw"] ?? 0.0,
+                    (bool?)obj["sprint"] ?? false,
+                    (bool?)obj["jumpPressed"] ?? false)),
                 _ => throw new FormatException($"Неизвестный тип команды: {type}."),
             };
         }
@@ -180,9 +200,22 @@ public static class CommandCodec
         {
             throw;
         }
-        catch (Exception ex) when (ex is InvalidCastException or ArgumentException or FormatException)
+        catch (Exception ex) when (ex is InvalidCastException or ArgumentException or OverflowException)
         {
             throw new FormatException("Не удалось разобрать команду.", ex);
         }
+    }
+
+    private static ExpeditionCommand DecodeExpedition(JObject obj, int playerId, long sequence)
+    {
+        // Не подставляем действие или слот 0 при повреждённом пакете — можно списать чужой предмет.
+        string? name = (string?)obj["action"];
+        if (!Enum.TryParse(name, out ExpeditionAction action) || Enum.GetName(action) != name
+            || obj["index"]?.Type != JTokenType.Integer || obj["amount"]?.Type != JTokenType.Integer)
+        {
+            throw new FormatException("Некорректное действие вылазки.");
+        }
+
+        return new ExpeditionCommand(playerId, sequence, action, (int)obj["index"]!, (int)obj["amount"]!);
     }
 }

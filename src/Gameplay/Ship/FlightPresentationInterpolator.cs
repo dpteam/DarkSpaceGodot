@@ -147,8 +147,25 @@ public static class FlightPresentationInterpolator
             };
         }
 
+        ExpeditionSnapshot expedition = current.Expedition;
+        if (expedition.Outside && previous.Expedition.Outside && previous.Landing.SiteSeed == landing.SiteSeed)
+        {
+            WalkerSnapshot from = previous.Expedition.Walker;
+            WalkerSnapshot to = expedition.Walker;
+            expedition = expedition with
+            {
+                Walker = to with
+                {
+                    X = from.X + ((to.X - from.X) * t),
+                    Y = from.Y + ((to.Y - from.Y) * t),
+                    Z = from.Z + ((to.Z - from.Z) * t),
+                },
+            };
+        }
+
         return current with
         {
+            Expedition = expedition,
             SimTime = previous.SimTime + (dt * t),
             Position = Lerp(previous.Position, current.Position, t),
             Velocity = velocity,
