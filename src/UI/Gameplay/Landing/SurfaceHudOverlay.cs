@@ -53,6 +53,12 @@ public partial class SurfaceHudOverlay : Control
     /// <summary>Уровень опасности события неба 0..3 (цвет строки).</summary>
     public int SkyDanger { get; set; }
 
+    /// <summary>Строка ближайшей руины/поселения (тип, дистанция, статус) или пустая.</summary>
+    public string FeatureLine { get; set; } = string.Empty;
+
+    /// <summary>Последняя запись журнала находок/контактов или пустая строка.</summary>
+    public string JournalLine { get; set; } = string.Empty;
+
     /// <summary>Строка находок в правом верхнем углу.</summary>
     public string CollectedLine { get; set; } = string.Empty;
 
@@ -127,6 +133,7 @@ public partial class SurfaceHudOverlay : Control
         DrawStealth(font);
         DrawAtmosphere(font);
         DrawTopRight(font);
+        DrawFeatures(font);
         if (Expedition is { Outside: true } expedition && Site is not null)
         {
             DrawSuit(font, expedition);
@@ -181,6 +188,24 @@ public partial class SurfaceHudOverlay : Control
             // Небо: спокойные явления — циан, опасные (пираты, бури, радиация) — амбра.
             Color color = SkyDanger >= 2 ? ColAmber : ColTextDim;
             DrawTextRight(font, 630.0f, 51.0f, SkyLine, 9, color);
+        }
+    }
+
+    /// <summary>
+    /// Строка ближайшей руины/поселения и последняя запись журнала. Строка объекта рисуется
+    /// слева от локатора, чтобы не перекрывать его; журнал — над нижней подсказкой.
+    /// </summary>
+    private void DrawFeatures(Font font)
+    {
+        if (!string.IsNullOrEmpty(FeatureLine))
+        {
+            DrawTextRight(font, 522.0f, 65.0f, FeatureLine, 8, ColCyanBright);
+        }
+
+        if (!string.IsNullOrEmpty(JournalLine))
+        {
+            string text = JournalLine.Length > 96 ? JournalLine.Substring(0, 95) + "…" : JournalLine;
+            DrawTextCentered(font, 320.0f, 456.0f, text, 8, WithA(ColTextDim, 0.94f));
         }
     }
 
@@ -394,12 +419,24 @@ public partial class SurfaceHudOverlay : Control
             }
         }
 
+        for (int i = 0; i < site.Features.Count; i++)
+        {
+            SurfaceFeature feature = site.Features[i];
+            Vector2 pos = Blip(feature.X, feature.Z);
+            Color color = feature.IsSettlement ? ColCyanBright : ColAmber;
+            DrawLine(pos + (Vector2.Up * 3), pos + (Vector2.Right * 3), color, 1.0f);
+            DrawLine(pos + (Vector2.Right * 3), pos + (Vector2.Down * 3), color, 1.0f);
+            DrawLine(pos + (Vector2.Down * 3), pos + (Vector2.Left * 3), color, 1.0f);
+            DrawLine(pos + (Vector2.Left * 3), pos + (Vector2.Up * 3), color, 1.0f);
+        }
+
         Vector2 ship = Blip(site.HatchX, site.HatchZ);
         DrawRect(new Rect2(ship - Vector2.One * 4, Vector2.One * 8), ColCyan, false, 2f);
         DrawCircle(center, 2, Colors.White);
         double distance = Math.Sqrt(Math.Pow(site.HatchX - walker.X, 2) + Math.Pow(site.HatchZ - walker.Z, 2));
         DrawTextCentered(font, center.X, 158, $"Корабль  {distance:0} м", 10, ColCyanBright);
         DrawTextCentered(font, center.X, 171, "Добыча  ·  □ ящик", 9, ColAmber);
+        DrawTextCentered(font, center.X, 184, "◇ руина/поселение", 8, ColTextDim);
     }
 
     private void DrawCrosshair(Font font)

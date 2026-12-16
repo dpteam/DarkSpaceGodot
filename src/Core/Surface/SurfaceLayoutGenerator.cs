@@ -45,12 +45,14 @@ public static class SurfaceLayoutGenerator
     /// <param name="gravityInEarthG">Гравитация поверхности в земных g.</param>
     /// <param name="siteSeed">Сид посадочной площадки из <c>LandingSite.Seed</c>.</param>
     /// <param name="siteKind">Тип площадки (открытый грунт/платформа).</param>
+    /// <param name="hasLife">Есть ли на планете жизнь (для племён и современных городов).</param>
     public static SurfaceLayout Create(
         ulong planetSeed,
         PlanetType planetType,
         double gravityInEarthG,
         ulong siteSeed,
-        LandingSiteKind siteKind)
+        LandingSiteKind siteKind,
+        bool hasLife = false)
     {
         SurfaceLiquid liquid = LiquidFor(planetType);
         var empty = new SurfaceLayout(
@@ -111,6 +113,13 @@ public static class SurfaceLayoutGenerator
             specIndex++;
         }
 
+        IReadOnlyList<SurfaceFeature> features = SurfaceSettlementPlanner.Plan(
+            empty,
+            planetSeed,
+            siteSeed,
+            hasLife,
+            points);
+
         return new SurfaceLayout(
             planetSeed,
             planetType,
@@ -118,7 +127,8 @@ public static class SurfaceLayoutGenerator
             siteSeed,
             siteKind,
             liquid,
-            points);
+            points,
+            features);
     }
 
     /// <summary>Жидкость/расплав по типу планеты.</summary>
