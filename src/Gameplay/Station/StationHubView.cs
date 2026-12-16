@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
@@ -123,6 +124,13 @@ public partial class StationHubView : Node3D
     /// <summary>Событие: активирован терминал верфи/гаража в кубрике (id <c>shipyard_terminal</c>). UI открывает панель верфи и вызывает <see cref="SetInputBlocked"/>.</summary>
     public event Action? ShipyardTerminalActivated;
 
+    /// <summary>
+    /// Событие: игрок активировал точку сохранения (<c>save_altar</c> в храме, <c>save_terminal</c> в зале
+    /// или <c>save_bunk</c> в кубрике). Интегратор открывает панель слотов, пишет слот и возвращает
+    /// управление; подпись точки уже учитывает крестик пилота (см. <see cref="HubInteractable.Label"/>).
+    /// </summary>
+    public event Action<HubInteractable>? SavePointActivated;
+
     /// <summary>Событие: запрошена посадка на корабль (шлюз «ШЛЮЗ 3»); сразу после него запускается сцена старта.</summary>
     public event Action? BoardingRequested;
 
@@ -198,6 +206,18 @@ public partial class StationHubView : Node3D
     private string _currentPrompt = string.Empty;
     private float _promptBlend;
 
+    // Тост-настроение в HUD хаба (результат сохранения в точке/ритуале).
+    private const float BannerSeconds = 4.5f;
+    private const float BannerFadeSeconds = 0.6f;
+    private string _bannerText = string.Empty;
+    private float _bannerTimer;
+
+    // Визуал точек сохранения: «тихий угол» (крест/свеча) и светский «чёрный ящик» на той же стене.
+    private Node3D? _ritualCrossRoot;
+    private Node3D? _ritualCandleRoot;
+    private Node3D? _blackBoxRoot;
+    private Label3D? _ritualCornerLabel;
+
     /// <summary>Идёт ли прогулка/сцена старта прямо сейчас.</summary>
     public bool IsPlaying { get; private set; }
 
@@ -245,6 +265,12 @@ public partial class StationHubView : Node3D
 
     /// <summary>Текущая подсказка взаимодействия с клавишей, например «[E] Терминал контрактов» (пусто, если рядом ничего нет).</summary>
     public string CurrentPrompt => _currentPrompt;
+
+    /// <summary>Текст тоста-настроения в HUD хаба (результат сохранения/ритуала; пусто, если тоста нет).</summary>
+    public string BannerText => _bannerText;
+
+    /// <summary>Остаток времени показа тоста-настроения, секунды (0 — тост скрыт).</summary>
+    public float BannerRemainingSeconds => _bannerTimer;
 
     /// <summary>Все интерактивные точки станции (стабильные id, подписи, NPC-каталог).</summary>
     public IReadOnlyList<HubInteractable> Interactables => _interactables;
@@ -365,6 +391,8 @@ public partial class StationHubView : Node3D
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
+        _bannerText = string.Empty;
+        _bannerTimer = 0.0f;
         IsPlaying = true;
         Visible = true;
 
@@ -435,6 +463,62 @@ public partial class StationHubView : Node3D
         }
 
         // Режим мыши (Visible/Captured) выводится из стека контекстов Controls (StationRoam/StationModal).
+    }
+
+    /// <summary>Показывает короткую строку-тост в HUD хаба (результат сохранения, фраза ритуала).</summary>
+    /// <param name="text">Текст; пустая строка сразу прячет тост.</param>
+    public void ShowBanner(string text)
+    {
+        _bannerText = text ?? string.Empty;
+        _bannerTimer = string.IsNullOrWhiteSpace(_bannerText) ? 0.0f : BannerSeconds;
+        if (_hud != null)
+        {
+            _hud.BannerText = _bannerText;
+        }
+    }
+
+    /// <summary>
+    /// Обновляет подписи и визуал точек сохранения под профиль пилота: с крестиком в «тихом углу»
+    /// горят свеча и икона («Тихий груз»), у «Атеиста» там же стоит светский «чёрный ящик».
+    /// </summary>
+    /// <remarks>
+    /// Вызывается после постройки мира и после каждой смены профиля (<c>PlayerProfileStore.Changed</c>),
+    /// чтобы подсказка <c>[E] …</c> всегда совпадала с текущим крестиком.
+    /// </remarks>
+    private void ApplySaveSiteLabels()
+    {
+        DarkSpace.UI.Menus.PlayerProfileStore.EnsureLoaded();
+        bool hasCross = SaveSitePolicy.HasCross(DarkSpace.UI.Menus.PlayerProfileStore.Current.CrossId);
+        for (int i = 0; i < _interactables.Count; i++)
+        {
+            HubInteractable item = _interactables[i];
+            if (item.Kind != HubInteractableKind.SavePoint || item.Site == SaveSiteKind.None)
+            {
+                continue;
+            }
+
+            item.Label = SaveSitePolicy.Resolve(item.Site, hasCross).Label;
+        }
+
+        if (_ritualCrossRoot is not null)
+        {
+            _ritualCrossRoot.Visible = hasCross;
+        }
+
+        if (_ritualCandleRoot is not null)
+        {
+            _ritualCandleRoot.Visible = hasCross;
+        }
+
+        if (_blackBoxRoot is not null)
+        {
+            _blackBoxRoot.Visible = !hasCross;
+        }
+
+        if (_ritualCornerLabel is not null)
+        {
+            _ritualCornerLabel.Text = hasCross ? "ТИХИЙ ГРУЗ" : "ЧЁРНЫЙ ЯЩИК";
+        }
     }
 
     /// <summary>Немедленно завершает прогулку и посадку: поднимает <see cref="FinishedEventHandler"/> и вызывает <c>onBoardShip</c>.</summary>
@@ -560,7 +644,7 @@ public partial class StationHubView : Node3D
         PlayLaunchSequence();
     }
 
-    /// <summary>Телепортирует игрока в именованную точку станции (например, «start», «mission», «chapel», «bar», «crew», «gate»).</summary>
+    /// <summary>Телепортирует игрока в именованную точку станции (например, «start», «mission», «chapel», «bar», «crew», «gate», «save_altar», «save_terminal», «save_bunk»).</summary>
     /// <param name="spawnId">Идентификатор точки; неизвестный идентификатор игнорируется.</param>
     public void Teleport(string spawnId)
     {
@@ -874,8 +958,6 @@ public partial class StationHubView : Node3D
             _hud.QueueRedraw();
             return;
         }
-
-        // Плавное появление из затемнения в начале.
         Color dark = new(0.012f, 0.016f, 0.035f);
         float fade = 1.0f - Mathf.Clamp(_elapsed / 0.45f, 0.0f, 1.0f);
         _hud.OverlayColor = dark;
@@ -887,6 +969,11 @@ public partial class StationHubView : Node3D
         _hud.HeaderAlpha = 1.0f;
         _hud.HintText = Controls.StationHint();
         _hud.HintAlpha = _inputBlocked ? 0.0f : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
+
+        // Тост-настроение (результат сохранения) гаснет сам; модальная панель его прячет.
+        _bannerTimer = Mathf.Max(0.0f, _bannerTimer - dt);
+        _hud.BannerText = _bannerText;
+        _hud.BannerAlpha = _inputBlocked ? 0.0f : Mathf.Clamp(_bannerTimer / BannerFadeSeconds, 0.0f, 1.0f);
 
         bool showPrompt = !_inputBlocked && _currentInteractable != null;
         _promptBlend = Mathf.MoveToward(_promptBlend, showPrompt ? 1.0f : 0.0f, dt * 9.0f);
@@ -1012,6 +1099,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.ShipyardTerminal:
                 ShipyardTerminalActivated?.Invoke();
+                break;
+            case HubInteractableKind.SavePoint:
+                SavePointActivated?.Invoke(item);
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();

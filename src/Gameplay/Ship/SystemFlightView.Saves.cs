@@ -8,8 +8,9 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Utils.Logging;
-using DarkSpace.UI.Menus;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Gameplay.Hub;
+using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
 using Godot;
 
@@ -141,6 +142,93 @@ public partial class SystemFlightView
         }
 
         _lastSaveTriggerState = current;
+
+        // «Спонтанный» сейв (Архитектор спас): детерминированная милость на фронте опасности.
+        UpdateSpontaneousSave(snapshot);
+    }
+
+    // ------------------------------------------------------------------ Точки сохранения хаба
+
+    /// <summary>
+    /// Мост точек сохранения докового хаба: панель слотов в контроллере UI вызывает эти операции,
+    /// а файл пишется тем же путём, что пауза и <c>F5</c> (<see cref="SaveSlotCatalog"/> + <see cref="GameSession"/>).
+    /// </summary>
+    private HubSaveBridge CreateHubSaveBridge() => new(OfferHubSaveAsync, WriteHubSaveAsync);
+
+    /// <summary>Готовит панель слотов для точки сохранения (решение политики, слоты, слот под курсором).</summary>
+    /// <param name="plan">План точки; причина записи применяется при записи слота (<see cref="WriteHubSaveAsync"/>).</param>
+    private async Task<HubSaveOffer> OfferHubSaveAsync(SaveSitePlan plan)
+    {
+        _ = plan;
+        GameSession session = GameContext.GetOrCreate();
+        IReadOnlyList<SaveSlotMetadata> all = await session.Slots.ListAsync(includeLegacy: false);
+        var writable = new List<SaveSlotMetadata>(SaveSlotLayout.ManualSlotCount + 1);
+        foreach (SaveSlotMetadata meta in all)
+        {
+            if (meta.Slot.Kind is SaveSlotKind.Manual or SaveSlotKind.Quick)
+            {
+                writable.Add(meta);
+            }
+        }
+
+        // В сети мир принадлежит хосту: панель честно объясняет отказ, как и полётная пауза.
+        SaveDecision decision = HubSaveDecision();
+        return new HubSaveOffer(decision, writable, SuggestSlot(writable, SaveSlotsMode.Save));
+    }
+
+    /// <summary>
+    /// Пишет выбранный слот из точки сохранения хаба. Причина записи — из политики точки
+    /// («храм · Тихий груз», «храм · чёрный ящик (атеист)», «терминал сохранения», «койка · короткий сон»).
+    /// </summary>
+    /// <param name="plan">План точки сохранения.</param>
+    /// <param name="slot">Слот назначения (ручной или быстрое сохранение).</param>
+    private async Task<HubSaveReport> WriteHubSaveAsync(SaveSitePlan plan, SaveSlotId slot)
+    {
+        if (_netMode != NetSessionMode.Off)
+        {
+            return HubSaveReport.Failed("СОХРАНЕНИЕ ДОСТУПНО ТОЛЬКО В ОДИНОЧНОЙ ИГРЕ");
+        }
+
+        if (LatestSnapshot is not { } snapshot)
+        {
+            return HubSaveReport.Failed("НЕТ СНИМКА МИРА · ПОВТОРИТЕ ЧЕРЕЗ СЕКУНДУ");
+        }
+
+        GameSession session = GameContext.GetOrCreate();
+        try
+        {
+            SaveGame save = BuildProgressSave(snapshot, plan.Reason);
+            SaveSlotMetadata meta = await Task.Run(() => session.SaveSlotAsync(slot, save));
+            IReadOnlyList<SaveSlotMetadata> slots = await session.Slots.ListAsync(includeLegacy: false);
+            return new HubSaveReport(true, $"СОХРАНЕНО: {meta.DisplayName} · {plan.MoodLine}", slots);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("SystemFlightView", $"Ошибка записи слота {slot} из точки сохранения: {ex.Message}");
+            return HubSaveReport.Failed("НЕ УДАЛОСЬ СОХРАНИТЬ · ПРОВЕРЬТЕ МЕСТО НА ДИСКЕ");
+        }
+    }
+
+    /// <summary>Решение политики для панели точки сохранения (сеть обрабатывается отдельно).</summary>
+    private SaveDecision HubSaveDecision()
+    {
+        if (_netMode == NetSessionMode.Client)
+        {
+            return SaveDecision.Deny(
+                SaveBlockReason.NetworkClient,
+                "В сетевой игре мир сохраняет хост — клиент не пишет сохранения.");
+        }
+
+        if (_netMode is NetSessionMode.HostingRelay or NetSessionMode.HostingDirect)
+        {
+            return SaveDecision.Deny(
+                SaveBlockReason.ServerOwnedWorld,
+                "Мир сетевой комнаты живёт на сервере: серверные сохранения — следующая волна.");
+        }
+
+        // Точка сохранения — мирное место на станции; политика остаётся единой (критическое здоровье
+        // после стыковки всё равно даст честный отказ с причиной).
+        return EvaluateSavePolicy(LatestSnapshot);
     }
 
     /// <summary>Политика сохранения по текущему снимку (бой/погоня/посадка/опасность/сеть).</summary>

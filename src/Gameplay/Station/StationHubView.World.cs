@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Visuals;
@@ -66,6 +67,14 @@ public partial class StationHubView
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
     private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
     private static readonly Vector3 ShipyardInteractPoint = new(12.86f, 0.0f, 10.35f);
+
+    // Точки сохранения: «тихий угол» в храме, терминал в зале, койка в кубрике. Подписи и визуал
+    // зависят от крестика пилота (см. SaveSitePolicy и ApplySaveSiteLabels).
+    private static readonly Vector3 SaveAltarVisualPosition = new(-9.02f, 0.0f, 9.15f);
+    private static readonly Vector3 SaveAltarInteractPoint = new(-8.30f, 0.0f, 9.15f);
+    private static readonly Vector3 SaveTerminalVisualPosition = new(-1.0f, 0.0f, 4.62f);
+    private static readonly Vector3 SaveTerminalInteractPoint = new(-1.0f, 0.0f, 3.95f);
+    private static readonly Vector3 BunkLogInteractPoint = new(12.78f, 0.0f, 7.55f);
 
     private readonly record struct WallOpening(float Min, float Max, float Bottom, float Top)
     {
@@ -1010,6 +1019,9 @@ public partial class StationHubView
         AddPoster(hall, "PosterEast", new Vector3(5.825f, 2.05f, 2.6f), -90.0f, 1.6f, 0.55f, new Color(0.04f, 0.075f, 0.18f), ColSteel, "ТИШИНА —", "ЭТО ТОЖЕ МОЛИТВА", ColCyanBright, ColAmber);
         AddPoster(hall, "PosterWest", new Vector3(-5.825f, 2.05f, 3.1f), 90.0f, 1.6f, 0.55f, new Color(0.035f, 0.085f, 0.15f), ColSteel, "НЕ ЗАБУДЬТЕ", "ЗАКРЫТЬ ЛЮК", ColAmber, ColCyanBright);
 
+        // Терминал сохранения у южной стены (между проёмами в храм и буфет).
+        BuildSaveTerminal(hall);
+
         // Стойка «ПРИЁМ ГРЕХОВ».
         BuildConfessionBooth(hall);
 
@@ -1666,6 +1678,35 @@ public partial class StationHubView
             Label = "Терминал верфи: купить или собрать корабль",
             Position = ShipyardInteractPoint,
             Radius = DefaultInteractRange,
+        });
+        // Точки сохранения: одно взаимодействие = панель слотов (см. docs/save-rituals.md).
+        // Подпись «тихого угла» зависит от крестика и обновляется в ApplySaveSiteLabels.
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "save_altar",
+            Kind = HubInteractableKind.SavePoint,
+            Site = SaveSiteKind.RitualCorner,
+            Label = "Храм · Тихий груз (свеча)",
+            Position = SaveAltarInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "save_terminal",
+            Kind = HubInteractableKind.SavePoint,
+            Site = SaveSiteKind.SaveTerminal,
+            Label = "Терминал сохранения",
+            Position = SaveTerminalInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "save_bunk",
+            Kind = HubInteractableKind.SavePoint,
+            Site = SaveSiteKind.Bunk,
+            Label = "Койка · лог смены",
+            Position = BunkLogInteractPoint,
+            Radius = DefaultInteractRange - 0.3f,
         });
         RegisterInteractable(new HubInteractable
         {

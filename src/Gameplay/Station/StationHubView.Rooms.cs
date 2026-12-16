@@ -268,6 +268,9 @@ public partial class StationHubView
         AddBox(signRoot, "BorderTop", new Vector3(0.0f, 0.27f, 0.02f), new Vector3(4.8f, 0.035f, 0.045f), Unshaded(new Color(0.92f, 0.72f, 0.30f)));
         AddBox(signRoot, "BorderBottom", new Vector3(0.0f, -0.27f, 0.02f), new Vector3(4.8f, 0.035f, 0.045f), Unshaded(new Color(0.92f, 0.72f, 0.30f)));
         AddLabel(signRoot, "Label", new Vector3(0.0f, 0.0f, 0.045f), "ВСЕЛЕНСКОЕ ПРАВОСЛАВИЕ", 48, 0.0044f, new Color(1.0f, 0.84f, 0.50f), HorizontalAlignment.Center, 0.0f);
+
+        // «Тихий угол»: ниша у северо-западной стены — точка сохранения (ритуал/чёрный ящик).
+        BuildQuietCorner(room);
     }
 
     private void BuildIconostasis(Node3D room, float cx)
@@ -762,6 +765,8 @@ public partial class StationHubView
         // Двухъярусные койки вдоль западной стены.
         AddBunk(room, "BunkA", new Vector3(11.98f, 0.0f, 7.55f), teal: true);
         AddBunk(room, "BunkB", new Vector3(11.98f, 0.0f, 9.95f), teal: false);
+        // Точка сохранения «Койка · лог смены»: слот-терминал на раме верхней койки.
+        BuildBunkLog(room);
 
         // Шкафчики вдоль северной стены (правее проёма).
         var lockers = new Node3D { Name = "Lockers", Position = new Vector3(16.0f, 0.0f, 6.05f) };
@@ -868,10 +873,147 @@ public partial class StationHubView
         AddColliderBox(terminal, "Collider", new Vector3(0.0f, 0.60f, 0.03f), new Vector3(1.36f, 1.20f, 0.52f));
     }
 
+    /// <summary>
+    /// Точки сохранения «Терминал сохранения» (зал), «Тихий угол» (храм) и «Койка · лог смены» (кубрик):
+    /// одно взаимодействие <c>E</c> и панель слотов, без мини-игр. Визуал процедурный.
+    /// </summary>
+    /// <param name="hall">Корень зала ожидания (сцена строит терминал в мировых координатах).</param>
+    private void BuildSaveTerminal(Node3D hall)
+    {
+        // Корень развёрнут на 180°: лицевая сторона (локальная +Z) смотрит в зал (-Z).
+        var terminal = new Node3D
+        {
+            Name = "SaveTerminal",
+            Position = SaveTerminalVisualPosition,
+            RotationDegrees = new Vector3(0.0f, 180.0f, 0.0f),
+        };
+        hall.AddChild(terminal);
+        Color shell = new(0.10f, 0.14f, 0.22f);
+        Color shellTrim = new(0.22f, 0.32f, 0.46f);
+        Color accent = new(0.30f, 0.92f, 0.62f);
+        Color screenDark = new(0.02f, 0.10f, 0.09f);
+
+        AddBox(terminal, "Desk", new Vector3(0.0f, 0.52f, 0.02f), new Vector3(1.28f, 1.04f, 0.42f), Lit(shell));
+        AddBox(terminal, "DeskTop", new Vector3(0.0f, 1.05f, 0.04f), new Vector3(1.36f, 0.05f, 0.50f), Lit(shellTrim));
+        AddBox(terminal, "DeskKick", new Vector3(0.0f, 0.08f, 0.24f), new Vector3(1.22f, 0.16f, 0.04f), Lit(ColSteelDark));
+        AddBox(terminal, "ScreenBezel", new Vector3(0.0f, 1.52f, 0.06f), new Vector3(0.86f, 0.54f, 0.07f), Lit(ColSteelDark));
+        AddBox(terminal, "Screen", new Vector3(0.0f, 1.52f, 0.10f), new Vector3(0.74f, 0.42f, 0.02f), Unshaded(screenDark));
+        // Пиктограмма «сохранение»: рамка и полоска прогресса — читается без текста.
+        AddBox(terminal, "ScreenFrameTop", new Vector3(0.0f, 1.66f, 0.115f), new Vector3(0.44f, 0.02f, 0.01f), Unshaded(accent));
+        AddBox(terminal, "ScreenFrameBottom", new Vector3(0.0f, 1.38f, 0.115f), new Vector3(0.44f, 0.02f, 0.01f), Unshaded(accent));
+        AddBox(terminal, "ScreenBar", new Vector3(-0.06f, 1.52f, 0.115f), new Vector3(0.30f, 0.05f, 0.01f), Unshaded(accent));
+        AddBox(terminal, "ScreenDot", new Vector3(0.19f, 1.52f, 0.115f), new Vector3(0.05f, 0.05f, 0.01f), Unshaded(ColAmber));
+        AddBox(terminal, "HeaderPlate", new Vector3(0.0f, 1.92f, 0.02f), new Vector3(1.24f, 0.26f, 0.06f), Lit(new Color(0.04f, 0.08f, 0.11f)));
+        AddBox(terminal, "HeaderNeon", new Vector3(0.0f, 1.79f, 0.06f), new Vector3(1.08f, 0.03f, 0.02f), Unshaded(accent));
+        AddLabel(terminal, "HeaderLabel", new Vector3(0.0f, 1.92f, 0.062f), "ТЕРМИНАЛ СОХРАНЕНИЯ", 34, 0.0036f, accent, HorizontalAlignment.Center, 0.0f);
+        AddBox(terminal, "Keypad", new Vector3(0.36f, 1.075f, 0.20f), new Vector3(0.28f, 0.03f, 0.13f), Unshaded(new Color(0.22f, 0.62f, 0.52f)));
+        AddBox(terminal, "KeyLedA", new Vector3(-0.40f, 1.075f, 0.18f), new Vector3(0.06f, 0.025f, 0.05f), Unshaded(accent));
+        AddBox(terminal, "KeyLedB", new Vector3(-0.30f, 1.075f, 0.18f), new Vector3(0.06f, 0.025f, 0.05f), Unshaded(ColAmber));
+        AddColliderBox(terminal, "Collider", new Vector3(0.0f, 0.62f, 0.03f), new Vector3(1.32f, 1.24f, 0.52f));
+        AddOmni(terminal, "ScreenLight", new Vector3(0.0f, 1.60f, 0.42f), new Color(0.35f, 0.95f, 0.70f), 0.45f, 2.6f);
+    }
+
+    /// <summary>
+    /// «Тихий угол» храма: аналой у северо-западной стены. С крестиком видны икона и свеча
+    /// («Тихий груз»), у «Атеиста» — тот же аналой и светский «чёрный ящик» с тем же числом
+    /// взаимодействий (см. <c>SaveSitePolicy</c>).
+    /// </summary>
+    /// <param name="room">Корень комнаты храма.</param>
+    private void BuildQuietCorner(Node3D room)
+    {
+        var corner = new Node3D { Name = "QuietCorner", Position = SaveAltarVisualPosition };
+        room.AddChild(corner);
+        Color wood = new(0.26f, 0.16f, 0.10f);
+        Color gold = new(0.92f, 0.72f, 0.30f);
+        Color iconDeep = new(0.07f, 0.045f, 0.10f);
+
+        AddBox(corner, "Stand", new Vector3(0.0f, 0.42f, 0.0f), new Vector3(0.52f, 0.84f, 0.44f), Lit(wood));
+        AddBox(corner, "StandTop", new Vector3(0.0f, 0.86f, 0.0f), new Vector3(0.60f, 0.06f, 0.52f), Lit(new Color(0.34f, 0.21f, 0.12f)));
+        AddBox(corner, "StandKick", new Vector3(0.0f, 0.06f, 0.0f), new Vector3(0.46f, 0.12f, 0.38f), Lit(ColSteelDark));
+        AddColliderBox(corner, "Collider", new Vector3(0.0f, 0.46f, 0.0f), new Vector3(0.58f, 0.92f, 0.50f));
+
+        // Икона на западной стене (x = -9.35): рама, тёмный лик, нимб и золотой крест.
+        var crossRoot = new Node3D { Name = "RitualCross" };
+        corner.AddChild(crossRoot);
+        AddBox(crossRoot, "IconFrame", new Vector3(-0.30f, 1.62f, 0.0f), new Vector3(0.06f, 0.48f, 0.36f), Lit(new Color(0.38f, 0.24f, 0.11f)));
+        AddBox(crossRoot, "IconPlate", new Vector3(-0.265f, 1.62f, 0.0f), new Vector3(0.02f, 0.40f, 0.28f), Lit(iconDeep));
+        AddBox(crossRoot, "IconNimbus", new Vector3(-0.25f, 1.68f, 0.0f), new Vector3(0.02f, 0.11f, 0.11f), Unshaded(gold));
+        AddBox(crossRoot, "IconBody", new Vector3(-0.25f, 1.57f, 0.0f), new Vector3(0.02f, 0.14f, 0.07f), Unshaded(new Color(0.80f, 0.66f, 0.42f)));
+        AddBox(crossRoot, "CrossV", new Vector3(-0.245f, 1.60f, 0.095f), new Vector3(0.02f, 0.22f, 0.035f), Unshaded(gold));
+        AddBox(crossRoot, "CrossH", new Vector3(-0.245f, 1.66f, 0.095f), new Vector3(0.02f, 0.035f, 0.12f), Unshaded(gold));
+
+        // Свеча на аналое: пламя анимируется общей лентой огней хаба.
+        var candleRoot = new Node3D { Name = "RitualCandle" };
+        corner.AddChild(candleRoot);
+        AddCylinder(candleRoot, "Candle", new Vector3(0.0f, 0.98f, 0.0f), 0.035f, 0.04f, 0.20f, Lit(new Color(0.94f, 0.90f, 0.78f)), null, 6);
+        AddCylinder(candleRoot, "CandleHolder", new Vector3(0.0f, 0.89f, 0.0f), 0.09f, 0.11f, 0.03f, Lit(gold), null, 8);
+        Node3D flame = AddSphere(candleRoot, "CandleFlame", new Vector3(0.0f, 1.13f, 0.0f), 0.055f, Unshaded(ColAmber), 6, 4, new Vector3(1.0f, 1.5f, 1.0f));
+        _flames.Add(flame);
+        AddOmni(candleRoot, "CandleLight", new Vector3(0.0f, 1.18f, 0.16f), new Color(1.0f, 0.66f, 0.32f), 0.55f, 2.4f);
+
+        // Светский «чёрный ящик» у «Атеиста»: бронепанель с индикаторами записи на той же стене.
+        var blackBox = new Node3D { Name = "BlackBox" };
+        corner.AddChild(blackBox);
+        Color boxShell = new(0.055f, 0.07f, 0.09f);
+        AddBox(blackBox, "Panel", new Vector3(-0.28f, 1.30f, 0.0f), new Vector3(0.09f, 0.44f, 0.40f), Lit(boxShell));
+        AddBox(blackBox, "PanelEdge", new Vector3(-0.235f, 1.52f, 0.0f), new Vector3(0.02f, 0.03f, 0.42f), Unshaded(new Color(0.24f, 0.86f, 0.92f)));
+        AddBox(blackBox, "PanelScreen", new Vector3(-0.235f, 1.31f, 0.0f), new Vector3(0.02f, 0.16f, 0.26f), Unshaded(new Color(0.02f, 0.09f, 0.11f)));
+        AddBox(blackBox, "LedA", new Vector3(-0.225f, 1.15f, -0.10f), new Vector3(0.02f, 0.04f, 0.04f), Unshaded(new Color(0.35f, 0.98f, 0.55f)));
+        AddBox(blackBox, "LedB", new Vector3(-0.225f, 1.15f, 0.00f), new Vector3(0.02f, 0.04f, 0.04f), Unshaded(ColAmber));
+        AddBox(blackBox, "LedC", new Vector3(-0.225f, 1.15f, 0.10f), new Vector3(0.02f, 0.04f, 0.04f), Unshaded(new Color(0.30f, 0.62f, 0.95f)));
+
+        // Табличка над аналоем: текст зависит от крестика (ApplySaveSiteLabels).
+        AddBox(corner, "SignPlate", new Vector3(-0.22f, 2.06f, 0.0f), new Vector3(0.05f, 0.24f, 1.10f), Lit(new Color(0.05f, 0.035f, 0.08f)));
+        AddBox(corner, "SignNeonTop", new Vector3(-0.19f, 2.17f, 0.0f), new Vector3(0.02f, 0.02f, 1.04f), Unshaded(gold));
+        AddBox(corner, "SignNeonBottom", new Vector3(-0.19f, 1.95f, 0.0f), new Vector3(0.02f, 0.02f, 1.04f), Unshaded(new Color(0.62f, 0.42f, 0.86f)));
+        _ritualCornerLabel = AddLabel(
+            corner,
+            "QuietCornerLabel",
+            new Vector3(-0.175f, 2.06f, 0.0f),
+            "ТИХИЙ ГРУЗ",
+            40,
+            0.0032f,
+            gold,
+            HorizontalAlignment.Center,
+            0.0f,
+            new Vector3(0.0f, 90.0f, 0.0f));
+
+        _ritualCrossRoot = crossRoot;
+        _ritualCandleRoot = candleRoot;
+        _blackBoxRoot = blackBox;
+    }
+
+    /// <summary>
+    /// «Койка · лог смены» в кубрике: слот-терминал на раме верхней койки и табличка в проходе.
+    /// </summary>
+    /// <param name="room">Корень комнаты кубрика.</param>
+    private void BuildBunkLog(Node3D room)
+    {
+        var log = new Node3D { Name = "BunkLog", Position = new Vector3(12.16f, 0.0f, 7.55f) };
+        room.AddChild(log);
+        Color accent = new(0.30f, 0.92f, 0.62f);
+
+        AddBox(log, "SlotBox", new Vector3(0.22f, 1.08f, 0.0f), new Vector3(0.10f, 0.22f, 0.44f), Lit(ColSteelDark));
+        AddBox(log, "SlotMouth", new Vector3(0.275f, 1.08f, 0.0f), new Vector3(0.02f, 0.05f, 0.30f), Unshaded(new Color(0.02f, 0.05f, 0.06f)));
+        AddBox(log, "SlotLed", new Vector3(0.275f, 1.19f, 0.16f), new Vector3(0.02f, 0.03f, 0.05f), Unshaded(accent));
+        AddBox(log, "SlotPlate", new Vector3(0.24f, 1.42f, 0.0f), new Vector3(0.05f, 0.18f, 0.80f), Lit(new Color(0.05f, 0.10f, 0.10f)));
+        AddLabel(
+            log,
+            "SlotLabel",
+            new Vector3(0.27f, 1.42f, 0.0f),
+            "ЛОГ СМЕНЫ",
+            34,
+            0.0030f,
+            accent,
+            HorizontalAlignment.Center,
+            0.0f,
+            new Vector3(0.0f, 90.0f, 0.0f));
+        AddOmni(log, "SlotLight", new Vector3(0.50f, 1.30f, 0.0f), new Color(0.40f, 0.98f, 0.70f), 0.35f, 2.0f);
+    }
+
     private void AddBunk(Node3D parent, string name, Vector3 position, bool teal)
     {
         var bunk = new Node3D { Name = name, Position = position };
-        parent.AddChild(bunk);
         foreach (float px in new[] { -0.40f, 0.40f })
         {
             foreach (float pz in new[] { -0.98f, 0.98f })

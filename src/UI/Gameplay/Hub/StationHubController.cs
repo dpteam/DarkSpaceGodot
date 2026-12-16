@@ -5,6 +5,7 @@ using DarkSpace.Audio;
 using DarkSpace.Core.ALife;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
@@ -64,6 +65,7 @@ public sealed class StationHubController
     private readonly Action? _abandonMission;
     private readonly Action<BarOrderRequest>? _orderBar;
     private readonly Func<string?>? _wantedLine;
+    private readonly HubSaveBridge? _saveBridge;
     private readonly CanvasLayer _uiLayer;
     private readonly StationLifeOverlay _lifeOverlay;
     private readonly StationHubInfoOverlay _info;
@@ -74,6 +76,7 @@ public sealed class StationHubController
     private readonly ArcadeMatchPanel _arcadeMatch;
     private readonly KaraokePanel _karaoke;
     private readonly ShipyardPanel _shipyard;
+    private readonly SaveSlotsPanel _saveSlots;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
@@ -82,6 +85,7 @@ public sealed class StationHubController
     private ulong _arcadeSeed;
 
     private MissionOffer? _pendingOffer;
+    private SaveSitePlan? _pendingSaveSite;
     private bool _monkBlessed;
     private bool _switchingToBoard;
     private bool _switchingToBuffet;
@@ -124,6 +128,11 @@ public sealed class StationHubController
     /// <param name="wantedLine">
     /// Поставщик строки розыска для статуса хаба («Розыск 2/5 · В розыске»); <see langword="null"/> — строки нет.
     /// </param>
+    /// <param name="saveBridge">
+    /// Мост точек сохранения (доковый хаб): панель слотов, запись через <c>GameSession</c> и возврат
+    /// управления. <see langword="null"/> — предрейсовый хаб: точка честно сообщает, что смена ещё
+    /// не началась, и ничего не пишет.
+    /// </param>
     public StationHubController(
         Node host,
         StationHubView hub,
@@ -139,7 +148,8 @@ public sealed class StationHubController
         Action? requestRefuel = null,
         Action? abandonMission = null,
         Action<BarOrderRequest>? orderBar = null,
-        Func<string?>? wantedLine = null)
+        Func<string?>? wantedLine = null,
+        HubSaveBridge? saveBridge = null)
     {
         _hub = hub;
         _worldSeed = worldSeed;
@@ -155,6 +165,7 @@ public sealed class StationHubController
         _abandonMission = abandonMission;
         _orderBar = orderBar;
         _wantedLine = wantedLine;
+        _saveBridge = saveBridge;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
         _livingStation = BuildLivingStationSnapshot();
@@ -197,6 +208,12 @@ public sealed class StationHubController
         _shipyard = new ShipyardPanel { Name = "HubShipyard" };
         _uiLayer.AddChild(_shipyard);
         _shipyard.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        _saveSlots = new SaveSlotsPanel { Name = "HubSaveSlots" };
+        _uiLayer.AddChild(_saveSlots);
+        _saveSlots.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _saveSlots.SlotActivated += OnSaveSlotActivated;
+        _saveSlots.CloseRequested += OnSavePanelCloseRequested;
 
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
@@ -487,6 +504,8 @@ public sealed class StationHubController
         _arcadeMatch.Closed -= OnArcadeMatchClosed;
         _karaoke.Closed -= OnKaraokeClosed;
         _shipyard.Closed -= OnShipyardClosed;
+        _saveSlots.SlotActivated -= OnSaveSlotActivated;
+        _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
@@ -505,6 +524,12 @@ public sealed class StationHubController
         if (string.Equals(item.Id, "arcade_terminal", StringComparison.Ordinal))
         {
             OpenArcade();
+            return;
+        }
+
+        if (item.Kind == HubInteractableKind.SavePoint)
+        {
+            OpenSavePoint(item);
         }
     }
 
@@ -1233,5 +1258,138 @@ public sealed class StationHubController
         _pendingBarRequest = null;
         Refresh(force: true);
         AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    // ------------------------------------------------------------------ Точки сохранения
+
+    /// <summary>
+    /// Точка сохранения (храм/терминал/койка): одно взаимодействие → панель слотов.
+    /// Подпись и причина берутся из <see cref="SaveSitePolicy"/> по крестику пилота, поэтому
+    /// «Атеист» видит светский «чёрный ящик» там, где носящий крестик видит «Тихий груз».
+    /// </summary>
+    /// <param name="item">Интерактивная точка хаба.</param>
+    private async void OpenSavePoint(HubInteractable item)
+    {
+        if (_disposed || item.Site == SaveSiteKind.None)
+        {
+            return;
+        }
+
+        if (_dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen)
+        {
+            return;
+        }
+
+        PlayerProfileStore.EnsureLoaded();
+        SaveSitePlan plan = SaveSitePolicy.Resolve(item.Site, SaveSitePolicy.HasCross(PlayerProfileStore.Current.CrossId));
+        if (_saveBridge is null)
+        {
+            // Предрейсовый хаб: смена ещё не начиналась — честный отказ вместо пустого слота.
+            _hub.ShowBanner("СМЕНА ЕЩЁ НЕ НАЧАЛАСЬ · СОХРАНЕНИЕ — ПОСЛЕ СТАРТА РЕЙСА");
+            AudioDirector.PlayUi(UiCue.Denied, -2f);
+            return;
+        }
+
+        HubSaveOffer offer;
+        try
+        {
+            offer = await _saveBridge.OfferAsync(plan);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("StationHubUi", $"Точка сохранения «{item.Id}»: слоты не читаются: {ex.Message}");
+            _hub.ShowBanner("СЛОТЫ НЕДОСТУПНЫ · ПРОВЕРЬТЕ ПАПКУ СОХРАНЕНИЙ");
+            AudioDirector.PlayUi(UiCue.Denied, -2f);
+            return;
+        }
+
+        // Пока читали слоты, хаб мог закрыться (посадка/смена закончилась) — панель не открываем.
+        if (_disposed || !_hub.IsPlaying || _hub.IsLaunching)
+        {
+            return;
+        }
+
+        _pendingSaveSite = plan;
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _saveSlots.Open(SaveSlotsMode.Save, offer.Slots, offer.Decision, offer.Suggested);
+        _saveSlots.SetNote(plan.MoodLine);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+        Log.Info("StationHubUi", $"Точка сохранения «{item.Id}» ({plan.Reason}): панель слотов открыта.");
+    }
+
+    private async void OnSaveSlotActivated(SaveSlotId slot)
+    {
+        if (_disposed || _saveBridge is null || _pendingSaveSite is not { } plan)
+        {
+            return;
+        }
+
+        _saveSlots.SetBusy(true);
+        HubSaveReport report;
+        try
+        {
+            report = await _saveBridge.SaveAsync(plan, slot);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("StationHubUi", $"Ошибка записи слота {slot} из хаба: {ex.Message}");
+            report = HubSaveReport.Failed("НЕ УДАЛОСЬ СОХРАНИТЬ · ПРОВЕРЬТЕ МЕСТО НА ДИСКЕ");
+        }
+
+        if (_disposed || !_hub.IsPlaying)
+        {
+            return;
+        }
+
+        if (!report.Saved)
+        {
+            _saveSlots.SetBusy(false);
+            _saveSlots.SetNote(report.Note);
+            AudioDirector.PlayUi(UiCue.Denied);
+            return;
+        }
+
+        _saveSlots.SetSlots(report.Slots);
+        CloseSavePanel();
+        _hub.ShowBanner(plan.Banner);
+        AudioDirector.PlayUi(UiCue.Confirm);
+        Log.Info("StationHubUi", $"Сохранено из хаба: {slot} ({plan.Reason}).");
+    }
+
+    private void OnSavePanelCloseRequested()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CloseSavePanel();
+    }
+
+    /// <summary>Закрывает панель слотов и возвращает управление станции (идемпотентно).</summary>
+    private void CloseSavePanel()
+    {
+        _pendingSaveSite = null;
+        if (_saveSlots.IsOpen)
+        {
+            _saveSlots.Close();
+        }
+
+        if (Controls.In(InputContext.StationModal))
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
     }
 }

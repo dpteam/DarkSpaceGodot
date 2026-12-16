@@ -125,10 +125,15 @@
 | `npc:engineer` | `Npc` (`engineer`, «Инженер-снабженец») | `[E] Беседовать: инженер-снабженец` | `NpcInteracted("engineer", "Инженер-снабженец")` | Кубрик, у терминала |
 | `refuel_kiosk` | `RefuelKiosk` | `[E] Терминал заправки` | `RefuelKioskActivated` | Кубрик, южная стена |
 | `boarding_gate` | `BoardingGate` | `[E] Сесть на корабль` | `BoardingRequested` (+ авто-запуск сцены старта) | Шлюз «ШЛЮЗ 3» |
+| `save_altar` | `SavePoint` (`Site=RitualCorner`) | `[E] Храм · Тихий груз (свеча)` или `[E] Тихий угол · Чёрный ящик (телеметрия)` | `SavePointActivated` (+ `Interacted`) | Храм, северо-западная стена («тихий угол»: икона+свеча или «чёрный ящик») |
+| `save_terminal` | `SavePoint` (`Site=SaveTerminal`) | `[E] Терминал сохранения` | `SavePointActivated` | Зал ожидания, южная стена `(-1.0; 4.62)` |
+| `save_bunk` | `SavePoint` (`Site=Bunk`) | `[E] Койка · лог смены` | `SavePointActivated` | Кубрик, рама верхней койки `BunkA` |
 
 Идентификаторы NPC согласованы с каталогом `StationNpcCatalog` (`clerk`, `monk`, `bartender`, `engineer`, `passenger`; `confessor` — принятый алиас проповедника/настоятеля). Спящий пассажир — декоративный (не интерактивен).
 
-**Порядок вызова при `E`:** `InteractableActivated(HubInteractable info)` → сигнал `Interacted(id)` → специфичное событие по `Kind` (`MissionTerminalActivated` / `RefuelKioskActivated` / `NpcInteracted(id, name)` / `BoardingRequested`). Для шлюза `BoardingRequested` поднимается один раз, после чего сразу стартует сцена старта. `RequestBoardShip()` делает то же самое напрямую (без подхода к шлюзу).
+**Порядок вызова при `E`:** `InteractableActivated(HubInteractable info)` → сигнал `Interacted(id)` → специфичное событие по `Kind` (`MissionTerminalActivated` / `RefuelKioskActivated` / `NpcInteracted(id, name)` / `BoardingRequested` / `SavePointActivated`). Для шлюза `BoardingRequested` поднимается один раз, после чего сразу стартует сцена старта. `RequestBoardShip()` делает то же самое напрямую (без подхода к шлюзу).
+
+**Точки сохранения (`SavePoint`):** подпись `Label` и визуал «тихого угла» зависят от нательного крестика пилота (`PlayerProfileStore.Current.CrossId`): с крестиком — «Тихий груз» (икона, свеча), у «Атеиста» — «Чёрный ящик» (светский терминал на той же стене); терминал и койка одинаковы для всех. Подписи и видимость узлов пересчитывает `ApplySaveSiteLabels()` (при старте и по `PlayerProfileStore.Changed`). Интегратор (`StationHubController` в доковом хабе) открывает PS1-панель слотов, пишет слот через `HubSaveBridge` и показывает тост `ShowBanner(...)` в HUD; в предрейсовом хабе без моста точка честно сообщает, что смена ещё не началась. Подробности — [`docs/save-rituals.md`](save-rituals.md).
 
 ---
 
@@ -183,7 +188,7 @@ public void ClearRemotePlayers();
 из модели системы для совпадения вида планеты за окном с полётом (если не передан, хаб вычисляет
 его сам по `worldSeed` и `systemIndex`).
 
-**Точки `spawnId` для `Teleport`:** `start`/`concourse` (центр зала, взгляд на окно), `window`, `monk`, `passenger`, `west_door`, `mission`, `kiosk`, `clerk`, `chapel`, `confessor`, `bar`, `bartender`, `crew`, `engineer`, `refuel`, `gate`, `airlock`. Неизвестный id → `start`.
+**Точки `spawnId` для `Teleport`:** `start`/`concourse` (центр зала, взгляд на окно), `window`, `monk`, `passenger`, `west_door`, `mission`, `kiosk`, `clerk`, `chapel`, `confessor`, `bar`, `bartender`, `crew`, `engineer`, `refuel`, `gate`, `airlock`, `save_altar`, `save_terminal`, `save_bunk` (точки сохранения — лицом к интерактиву). Неизвестный id → `start`.
 
 ### 5.4. Свойства
 
