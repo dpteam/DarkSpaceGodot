@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using DarkSpace.Core.Arcade;
+using DarkSpace.Core.Chat;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Simulation;
@@ -463,7 +464,16 @@ public sealed class RoomHost : IDisposable
 
     /// <summary>Отправляет сообщение чата от имени хоста (PlayerId 1) всем подключённым игрокам.</summary>
     /// <param name="text">Текст сообщения (санитизируется, до 200 символов).</param>
-    public void SendHostChat(string text)
+    public void SendHostChat(string text) => SendHostChat(text, ChatChannel.General, null);
+
+    /// <summary>
+    /// Отправляет сообщение чата от имени хоста в выбранный канал (личное — только адресату,
+    /// системное/общее/экипаж/локальное — всем; фильтр мата применяется на хосте).
+    /// </summary>
+    /// <param name="text">Текст сообщения (санитизируется и цензурируется).</param>
+    /// <param name="channel">Канал назначения.</param>
+    /// <param name="toName">Имя получателя для <see cref="ChatChannel.Direct"/>.</param>
+    public void SendHostChat(string text, ChatChannel channel, string? toName = null)
     {
         string clean = NetTextSanitizer.SanitizeChat(text);
         if (clean.Length == 0)
@@ -471,6 +481,7 @@ public sealed class RoomHost : IDisposable
             return;
         }
 
+        clean = ChatTextSanitizer.Censor(clean, out _);
         lock (_sync)
         {
             if (_closed)
@@ -478,7 +489,14 @@ public sealed class RoomHost : IDisposable
                 return;
             }
 
-            BroadcastChatLocked(new ChatServerMessage(NetDefaults.HostPlayerId, _hostName, clean));
+            if (channel == ChatChannel.Direct)
+            {
+                SendHostDirectChatLocked(clean, toName);
+                return;
+            }
+
+            string? wire = channel == ChatChannel.General ? null : ChatChannels.ToWire(channel);
+            BroadcastChatLocked(new ChatServerMessage(NetDefaults.HostPlayerId, _hostName, clean, wire));
         }
     }
 
@@ -975,7 +993,7 @@ public sealed class RoomHost : IDisposable
                 break;
 
             case ChatClientMessage chat:
-                HandleClientChatLocked(session, chat.Text);
+                HandleClientChatLocked(session, chat.Text, chat.Channel, chat.ToName);
                 break;
 
             case PingMarkerClientMessage marker:
@@ -1120,6 +1138,9 @@ public sealed class RoomHost : IDisposable
     }
 
     private void HandleClientChatLocked(PeerSession session, string text)
+        => HandleClientChatLocked(session, text, null, null);
+
+    private void HandleClientChatLocked(PeerSession session, string text, string? channelWire, string? toName)
     {
         string clean = NetTextSanitizer.SanitizeChat(text);
         if (clean.Length == 0)
@@ -1127,8 +1148,126 @@ public sealed class RoomHost : IDisposable
             return;
         }
 
+        clean = ChatTextSanitizer.Censor(clean, out _);
+        ChatChannel channel = ChatChannels.FromWire(channelWire);
+        if (channel is not (ChatChannel.General or ChatChannel.Crew or ChatChannel.Local or ChatChannel.Direct))
+        {
+            // Клиент не может подделывать системные/бортовые сообщения через обычный чат.
+            channel = ChatChannel.General;
+        }
+
         int from = session.PlayerId!.Value;
-        BroadcastChatLocked(new ChatServerMessage(from, session.Name, clean));
+        if (channel == ChatChannel.Direct)
+        {
+            HandleClientDirectChatLocked(session, clean, toName);
+            return;
+        }
+
+        string? wire = channel == ChatChannel.General ? null : ChatChannels.ToWire(channel);
+        BroadcastChatLocked(new ChatServerMessage(from, session.Name, clean, wire));
+    }
+
+    private void SendHostDirectChatLocked(string clean, string? toName)
+    {
+        string cleanTarget = NetTextSanitizer.SanitizeName(toName);
+        if (cleanTarget.Length == 0)
+        {
+            ChatBroadcast?.Invoke(new ChatServerMessage(0, string.Empty, "Укажите имя получателя: /w имя текст.", ChatChannels.ToWire(ChatChannel.System)));
+            return;
+        }
+
+        PeerSession? target = FindSessionByNameLocked(cleanTarget);
+        if (target is null)
+        {
+            ChatBroadcast?.Invoke(new ChatServerMessage(0, string.Empty, $"Получатель не найден: {cleanTarget}", ChatChannels.ToWire(ChatChannel.System)));
+            return;
+        }
+
+        var message = new ChatServerMessage(
+            NetDefaults.HostPlayerId,
+            _hostName,
+            clean,
+            ChatChannels.ToWire(ChatChannel.Direct),
+            target.PlayerId ?? 0,
+            target.Name);
+        string json = NetMessageCodec.Encode(message);
+        SendRawLocked(target, json, NetFrameCodec.EncodeFrame(json));
+        ChatBroadcast?.Invoke(message);
+    }
+
+    private void HandleClientDirectChatLocked(PeerSession session, string clean, string? toName)
+    {
+        string cleanTarget = NetTextSanitizer.SanitizeName(toName);
+        int from = session.PlayerId!.Value;
+        if (cleanTarget.Length == 0)
+        {
+            SendChatSystemToLocked(session, "Укажите имя получателя: /w имя текст.");
+            return;
+        }
+
+        if (string.Equals(cleanTarget, session.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            SendChatSystemToLocked(session, "Нельзя отправить личное сообщение самому себе.");
+            return;
+        }
+
+        if (string.Equals(cleanTarget, _hostName, StringComparison.OrdinalIgnoreCase))
+        {
+            var toHost = new ChatServerMessage(
+                from,
+                session.Name,
+                clean,
+                ChatChannels.ToWire(ChatChannel.Direct),
+                NetDefaults.HostPlayerId,
+                _hostName);
+            string json = NetMessageCodec.Encode(toHost);
+            SendRawLocked(session, json, NetFrameCodec.EncodeFrame(json));
+            ChatBroadcast?.Invoke(toHost);
+            return;
+        }
+
+        PeerSession? target = FindSessionByNameLocked(cleanTarget);
+        if (target is null)
+        {
+            SendChatSystemToLocked(session, $"Получатель не найден: {cleanTarget}");
+            return;
+        }
+
+        var message = new ChatServerMessage(
+            from,
+            session.Name,
+            clean,
+            ChatChannels.ToWire(ChatChannel.Direct),
+            target.PlayerId ?? 0,
+            target.Name);
+        string messageJson = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(messageJson);
+        SendRawLocked(session, messageJson, frame);
+        if (!ReferenceEquals(target, session))
+        {
+            SendRawLocked(target, messageJson, frame);
+        }
+    }
+
+    private void SendChatSystemToLocked(PeerSession session, string text)
+    {
+        var message = new ChatServerMessage(0, string.Empty, text, ChatChannels.ToWire(ChatChannel.System));
+        string json = NetMessageCodec.Encode(message);
+        SendRawLocked(session, json, NetFrameCodec.EncodeFrame(json));
+    }
+
+    private PeerSession? FindSessionByNameLocked(string sanitizedName)
+    {
+        foreach (PeerSession session in _players.Values)
+        {
+            if (session.Joined && !session.IsClosed && session.PlayerId.HasValue
+                && string.Equals(session.Name, sanitizedName, StringComparison.OrdinalIgnoreCase))
+            {
+                return session;
+            }
+        }
+
+        return null;
     }
 
     private void BroadcastChatLocked(ChatServerMessage message)

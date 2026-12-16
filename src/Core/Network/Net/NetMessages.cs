@@ -415,15 +415,34 @@ public sealed class ChatClientMessage : NetMessage
     {
     }
 
-    /// <summary>Создаёт сообщение чата клиента.</summary>
+    /// <summary>Создаёт сообщение чата клиента (совместимый общий канал).</summary>
     /// <param name="text">Текст сообщения.</param>
     public ChatClientMessage(string text) : base(NetMessageTypes.Chat)
     {
         Text = text;
     }
 
+    /// <summary>Создаёт сообщение чата клиента с аддитивными полями канала/получателя.</summary>
+    /// <param name="text">Текст сообщения.</param>
+    /// <param name="channel">Сетевое имя канала (<c>general/crew/local/direct</c>; <see langword="null"/> — общий).</param>
+    /// <param name="toName">Имя получателя для личного сообщения (иначе <see langword="null"/>).</param>
+    public ChatClientMessage(string text, string? channel, string? toName = null) : base(NetMessageTypes.Chat)
+    {
+        Text = text;
+        Channel = channel;
+        ToName = toName;
+    }
+
     /// <summary>Текст сообщения.</summary>
     public string Text { get; init; } = string.Empty;
+
+    /// <summary>Аддитивное поле: сетевое имя канала; <see langword="null"/> у старых клиентов (общий).</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string? Channel { get; init; }
+
+    /// <summary>Аддитивное поле: имя получателя личного сообщения; <see langword="null"/> для обычных.</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string? ToName { get; init; }
 }
 
 /// <summary>Сообщение <c>chat</c> от хоста всем клиентам (с отправителем).</summary>
@@ -445,6 +464,29 @@ public sealed class ChatServerMessage : NetMessage
         Text = text;
     }
 
+    /// <summary>Создаёт широковещательное сообщение чата с аддитивными полями канала/получателя.</summary>
+    /// <param name="from">PlayerId отправителя.</param>
+    /// <param name="fromName">Имя отправителя.</param>
+    /// <param name="text">Текст сообщения.</param>
+    /// <param name="channel">Сетевое имя канала (<see langword="null"/> — старый общий канал).</param>
+    /// <param name="to">PlayerId получателя личного сообщения (0 — не ЛС).</param>
+    /// <param name="toName">Имя получателя личного сообщения.</param>
+    public ChatServerMessage(
+        int from,
+        string fromName,
+        string text,
+        string? channel,
+        int to = 0,
+        string? toName = null) : base(NetMessageTypes.Chat)
+    {
+        From = from;
+        FromName = fromName;
+        Text = text;
+        Channel = channel;
+        To = to;
+        ToName = toName;
+    }
+
     /// <summary>PlayerId отправителя.</summary>
     public int From { get; init; }
 
@@ -453,6 +495,18 @@ public sealed class ChatServerMessage : NetMessage
 
     /// <summary>Текст сообщения.</summary>
     public string Text { get; init; } = string.Empty;
+
+    /// <summary>Аддитивное поле: сетевое имя канала; <see langword="null"/> у старых хостов (общий).</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string? Channel { get; init; }
+
+    /// <summary>Аддитивное поле: PlayerId получателя личного сообщения (0 — не ЛС).</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore, DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public int To { get; init; }
+
+    /// <summary>Аддитивное поле: имя получателя личного сообщения.</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string? ToName { get; init; }
 }
 
 /// <summary>
