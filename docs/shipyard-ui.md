@@ -4,6 +4,8 @@
 **Статус:** Phase 1 реализована: ядро витрины/покупки `src/Core/ShipMarket/**`, PS1-панель
 «Верфь · Гараж» `src/UI/Menus/ShipyardPanel.cs/.tscn` (+ `ShipyardPanel.Preview.cs`), новый терминал
 `shipyard_terminal` в кубрике станции и его открытие через `StationHubController`.
+**Phase 2 (общий кошелёк и сохранение гаража):** см. `docs/shipyard-wallet.md` —
+панель тратит кредиты игры, гараж сохраняется в `SaveGame.Shipyard`.
 **Основание:** `ROADMAP.md` (волна 3, «Редактор кораблей», «Покупка процедурных кораблей»),
 `docs/shipyard-phase0.md` (ядро редактора кораблей), `AGENT.md`.
 **Область изменений:**
@@ -65,7 +67,8 @@
 - сборка игрока: `Round10(TotalCost)` (стоимость модулей по каталогу);
 - ремонт: `ShipDerivedStats.RepairCostForCondition(прочность)` (та же формула Phase 0, округление вверх до кредита);
 - обновление витрины: `RefreshFeeCredits = 100` кр.;
-- стартовый капитал счёта верфи: `StartingCredits = 26 000` кр.; гараж по умолчанию на 6 мест (максимум 24).
+- стартовый капитал автономного счёта верфи: `StartingCredits = 26 000` кр. (в игре используется
+  общий кошелёк, см. `docs/shipyard-wallet.md`); гараж по умолчанию на 6 мест (максимум 24).
 
 **Счёт и гараж** (`ShipMarketLedger`, `ShipMarketGarage`): все операции транзакционны — при отказе
 кредиты, гараж и выбор не меняются. Коды отказов: `UnknownOffer`, `InsufficientCredits`, `GarageFull`,
@@ -160,7 +163,8 @@ ShipOffer offer = catalog.Offers[0];
 ShipBuild build = offer.ToBuild();                               // независимая копия для редактора
 
 // Счёт и гараж
-var ledger = new ShipMarketLedger();                  // 26 000 кр., гараж 6 мест
+var ledger = new ShipMarketLedger();                  // автономно: 26 000 кр., гараж 6 мест
+var shared = new ShipMarketLedger(wallet);            // общий кошелёк игры (IShipyardWallet)
 ShipMarketResult buy = ledger.TryPurchase(catalog, offer.OfferIndex, stationName);
 ShipMarketResult made = ledger.TryCommission(build, stationName);
 ShipMarketResult active = ledger.TrySelect(shipId);
@@ -191,7 +195,8 @@ camera.OrbitBy(dYaw, dPitch); camera.ZoomBy(steps); camera.Advance(dt);
 `SetTab`, `MoveSelection`, `AdjustValue`, `ActivateSelected`, `RemoveUtilityFromSelectedSlot`,
 `RefreshOffers`, `PreviewOrbitBy/ZoomBy/TogglePreviewAutoRotate/ResetCamera`, `SaveNow`, `Ledger`,
 `Catalog`, `ScratchBuild`, `SelectedOffer`, `GarageTargetShip`, `StatusText`, событие `Closed`,
-`FilePathProvider` (по умолчанию `user://saves/shipyard-garage.json`), `UiSoundsEnabled`.
+`LedgerProvider`/`LedgerChanged` (общий счёт игры; Phase 2), `FilePathProvider` (legacy-файл,
+по умолчанию `user://saves/shipyard-garage.json`), `UiSoundsEnabled`.
 
 ---
 
@@ -238,16 +243,17 @@ camera.OrbitBy(dYaw, dPitch); camera.ZoomBy(steps); camera.Advance(dt);
 
 ---
 
-## 4. Ограничения и риски (Phase 1)
+## 4. Ограничения и риски (Phase 1 → Phase 2)
 
-1. **Кошелёк верфи отдельный от `GameContext.HubCredits` и кредитов полёта.** Счёт стартует с 26 000 кр.
-   и живёт в `user://saves/shipyard-garage.json`; связь с экономикой рейсов/сейвом `SaveGame` — следующая
-   фаза (интеграция в `WorldSimulation`, `SimulationSnapshot`, `SaveGame`, `CommandType`/`CommandCodec`).
-2. **Активный корабль гаража пока не влияет на полёт/бой.** `PurchasedShip.ToBuild()` и
+1. **Кошелёк верфи общий с игрой (Phase 2).** Покупка/сборка/ремонт/продажа/обновление витрины
+   тратят кредиты предрейсового хаба (`GameContext.HubCredits` → стартовый баланс полёта) или
+   текущей смены в доке (`GameServer.Credits`); отдельный стартовый капитал 26 000 кр. остался
+   только у автономного режима панели/legacy-файла. Подробности и транзакции — `docs/shipyard-wallet.md`.
+2. **Активный корабль пока не влияет на полёт/бой.** `PurchasedShip.ToBuild()` и
    `ShipyardSystem.ToCombatProfile/ToPhysicsProfile` готовы для маппинга, но `WorldSimulation`,
-   golden-сценарий и HUD полёта не менялись намеренно.
+   golden-сценарий и HUD полёта не менялись намеренно (фаза 3 в `docs/shipyard-wallet.md`).
 3. **Нет сетевой синхронизации** витрины/гаража/выбора в коопе: витрина детерминирована по ключу станции
-   (её можно восстановить у любого клиента), а гараж — локальный файл.
+   (её можно восстановить у любого клиента), а гараж — локальный (`SaveGame.Shipyard`).
 4. **Баланс** (стартовые 26 000 кр., зачёт 55 %, сбор 100 кр., множители редкости/состояния, 6 мест
    гаража) стартовый и вынесен в константы `ShipMarketLedger`/`ShipMarketPricing`/`ShipMarketGarage`.
 5. **Витрина обновляется платно и неограниченно** — при желании можно перебирать refreshIndex за 100 кр.;
@@ -257,6 +263,6 @@ camera.OrbitBy(dYaw, dPitch); camera.ZoomBy(steps); camera.Advance(dt);
    фоне превью.
 7. **Терминал в кубрике** стоит на южной стене между плакатом и койкой; при взгляде вплотную из-за
    стойки койки часть экрана может перекрываться камерой (на подсказку и взаимодействие не влияет).
-8. **Файл гаража общий на пользователя** (не привязан к мировому сиду/сейву): при старте «Новой игры»
-   гараж и счёт сохраняются. Если нужен сброс при новой игре — очищать `shipyard-garage.json` в
-   соответствующем месте интеграции (вне рамок Phase 1).
+8. **Файл гаража остаётся legacy-путём** `user://saves/shipyard-garage.json`: в игре он больше не
+   пишется (гараж живёт в `SaveGame.Shipyard`), но читается как фолбэк для сохранений старой версии.
+   Автономный запуск панели без `LedgerProvider` использует его как раньше.

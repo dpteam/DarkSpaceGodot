@@ -205,7 +205,13 @@ public sealed class StationHubController
         _uiLayer.AddChild(_karaoke);
         _karaoke.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
-        _shipyard = new ShipyardPanel { Name = "HubShipyard" };
+        _shipyard = new ShipyardPanel
+        {
+            Name = "HubShipyard",
+            // Верфь работает с общим кошельком и гаражом сессии: покупка в предрейсовом хабе
+            // уменьшает стартовый баланс полёта, в доке — кредиты текущей смены; сохранение делает игра.
+            LedgerProvider = () => GameContext.Shipyard,
+        };
         _uiLayer.AddChild(_shipyard);
         _shipyard.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
@@ -383,7 +389,7 @@ public sealed class StationHubController
         {
             _lastBarNoticeId = barNotice.Id;
             bool warning = barNotice.Kind is NoticeKind.Warning or NoticeKind.Danger;
-            _buffetPanel.UpdateState(snapshot.Credits, snapshot.Buffet, barNotice.Text, warning);
+            _buffetPanel.UpdateState(DisplayCredits(snapshot), snapshot.Buffet, barNotice.Text, warning);
             if (!warning && _pendingBarRequest is { } request
                 && BarMenu.Find(request.ItemId) is { } item)
             {
@@ -403,7 +409,7 @@ public sealed class StationHubController
         }
         else
         {
-            _buffetPanel.UpdateState(snapshot.Credits, snapshot.Buffet, notice: null);
+            _buffetPanel.UpdateState(DisplayCredits(snapshot), snapshot.Buffet, notice: null);
         }
     }
 
@@ -426,7 +432,7 @@ public sealed class StationHubController
 
     private string BuildStatusLine(SimulationSnapshot? snapshot)
     {
-        double credits = snapshot?.Credits ?? (_dockedMode ? WorldSimulation.StartingCredits : GameContext.HubCredits);
+        double credits = DisplayCredits(snapshot);
         double fuel = snapshot?.Fuel ?? FuelBarCapacity;
         string text = "Кредиты: " + credits.ToString("0", CultureInfo.InvariantCulture)
             + " · Топливо " + fuel.ToString("0.0", CultureInfo.InvariantCulture)
@@ -445,6 +451,15 @@ public sealed class StationHubController
 
         return text;
     }
+
+    /// <summary>
+    /// Кредиты для плашек хаба: в доке — живой баланс смены (верфь в паузе симуляции уже могла его
+    /// изменить), в предрейсовом хабе — общий предрейсовый кошелёк, он же кошелёк верфи.
+    /// </summary>
+    private double DisplayCredits(SimulationSnapshot? snapshot)
+        => _dockedMode
+            ? GameContext.DockedShipyardCredits ?? snapshot?.Credits ?? WorldSimulation.StartingCredits
+            : GameContext.HubCredits;
 
     private string BuildObjective(SimulationSnapshot? snapshot)
     {
@@ -841,7 +856,7 @@ public sealed class StationHubController
         AudioDirector.PlayUi(UiCue.PanelOpen);
         if (snapshot is not null
             && snapshot.Fuel < FuelBarCapacity - 1e-9
-            && snapshot.Credits + 1e-9 < Math.Ceiling((FuelBarCapacity - snapshot.Fuel) * WorldSimulation.RefuelPricePerUnit - 1e-9))
+            && DisplayCredits(snapshot) + 1e-9 < Math.Ceiling((FuelBarCapacity - snapshot.Fuel) * WorldSimulation.RefuelPricePerUnit - 1e-9))
         {
             AudioDirector.PlayUi(UiCue.Denied, -2f);
         }
@@ -868,7 +883,7 @@ public sealed class StationHubController
         }
 
         double missing = Math.Max(0.0, FuelBarCapacity - snapshot.Fuel);
-        double credits = snapshot.Credits;
+        double credits = DisplayCredits(snapshot);
         int cost = Math.Max(0, (int)Math.Ceiling((missing * WorldSimulation.RefuelPricePerUnit) - 1e-9));
         string fuelText = snapshot.Fuel.ToString("0.0", CultureInfo.InvariantCulture);
         if (missing <= 1e-9)
@@ -1044,7 +1059,7 @@ public sealed class StationHubController
         {
             offers = snapshot.MissionOffers;
             activeMission = snapshot.Mission;
-            credits = snapshot.Credits;
+            credits = DisplayCredits(snapshot);
             fuel = snapshot.Fuel;
             runInfo = BuildRunInfo(snapshot.Run);
             stationName = string.IsNullOrWhiteSpace(snapshot.StationName) ? _stationName : snapshot.StationName;
@@ -1178,7 +1193,7 @@ public sealed class StationHubController
             string? notice = latest?.Text;
             bool warning = latest?.Kind is NoticeKind.Warning or NoticeKind.Danger;
             _buffetPanel.Open(
-                snapshot?.Credits ?? WorldSimulation.StartingCredits,
+                DisplayCredits(snapshot),
                 snapshot?.Buffet ?? BuffetSnapshot.Empty,
                 notice,
                 warning);
