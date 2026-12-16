@@ -74,7 +74,9 @@ public sealed class GuideCatalogTests
             }
             else if (section.Id == "flight-and-run")
             {
-                // Практический раздел «Смена и полёт»: 13 статей (профили, фоторежим, кооп, пауза, станция, буфет).
+                // Практический раздел «Смена и полёт»: 13 статей (клавиши, посадка и поверхность, автопилот,
+                // фоторежим, станция, буфет/караоке/столы, смена и сводка, доска, рынок, меню/пауза, кооп,
+                // редактор пилота, «Режим СДВГ»).
                 Assert.InRange(section.Entries.Length, 5, 13);
             }
             else if (section.Id is "physics" or "dlc-and-future")
@@ -384,6 +386,19 @@ public sealed class GuideCatalogTests
     [InlineData("Скопировать диагностику")]
     [InlineData("«Чернильница»")]
     [InlineData("Диковинки космоса")]
+    [InlineData("0.2.2")]
+    [InlineData("крестик")]
+    [InlineData("Атеист")]
+    [InlineData("DPT")]
+    [InlineData("СДВГ")]
+    [InlineData("МИР")]
+    [InlineData("Илья Anbernic")]
+    [InlineData("RenderScale")]
+    [InlineData("Land LOD")]
+    [InlineData("K — интерьер")]
+    [InlineData("Z — скан")]
+    [InlineData("отменить заход")]
+    [InlineData("Находки")]
     public void Content_CoversRequiredTopics(string keyword)
     {
         GuideCatalog catalog = GuideCatalog.Default;
