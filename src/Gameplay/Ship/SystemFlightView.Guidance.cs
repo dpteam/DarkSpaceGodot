@@ -62,9 +62,9 @@ public partial class SystemFlightView
     }
 
     private bool IsFlightGuidanceAllowed() =>
-        !_leaving && !_summaryOpen && !_dockedHubOpen && !_pauseOpen && !_photoOpen && !_interiorOpen
-        && !_warp.IsTransitioning && !_netDisconnected && !AnyModalOpen() && !WheelOpen
-        && !_surfaceWalking && (_lastPresentSnapshot?.Landing.Phase ?? LandingPhase.None) == LandingPhase.None;
+        !_leaving && !_warp.IsTransitioning && !_netDisconnected && !WheelOpen && WheelGuardTimer <= 0f
+        && !_surfaceWalking && (_lastPresentSnapshot?.Landing.Phase ?? LandingPhase.None) == LandingPhase.None
+        && HudOverlayPolicy.FlightMarkersVisible(_overlayStack);
 
     /// <summary>
     /// Пересчитывает шаг ведения и маркер цели по текущему снимку; при выключенном режиме или

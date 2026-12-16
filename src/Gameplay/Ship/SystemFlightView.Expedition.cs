@@ -23,7 +23,11 @@ public partial class SystemFlightView
     {
         _hudLayer.AddChild(_inventoryPanel);
         _inventoryPanel.Requested += SendExpeditionAction;
-        _inventoryPanel.Closed += () => Controls.Pop(InputContext.FlightModal);
+        _inventoryPanel.Closed += () =>
+        {
+            Controls.Pop(InputContext.FlightModal);
+            SyncHudOverlayPolicy();
+        };
     }
 
     private void OpenInventory()
@@ -37,6 +41,7 @@ public partial class SystemFlightView
         _hudLayer.MoveChild(_inventoryPanel, -1);
         Controls.Push(InputContext.FlightModal);
         _inventoryPanel.Open(snapshot);
+        SyncHudOverlayPolicy();
     }
 
     private void SendExpeditionAction(ExpeditionAction action, int index = 0, int amount = 0)

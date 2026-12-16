@@ -177,9 +177,9 @@ public partial class SystemFlightView
 
         FillCuriosityBodyPositions(present.SimTime);
         bool visible = _curiosityOverlay is not null
-            && !_leaving && !_summaryOpen && !_dockedHubOpen && !_pauseOpen && !_photoOpen
-            && !_warp.IsTransitioning && !_netDisconnected && !AnyModalOpen() && !WheelOpen
+            && !_leaving && !_warp.IsTransitioning && !_netDisconnected
             && present.Landing.Phase == LandingPhase.None && !present.Destroyed
+            && HudOverlayPolicy.FlightMarkersVisible(_overlayStack)
             && _curiositySession.Count > 0;
         if (_curiosityOverlay is not null)
         {

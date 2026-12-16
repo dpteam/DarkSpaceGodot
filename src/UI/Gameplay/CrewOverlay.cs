@@ -132,9 +132,39 @@ public partial class CrewOverlay : Control
     private NetSession? _session;
     private bool _disconnectVisible;
     private string _disconnectText = string.Empty;
+    private bool _ambientSuppressed;
 
     /// <summary>Открыт ли ввод/панель чата (полётный ввод должен быть заблокирован).</summary>
     public bool ChatOpen { get; private set; }
+
+    /// <summary>
+    /// Временно скрыть компактный чат, сетевую панель экипажа и ленту активности, пока открыта
+    /// полноэкранная панель (путеводитель, достижения, настройки, пауза и т.п.).
+    /// </summary>
+    /// <remarks>
+    /// При включении открытый ввод чата закрывается, чтобы клавиши и клики уходили панели.
+    /// История, непрочитанные и сетевые данные не сбрасываются: при выключении всё возвращается.
+    /// Модалка потери связи рисуется и принимает подтверждение даже при подавлении.
+    /// </remarks>
+    public bool AmbientSuppressed
+    {
+        get => _ambientSuppressed;
+        set
+        {
+            if (_ambientSuppressed == value)
+            {
+                return;
+            }
+
+            _ambientSuppressed = value;
+            if (value)
+            {
+                CloseChat();
+            }
+
+            QueueRedraw();
+        }
+    }
 
     /// <summary>Показано ли модальное окно потери связи.</summary>
     public bool DisconnectModalVisible => _disconnectVisible;
@@ -278,7 +308,7 @@ public partial class CrewOverlay : Control
     /// <summary>Открывает поле ввода/панель чата (клавиша Y / R3 в полёте).</summary>
     public void OpenChat()
     {
-        if (ChatOpen || _chatInput is null || _disconnectVisible || !IsChatAvailable())
+        if (ChatOpen || _chatInput is null || _disconnectVisible || _ambientSuppressed || !IsChatAvailable())
         {
             return;
         }
@@ -359,7 +389,7 @@ public partial class CrewOverlay : Control
         if (_activityPanel is not null)
         {
             _activityPanel.Visible = session is { IsActive: true } && activity is not null
-                && activity.HasVisibleContent && !_disconnectVisible && !ChatOpen;
+                && activity.HasVisibleContent && !_disconnectVisible && !ChatOpen && !_ambientSuppressed;
         }
 
         if (Visible)
@@ -380,6 +410,12 @@ public partial class CrewOverlay : Control
                 DisconnectConfirmed?.Invoke();
             }
 
+            return;
+        }
+
+        // Пока поверх HUD открыта модальная панель, клики/быстрые ответы/чат принадлежат ей.
+        if (_ambientSuppressed)
+        {
             return;
         }
 
@@ -1201,7 +1237,7 @@ public partial class CrewOverlay : Control
             return;
         }
 
-        if (!_disconnectVisible)
+        if (!_disconnectVisible && !_ambientSuppressed)
         {
             if (online)
             {

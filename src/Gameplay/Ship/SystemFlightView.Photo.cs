@@ -157,6 +157,7 @@ public partial class SystemFlightView
 
         _photoOpen = true;
         _flightInputSuppressed = false;
+        SyncHudOverlayPolicy();
         ReleaseFlightControls();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
@@ -200,6 +201,7 @@ public partial class SystemFlightView
         _photoCaptureBusy = false;
         _photoCaptureSerial++;
         _photoOverlay?.Close(playSound);
+        SyncHudOverlayPolicy();
         if (_photoFilterRect is not null)
         {
             _photoFilterRect.Visible = false;
