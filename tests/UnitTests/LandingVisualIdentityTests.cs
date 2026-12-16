@@ -206,11 +206,12 @@ public sealed class LandingVisualIdentityTests
         Assert.Equal(LandingTerrainVisual.Sand, LandingVisualIdentity.TerrainVisualFor(PlanetType.Desert));
 
         LandingVisualIdentity ice = LandingVisualIdentity.Create(
-            PlanetType.Ice, 1UL, 2UL, LandingSiteKind.OpenGround, new Vector3D(0, 1, 0));
+            PlanetType.Ice, 0x5EED1234UL, 2UL, LandingSiteKind.OpenGround, new Vector3D(0, 1, 0));
         LandingVisualIdentity rocky = LandingVisualIdentity.Create(
-            PlanetType.Rocky, 1UL, 2UL, LandingSiteKind.OpenGround, new Vector3D(0, 1, 0));
+            PlanetType.Rocky, 0x5EED1234UL, 2UL, LandingSiteKind.OpenGround, new Vector3D(0, 1, 0));
         Assert.NotEqual(ice.Look.Mid, rocky.Look.Mid);
         Assert.NotEqual(ice.Look.SkyHorizon, rocky.Look.SkyHorizon);
+        Assert.True(ice.Atmosphere.HasClouds);
         Assert.True(ice.Look.CloudAmount > rocky.Look.CloudAmount);
         Assert.True(rocky.Look.StarDensity > ice.Look.StarDensity);
     }
