@@ -34,6 +34,8 @@ public partial class Controls : Node
         InputAction.MissionAbandon,
         InputAction.UiRetryNextRun,
         InputAction.PhotoMode,
+        InputAction.QuickSave,
+        InputAction.QuickLoad,
         InputAction.ShipInterior,
         InputAction.Inventory,
         InputAction.SurfaceView,

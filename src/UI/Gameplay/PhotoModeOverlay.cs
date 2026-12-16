@@ -20,7 +20,7 @@ namespace DarkSpace.UI.Gameplay;
 /// Ввод фоторежима захватывает панель целиком (контекст <see cref="InputContext.PhotoMode"/>):
 /// мышь — обзор (относительное движение), WASD/стрелки/левый стик — обзор, колесо/Q/E/триггеры —
 /// зум/FOV, F/Tab/RB/LB — фильтр, V/X — кабина/внешний вид, G/Back — сетка третей,
-/// H/Y — скрыть панель для чистого кадра, Enter/ЛКМ/Space/A — скриншот, Esc/F9/B/Start — выход.
+/// H/Y — скрыть панель для чистого кадра, Enter/ЛКМ/Space/A — скриншот, Esc/F10/B/Start — выход.
 /// </para>
 /// <para>
 /// Как и у колеса эмоций, <see cref="Control.MouseFilter"/> = <see cref="Control.MouseFilterEnum.Ignore"/>:
@@ -48,7 +48,7 @@ public partial class PhotoModeOverlay : Control
     /// <summary>Скрыта ли панель на время захвата кадра (скриншот без интерфейса).</summary>
     public bool CaptureHidden => _captureHidden;
 
-    /// <summary>Игрок запросил выход из фоторежима (Esc/F9/B/Start).</summary>
+    /// <summary>Игрок запросил выход из фоторежима (Esc/F10/B/Start).</summary>
     public event Action? ExitRequested;
 
     /// <summary>Игрок запросил сохранить скриншот (Enter/ЛКМ/Space/A).</summary>
@@ -198,7 +198,7 @@ public partial class PhotoModeOverlay : Control
         switch (code)
         {
             case Key.Escape:
-            case Key.F9:
+            case Key.F10:
                 ExitRequested?.Invoke();
                 return;
 
@@ -444,7 +444,7 @@ public partial class PhotoModeOverlay : Control
         string hint = pad
             ? "D-pad/стик — обзор · RT/LT — зум · X — вид · RB/LB — фильтр · Y — панель\nA — скриншот · B — выход · Start — выход"
             : "WASD/стрелки/мышь — обзор · колесо/Q/E — зум · V — вид · F/Tab — фильтр · G — сетка\n"
-                + "Enter/ЛКМ/Space — скриншот · H — скрыть панель · Esc/F9 — выход";
+                + "Enter/ЛКМ/Space — скриншот · H — скрыть панель · Esc/F10 — выход";
         DrawMultilineString(
             font,
             new Vector2(16f, panelTop + 20f),

@@ -40,6 +40,19 @@ public static class SaveMigrations
             throw new SaveCorruptedException("Недопустимый баланс пилота.");
         }
 
+        // Метаданные слотов добавлены аддитивно: чиним только невозможные значения, схему не меняем.
+        if (!double.IsFinite(save.Metadata.Credits)
+            || save.Metadata.Credits < 0
+            || (save.Metadata.Credits == 0 && save.Player.Credits > 0))
+        {
+            save.Metadata.Credits = save.Player.Credits;
+        }
+
+        if (save.Metadata.PlanetIndex < -1)
+        {
+            save.Metadata.PlanetIndex = -1;
+        }
+
         save.Expedition?.Validate();
         return save;
     }

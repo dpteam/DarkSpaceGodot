@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
@@ -11,7 +12,8 @@ namespace DarkSpace.Gameplay;
 /// </summary>
 /// <remarks>
 /// Это тонкая «обёртка» над чистым ядром: сама логика генерации живёт в
-/// <c>DarkSpace.Core.Generation</c> и не зависит от Godot.
+/// <c>DarkSpace.Core.Generation</c> и не зависит от Godot. Слоты и автосохранения —
+/// в <see cref="Slots"/> (<see cref="SaveSlotCatalog"/>).
 /// </remarks>
 public sealed class GameSession
 {
@@ -23,20 +25,91 @@ public sealed class GameSession
     /// <summary>Менеджер сохранений сессии.</summary>
     public SaveManager SaveManager { get; }
 
+    /// <summary>Каталог слотов: ручные, быстрые и автосохранения.</summary>
+    public SaveSlotCatalog Slots { get; }
+
     /// <summary>Снаряжение пилота для старта одиночного рейса после «Продолжить».</summary>
     public ExpeditionSaveState? InitialExpedition => _progress?.Expedition;
 
+    /// <summary>
+    /// Слот, который нужно загрузить после возврата в главное меню (загрузка из паузы или F9).
+    /// Читается главным меню и сбрасывается после успешной загрузки.
+    /// </summary>
+    public SaveSlotId? PendingLoadSlot { get; set; }
+
     internal void RestoreProgress(SaveGame save) => _progress = save;
 
-    // Вызывается последовательно из локального полёта. Не теряем остальные поля ранее загруженного сейва.
-    internal async Task SaveExpeditionAsync(ExpeditionSaveState expedition, double credits)
+    /// <summary>
+    /// Собирает актуальное состояние для записи: инвентарь/скафандр и кредиты поверх
+    /// ранее загруженного сейва, не теряя остальные поля.
+    /// </summary>
+    /// <param name="expedition">Снимок вылазки (рюкзак, трюм, скафандр, маски добычи).</param>
+    /// <param name="credits">Текущие кредиты.</param>
+    /// <param name="patch">
+    /// Необязательное заполнение метаданных (система/планета/станция, смена, digest снимка).
+    /// </param>
+    public SaveGame CaptureProgress(ExpeditionSaveState expedition, double credits, System.Action<SaveMetadata>? patch = null)
     {
+        ArgumentNullException.ThrowIfNull(expedition);
+
         SaveGame save = _progress ?? SaveGame.CreateNew("Пилот без имени", WorldSeed);
         save.Expedition = expedition;
         save.Player.Credits = credits;
-        save.Player.Health = expedition.Inventory.Survival!.Health;
-        await SaveManager.SaveAsync(save, newWorld: _progress is null).ConfigureAwait(false);
+        save.Player.Health = expedition.Inventory.Survival?.Health ?? save.Player.Health;
+        save.Metadata.Credits = credits;
+        patch?.Invoke(save.Metadata);
+        return save;
+    }
+
+    /// <summary>
+    /// Сохраняет текущее состояние в ручной слот (или быстрое сохранение) и запоминает его как текущее.
+    /// </summary>
+    /// <param name="slot">Слот назначения.</param>
+    /// <param name="save">Собранное состояние (<see cref="CaptureProgress"/>).</param>
+    internal async Task<SaveSlotMetadata> SaveSlotAsync(SaveSlotId slot, SaveGame save)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+
+        SaveSlotMetadata meta = await Slots.SaveAsync(slot, save).ConfigureAwait(false);
         _progress = save;
+        return meta;
+    }
+
+    /// <summary>Автосохранение с ротацией и зеркальной записью в прежний <c>savegame.json</c> нет.</summary>
+    /// <param name="save">Собранное состояние.</param>
+    /// <param name="reason">Причина записи для метаданных.</param>
+    internal async Task<SaveSlotMetadata> AutoSaveAsync(SaveGame save, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+
+        bool newWorld = _progress is null;
+        SaveSlotMetadata meta = await Slots.SaveAutoAsync(save, reason, archivePreviousWorld: newWorld).ConfigureAwait(false);
+        _progress = save;
+        return meta;
+    }
+
+    /// <summary>Быстрое сохранение (F5): один файл, перезаписывается.</summary>
+    /// <param name="save">Собранное состояние.</param>
+    internal async Task<SaveSlotMetadata> QuickSaveAsync(SaveGame save)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+
+        SaveSlotMetadata meta = await Slots.QuickSaveAsync(save).ConfigureAwait(false);
+        _progress = save;
+        return meta;
+    }
+
+    /// <summary>Загружает слот и делает его текущим прогрессом.</summary>
+    /// <param name="slot">Слот для загрузки.</param>
+    internal async Task<SaveLoadResult> LoadSlotAsync(SaveSlotId slot)
+    {
+        SaveLoadResult result = await Slots.LoadAsync(slot).ConfigureAwait(false);
+        if (result.Save is { } save && result.Status is SaveLoadStatus.Loaded or SaveLoadStatus.Recovered)
+        {
+            _progress = save;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -44,7 +117,7 @@ public sealed class GameSession
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="saveDirectory">Каталог сохранений (в слое движка — путь к <c>user://saves</c>).</param>
-    /// <param name="maxBackups">Максимальное число хранимых бэкапов.</param>
+    /// <param name="maxBackups">Максимальное число хранимых бэкапов на слот.</param>
     public GameSession(
         ulong worldSeed,
         string saveDirectory,
@@ -52,6 +125,7 @@ public sealed class GameSession
     {
         WorldSeed = worldSeed;
         SaveManager = new SaveManager(saveDirectory, maxBackups);
+        Slots = new SaveSlotCatalog(SaveManager);
     }
 
     /// <summary>Генерирует галактику по её индексу.</summary>

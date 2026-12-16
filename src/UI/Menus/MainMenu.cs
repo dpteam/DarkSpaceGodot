@@ -78,6 +78,8 @@ public partial class MainMenu : Control
     private PlayerEditorPanel _playerEditorPanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
+    private Button _loadButton = null!;
+    private SaveSlotsPanel _slotsPanel = null!;
     private Button _multiplayerButton = null!;
     private Button _weeklyButton = null!;
     private Button _playerEditorButton = null!;
@@ -124,6 +126,18 @@ public partial class MainMenu : Control
         _title = GetNode<MenuTitle>("Layout/Title");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
+        _loadButton = new PsxMenuButton
+        {
+            Name = "LoadButton",
+            Text = MenuContinueLabel.LoadSlots,
+            TooltipText = MenuContinueLabel.LoadSlotsTooltip,
+            CustomMinimumSize = new Vector2(210f, 30f),
+            SizeFlagsHorizontal = SizeFlags.ShrinkBegin,
+        };
+        _loadButton.AddThemeFontSizeOverride("font_size", 14);
+        VBoxContainer menuBox = GetNode<VBoxContainer>("Layout/Menu");
+        menuBox.AddChild(_loadButton);
+        menuBox.MoveChild(_loadButton, _continueButton.GetIndex() + 1);
         _multiplayerButton = GetNode<Button>("Layout/Menu/MultiplayerButton");
         _weeklyButton = GetNode<Button>("Layout/Menu/WeeklyButton");
         _playerEditorButton = GetNode<Button>("Layout/Menu/PlayerEditorButton");
@@ -169,6 +183,13 @@ public partial class MainMenu : Control
         AddChild(_lobbyPanel);
         _lobbyPanel.Closed += OnMultiplayerLobbyClosed;
 
+        // Список слотов «Загрузить»: та же панель, что в паузе полёта, но только в режиме чтения.
+        _slotsPanel = new SaveSlotsPanel { Name = "SaveSlots", Visible = false };
+        AddChild(_slotsPanel);
+        _slotsPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _slotsPanel.CloseRequested += OnSlotsClosed;
+        _slotsPanel.SlotActivated += OnSlotsSlotChosen;
+
         // Пауза 3D-хаба станции (New Game/Continue): отдельный CanvasLayer поверх HUD/панелей хаба.
         _hubPauseLayer = new CanvasLayer { Name = "HubPauseLayer", Layer = HubPauseLayerIndex };
         AddChild(_hubPauseLayer);
@@ -201,6 +222,7 @@ public partial class MainMenu : Control
         Log.Info("MainMenu", "Главное меню загружено.");
 
         GetNode<Button>("Layout/Menu/NewGameButton").CallDeferred(Control.MethodName.GrabFocus);
+        ResumePendingLoad();
     }
 
     /// <summary>
@@ -229,6 +251,7 @@ public partial class MainMenu : Control
     {
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
+        _loadButton.Pressed += OnLoadSlots;
         _multiplayerButton.Pressed += OnMultiplayer;
         _playerEditorButton.Pressed += OnPlayerEditor;
         _weeklyButton.Pressed += OnWeeklyGathering;
@@ -510,7 +533,7 @@ public partial class MainMenu : Control
     private void OnQuitPressed()
     {
         if (_warp.IsTransitioning || _quitting || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen
-            || _playerEditorPanel.IsOpen)
+            || _playerEditorPanel.IsOpen || _slotsPanel.IsOpen)
         {
             return;
         }
@@ -529,7 +552,7 @@ public partial class MainMenu : Control
         // Пока идёт 3D-хаб станции, весь ввод забирают StationHubView и панели хаба; меню не вмешивается.
         if (_hub != null || _warp.IsTransitioning
             || (!_guidePanel.IsOpen && !_weeklyPanel.IsOpen && !_whatsNewPanel.IsOpen
-                && !_playerEditorPanel.IsOpen))
+                && !_playerEditorPanel.IsOpen && !_slotsPanel.IsOpen))
         {
             return;
         }
@@ -544,7 +567,7 @@ public partial class MainMenu : Control
                 GetViewport().SetInputAsHandled();
             }
         }
-        else if ((_weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
+        else if ((_weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen || _slotsPanel.IsOpen)
             && (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion))
         {
             GetViewport().SetInputAsHandled();
@@ -581,7 +604,7 @@ public partial class MainMenu : Control
             {
                 HandleMenuGuideActions();
             }
-            else if (!_settingsPanel.IsOpen && !_multiplayerPanel.IsOpen && !_lobbyPanel.Visible
+            else if (!_settingsPanel.IsOpen && !_multiplayerPanel.IsOpen && !_lobbyPanel.Visible && !_slotsPanel.IsOpen
                 && Controls.PressedOnce(InputAction.GuideToggle))
             {
                 OnGuide();
@@ -1142,7 +1165,7 @@ public partial class MainMenu : Control
     {
         if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
             || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen
-            || _playerEditorPanel.IsOpen)
+            || _playerEditorPanel.IsOpen || _slotsPanel.IsOpen)
         {
             return;
         }
@@ -1150,14 +1173,25 @@ public partial class MainMenu : Control
         _ = ContinueAsync();
     }
 
-    private async Task ContinueAsync()
+    private async Task ContinueAsync(SaveSlotId? slot = null)
     {
         // Сразу втягиваем меню в портал: загрузка идёт, пока портал держится непрозрачным.
         bool networkSession = _netSession is { IsActive: true };
         _warp.BeginAbsorb(WarpOverlay.DefaultAbsorb);
 
         var session = GameContext.GetOrCreate();
-        SaveLoadResult result = await session.SaveManager.LoadAsync();
+        SaveLoadResult result;
+        if (slot is { } chosen)
+        {
+            result = await session.LoadSlotAsync(chosen);
+        }
+        else
+        {
+            SaveSlotMetadata? newest = await session.Slots.FindNewestAsync();
+            result = newest is null
+                ? new SaveLoadResult(SaveLoadStatus.NotFound, null, null, null)
+                : await session.LoadSlotAsync(newest.Slot);
+        }
 
         if (result.Status is SaveLoadStatus.Loaded or SaveLoadStatus.Recovered && result.Save is { } save)
         {
@@ -1197,11 +1231,119 @@ public partial class MainMenu : Control
 
     private void UpdateContinueAvailability()
     {
-        string savePath = Path.Combine(GameContext.SaveDirectory, SaveManager.SaveFileName);
-        bool hasSave = File.Exists(savePath);
+        bool hasSave = SaveSlotCatalog.HasAnySave(GameContext.SaveDirectory);
         _continueButton.Disabled = !MenuContinueLabel.IsEnabled(hasSave);
         _continueButton.Text = MenuContinueLabel.ButtonText(hasSave);
         _continueButton.TooltipText = MenuContinueLabel.Tooltip(hasSave);
+        _loadButton.Disabled = !hasSave;
+    }
+
+    /// <summary>Открывает список слотов для загрузки (кнопка «Загрузить»).</summary>
+    private void OnLoadSlots()
+    {
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen || _slotsPanel.IsOpen)
+        {
+            return;
+        }
+
+        if (_netSession is { IsActive: true })
+        {
+            AudioDirector.PlayUi(UiCue.Denied, AbortDeniedVolumeOffsetDb);
+            _statusBar.SetText("Загрузка локального мира недоступна в сетевой сессии.");
+            return;
+        }
+
+        _ = OpenSlotsAsync();
+    }
+
+    private async Task OpenSlotsAsync()
+    {
+        GameSession session = GameContext.GetOrCreate();
+        IReadOnlyList<SaveSlotMetadata> slots;
+        try
+        {
+            slots = await session.Slots.ListAsync(includeLegacy: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("MainMenu", $"Не удалось перечислить слоты: {ex.Message}");
+            AudioDirector.PlayUi(UiCue.Denied, AbortDeniedVolumeOffsetDb);
+            _statusBar.SetText("Слоты недоступны: проверьте папку сохранений.");
+            return;
+        }
+
+        SaveSlotMetadata? newest = null;
+        foreach (SaveSlotMetadata meta in slots)
+        {
+            if (meta.CanLoad && (newest is null || meta.SavedAtUtc > newest.SavedAtUtc))
+            {
+                newest = meta;
+            }
+        }
+
+        // Пока читали слоты, меню могло уйти в портал или в хаб — панель тогда не открываем.
+        if (_warp.IsTransitioning || _hub != null || _slotsPanel.IsOpen)
+        {
+            return;
+        }
+
+        _slotsPanel.Open(SaveSlotsMode.Load, slots, SaveDecision.Allow, newest?.Slot);
+        PopMenuModal();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnSlotsClosed()
+    {
+        if (!_slotsPanel.IsOpen)
+        {
+            return;
+        }
+
+        CloseMenuSlots();
+    }
+
+    private void CloseMenuSlots()
+    {
+        _slotsPanel.Close();
+        PopMenuModal();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _loadButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
+    private void OnSlotsSlotChosen(SaveSlotId slot)
+    {
+        if (!_slotsPanel.IsOpen || _warp.IsTransitioning)
+        {
+            return;
+        }
+
+        CloseMenuSlots();
+        _ = ContinueAsync(slot);
+    }
+
+    /// <summary>
+    /// Если игрок ушёл в меню с намерением загрузить слот (F9 или панель паузы), сразу
+    /// продолжаем с него, не заставляя нажимать «Продолжить» ещё раз.
+    /// </summary>
+    private async void ResumePendingLoad()
+    {
+        GameSession session = GameContext.GetOrCreate();
+        if (session.PendingLoadSlot is not { } slot)
+        {
+            return;
+        }
+
+        session.PendingLoadSlot = null;
+        while (_warp.IsTransitioning)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Log.Info("MainMenu", $"Автозагрузка слота {slot} после выхода из полёта.");
+        await ContinueAsync(slot);
     }
 
     /// <summary>
