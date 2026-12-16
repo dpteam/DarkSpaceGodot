@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **2772 unit + 40 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **2794 unit + 40 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -112,7 +112,7 @@ changelog ниже сохраняются как история и не счит
 - **Консистентная посадка/взлёт (`47a60d4`):** `LandingTransitionPolicy`/`LandingCameraRig`, один 3D-мир в кадре
   (XOR поверхность/полёт), без чёрных шторок и 2D-планет, стык под дымкой палитры; лава светится локально
   (мерцающие `OmniLight3D`, искры, тёмный пепел), Ice/Exotic свои; `docs/landing-surface-phase1.md` §10.
-- **Проверки:** сборка 0/0; **2772 unit + 40 integration**; headless smoke меню/хаба/полёта/SeamlessSystemView — exit 0.
+- **Проверки:** сборка 0/0; **2794 unit + 40 integration**; headless smoke меню/хаба/полёта/SeamlessSystemView — exit 0.
 
 #### Посадка/поверхность Phase 1 и бесшовный мир (Seamless World) Phase 0 — 2026-12-16
 
