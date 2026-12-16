@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **1599 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
+- Последняя локальная проверка: **2065 unit + 33 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v8` (`e22b0449…`). Версия: **0.2.1-Alpha2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,46 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Третья волна субагентов: караоке/звук хаба, диковинки в игре, 3D-редактор, ходьба по кораблю и Phase 0 ядра — 2026-12-16
+
+- **Путеводитель (`040ece3`):** 9 разделов, 70 статей, актуализирован под все новые фичи (профили, фото,
+  пинги/роли, столы, живая станция, сходка, HRTF, редкие обёртки, планы); тесты `GuideCatalogTests`.
+- **Shipyard Phase 0 (`e746a8c`):** `src/Core/Shipyard/**` — 4 корпуса/3 кабины/3 двигателя/4 крыла/8 модулей/
+  палитры/эмблемы/пресеты, сборка/валидация, ТТХ (Δv/масса/тяга/трюм/манёвренность; дефолт = `ShipPhysicsProfile.Default`),
+  JSON; `docs/shipyard-phase0.md`.
+- **StationGen Phase 0 (`807454f`):** `src/Core/StationGen/**` — 9 типов станций, 21 тип комнат, BSP-планировки
+  (палубы/комнаты/двери/лифты/слоты/вывески), валидатор связности, JSON; `docs/stationgen-phase0.md`.
+- **Rewards Phase 0 (`ad9f29a`):** `src/Core/Rewards/**` — 43 достижения (титулы/рамки/памятные записи),
+  оценка по статистике/итогам рейса, прогресс, доска почёта, идемпотентность, JSON; `docs/rewards-phase0.md`.
+- **Encounters Phase 0 (`175eef3`):** `src/Core/Encounters/**` — 9 типов встреч/сигналов (призрак «Утренней
+  Звезды», SOS, пропавший корабль, миграция фауны, пилигримы, контрабандисты, патруль, караван, зонд), LOD/кулдауны,
+  выборы/исходы, JSON; `docs/encounters-phase0.md`.
+- **Factions Phase 0 (`0f9a672`):** `src/Core/Factions/**` — 6 фракций, репутация/ранги/отношения, товарные ниши,
+  7 типов политсобытий (забастовка/выборы/схизма/налёт/блокада/пошлины/лихорадка), JSON; `docs/factions-phase0.md`.
+- **Disasters Phase 0 (`9f82020`):** `src/Core/Disasters/**` — 6 бедствий «Течи», 6 отсеков, 10 действий экипажа,
+  цепочки/распространение, fail-forward `Evacuated`, JSON; `docs/disasters-phase0.md`.
+- **Bases Phase 0 (`4802e62`):** `src/Core/Bases/**` — площадки в космосе/на планетах от сида, 10 типов × 3 тира
+  модулей, стройка/апгрейды/энергия/добыча/крафт/склад/док/население, JSON; `docs/bases-phase0.md`.
+- **Clans Phase 0 (`1c35de1`):** `src/Core/Clans/**` — тег/эмблема, роли/приглашения/коды, казна, цели, 5 улучшений,
+  склад/базы, чат/сходки/войны, рейтинги, JSON; `docs/clans-phase0.md`.
+- **Curiosities Phase 1 (`3628356`):** `CuriositySession`/`CuriosityRuntime`/`CuriosityFlightOverlay` — 3D-билборды
+  и маркеры в полёте, золотые блипы на сканере, карта с выбором/фильтром `F`/панелью сведений, скан `Z` (0.05 а.е.)
+  с тостами и журналом; `docs/curiosities-integration.md`.
+- **Karaoke + hub audio (`b20ee91`):** `src/Core/Karaoke/**`, `KaraokePanel`, точки `jukebox`; 5 песен, ритм-дорожка,
+  хит-окна, ранги S–D, процедурный луп `KaraokeSynth`/`HubSynth`; `HubFootstepTracker`/`HubDoorAudioGate` шаги/двери;
+  `docs/karaoke-hub-audio.md`.
+- **Player editor (`efeb936`) + 3D preview (`5f3b581`):** `src/Core/PlayerEditor/**` (форма/цвета/7 слотов косметики/
+  одежда/тиры/6 пресетов/JSON), `PlayerEditorPanel`, `PilotAvatar3D`/`PlayerEditorPreview3D` в `SubViewport`
+  (орбита мышью/Q/E/RS, зум колесом, `R` авто-вращение), `PlayerProfileStore` (`user://player_profile.json`),
+  кнопка в главном меню; `docs/player-editor.md`.
+- **Ship interior Phase 1 (`1cb7cee`):** `src/Core/ShipInterior/**`, `ShipInteriorView`, `SystemFlightView.Interior.cs`,
+  `ShipInteriorOverlay` — `K`/L3 прогулка по 6 отсекам (кокпит/коридор/кубрик/трюм/реакторный/шлюз), 6 интерактивных
+  точек (кресло, трюм, инженерный пульт, койка, ящик, шлюз), полёт продолжается; `docs/ship-interior.md`.
+- **ROADMAP-идеи:** покупка процедурных кораблей, ходьба внутри корабля, посадка с входом в атмосферу и выход на
+  поверхность с прогулкой/возвратом/взлётом (в работе `zz/landing-surface`).
+- **Проверки:** сборка 0/0; **2065 unit + 33 integration**; headless smoke меню/хаба/полёта — exit 0;
+  визуальные прогоны агентами (караоке, 3D-редактор, интерьер корабля, диковинки).
 
 #### Вторая волна субагентов: фото-режим, HRTF, «Чернильница», обёртки, ровер, бой, A-Life 2a, быстрые победы меню — 2026-12-16
 
