@@ -81,6 +81,15 @@ public static class AudioBank
     /// <param name="thrust01">Уровень тяги 0..1.</param>
     public static PcmBuffer RenderEngineThrust(float thrust01) => FlightSynth.EngineThrustLoop(thrust01);
 
+    /// <summary>Рендерит короткий звук станционного хаба/караоке (шаги, двери, отклики, аплодисменты).</summary>
+    /// <param name="cue">Звук <see cref="HubCue"/>.</param>
+    /// <param name="variant">Вариант тембра (для <see cref="HubCue.StepTile"/> — 0..3).</param>
+    public static PcmBuffer RenderHub(HubCue cue, int variant = 0) => HubSynth.Render(cue, variant);
+
+    /// <summary>Рендерит бесшовный 4-тактовый луп аккомпанемента песни караоке.</summary>
+    /// <param name="songIndex">Индекс песни (нормализуется).</param>
+    public static PcmBuffer RenderKaraokeLoop(int songIndex) => KaraokeSynth.SongLoop(songIndex);
+
     /// <summary>Проверяет, что кью относится к терминальным тикам с вариантами.</summary>
     /// <param name="cue">Кью.</param>
     public static bool HasVariants(UiCue cue) => cue == UiCue.Type;

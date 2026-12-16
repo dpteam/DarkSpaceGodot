@@ -117,6 +117,9 @@ public partial class StationHubView : Node3D
     /// <summary>Событие: игрок заговорил с NPC (<c>npcId</c> из каталога, <c>displayName</c> — отображаемое имя).</summary>
     public event Action<string, string>? NpcInteracted;
 
+    /// <summary>Событие: активирован музыкальный автомат «Хиты смены» в буфете (id <c>jukebox</c>). UI открывает панель караоке и вызывает <see cref="SetInputBlocked"/>.</summary>
+    public event Action? JukeboxActivated;
+
     /// <summary>Событие: запрошена посадка на корабль (шлюз «ШЛЮЗ 3»); сразу после него запускается сцена старта.</summary>
     public event Action? BoardingRequested;
 
@@ -422,6 +425,7 @@ public partial class StationHubView : Node3D
         {
             Vector3 v = _player.Velocity;
             _player.Velocity = new Vector3(0.0f, v.Y, 0.0f);
+            _footsteps.Reset();
         }
 
         // Режим мыши (Visible/Captured) выводится из стека контекстов Controls (StationRoam/StationModal).
@@ -459,6 +463,7 @@ public partial class StationHubView : Node3D
         _onCancel = null;
         _inputBlocked = false;
         ResetEmoteState();
+        ResetHubAudioState();
         ClearRemotePlayers();
         TeardownFanCompanion();
         _currentInteractable = null;
@@ -495,6 +500,7 @@ public partial class StationHubView : Node3D
         _launchTime = 0.0f;
         _jumpQueued = false;
         ResetEmoteState();
+        ResetHubAudioState();
         SetFanOverlayActive(false);
         _currentInteractable = null;
         _currentPrompt = string.Empty;
@@ -534,6 +540,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        PlayBoardingGateCue();
         HubInteractable? gate = FindInteractableById("boarding_gate");
         if (gate != null)
         {
@@ -891,6 +898,8 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        AdvanceHubDoorAudio(dt);
+        string previousZoneId = _currentRoomId;
         Vector3 playerPos = _player.Position;
         HubInteractable? best = null;
         float bestScore = float.MaxValue;
@@ -945,6 +954,7 @@ public partial class StationHubView : Node3D
         {
             _currentRoomId = zoneId;
             _currentRoomTitle = zoneTitle;
+            PlayRoomTransitionCue(previousZoneId, zoneId);
             EmitSignal(SignalName.RoomChanged, zoneId);
         }
     }
@@ -988,6 +998,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.FanCompanion:
                 InteractWithFan();
+                break;
+            case HubInteractableKind.Jukebox:
+                JukeboxActivated?.Invoke();
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();

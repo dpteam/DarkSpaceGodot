@@ -24,6 +24,9 @@ public enum HubInteractableKind
 
     /// <summary>Редкий компаньон «Фанат Архитектора» (динамическая точка <c>npc:fan</c>).</summary>
     FanCompanion,
+
+    /// <summary>Музыкальный автомат «Хиты смены» в буфете (событие <c>JukeboxActivated</c>, id <c>jukebox</c>).</summary>
+    Jukebox,
 }
 
 /// <summary>
@@ -31,7 +34,7 @@ public enum HubInteractableKind
 /// </summary>
 /// <remarks>
 /// <para>Стабильные <see cref="Id"/>: <c>mission_terminal</c>, <c>refuel_kiosk</c>, <c>boarding_gate</c>,
-/// а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
+/// <c>arcade_terminal</c>, <c>jukebox</c>, а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
 /// <para>Каталог NPC (<see cref="NpcId"/> / <see cref="DisplayName"/>): <c>clerk</c> «Клерк контрактов»,
 /// <c>monk</c> «Монах-бухгалтер», <c>confessor</c> «Отец-Настоятель», <c>bartender</c> «Бармен»,
 /// <c>engineer</c> «Инженер-снабженец», <c>passenger</c> «Пассажир с чемоданом».</para>

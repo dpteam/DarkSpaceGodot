@@ -64,6 +64,7 @@ public partial class StationHubView
     private static readonly Vector3 EngineerInteractPoint = new(13.5f, 0.0f, 9.55f);
     private static readonly Vector3 BoardingInteractPoint = new(14.0f, 0.0f, -0.5f);
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
+    private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
 
     private readonly record struct WallOpening(float Min, float Max, float Bottom, float Top)
     {
@@ -1647,6 +1648,14 @@ public partial class StationHubView
             Kind = HubInteractableKind.ArcadeTerminal,
             Label = "Аркадный автомат «Archi-16»",
             Position = ArcadeInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "jukebox",
+            Kind = HubInteractableKind.Jukebox,
+            Label = "Музыкальный автомат «Хиты смены»",
+            Position = JukeboxInteractPoint,
             Radius = DefaultInteractRange,
         });
         RegisterInteractable(new HubInteractable

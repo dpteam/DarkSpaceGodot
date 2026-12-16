@@ -51,6 +51,7 @@ public partial class StationHubView
         new("chapel", new Vector3(-4.3f, 0.0f, 9.25f), Mathf.Pi),
         new("confessor", new Vector3(-4.3f, 0.0f, 12.8f), Mathf.Pi),
         new("bar", new Vector3(4.5f, 0.0f, 9.15f), Mathf.Pi),
+        new("jukebox", new Vector3(9.05f, 0.0f, 11.70f), -Mathf.Pi * 0.5f),
         new("bartender", new Vector3(6.3f, 0.0f, 11.55f), Mathf.Pi),
         new("crew", new Vector3(13.0f, 0.0f, 6.45f), Mathf.Pi + 0.35f),
         new("engineer", new Vector3(13.5f, 0.0f, 9.0f), Mathf.Pi),
@@ -199,6 +200,7 @@ public partial class StationHubView
         _emoteElapsed = 0f;
         _walkPhase = 0.0f;
         _playerMoveBlend = 0.0f;
+        ResetHubAudioState();
         _coyoteTimer = 0.0f;
         _jumpQueued = false;
         _grounded = true;
@@ -329,6 +331,7 @@ public partial class StationHubView
 
         _jumpQueued = false;
 
+        float verticalSpeedBeforeMove = velocity.Y;
         _player.Velocity = velocity;
         _player.MoveAndSlide();
         _grounded = _player.IsOnFloor();
@@ -348,6 +351,7 @@ public partial class StationHubView
         PoseRig(_playerRig, Vector3.Zero, _playerFacingYaw, _elapsed, _walkPhase, _playerMoveBlend, _grounded, _player.Velocity.Y);
         UpdateEmotePlayback(dt, planarSpeed > 0.35f || !_grounded);
         ApplyEmotePose(_playerRig);
+        UpdateHubFootsteps(dt, planarSpeed, _grounded, verticalSpeedBeforeMove, !blocked);
 
         UpdateHubCamera(dt);
     }
@@ -576,7 +580,13 @@ public partial class StationHubView
         }
 
         float distance = PlanarDistance(_player.Position, BoardingInteractPoint);
-        _gateOpenTarget = _phase == HubPhase.Roam && distance < 3.6f ? 1.0f : 0.0f;
+        bool gateShouldOpen = _phase == HubPhase.Roam && distance < 3.6f;
+        if (dt > 0.0f)
+        {
+            PlayGateMotionCue(_gateOpenTarget > 0.5f, gateShouldOpen);
+        }
+
+        _gateOpenTarget = gateShouldOpen ? 1.0f : 0.0f;
         _gateOpen = dt > 0.0f ? Mathf.MoveToward(_gateOpen, _gateOpenTarget, dt * 2.2f) : _gateOpen;
         float open = Smooth01(_gateOpen);
         float slide = 0.86f * open;
