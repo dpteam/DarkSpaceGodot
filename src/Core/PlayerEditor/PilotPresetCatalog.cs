@@ -24,6 +24,12 @@ public enum PilotPresetId
 
     /// <summary>Офицер Ордена: фуражка, броня, крест и плащ.</summary>
     OrderOfficer = 5,
+
+    /// <summary>Цвет DPT 1: фирменный синий <c>#0088FF</c> на теле и скафандре.</summary>
+    DptColor1 = 6,
+
+    /// <summary>Цвет DPT 2: фирменный синий <c>#0080FF</c> на теле и скафандре.</summary>
+    DptColor2 = 7,
 }
 
 /// <summary>Готовый пресет внешности пилота.</summary>
@@ -176,6 +182,7 @@ public static class PilotPresetCatalog
             EyeColor = PickSwatch(rng),
             BootColor = PickSwatch(rng),
             SuitColor = PickSwatch(rng),
+            CrossId = PickCross(rng),
             HatId = PickCosmetic(rng, PilotCosmeticSlot.Hat, 0.28),
             GlassesId = PickCosmetic(rng, PilotCosmeticSlot.Glasses, 0.30),
             MustacheId = PickCosmetic(rng, PilotCosmeticSlot.Mustache, 0.55),
@@ -217,6 +224,12 @@ public static class PilotPresetCatalog
             && string.Equals(left.EyeColor, right.EyeColor, StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.BootColor, right.BootColor, StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.SuitColor, right.SuitColor, StringComparison.OrdinalIgnoreCase)
+            && left.PrimaryColorCustom == right.PrimaryColorCustom
+            && left.AccentColorCustom == right.AccentColorCustom
+            && left.EyeColorCustom == right.EyeColorCustom
+            && left.BootColorCustom == right.BootColorCustom
+            && left.SuitColorCustom == right.SuitColorCustom
+            && string.Equals(left.CrossId, right.CrossId, StringComparison.Ordinal)
             && string.Equals(left.HatId, right.HatId, StringComparison.Ordinal)
             && string.Equals(left.GlassesId, right.GlassesId, StringComparison.Ordinal)
             && string.Equals(left.MustacheId, right.MustacheId, StringComparison.Ordinal)
@@ -255,6 +268,7 @@ public static class PilotPresetCatalog
                     BackpackId = "backpack_pack",
                     EmblemId = PilotCosmeticCatalog.EmblemNone,
                     CloakId = PilotCosmeticCatalog.CloakNone,
+                    CrossId = PilotCrossCatalog.Atheist,
                     Outfit = PilotOutfitKind.Suit,
                     OutfitTier = 1,
                 }),
@@ -262,7 +276,7 @@ public static class PilotPresetCatalog
                 PilotPresetId.Pilgrim,
                 "pilgrim",
                 "Пилигрим",
-                "Странник в робе и широкополой шляпе: борода, знак Архитектора и длинный плащ.",
+                "Странник в робе и широкополой шляпе: борода, православный крест, знак Архитектора и длинный плащ.",
                 new PilotAppearance
                 {
                     Shape = PilotBodyShape.Tall,
@@ -281,6 +295,7 @@ public static class PilotPresetCatalog
                     BackpackId = "backpack_pack",
                     EmblemId = "emblem_arch",
                     CloakId = "cloak_long",
+                    CrossId = PilotCrossCatalog.Orthodox,
                     Outfit = PilotOutfitKind.Robe,
                     OutfitTier = 2,
                 }),
@@ -307,6 +322,7 @@ public static class PilotPresetCatalog
                     BackpackId = "backpack_tool",
                     EmblemId = "emblem_gear",
                     CloakId = PilotCosmeticCatalog.CloakNone,
+                    CrossId = PilotCrossCatalog.Atheist,
                     Outfit = PilotOutfitKind.Jumpsuit,
                     OutfitTier = 2,
                 }),
@@ -333,6 +349,7 @@ public static class PilotPresetCatalog
                     BackpackId = "backpack_crate",
                     EmblemId = "emblem_coin",
                     CloakId = PilotCosmeticCatalog.CloakNone,
+                    CrossId = PilotCrossCatalog.Atheist,
                     Outfit = PilotOutfitKind.Jumpsuit,
                     OutfitTier = 3,
                 }),
@@ -340,7 +357,7 @@ public static class PilotPresetCatalog
                 PilotPresetId.ArchitectFan,
                 "architect-fan",
                 "Фанат Архитектора",
-                "Восторг Архитектора-16: митра, визор, роба и знак Архитектора на груди.",
+                "Восторг Архитектора-16: митра, визор, роба, архитекторский крест и знак Архитектора на груди.",
                 new PilotAppearance
                 {
                     Shape = PilotBodyShape.Round,
@@ -359,6 +376,7 @@ public static class PilotPresetCatalog
                     BackpackId = "backpack_pack",
                     EmblemId = "emblem_arch",
                     CloakId = "cloak_short",
+                    CrossId = PilotCrossCatalog.Architect,
                     Outfit = PilotOutfitKind.Robe,
                     OutfitTier = 2,
                 }),
@@ -366,7 +384,7 @@ public static class PilotPresetCatalog
                 PilotPresetId.OrderOfficer,
                 "order-officer",
                 "Офицер Ордена",
-                "Строгий офицер в тёмно-синей броне, фуражке с кокардой и плаще с крестом Ордена.",
+                "Строгий офицер в тёмно-синей броне, фуражке с кокардой, орденском кресте и плаще с крестом Ордена.",
                 new PilotAppearance
                 {
                     Shape = PilotBodyShape.Tall,
@@ -385,8 +403,63 @@ public static class PilotPresetCatalog
                     BackpackId = PilotCosmeticCatalog.BackpackNone,
                     EmblemId = "emblem_cross",
                     CloakId = "cloak_tattered",
+                    CrossId = PilotCrossCatalog.Order,
                     Outfit = PilotOutfitKind.Armor,
                     OutfitTier = 3,
+                }),
+            MakePreset(
+                PilotPresetId.DptColor1,
+                "dpt-color-1",
+                "Цвет DPT 1",
+                "Фирменный синий DPT 1 (#0088FF): тело и скафандр пилота в точном цвете #0088FF.",
+                new PilotAppearance
+                {
+                    Shape = PilotBodyShape.Round,
+                    BodyScale = 1.00f,
+                    BodyThickness = 1.00f,
+                    HeadScale = 1.00f,
+                    PrimaryColor = PilotPaletteCatalog.DptColor1Hex,
+                    AccentColor = PilotPaletteCatalog.DefaultEyeHex,
+                    EyeColor = PilotPaletteCatalog.DefaultEyeHex,
+                    BootColor = PilotPaletteCatalog.DefaultBootHex,
+                    SuitColor = PilotPaletteCatalog.DptColor1Hex,
+                    HatId = PilotCosmeticCatalog.HatNone,
+                    GlassesId = PilotCosmeticCatalog.GlassesNone,
+                    MustacheId = PilotCosmeticCatalog.MustacheNone,
+                    AntennaId = "antenna_short",
+                    BackpackId = "backpack_pack",
+                    EmblemId = PilotCosmeticCatalog.EmblemNone,
+                    CloakId = PilotCosmeticCatalog.CloakNone,
+                    CrossId = PilotCrossCatalog.Atheist,
+                    Outfit = PilotOutfitKind.Suit,
+                    OutfitTier = 1,
+                }),
+            MakePreset(
+                PilotPresetId.DptColor2,
+                "dpt-color-2",
+                "Цвет DPT 2",
+                "Фирменный синий DPT 2 (#0080FF): тело и скафандр пилота в точном цвете #0080FF.",
+                new PilotAppearance
+                {
+                    Shape = PilotBodyShape.Round,
+                    BodyScale = 1.00f,
+                    BodyThickness = 1.00f,
+                    HeadScale = 1.00f,
+                    PrimaryColor = PilotPaletteCatalog.DptColor2Hex,
+                    AccentColor = PilotPaletteCatalog.DefaultEyeHex,
+                    EyeColor = PilotPaletteCatalog.DefaultEyeHex,
+                    BootColor = PilotPaletteCatalog.DefaultBootHex,
+                    SuitColor = PilotPaletteCatalog.DptColor2Hex,
+                    HatId = PilotCosmeticCatalog.HatNone,
+                    GlassesId = PilotCosmeticCatalog.GlassesNone,
+                    MustacheId = PilotCosmeticCatalog.MustacheNone,
+                    AntennaId = "antenna_short",
+                    BackpackId = "backpack_pack",
+                    EmblemId = PilotCosmeticCatalog.EmblemNone,
+                    CloakId = PilotCosmeticCatalog.CloakNone,
+                    CrossId = PilotCrossCatalog.Atheist,
+                    Outfit = PilotOutfitKind.Suit,
+                    OutfitTier = 1,
                 }),
         };
 
@@ -417,6 +490,18 @@ public static class PilotPresetCatalog
     {
         IReadOnlyList<PilotColorSwatch> swatches = PilotPaletteCatalog.Swatches;
         return swatches[rng.NextInt(swatches.Count)].Hex;
+    }
+
+    private static string PickCross(DeterministicRandom rng)
+    {
+        if (rng.NextDouble() < 0.35)
+        {
+            return PilotCrossCatalog.Atheist;
+        }
+
+        int count = PilotCrossCatalog.All.Count;
+        int index = rng.NextInt(count - 1);
+        return PilotCrossCatalog.All[index].Id;
     }
 
     private static string PickCosmetic(DeterministicRandom rng, PilotCosmeticSlot slot, double noneChance)

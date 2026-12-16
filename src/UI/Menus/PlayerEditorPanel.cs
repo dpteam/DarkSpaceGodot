@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
@@ -62,6 +63,19 @@ public partial class PlayerEditorPanel : Control
     private const float ScrollBarMinThumb = 12f;
     private const float ScrollStepPx = 18f;
     private const float PreviewHeight = 236f;
+    private const float ColorPreviewHeight = 188f;
+    private const float ColorStudioGap = 6f;
+    private const float SwatchCell = 11f;
+    private const float SwatchWidth = 10f;
+    private const float SwatchHeight = 13f;
+    private const float ColorSliderTop = 33f;
+    private const float ColorSliderRowHeight = 15f;
+    private const float HexFieldTop = 82f;
+    private const float HexFieldHeight = 18f;
+    private const float HexFieldWidth = 112f;
+    private const int HexLength = 6;
+    private const int RgbChannelStep = 8;
+    private const float HexErrorSeconds = 1.6f;
     private const float PreviewTopGap = 2f;
     private const float PreviewInfoGap = 15f;
     private const float PreviewDescLineHeight = 11f;
@@ -127,6 +141,17 @@ public partial class PlayerEditorPanel : Control
     private bool _cameraLeftHeld;
     private bool _cameraRightHeld;
     private bool _padAutoRotateHeld;
+    private bool _hexEditing;
+    private string _hexBuffer = string.Empty;
+    private string _hexOriginalHex = string.Empty;
+    private bool _hexOriginalCustom;
+    private PilotColorSlot _hexSlot;
+    private float _hexErrorLeft;
+    private int _rgbMode = -1;
+    private bool _padRgbHeld;
+    private int _dragSlider = -1;
+    private int _hoverSwatch = -1;
+    private int _hoverStudio;
 
     /// <summary>
     /// Открыта ли панель логически (сразу после <c>Open</c>; во время портального
@@ -154,6 +179,128 @@ public partial class PlayerEditorPanel : Control
 
     /// <summary>Построена ли 3D-сцена превью (создаётся лениво при первом открытии панели).</summary>
     public bool PreviewBuilt => _preview is not null;
+
+    /// <summary>Идёт ли сейчас ввод HEX-цвета в поле выбранного цветового компонента.</summary>
+    public bool IsEditingHex => _hexEditing;
+
+    /// <summary>Текущая строка, введённая в HEX-поле (6 цифр без <c>#</c>), либо пустая строка.</summary>
+    public string HexInputText => _hexEditing ? _hexBuffer : string.Empty;
+
+    /// <summary>Цветовой слот выбранной строки списка либо <see langword="null"/> для нецветовых строк.</summary>
+    public PilotColorSlot? SelectedColorSlot
+        => PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out PilotColorSlot slot) ? slot : null;
+
+    /// <summary>Активный RGB-канал геймпад-режима (0 — R, 1 — G, 2 — B) либо −1, если выключен.</summary>
+    public int RgbChannelMode => _rgbMode;
+
+    /// <summary>
+    /// Начинает ввод HEX-цвета для выбранной цветовой строки (если она выбрана).
+    /// </summary>
+    /// <returns><see langword="true"/>, если выбран цветовой компонент и ввод начат.</returns>
+    public bool BeginHexEdit()
+    {
+        if (!_open || !PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out PilotColorSlot slot))
+        {
+            return false;
+        }
+
+        if (_hexEditing)
+        {
+            return true;
+        }
+
+        _rgbMode = -1;
+        _dragSlider = -1;
+        _hexEditing = true;
+        _hexSlot = slot;
+        _hexOriginalHex = _appearance.GetColorHex(slot);
+        _hexOriginalCustom = _appearance.IsCustomColor(slot);
+        _hexBuffer = _hexOriginalHex.TrimStart('#');
+        _hexErrorLeft = 0f;
+        _cameraLeftHeld = false;
+        _cameraRightHeld = false;
+        QueueRedraw();
+        return true;
+    }
+
+    /// <summary>Отменяет ввод HEX и возвращает исходный цвет выбранного компонента.</summary>
+    public void CancelHexEdit()
+    {
+        if (!_hexEditing)
+        {
+            return;
+        }
+
+        _hexEditing = false;
+        _hexBuffer = string.Empty;
+        if (PilotColorValue.TryParse(_hexOriginalHex, out PilotColorValue original))
+        {
+            bool custom = _hexOriginalCustom || PilotPaletteCatalog.FindByHex(_hexOriginalHex) is null;
+            _appearance.SetColor(_hexSlot, original.WithCustom(custom));
+        }
+
+        ApplyAppearanceToStore();
+        SyncPreviewAppearance();
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// Завершает ввод HEX: корректные 6 цифр применяются как «свой цвет», битые — отменяются
+    /// с сообщением «НЕВЕРНЫЙ HEX».
+    /// </summary>
+    /// <returns><see langword="true"/>, если введён корректный цвет и он применён.</returns>
+    public bool CommitHexEdit()
+    {
+        if (!_hexEditing)
+        {
+            return false;
+        }
+
+        string digits = _hexBuffer.Trim();
+        if (digits.Length != HexLength
+            || !PilotPaletteCatalog.TryParseHex(digits, out byte r, out byte g, out byte b))
+        {
+            CancelHexEdit();
+            _hexErrorLeft = HexErrorSeconds;
+            ShowStatus("НЕВЕРНЫЙ HEX", ErrorColor);
+            return false;
+        }
+
+        _hexEditing = false;
+        _hexBuffer = string.Empty;
+        _appearance.SetColor(_hexSlot, new PilotColorValue(r, g, b, true));
+        ApplyAppearanceToStore();
+        SyncPreviewAppearance();
+        _rgbMode = -1;
+        QueueRedraw();
+        return true;
+    }
+
+    /// <summary>
+    /// Применяет произвольный HEX-цвет к выбранному цветовому компоненту (например, из кнопки
+    /// «Свой цвет» или автоматической проверки). Битая строка отклоняется.
+    /// </summary>
+    /// <param name="hex">Цвет <c>#RRGGBB</c> или <c>RRGGBB</c>.</param>
+    /// <param name="custom">Пометить ли цвет как «свой» (по умолчанию да).</param>
+    /// <returns><see langword="true"/>, если цвет изменился.</returns>
+    public bool ApplySelectedColorHex(string? hex, bool custom = true)
+    {
+        if (!PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out PilotColorSlot slot)
+            || !PilotColorValue.TryParse(hex, out PilotColorValue parsed, custom))
+        {
+            return false;
+        }
+
+        return ApplyColor(slot, parsed);
+    }
+
+    /// <summary>
+    /// Применяет произвольный RGB-цвет к выбранному цветовому компоненту.
+    /// </summary>
+    /// <param name="color">Новый цвет (RGB 0..255 и признак «свой цвет»).</param>
+    /// <returns><see langword="true"/>, если цвет изменился.</returns>
+    public bool ApplySelectedColor(PilotColorValue color)
+        => PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out PilotColorSlot slot) && ApplyColor(slot, color);
 
     /// <summary>Поворачивает камеру 3D-превью на заданный шаг (цель сглаживается в <c>_Process</c>).</summary>
     /// <param name="deltaYaw">Приращение yaw в радианах.</param>
@@ -208,6 +355,7 @@ public partial class PlayerEditorPanel : Control
         _hoverRow = -1;
         _hoverButton = 0;
         _statusLeft = 0f;
+        ResetColorInteraction();
         ResetPreviewInteraction();
         _previewCamera.Reset();
         _open = true;
@@ -248,7 +396,13 @@ public partial class PlayerEditorPanel : Control
             return;
         }
 
+        if (_hexEditing)
+        {
+            CommitHexEdit();
+        }
+
         _open = false;
+        ResetColorInteraction();
         ResetPreviewInteraction();
         PlayerProfileStore.SaveNowIfDirty();
         UiPortalTransition.ReleaseFocusInside(this);
@@ -271,11 +425,13 @@ public partial class PlayerEditorPanel : Control
     public void MoveSelection(int delta)
     {
         int count = PilotEditorCatalog.AllParameters.Count;
-        if (count == 0 || delta == 0)
+        if (count == 0 || delta == 0 || _hexEditing)
         {
             return;
         }
 
+        _rgbMode = -1;
+        _dragSlider = -1;
         _selectedIndex = ((_selectedIndex + delta) % count + count) % count;
         EnsureSelectionVisible();
         QueueRedraw();
@@ -286,8 +442,32 @@ public partial class PlayerEditorPanel : Control
     /// <returns><see langword="true"/>, если значение изменилось.</returns>
     public bool AdjustValue(int direction)
     {
+        if (_hexEditing)
+        {
+            return false;
+        }
+
         PilotEditorParameter parameter = SelectedParameter();
-        bool changed = PilotEditorCatalog.Adjust(_appearance, parameter, direction);
+        bool changed;
+        if (_rgbMode >= 0 && PilotEditorCatalog.TryGetColorSlot(parameter, out PilotColorSlot slot))
+        {
+            int channel = Math.Clamp(_rgbMode, 0, 2);
+            PilotColorValue current = _appearance.GetColor(slot);
+            int currentValue = current.GetChannel(channel);
+            int nextValue = Math.Clamp(currentValue + (direction * RgbChannelStep), 0, 255);
+            if (nextValue == currentValue)
+            {
+                return false;
+            }
+
+            _appearance.SetColor(slot, current.WithChannel(channel, nextValue, isCustom: true));
+            changed = true;
+        }
+        else
+        {
+            changed = PilotEditorCatalog.Adjust(_appearance, parameter, direction);
+        }
+
         if (changed)
         {
             ApplyAppearanceToStore();
@@ -306,6 +486,23 @@ public partial class PlayerEditorPanel : Control
     public bool ActivateSelected()
     {
         PilotEditorParameter parameter = SelectedParameter();
+        if (PilotEditorCatalog.TryGetColorSlot(parameter, out _))
+        {
+            // Enter/A на цветовой строке: начать ввод HEX; повторное нажатие во время ввода — применить.
+            if (_hexEditing)
+            {
+                return CommitHexEdit();
+            }
+
+            BeginHexEdit();
+            return false;
+        }
+
+        if (_hexEditing)
+        {
+            return false;
+        }
+
         ulong seed = SeedHelper.Combine(WorldSeedProvider(), "player-editor-random", (ulong)_randomCounter++);
         bool changed = PilotEditorCatalog.Activate(_appearance, parameter, seed);
         if (changed)
@@ -369,6 +566,7 @@ public partial class PlayerEditorPanel : Control
     /// <summary>Сбрасывает редактируемую внешность к пресету «Пилот» (кнопка «Сбросить»).</summary>
     public void ResetToDefault()
     {
+        ResetColorInteraction();
         _appearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
         PlayerProfileStore.Replace(_appearance);
         SyncPreviewAppearance();
@@ -385,10 +583,16 @@ public partial class PlayerEditorPanel : Control
             _statusLeft = MathF.Max(0f, _statusLeft - (float)delta);
         }
 
+        if (_hexErrorLeft > 0f)
+        {
+            _hexErrorLeft = MathF.Max(0f, _hexErrorLeft - (float)delta);
+        }
+
         if (_open && Visible)
         {
             PlayerProfileStore.Tick(delta);
             float dt = (float)delta;
+            UpdateColorGamepadInput();
             UpdatePreviewCameraInput(dt);
             UpdatePreviewBounds();
             SyncPreviewAppearance();
@@ -413,6 +617,12 @@ public partial class PlayerEditorPanel : Control
 
         if (@event is not InputEventKey key)
         {
+            return;
+        }
+
+        if (_hexEditing)
+        {
+            HandleHexEditKey(key);
             return;
         }
 
@@ -455,6 +665,13 @@ public partial class PlayerEditorPanel : Control
 
         if (@event is InputEventMouseMotion motion)
         {
+            if (_dragSlider >= 0)
+            {
+                SetSliderChannelFromMouse(motion.Position, _dragSlider);
+                AcceptEvent();
+                return;
+            }
+
             if (_orbitButton != MouseButton.None)
             {
                 HandleOrbitDrag(motion);
@@ -479,6 +696,7 @@ public partial class PlayerEditorPanel : Control
         Vector2 position = mouse.Position;
         Rect2 panel = GetPanelRect();
         bool overPreview = GetPreviewRect(panel).HasPoint(position);
+        bool overStudio = IsColorParameterSelected() && GetColorStudioRect(panel).HasPoint(position);
 
         if (mouse.ButtonIndex == MouseButton.Right)
         {
@@ -505,7 +723,7 @@ public partial class PlayerEditorPanel : Control
                 _previewCamera.ZoomBy(mouse.ButtonIndex == MouseButton.WheelUp ? 1f : -1f);
                 UpdatePreviewCamera();
             }
-            else
+            else if (!overStudio)
             {
                 ScrollBy(mouse.ButtonIndex == MouseButton.WheelUp ? -1 : 1);
             }
@@ -521,8 +739,25 @@ public partial class PlayerEditorPanel : Control
         if (overPreview)
         {
             AcceptEvent();
+            if (_hexEditing)
+            {
+                CommitHexEdit();
+            }
+
             BeginOrbitDrag(MouseButton.Left, position);
             return;
+        }
+
+        if (overStudio)
+        {
+            AcceptEvent();
+            HandleColorStudioClick(panel, position);
+            return;
+        }
+
+        if (_hexEditing)
+        {
+            CommitHexEdit();
         }
 
         if (GetCloseButtonRect(panel).HasPoint(position))
@@ -556,7 +791,17 @@ public partial class PlayerEditorPanel : Control
         AcceptEvent();
         bool selectionChanged = _selectedIndex != rowIndex;
         _selectedIndex = rowIndex;
+        if (selectionChanged)
+        {
+            _rgbMode = -1;
+            _dragSlider = -1;
+        }
+
         PilotEditorParameter parameter = SelectedParameter();
+        if (PilotEditorCatalog.TryGetColorSlot(parameter, out _) && _rgbMode >= 0)
+        {
+            _rgbMode = -1;
+        }
         float listX = panel.Position.X + HeaderPaddingX;
         if (parameter == PilotEditorParameter.RandomPreset)
         {
@@ -618,6 +863,14 @@ public partial class PlayerEditorPanel : Control
 
     private void HandleMouseRelease(InputEventMouseButton mouse)
     {
+        if (mouse.ButtonIndex == MouseButton.Left && _dragSlider >= 0)
+        {
+            _dragSlider = -1;
+            AcceptEvent();
+            QueueRedraw();
+            return;
+        }
+
         if (_orbitButton == MouseButton.None || mouse.ButtonIndex != _orbitButton)
         {
             return;
@@ -686,6 +939,390 @@ public partial class PlayerEditorPanel : Control
         _cameraRightHeld = false;
         _padAutoRotateHeld = false;
     }
+
+    private void ResetColorInteraction()
+    {
+        _hexEditing = false;
+        _hexBuffer = string.Empty;
+        _hexErrorLeft = 0f;
+        _rgbMode = -1;
+        _padRgbHeld = false;
+        _dragSlider = -1;
+        _hoverSwatch = -1;
+        _hoverStudio = 0;
+    }
+
+    // ------------------------------------------------------------------ Цветовой редактор и HEX-ввод
+
+    private void HandleHexEditKey(InputEventKey key)
+    {
+        if (!key.Pressed || !_hexEditing)
+        {
+            return;
+        }
+
+        if (IsKey(key, Key.Escape))
+        {
+            CancelHexEdit();
+            // Esc в MainMenu привязан и к UiBack, и к UiPause: гасим оба, чтобы отмена ввода не закрыла панель.
+            Controls.RequireRelease(InputAction.UiBack);
+            Controls.RequireRelease(InputAction.UiPause);
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (IsKey(key, Key.Enter) || IsKey(key, Key.KpEnter) || IsKey(key, Key.Space))
+        {
+            CommitHexEdit();
+            Controls.RequireRelease(InputAction.UiConfirm);
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (IsKey(key, Key.Backspace))
+        {
+            if (_hexBuffer.Length > 0)
+            {
+                _hexBuffer = _hexBuffer[..^1];
+                UpdateHexPreviewFromBuffer();
+            }
+
+            QueueRedraw();
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (key.CtrlPressed && IsKey(key, Key.V))
+        {
+            string clipboard = DisplayServer.ClipboardGet() ?? string.Empty;
+            string filtered = FilterHexDigits(clipboard, HexLength);
+            if (filtered.Length > 0)
+            {
+                _hexBuffer = filtered;
+                UpdateHexPreviewFromBuffer();
+                QueueRedraw();
+            }
+
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        char hexChar = HexCharFor(key);
+        if (hexChar == '\0')
+        {
+            return;
+        }
+
+        if (_hexBuffer.Length < HexLength)
+        {
+            _hexBuffer += hexChar;
+            UpdateHexPreviewFromBuffer();
+            QueueRedraw();
+        }
+
+        GetViewport()?.SetInputAsHandled();
+    }
+
+    private void UpdateHexPreviewFromBuffer()
+    {
+        _hexErrorLeft = 0f;
+        if (_hexBuffer.Length != HexLength || !PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out _))
+        {
+            return;
+        }
+
+        if (!PilotPaletteCatalog.TryParseHex(_hexBuffer, out byte r, out byte g, out byte b))
+        {
+            _hexErrorLeft = HexErrorSeconds;
+            return;
+        }
+
+        if (!_appearance.SetColorHex(_hexSlot, PilotPaletteCatalog.ToHex(r, g, b), isCustom: true))
+        {
+            return;
+        }
+
+        ApplyAppearanceToStore();
+        SyncPreviewAppearance();
+    }
+
+    private static bool IsKey(InputEventKey key, Key code)
+        => key.Keycode == code || key.PhysicalKeycode == code;
+
+    private static char HexCharFor(InputEventKey key)
+    {
+        char physical = HexCharForCode(key.PhysicalKeycode);
+        return physical != '\0' ? physical : HexCharForCode(key.Keycode);
+    }
+
+    private static char HexCharForCode(Key code) => code switch
+    {
+        Key.Key0 or Key.Kp0 => '0',
+        Key.Key1 or Key.Kp1 => '1',
+        Key.Key2 or Key.Kp2 => '2',
+        Key.Key3 or Key.Kp3 => '3',
+        Key.Key4 or Key.Kp4 => '4',
+        Key.Key5 or Key.Kp5 => '5',
+        Key.Key6 or Key.Kp6 => '6',
+        Key.Key7 or Key.Kp7 => '7',
+        Key.Key8 or Key.Kp8 => '8',
+        Key.Key9 or Key.Kp9 => '9',
+        Key.A => 'A',
+        Key.B => 'B',
+        Key.C => 'C',
+        Key.D => 'D',
+        Key.E => 'E',
+        Key.F => 'F',
+        _ => '\0',
+    };
+
+    private static string FilterHexDigits(string text, int maxLength)
+    {
+        var builder = new System.Text.StringBuilder(maxLength);
+        foreach (char ch in text)
+        {
+            if (builder.Length >= maxLength)
+            {
+                break;
+            }
+
+            if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))
+            {
+                builder.Append(char.ToUpperInvariant(ch));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private void UpdateColorGamepadInput()
+    {
+        bool held = Godot.Input.IsJoyButtonPressed(0, JoyButton.X);
+        bool pressed = held && !_padRgbHeld;
+        _padRgbHeld = held;
+        if (!pressed || _hexEditing || !PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out _))
+        {
+            return;
+        }
+
+        _rgbMode = _rgbMode >= 2 ? -1 : _rgbMode + 1;
+        string status = _rgbMode switch
+        {
+            0 => "КАНАЛ R",
+            1 => "КАНАЛ G",
+            2 => "КАНАЛ B",
+            _ => "ПАЛИТРА",
+        };
+        ShowStatus(status, PsxMenuTheme.Cyan);
+        QueueRedraw();
+    }
+
+    private bool ApplyColor(PilotColorSlot slot, PilotColorValue color)
+    {
+        PilotColorValue before = _appearance.GetColor(slot);
+        bool sameHex = string.Equals(before.Hex, color.Hex, StringComparison.OrdinalIgnoreCase);
+        bool custom = color.IsCustom || PilotPaletteCatalog.FindByHex(color.Hex) is null;
+        if (sameHex && before.IsCustom == custom)
+        {
+            return false;
+        }
+
+        _appearance.SetColor(slot, color);
+        _rgbMode = -1;
+        ApplyAppearanceToStore();
+        SyncPreviewAppearance();
+        QueueRedraw();
+        return true;
+    }
+
+    private void HandleColorStudioClick(Rect2 panel, Vector2 position)
+    {
+        if (!PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out _))
+        {
+            return;
+        }
+
+        if (GetCustomButtonRect(panel).HasPoint(position))
+        {
+            if (_hexEditing)
+            {
+                bool committed = CommitHexEdit();
+                AudioDirector.PlayUi(committed ? UiCue.Confirm : UiCue.Denied, -4f);
+            }
+            else if (BeginHexEdit())
+            {
+                AudioDirector.PlayUi(UiCue.Click, -4f);
+            }
+
+            return;
+        }
+
+        if (GetHexFieldRect(panel).HasPoint(position))
+        {
+            if (!_hexEditing && BeginHexEdit())
+            {
+                AudioDirector.PlayUi(UiCue.Click, -4f);
+            }
+
+            return;
+        }
+
+        int swatchIndex = FindSwatchAt(panel, position);
+        if (swatchIndex >= 0)
+        {
+            if (_hexEditing)
+            {
+                CancelHexEdit();
+            }
+
+            PilotColorSwatch swatch = PilotPaletteCatalog.Swatches[swatchIndex];
+            if (PilotColorValue.TryParse(swatch.Hex, out PilotColorValue color, isCustom: false))
+            {
+                bool changed = ApplyColor(SelectedColorSlot!.Value, color);
+                AudioDirector.PlayUi(changed ? UiCue.Click : UiCue.Hover, -4f);
+            }
+
+            return;
+        }
+
+        int slider = FindSliderAt(panel, position);
+        if (slider >= 0)
+        {
+            if (_hexEditing)
+            {
+                CancelHexEdit();
+            }
+
+            _rgbMode = -1;
+            _dragSlider = slider;
+            SetSliderChannelFromMouse(position, slider);
+            AudioDirector.PlayUi(UiCue.Click, -6f);
+            return;
+        }
+
+        if (_hexEditing)
+        {
+            CommitHexEdit();
+        }
+    }
+
+    private void SetSliderChannelFromMouse(Vector2 position, int channel)
+    {
+        if (!TryGetSelectedColorSlot(out PilotColorSlot slot))
+        {
+            return;
+        }
+
+        Rect2 track = GetSliderTrackRect(GetPanelRect(), channel);
+        float t = Math.Clamp((position.X - track.Position.X) / MathF.Max(1f, track.Size.X), 0f, 1f);
+        int value = (int)MathF.Round(t * 255f);
+        PilotColorValue current = _appearance.GetColor(slot);
+        if (current.GetChannel(channel) == value && current.IsCustom)
+        {
+            return;
+        }
+
+        _appearance.SetColor(slot, current.WithChannel(channel, value, isCustom: true));
+        ApplyAppearanceToStore();
+        SyncPreviewAppearance();
+        QueueRedraw();
+    }
+
+    private bool TryGetSelectedColorSlot(out PilotColorSlot slot)
+        => PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out slot);
+
+    private bool IsColorParameterSelected()
+        => PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out _);
+
+    private int FindSwatchAt(Rect2 panel, Vector2 position)
+    {
+        if (!IsColorParameterSelected())
+        {
+            return -1;
+        }
+
+        Rect2 studio = GetColorStudioRect(panel);
+        float relY = position.Y - (studio.Position.Y + 15f);
+        if (relY < 0f || relY > SwatchHeight)
+        {
+            return -1;
+        }
+
+        float relX = position.X - studio.Position.X;
+        if (relX < 0f)
+        {
+            return -1;
+        }
+
+        int index = (int)(relX / SwatchCell);
+        if (index < 0 || index >= PilotPaletteCatalog.Swatches.Count)
+        {
+            return -1;
+        }
+
+        float cellX = relX - (index * SwatchCell);
+        return cellX <= SwatchWidth ? index : -1;
+    }
+
+    private int FindSliderAt(Rect2 panel, Vector2 position)
+    {
+        if (!IsColorParameterSelected())
+        {
+            return -1;
+        }
+
+        Rect2 studio = GetColorStudioRect(panel);
+        if (!studio.HasPoint(position))
+        {
+            return -1;
+        }
+
+        for (int channel = 0; channel < 3; channel++)
+        {
+            float top = studio.Position.Y + ColorSliderTop + (channel * ColorSliderRowHeight);
+            if (position.Y >= top && position.Y < top + ColorSliderRowHeight)
+            {
+                return channel;
+            }
+        }
+
+        return -1;
+    }
+
+    private Rect2 GetColorStudioRect(Rect2 panel)
+    {
+        float rightX = panel.Position.X + LeftDividerOffset + ColumnGap;
+        float rightRight = panel.Position.X + panel.Size.X - HeaderPaddingX;
+        float top = panel.Position.Y + ContentTopOffset + PreviewTopGap + CurrentPreviewHeight + ColorStudioGap;
+        float bottom = GetSaveButtonRect(panel).Position.Y - 4f;
+        return new Rect2(rightX, top, MathF.Max(1f, rightRight - rightX), MathF.Max(1f, bottom - top));
+    }
+
+    private Rect2 GetHexFieldRect(Rect2 panel)
+    {
+        Rect2 studio = GetColorStudioRect(panel);
+        return new Rect2(studio.Position.X, studio.Position.Y + HexFieldTop, HexFieldWidth, HexFieldHeight);
+    }
+
+    private Rect2 GetCustomButtonRect(Rect2 panel)
+    {
+        Rect2 studio = GetColorStudioRect(panel);
+        float x = studio.Position.X + HexFieldWidth + 4f;
+        return new Rect2(x, studio.Position.Y + HexFieldTop, MathF.Max(1f, studio.Position.X + studio.Size.X - x), HexFieldHeight);
+    }
+
+    private Rect2 GetSliderTrackRect(Rect2 panel, int channel)
+    {
+        Rect2 studio = GetColorStudioRect(panel);
+        return new Rect2(
+            studio.Position.X + 12f,
+            studio.Position.Y + ColorSliderTop + (channel * ColorSliderRowHeight) + 3f,
+            MathF.Max(10f, studio.Size.X - 46f),
+            9f);
+    }
+
+    private static Color ToColor(PilotColorValue color)
+        => new(color.R / 255f, color.G / 255f, color.B / 255f, 1f);
 
     private void EnsurePreview()
     {
@@ -820,7 +1457,7 @@ public partial class PlayerEditorPanel : Control
         DrawString(
             font,
             new Vector2(left, panel.Position.Y + 45f),
-            "Колобок-пилот 3D · форма, цвета, косметика, одежда · всё бесплатно · мышь: клик/колесо",
+            "Колобок-пилот 3D · форма, цвета, крестик, косметика, одежда · всё бесплатно · мышь: клик/колесо",
             HorizontalAlignment.Left,
             -1f,
             HeaderSubtitleFont,
@@ -949,8 +1586,19 @@ public partial class PlayerEditorPanel : Control
     private void DrawRightPane(Font font, Rect2 panel, float contentTop, float contentBottom, float rightX, float rightRight)
     {
         float rightWidth = MathF.Max(1f, rightRight - rightX);
-        Rect2 preview = new(rightX, contentTop + PreviewTopGap, rightWidth, PreviewHeight);
+        bool colorRow = IsColorParameterSelected();
+        Rect2 preview = new(rightX, contentTop + PreviewTopGap, rightWidth, CurrentPreviewHeight);
         DrawPreviewFrame(font, preview);
+
+        Rect2 saveButton = GetSaveButtonRect(panel);
+        Rect2 resetButton = GetResetButtonRect(panel);
+        if (colorRow)
+        {
+            DrawColorStudio(font, panel);
+            DrawButton(font, saveButton, "СОХРАНИТЬ", PsxMenuTheme.Green, _hoverButton == 2, true);
+            DrawButton(font, resetButton, "СБРОСИТЬ", Yellow, _hoverButton == 3, false);
+            return;
+        }
 
         float infoTop = preview.Position.Y + preview.Size.Y + PreviewInfoGap;
         PilotPresetId? detected = PilotPresetCatalog.Detect(_appearance);
@@ -1011,11 +1659,157 @@ public partial class PlayerEditorPanel : Control
             PreviewValueFont,
             Yellow);
 
-        Rect2 saveButton = GetSaveButtonRect(panel);
-        Rect2 resetButton = GetResetButtonRect(panel);
         DrawButton(font, saveButton, "СОХРАНИТЬ", PsxMenuTheme.Green, _hoverButton == 2, true);
         DrawButton(font, resetButton, "СБРОСИТЬ", Yellow, _hoverButton == 3, false);
     }
+
+    private void DrawColorStudio(Font font, Rect2 panel)
+    {
+        if (!PilotEditorCatalog.TryGetColorSlot(SelectedParameter(), out PilotColorSlot slot))
+        {
+            return;
+        }
+
+        Rect2 studio = GetColorStudioRect(panel);
+        PilotEditorParameter parameter = SelectedParameter();
+        PilotColorValue color = _appearance.GetColor(slot);
+        PilotColorSwatch? swatch = color.IsCustom ? null : PilotPaletteCatalog.FindByHex(color.Hex);
+
+        string title = $"{PilotEditorCatalog.Label(parameter).ToUpperInvariant()}  {color.Hex}";
+        DrawString(
+            font,
+            new Vector2(studio.Position.X, studio.Position.Y + 10f),
+            RunUiFormat.FitSingleLine(font, title, studio.Size.X - 68f, RowFont),
+            HorizontalAlignment.Left,
+            -1f,
+            RowFont,
+            Yellow);
+        string badge = swatch is null ? "Свой цвет" : swatch.Title;
+        DrawString(
+            font,
+            new Vector2(studio.Position.X + studio.Size.X - 66f, studio.Position.Y + 10f),
+            RunUiFormat.FitSingleLine(font, badge, 66f, SmallLabelFont),
+            HorizontalAlignment.Right,
+            66f,
+            SmallLabelFont,
+            PsxMenuTheme.Cyan);
+
+        IReadOnlyList<PilotColorSwatch> swatches = PilotPaletteCatalog.Swatches;
+        for (int i = 0; i < swatches.Count; i++)
+        {
+            if (!PilotColorValue.TryParse(swatches[i].Hex, out PilotColorValue swatchColor))
+            {
+                continue;
+            }
+
+            var cell = new Rect2(studio.Position.X + (i * SwatchCell), studio.Position.Y + 15f, SwatchWidth, SwatchHeight);
+            DrawRect(cell, ToColor(swatchColor));
+            bool selectedSwatch = !color.IsCustom && string.Equals(swatches[i].Hex, color.Hex, StringComparison.OrdinalIgnoreCase);
+            if (selectedSwatch)
+            {
+                DrawRect(cell, Colors.White, false, 1f);
+                DrawRect(cell.Grow(1f), Yellow, false, 1f);
+            }
+            else if (i == _hoverSwatch)
+            {
+                DrawRect(cell, Colors.White, false, 1f);
+            }
+            else
+            {
+                DrawRect(cell, new Color(0f, 0f, 0f, 0.55f), false, 1f);
+            }
+        }
+
+        string[] channelLabels = { "R", "G", "B" };
+        Color[] channelColors =
+        {
+            new(0.95f, 0.32f, 0.30f, 1f),
+            new(0.34f, 0.86f, 0.42f, 1f),
+            new(0.32f, 0.58f, 0.98f, 1f),
+        };
+        for (int channel = 0; channel < 3; channel++)
+        {
+            float rowY = studio.Position.Y + ColorSliderTop + (channel * ColorSliderRowHeight);
+            byte value = color.GetChannel(channel);
+            bool active = _rgbMode == channel || _dragSlider == channel;
+            DrawString(
+                font,
+                new Vector2(studio.Position.X, rowY + 11f),
+                channelLabels[channel],
+                HorizontalAlignment.Left,
+                -1f,
+                SmallLabelFont,
+                active ? Yellow : PsxMenuTheme.TextDim);
+
+            Rect2 track = GetSliderTrackRect(panel, channel);
+            DrawRect(track, new Color(0f, 0.9f, 0.9f, 0.14f));
+            float fill = track.Size.X * (value / 255f);
+            if (fill > 0f)
+            {
+                DrawRect(new Rect2(track.Position, new Vector2(fill, track.Size.Y)), channelColors[channel]);
+            }
+
+            float knobX = Math.Clamp(track.Position.X + fill - 1.5f, track.Position.X, track.Position.X + track.Size.X - 3f);
+            DrawRect(new Rect2(knobX, track.Position.Y - 1f, 3f, track.Size.Y + 2f), active ? Colors.White : Yellow);
+            DrawRect(track, new Color(0f, 0.9f, 0.9f, 0.35f), false, 1f);
+            DrawString(
+                font,
+                new Vector2(studio.Position.X + studio.Size.X - 30f, rowY + 11f),
+                value.ToString(CultureInfo.InvariantCulture),
+                HorizontalAlignment.Right,
+                30f,
+                SmallLabelFont,
+                active ? Yellow : PsxMenuTheme.TextMain);
+        }
+
+        Rect2 hexRect = GetHexFieldRect(panel);
+        Color hexBorder = _hexErrorLeft > 0f
+            ? ErrorColor
+            : _hexEditing
+                ? Yellow
+                : _hoverStudio == 1 ? PsxMenuTheme.Cyan : new Color(0f, 0.9f, 0.9f, 0.45f);
+        DrawRect(hexRect, new Color(0.02f, 0.035f, 0.06f, 0.95f));
+        DrawRect(hexRect, hexBorder, false, 1f);
+        string hexText = _hexEditing ? "#" + _hexBuffer + "_" : color.Hex;
+        DrawString(
+            font,
+            new Vector2(hexRect.Position.X + 5f, hexRect.Position.Y + 13f),
+            RunUiFormat.FitSingleLine(font, hexText, hexRect.Size.X - 10f, RowFont),
+            HorizontalAlignment.Left,
+            -1f,
+            RowFont,
+            _hexEditing ? Yellow : PsxMenuTheme.TextMain);
+
+        Rect2 customRect = GetCustomButtonRect(panel);
+        DrawButton(
+            font,
+            customRect,
+            _hexEditing ? "ГОТОВО" : "СВОЙ ЦВЕТ",
+            _hexEditing ? Yellow : PsxMenuTheme.Cyan,
+            _hoverStudio == 2,
+            false);
+
+        string hint = _hexEditing
+            ? "HEX: 6 цифр · Enter — ОК · Esc — отмена"
+            : _rgbMode >= 0
+                ? $"ГЕЙМПАД: X — канал {ChannelLetter(_rgbMode)} · ←/→ — изменить"
+                : "Клик: палитра/ползунки/HEX · Enter — ввод";
+        DrawString(
+            font,
+            new Vector2(studio.Position.X, studio.Position.Y + 116f),
+            RunUiFormat.FitSingleLine(font, hint, studio.Size.X, SmallLabelFont),
+            HorizontalAlignment.Left,
+            -1f,
+            SmallLabelFont,
+            PsxMenuTheme.TextDim);
+    }
+
+    private static string ChannelLetter(int channel) => channel switch
+    {
+        0 => "R",
+        1 => "G",
+        _ => "B",
+    };
 
     private void DrawPreviewFrame(Font font, Rect2 stage)
     {
@@ -1163,11 +1957,29 @@ public partial class PlayerEditorPanel : Control
             button = 3;
         }
 
-        int row = button == 0 ? FindRowAt(position) : -1;
-        if (row != _hoverRow || button != _hoverButton)
+        int studioHover = 0;
+        int swatchHover = -1;
+        if (button == 0 && IsColorParameterSelected())
+        {
+            if (GetHexFieldRect(panel).HasPoint(position))
+            {
+                studioHover = 1;
+            }
+            else if (GetCustomButtonRect(panel).HasPoint(position))
+            {
+                studioHover = 2;
+            }
+
+            swatchHover = FindSwatchAt(panel, position);
+        }
+
+        int row = button == 0 && studioHover == 0 && swatchHover < 0 ? FindRowAt(position) : -1;
+        if (row != _hoverRow || button != _hoverButton || studioHover != _hoverStudio || swatchHover != _hoverSwatch)
         {
             _hoverRow = row;
             _hoverButton = button;
+            _hoverStudio = studioHover;
+            _hoverSwatch = swatchHover;
             QueueRedraw();
         }
     }
@@ -1283,7 +2095,9 @@ public partial class PlayerEditorPanel : Control
             Math.Max(0f, size.Y - (PanelMargin * 2f)));
     }
 
-    private static Rect2 GetPreviewRect(Rect2 panel)
+    private float CurrentPreviewHeight => IsColorParameterSelected() ? ColorPreviewHeight : PreviewHeight;
+
+    private Rect2 GetPreviewRect(Rect2 panel)
     {
         float rightX = panel.Position.X + LeftDividerOffset + ColumnGap;
         float rightRight = panel.Position.X + panel.Size.X - HeaderPaddingX;
@@ -1291,7 +2105,7 @@ public partial class PlayerEditorPanel : Control
             rightX,
             panel.Position.Y + ContentTopOffset + PreviewTopGap,
             MathF.Max(1f, rightRight - rightX),
-            PreviewHeight);
+            CurrentPreviewHeight);
     }
 
     private static Rect2 GetCloseButtonRect(Rect2 panel)

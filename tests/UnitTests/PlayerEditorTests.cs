@@ -286,7 +286,7 @@ public sealed class PlayerEditorTests : IDisposable
     public void Presets_AreSixDistinctValidCareers_WithUniqueIdsAndCodes()
     {
         IReadOnlyList<PilotPreset> presets = PilotPresetCatalog.All;
-        Assert.InRange(presets.Count, 5, 6);
+        Assert.InRange(presets.Count, 5, 8);
 
         var ids = new HashSet<PilotPresetId>();
         var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -326,6 +326,8 @@ public sealed class PlayerEditorTests : IDisposable
         Assert.Contains(presets, p => p.Id == PilotPresetId.Merchant);
         Assert.Contains(presets, p => p.Id == PilotPresetId.ArchitectFan);
         Assert.Contains(presets, p => p.Id == PilotPresetId.OrderOfficer);
+        Assert.Contains(presets, p => p.Id == PilotPresetId.DptColor1);
+        Assert.Contains(presets, p => p.Id == PilotPresetId.DptColor2);
     }
 
     [Fact]
@@ -337,10 +339,10 @@ public sealed class PlayerEditorTests : IDisposable
 
         Assert.Equal(PilotPresetId.ArchitectFan, PilotPresetCatalog.Cycle(PilotPresetId.Merchant, 1));
         Assert.Equal(PilotPresetId.Technician, PilotPresetCatalog.Cycle(PilotPresetId.Merchant, -1));
-        Assert.Equal(PilotPresetId.Pilot, PilotPresetCatalog.Cycle(PilotPresetId.OrderOfficer, 1));
-        Assert.Equal(PilotPresetId.OrderOfficer, PilotPresetCatalog.Cycle(PilotPresetId.Pilot, -1));
+        Assert.Equal(PilotPresetId.DptColor1, PilotPresetCatalog.Cycle(PilotPresetId.OrderOfficer, 1));
+        Assert.Equal(PilotPresetId.Pilot, PilotPresetCatalog.Cycle(PilotPresetId.DptColor2, 1));
         Assert.Equal(PilotPresetId.Pilot, PilotPresetCatalog.Cycle(null, 1));
-        Assert.Equal(PilotPresetId.OrderOfficer, PilotPresetCatalog.Cycle(null, -1));
+        Assert.Equal(PilotPresetId.DptColor2, PilotPresetCatalog.Cycle(null, -1));
 
         Assert.True(PilotEditorCatalog.Adjust(appearance, PilotEditorParameter.Hat, 1));
         Assert.Null(PilotPresetCatalog.Detect(appearance));
