@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **3339 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **3356 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,14 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Космическое освещение в рендере — 2026-12-16
+
+- **`46b8dfd`:** `RenderLightPlan` (цвет/энергия/направление/ambient/ночная сторона/сумерки, бинарные и
+  тройные пары, затмения, альбедо), `SystemFlightView.Lighting.cs` (звёзды, второй DirectionalLight, прожектор
+  станции, `space_sky`, uniforms планет/атмосфер/гроз), `SurfaceWorldView.ApplyCosmicLighting`; шейдеры
+  earthlike/газовых/boiling/barren/атмосферы получили свет звёзд и `terminator_softness`; тиры LowSpec…Ultra
+  (1–4 источника), PowerSaving ×0.5 обновления; `docs/cosmic-lighting-render.md`; 17 тестов.
 
 #### Верфь: общий кошелёк и гараж в сейве — 2026-12-16
 
