@@ -9,8 +9,9 @@ namespace DarkSpace.UI.Gameplay.Landing;
 
 /// <summary>
 /// HUD прогулки по поверхности планеты (640×480, PS1): название планеты/координаты/гравитация/
-/// температура/высота/скорость, таймер смены, счётчик находок, прицел, контекстный промпт
-/// взаимодействия («[E] — Сесть в корабль»), всплывающее уведомление о находке и подсказка управления.
+/// температура/высота/скорость, таймер смены, счётчик находок, прицел, полоса опасностей среды
+/// (жара/ожог/токсины/радиация и дозиметр), контекстный промпт взаимодействия
+/// («[E] — Сесть в корабль»), всплывающее уведомление о находке и подсказка управления.
 /// </summary>
 /// <remarks>
 /// Рисуется кодом шрифтом <see cref="ThemeDB.FallbackFont"/>, ввод не перехватывает. Строки
@@ -77,6 +78,12 @@ public partial class SurfaceHudOverlay : Control
     /// </summary>
     public LandingAtmosphereLook? Atmosphere { get; set; }
 
+    /// <summary>
+    /// Локальная опасность среды в точке (лава/кислота/жара/радиация) для полосы предупреждений;
+    /// <see langword="null"/> — снимок без вылазки или старые данные.
+    /// </summary>
+    public SurfaceHazardState? Hazard { get; set; }
+
     /// <summary>Крадётся ли игрок (подсветка индикатора шума).</summary>
     public bool Sneaking { get; set; }
 
@@ -86,11 +93,69 @@ public partial class SurfaceHudOverlay : Control
     /// <summary>Фаза пульсации прицела/промпта (секунды).</summary>
     public float PulseTime { get; set; }
 
+    private const float AlarmMixRate = 22050.0f;
+    private const float AlarmBeepSeconds = 0.09f;
+    private const float AlarmBeepFrequency = 880.0f;
+    private const float AlarmBeepAmplitude = 0.16f;
+    private const double AlarmBeepIntervalSeconds = 1.1;
+    private AudioStreamGeneratorPlayback? _alarmPlayback;
+    private double _alarmCooldown;
+    private int _alarmBeepSamples;
+    private int _alarmBeepIndex;
+
     /// <inheritdoc />
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         ProcessMode = ProcessModeEnum.Always;
+        if (DisplayServer.GetName() == "headless")
+        {
+            // В headless аудио-драйвер заглушен: сигнал тревоги не создаём (и не держим playback).
+            return;
+        }
+
+        // Процедурный сигнал тревоги среды: короткий тон 880 Гц без ассетов.
+        var generator = new AudioStreamGenerator { MixRate = AlarmMixRate, BufferLength = 0.2f };
+        var player = new AudioStreamPlayer { Name = "HazardAlarm", Stream = generator, VolumeDb = -10.0f };
+        AddChild(player);
+        player.Play();
+        _alarmPlayback = player.GetStreamPlayback() as AudioStreamGeneratorPlayback;
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (_alarmPlayback is null)
+        {
+            return;
+        }
+
+        bool alarm = Active && Hazard is { } hazard && hazard.IsAlarm;
+        if (!alarm)
+        {
+            _alarmCooldown = 0.0;
+            _alarmBeepSamples = 0;
+            return;
+        }
+
+        _alarmCooldown -= delta;
+        if (_alarmCooldown <= 0.0 && _alarmBeepSamples <= 0)
+        {
+            _alarmCooldown = AlarmBeepIntervalSeconds;
+            _alarmBeepSamples = (int)(AlarmMixRate * AlarmBeepSeconds);
+            _alarmBeepIndex = 0;
+        }
+
+        int available = _alarmPlayback.GetFramesAvailable();
+        while (_alarmBeepSamples > 0 && available > 0)
+        {
+            float phase = Mathf.Tau * AlarmBeepFrequency * _alarmBeepIndex / AlarmMixRate;
+            float sample = Mathf.Sin(phase) * AlarmBeepAmplitude;
+            _alarmPlayback.PushFrame(new Vector2(sample, sample));
+            _alarmBeepIndex++;
+            _alarmBeepSamples--;
+            available--;
+        }
     }
 
     /// <inheritdoc />
@@ -129,6 +194,7 @@ public partial class SurfaceHudOverlay : Control
         DrawTopRight(font);
         if (Expedition is { Outside: true } expedition && Site is not null)
         {
+            DrawHazard(font);
             DrawSuit(font, expedition);
             DrawLocator(font, Site, expedition);
         }
@@ -314,6 +380,31 @@ public partial class SurfaceHudOverlay : Control
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Полоса опасностей среды над панелью приборов: «ОЖОГ +812°C · ЛАВА 1 м · ДОЗИМЕТР …» и
+    /// «УРОН: ожог 8.0/с · ЗАЩИТА: охлаждение». При опасности рамка и текст мигают красным.
+    /// Числа и строки приходят из чистых <see cref="SurfaceHazardModel"/>/<see cref="SurfaceHudFormatter"/>.
+    /// </summary>
+    private void DrawHazard(Font font)
+    {
+        if (Hazard is not { } hazard)
+        {
+            return;
+        }
+
+        string status = SurfaceHudFormatter.HazardStatusLine(hazard);
+        string detail = SurfaceHudFormatter.HazardDetailLine(hazard);
+        bool alarm = hazard.IsAlarm;
+        float pulse = alarm
+            ? 0.55f + (0.45f * Mathf.Abs(Mathf.Sin(PulseTime * 6.0f)))
+            : 1.0f;
+        Color accent = alarm ? WithA(ColDanger, pulse) : WithA(ColTextDim, 0.9f);
+        DrawRect(new Rect2(8.0f, 360.0f, 624.0f, 26.0f), WithA(ColDark, 0.78f));
+        DrawRect(new Rect2(8.0f, 360.0f, 624.0f, 1.0f), alarm ? accent : WithA(ColCyan, 0.35f));
+        DrawText(font, 15.0f, 371.0f, status, 9, alarm ? accent : ColCyanBright);
+        DrawText(font, 15.0f, 382.0f, detail, 8, alarm ? WithA(ColAmber, pulse) : ColTextDim);
     }
 
     private void DrawSuit(Font font, ExpeditionSnapshot expedition)

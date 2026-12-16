@@ -12,7 +12,7 @@ public sealed class InventoryTests
     [Fact]
     public void ItemDefs_BaseIdsPreserved_NewIdsAndKindsValid()
     {
-        Assert.Equal(64, ItemDefs.Count);
+        Assert.Equal(66, ItemDefs.Count);
         for (int id = 0; id < ItemCatalog.Count; id++)
         {
             Item baseItem = ItemCatalog.GetById(id);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Surface;
 
 namespace DarkSpace.Core.Inventory;
 
@@ -463,11 +464,16 @@ public sealed partial class InventorySystem
     public InventoryResult Craft(string recipeId, int count = 1) => CraftingRules.TryCraft(this, recipeId, count);
 
     /// <summary>Выполняет тик выживания для текущего скафандра и личного инвентаря.</summary>
-    /// <param name="profile">Профиль среды.</param>
+    /// <param name="profile">Профиль среды (локальный, с учётом точки участка).</param>
     /// <param name="dt">Шаг времени, секунды.</param>
     /// <param name="seed">Сид эвакуации.</param>
-    public SurvivalTickResult TickSurvival(EnvironmentProfile profile, double dt, ulong seed)
-        => SurvivalSystem.Tick(Survival, Personal, profile, dt, seed);
+    /// <param name="hazard">Локальная опасность поверхности или <see langword="null"/>.</param>
+    public SurvivalTickResult TickSurvival(
+        EnvironmentProfile profile,
+        double dt,
+        ulong seed,
+        SurfaceHazardState? hazard = null)
+        => SurvivalSystem.Tick(Survival, Personal, profile, dt, seed, hazard);
 
     private int[] CopyQuickSlots()
     {

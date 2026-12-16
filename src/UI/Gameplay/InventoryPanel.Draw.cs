@@ -2,6 +2,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Inventory;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Surface;
 using DarkSpace.UI.Input;
 using Godot;
 using static DarkSpace.UI.Gameplay.RunUiFormat;
@@ -89,6 +90,7 @@ public partial class InventoryPanel
         string location = Expedition.Outside ? "ВЫЛАЗКА" : snapshot.DockedStation ? "В ДОКЕ" : "НА БОРТУ";
         LabelAt(30, 37, 130, "ИНВЕНТАРЬ", Green, 17);
         LabelAt(164, 36, 215, $"{location}   /   ТЕМП. ТЕЛА {Decimal1(suit.BodyTemperatureC)} °C", TextDim);
+        LabelAt(164, 50, 430, EnvironmentLine(suit), TextDim, 10);
         LabelAt(382, 36, 123, Integer(snapshot.Credits) + " кр", Yellow, 14, HorizontalAlignment.Right);
         DrawButton(CloseRect, Controls.Prompt(InputAction.UiBack) + " Назад", TextMain);
 
@@ -98,6 +100,25 @@ public partial class InventoryPanel
         Meter(326, "Энергия", Integer(suit.SuitEnergy), suit.SuitEnergy / suit.MaxSuitEnergy, Yellow);
         Meter(474, "Доза", Decimal1(suit.RadiationDose), suit.RadiationDose / 100,
             suit.RadiationDose > SurvivalSystem.RadiationDoseDamageThreshold ? Red : TextDim, warnLow: false);
+    }
+
+    /// <summary>
+    /// Строка среды/защиты в шапке: локальная температура, токсины, доза и установленные модули.
+    /// Значения берутся из снимка (профиль уже локальный — с учётом лавы/кислоты).
+    /// </summary>
+    private string EnvironmentLine(SurvivalSnapshot suit)
+    {
+        SuitHazardGear gear = SurfaceHazardModel.DetectGear(Expedition.Personal.Slots);
+        string protection = SurfaceHudFormatter.GearSummary(gear);
+        if (Expedition.Environment is not { } environment)
+        {
+            return protection;
+        }
+
+        int toxicity = (int)Math.Round(Math.Clamp(environment.ToxicityLevel, 0.0, 1.0) * 100.0);
+        string dose = SurfaceHudFormatter.Dose(suit.RadiationDose * SurfaceHazardModel.DoseUnitMilliSv);
+        return $"СРЕДА {SurfaceHudFormatter.Temperature(environment.TemperatureC)} · ТОКСИНЫ {toxicity}%"
+            + $" · ДОЗА {dose} · {protection}";
     }
 
     private void Meter(int x, string title, string value, double ratio, Color tint, bool warnLow = true)

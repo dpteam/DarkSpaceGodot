@@ -3,6 +3,7 @@ using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Inventory;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
@@ -56,6 +57,7 @@ public partial class SystemFlightView
     private double _surfaceToastTimer;
     private double _surfaceAnimClock;
     private LandingPhase _lastSeenLandingPhase = LandingPhase.None;
+    private SurfaceHazardWarning _lastHazardWarning = SurfaceHazardWarning.None;
 
     /// <summary>Идёт ли сейчас прогулка колобка по поверхности (вне кокпита).</summary>
     private bool _surfaceWalking => _surfacePresence.IsWalking;
@@ -408,6 +410,7 @@ public partial class SystemFlightView
 
         _surfaceLookDelta = Vector2.Zero;
         _lastWalkInput = default;
+        _lastHazardWarning = SurfaceHazardWarning.None;
         _surfaceToast = string.Empty;
         _surfaceToastTimer = 0.0;
         _surfaceSneaking = false;
@@ -694,6 +697,99 @@ public partial class SystemFlightView
         }
     }
 
+    /// <summary>
+    /// Оценивает локальную опасность среды для HUD тем же чистым кодом, что и тик выживания:
+    /// базовый профиль по планете/погоде + добавки у лавы/кислоты, модули из рюкзака.
+    /// </summary>
+    /// <param name="present">Презентационный снимок.</param>
+    /// <param name="expedition">Снаряжение и поза пилота.</param>
+    private SurfaceHazardState? EvaluateSurfaceHazard(SimulationSnapshot present, ExpeditionSnapshot expedition)
+    {
+        if (_surfaceLayout is null || !expedition.Outside)
+        {
+            return null;
+        }
+
+        double planetTemperature = present.Landing.BodyIndex >= 0 && present.Landing.BodyIndex < _model.BodyCount
+            ? _model.Body(present.Landing.BodyIndex).Planet.TemperatureCelsius
+            : 0.0;
+        EnvironmentProfile ambient = EnvironmentTable.Resolve(
+            _surfacePlanetType,
+            planetTemperature,
+            present.Landing.SurfaceGravityG,
+            present.Landing.SiteSeed,
+            present.SimTime);
+        SurvivalSnapshot suit = expedition.Survival;
+        return SurfaceHazardModel.Evaluate(
+            ambient,
+            _surfaceLayout,
+            expedition.Walker.X,
+            expedition.Walker.Z,
+            suit.SuitEnergy,
+            suit.BodyTemperatureC,
+            suit.RadiationDose,
+            SurfaceHazardModel.DetectGear(expedition.Personal.Slots));
+    }
+
+    /// <summary>
+    /// Выдаёт короткое уведомление при первом переходе в новую опасность (ожог, перегрев, радиация,
+    /// токсины, холод) и сбрасывает память, когда опасность ушла. Без спама каждый кадр.
+    /// </summary>
+    /// <param name="hazard">Текущая опасность среды.</param>
+    /// <param name="outside">Идёт ли прогулка (на борту предупреждения не нужны).</param>
+    private void WarnAboutHazard(in SurfaceHazardState hazard, bool outside)
+    {
+        if (!outside)
+        {
+            _lastHazardWarning = SurfaceHazardWarning.None;
+            return;
+        }
+
+        SurfaceHazardWarning previous = _lastHazardWarning;
+        SurfaceHazardWarning current = hazard.Warnings;
+        _lastHazardWarning = current;
+        SurfaceHazardWarning added = current & ~previous;
+        string message = string.Empty;
+        if ((added & SurfaceHazardWarning.Burn) != 0)
+        {
+            message = "ОЖОГ: вы стоите в лаве. Уходите на камень, пока скафандр держит.";
+        }
+        else if ((added & SurfaceHazardWarning.Overheat) != 0)
+        {
+            message = "ПЕРЕГРЕВ: скафандр не успевает охлаждаться. Нужен охладитель или тень от лавы.";
+        }
+        else if ((added & SurfaceHazardWarning.RadiationSickness) != 0)
+        {
+            message = "ЛУЧЕВАЯ БОЛЕЗНЬ: доза выше порога. Антирад и назад на корабль.";
+        }
+        else if ((added & SurfaceHazardWarning.Radiation) != 0)
+        {
+            message = "РАДИАЦИЯ: дозиметр трещит. Доза растёт, защита не помешает.";
+        }
+        else if ((added & SurfaceHazardWarning.Toxicity) != 0)
+        {
+            message = "ТОКСИНЫ: без фильтра атмосфера разъедает скафандр.";
+        }
+        else if ((added & SurfaceHazardWarning.Hot) != 0)
+        {
+            message = "ЖАРКО: рядом лава. Охлаждение ест энергию скафандра.";
+        }
+        else if ((added & SurfaceHazardWarning.Hypothermia) != 0)
+        {
+            message = "ПЕРЕОХЛАЖДЕНИЕ: тело теряет тепло. Обогрев и обратно на корабль.";
+        }
+        else if ((added & SurfaceHazardWarning.Cold) != 0)
+        {
+            message = "ХОЛОД: обогрев ест энергию скафандра.";
+        }
+
+        if (!string.IsNullOrEmpty(message))
+        {
+            _surfaceToast = message;
+            _surfaceToastTimer = SurfaceToastSeconds;
+        }
+    }
+
     /// <summary>Обновляет HUD прогулки по поверхности (координаты, таймер смены, находки, промпт, уведомление).</summary>
     /// <param name="present">Презентационный снимок.</param>
     /// <param name="currentSnapshot">Последний целый снимок.</param>
@@ -714,10 +810,20 @@ public partial class SystemFlightView
             : 0.0;
         ExpeditionSnapshot expedition = currentSnapshot.Expedition;
         WalkerSnapshot walker = expedition.Walker;
+        SurfaceHazardState? hazard = EvaluateSurfaceHazard(present, expedition);
         _surfaceHud.Expedition = expedition;
         _surfaceHud.Site = _surfaceLayout;
         _surfaceHud.Atmosphere = _surfaceVisual?.Atmosphere;
+        _surfaceHud.Hazard = hazard;
         _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
+        if (hazard is { } localHazard)
+        {
+            WarnAboutHazard(localHazard, expedition.Outside);
+        }
+        else
+        {
+            _lastHazardWarning = SurfaceHazardWarning.None;
+        }
         _surfaceHud.PackHint = Controls.HintDevice == InputDeviceKind.KeyboardMouse
             ? "[I] Рюкзак   [1–4] Быстрые слоты"
             : Controls.Prompt(InputAction.FlightSupercruise) + " Рюкзак";
