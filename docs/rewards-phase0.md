@@ -4,6 +4,9 @@
 **Статус:** Phase 0 реализована как автономный детерминированный модуль `src/Core/Rewards/**`
 (namespace `DarkSpace.Core.Rewards`). В `WorldSimulation`, `SimulationSnapshot`, `SnapshotDigest`, golden,
 UI, сеть и `SaveGame` **не интегрирована**; существующие файлы проекта не менялись.
+**Обновление Phase 1 (2026-12-16):** ядро подключено к игре — событийные триггеры, хранение
+`user://achievements.json`, экран «Достижения», тосты, unit-тесты; см. `docs/achievements.md`.
+`SimulationSnapshot`/digest v9/golden, сеть, `SaveGame` и `player_profile.json` по-прежнему не менялись.
 **Основание:** `ROADMAP.md` (волна 3, «Награды»: достижения, медали и титулы, награды за контракты/открытия/
 события/сходки, косметика и памятные записи, доска почёта, без FOMO и pay-to-win), `docs/social-voice-meta-ideas.md`
 (C-18, P-11, R-05), `docs/current-features-improvements-ideas.md` (J4, C10), `docs/weekly-gathering.md`, `AGENT.md`.
@@ -261,6 +264,15 @@ system.Merge(restored.CaptureSaveState()); // идемпотентно
 ```
 
 ---
+
+## 4.1. Phase 1 (интеграция, 2026-12-16)
+
+Реализовано в `docs/achievements.md`: `AchievementService` (события→статистика→открытие/тосты),
+`AchievementText` (скрытые «???», прогресс, сортировка), `AchievementFileStore` (`user://achievements.json`,
+атомарная запись, версия/битые данные/сброс), `RewardsSystem.EvaluateClosedRun` (рейсовые условия и история
+смен без двойного счёта), экран «Достижения» из главного меню и паузы, тосты в полёте/хабе/меню,
+подключённые триггеры и 13 unit-тестов. Ограничения Phase 1 и неподключённые хуки перечислены в
+`docs/achievements.md` §3.2, §7, §8.
 
 ## 5. Что НЕ входит в Phase 0 (следующие фазы)
 

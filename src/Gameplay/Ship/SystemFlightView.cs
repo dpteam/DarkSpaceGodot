@@ -520,6 +520,10 @@ public partial class SystemFlightView : Node3D
         {
             ShowMessage("ПИНГ НЕ ОТПРАВЛЕН: ПОДОЖДИТЕ ПОЛСЕКУНДЫ");
         }
+        else
+        {
+            RecordAchievementPing(snapshot.SimTime);
+        }
     }
 
     private void DismissPingWheel()
@@ -696,6 +700,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.ResumeRequested += () => ClosePauseMenu();
         _pauseMenu.LeaveRequested += OnPauseLeaveRequested;
         _pauseMenu.FinishRunRequested += OnPauseFinishRunRequested;
+        SetupAchievementsUi();
         SetupPhotoModeUi();
     }
 
@@ -1240,6 +1245,7 @@ public partial class SystemFlightView : Node3D
         _netClock += delta;
         _qualityFrame++;
         SyncFlightQuality(delta);
+        TrackAchievements(LatestSnapshot ?? _currSnapshot);
         SyncGuidanceVisibility();
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Simulation.Run;
 
 namespace DarkSpace.Core.Rewards;
 
@@ -212,6 +213,127 @@ public sealed class RewardsSystem
 
         _stats.ApplyRun(run);
         return Evaluate(new RewardsContext(_stats, run, normalizedSecond));
+    }
+
+    /// <summary>
+    /// Учитывает закрытый рейс для рейсовых условий и истории смен, не суммируя повторно
+    /// счётчики активностей, которые уже накоплены событиями (<c>AchievementService.Record*</c>).
+    /// </summary>
+    /// <remarks>
+    /// В отличие от <see cref="ApplyRun"/> обновляет только производную историю смен
+    /// (<see cref="PlayerStats.RunsPlayed"/>, серию чистых смен, дальние рейсы, лучшие значения за смену,
+    /// кооп-смены, сходки и печати) и сразу оценивает все достижения с контекстом этого рейса.
+    /// Повторный вызов для той же пары <c>(RunSeed, RunIndex)</c> идемпотентен, как и <see cref="ApplyRun"/>.
+    /// </remarks>
+    /// <param name="run">Итоги закрытой смены.</param>
+    /// <param name="gameSecond">Игровая секунда закрытия смены.</param>
+    /// <returns>Новые разблокировки.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="run"/> равен <see langword="null"/>.</exception>
+    public RewardsEvaluationResult EvaluateClosedRun(RunSummary run, long gameSecond = 0)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        long normalizedSecond = gameSecond < 0 ? 0 : gameSecond;
+        if (!run.IsClosed)
+        {
+            return RewardsEvaluationResult.Create(
+                Array.Empty<AchievementDefinition>(),
+                _unlockedAt.Count,
+                normalizedSecond);
+        }
+
+        int runIndex = run.RunIndex < 0 ? 0 : run.RunIndex;
+        if (IsRunRecorded(run.RunSeed, runIndex))
+        {
+            return RewardsEvaluationResult.Create(
+                Array.Empty<AchievementDefinition>(),
+                _unlockedAt.Count,
+                normalizedSecond);
+        }
+
+        _recordedRuns.Add(new RecordedRunData
+        {
+            RunIndex = runIndex,
+            RunSeed = run.RunSeed,
+            Status = run.Status,
+        });
+        while (_recordedRuns.Count > RewardsSaveState.MaxRecordedRuns)
+        {
+            _recordedRuns.RemoveAt(0);
+        }
+
+        ApplyRunHistory(run);
+        return Evaluate(new RewardsContext(_stats, run, normalizedSecond));
+    }
+
+    private void ApplyRunHistory(RunSummary run)
+    {
+        long completed = PlayerStats.SanitizeInt(run.MissionsCompleted);
+        long failed = PlayerStats.SanitizeInt(run.MissionsFailed);
+        long elapsedSeconds = PlayerStats.ToCounter(run.ElapsedSeconds);
+        long earned = PlayerStats.ToCounter(run.EarnedCredits);
+        long reward = PlayerStats.ToCounter(run.MissionRewardCredits);
+        long profit = PlayerStats.ToCounter(run.TradeProfitCredits);
+
+        _stats.RunsPlayed = PlayerStats.AddCounter(_stats.RunsPlayed, 1);
+        if (run.Status == RunStatus.QuotaMet)
+        {
+            _stats.RunsQuotaMet = PlayerStats.AddCounter(_stats.RunsQuotaMet, 1);
+        }
+
+        bool clean = completed > 0 && failed == 0;
+        if (clean)
+        {
+            _stats.CleanRuns = PlayerStats.AddCounter(_stats.CleanRuns, 1);
+            _stats.CleanRunStreak = PlayerStats.AddCounter(_stats.CleanRunStreak, 1);
+            if (_stats.CleanRunStreak > _stats.CleanRunStreakBest)
+            {
+                _stats.CleanRunStreakBest = _stats.CleanRunStreak;
+            }
+        }
+        else
+        {
+            _stats.CleanRunStreak = 0;
+        }
+
+        if (earned > _stats.BestRunEarnedCredits)
+        {
+            _stats.BestRunEarnedCredits = earned;
+        }
+
+        if (profit > _stats.BestRunTradeProfitCredits)
+        {
+            _stats.BestRunTradeProfitCredits = profit;
+        }
+
+        if (reward > _stats.BestRunMissionRewardCredits)
+        {
+            _stats.BestRunMissionRewardCredits = reward;
+        }
+
+        bool hasResult = completed > 0 || earned > 0;
+        if (hasResult && elapsedSeconds >= PlayerStats.LongHaulMinSeconds)
+        {
+            _stats.LongHaulRuns = PlayerStats.AddCounter(_stats.LongHaulRuns, 1);
+        }
+
+        if (elapsedSeconds > _stats.LongestRunSeconds)
+        {
+            _stats.LongestRunSeconds = elapsedSeconds;
+        }
+
+        if (PlayerStats.SanitizeInt(run.CoopPlayers) >= 2)
+        {
+            _stats.CoopRuns = PlayerStats.AddCounter(_stats.CoopRuns, 1);
+        }
+
+        if (run.GatheringPlayed)
+        {
+            _stats.GatheringsPlayed = PlayerStats.AddCounter(_stats.GatheringsPlayed, 1);
+        }
+
+        _stats.RecognitionSealsEarned = PlayerStats.AddCounter(
+            _stats.RecognitionSealsEarned,
+            PlayerStats.SanitizeInt(run.RecognitionSeals));
     }
 
     /// <summary>
