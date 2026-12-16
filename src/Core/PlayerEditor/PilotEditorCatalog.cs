@@ -66,6 +66,9 @@ public enum PilotEditorParameter
 
     /// <summary>Действие «случайный образ по сиду» (не имеет значения-перечисления).</summary>
     RandomPreset = 19,
+
+    /// <summary>Тип нательного крестика (включая «Атеист» — без креста).</summary>
+    Cross = 20,
 }
 
 /// <summary>Раздел левого списка редактора: заголовок и параметры в порядке показа.</summary>
@@ -108,6 +111,7 @@ public static class PilotEditorCatalog
             PilotEditorParameter.Antenna,
             PilotEditorParameter.Backpack,
             PilotEditorParameter.Emblem,
+            PilotEditorParameter.Cross,
             PilotEditorParameter.Cloak,
         }),
         new("ОДЕЖДА И АМУНИЦИЯ", new[]
@@ -139,17 +143,18 @@ public static class PilotEditorCatalog
         PilotEditorParameter.BodyScale => "Размер",
         PilotEditorParameter.BodyThickness => "Толщина",
         PilotEditorParameter.HeadScale => "Голова",
-        PilotEditorParameter.PrimaryColor => "Основной цвет",
-        PilotEditorParameter.AccentColor => "Акцент",
-        PilotEditorParameter.EyeColor => "Глаза",
-        PilotEditorParameter.BootColor => "Обувь",
-        PilotEditorParameter.SuitColor => "Скафандр",
+        PilotEditorParameter.PrimaryColor => "Цвет тела",
+        PilotEditorParameter.AccentColor => "Цвет акцента",
+        PilotEditorParameter.EyeColor => "Цвет глаз",
+        PilotEditorParameter.BootColor => "Цвет обуви",
+        PilotEditorParameter.SuitColor => "Цвет скафандра",
         PilotEditorParameter.Hat => "Шляпа",
         PilotEditorParameter.Glasses => "Очки",
         PilotEditorParameter.Mustache => "Усы",
         PilotEditorParameter.Antenna => "Антенна",
         PilotEditorParameter.Backpack => "Рюкзак",
         PilotEditorParameter.Emblem => "Эмблема",
+        PilotEditorParameter.Cross => "Крестик",
         PilotEditorParameter.Cloak => "Плащ",
         PilotEditorParameter.Outfit => "Одежда",
         PilotEditorParameter.OutfitTier => "Тир отделки",
@@ -179,15 +184,15 @@ public static class PilotEditorCatalog
             case PilotEditorParameter.HeadScale:
                 return FormatSize(normalized.HeadScale);
             case PilotEditorParameter.PrimaryColor:
-                return ColorText(normalized.PrimaryColor);
+                return ColorText(normalized.PrimaryColor, normalized.PrimaryColorCustom);
             case PilotEditorParameter.AccentColor:
-                return ColorText(normalized.AccentColor);
+                return ColorText(normalized.AccentColor, normalized.AccentColorCustom);
             case PilotEditorParameter.EyeColor:
-                return ColorText(normalized.EyeColor);
+                return ColorText(normalized.EyeColor, normalized.EyeColorCustom);
             case PilotEditorParameter.BootColor:
-                return ColorText(normalized.BootColor);
+                return ColorText(normalized.BootColor, normalized.BootColorCustom);
             case PilotEditorParameter.SuitColor:
-                return ColorText(normalized.SuitColor);
+                return ColorText(normalized.SuitColor, normalized.SuitColorCustom);
             case PilotEditorParameter.Hat:
                 return PilotCosmeticCatalog.TitleOf(PilotCosmeticSlot.Hat, normalized.HatId);
             case PilotEditorParameter.Glasses:
@@ -200,6 +205,8 @@ public static class PilotEditorCatalog
                 return PilotCosmeticCatalog.TitleOf(PilotCosmeticSlot.Backpack, normalized.BackpackId);
             case PilotEditorParameter.Emblem:
                 return PilotCosmeticCatalog.TitleOf(PilotCosmeticSlot.Emblem, normalized.EmblemId);
+            case PilotEditorParameter.Cross:
+                return PilotCrossCatalog.TitleOf(normalized.CrossId);
             case PilotEditorParameter.Cloak:
                 return PilotCosmeticCatalog.TitleOf(PilotCosmeticSlot.Cloak, normalized.CloakId);
             case PilotEditorParameter.Outfit:
@@ -261,19 +268,19 @@ public static class PilotEditorCatalog
                     PilotAppearance.MaxHeadScale);
                 break;
             case PilotEditorParameter.PrimaryColor:
-                appearance.PrimaryColor = PilotPaletteCatalog.CycleHex(appearance.PrimaryColor, direction);
+                appearance.SetColorHex(PilotColorSlot.Primary, PilotPaletteCatalog.CycleHex(appearance.PrimaryColor, direction), isCustom: false);
                 break;
             case PilotEditorParameter.AccentColor:
-                appearance.AccentColor = PilotPaletteCatalog.CycleHex(appearance.AccentColor, direction);
+                appearance.SetColorHex(PilotColorSlot.Accent, PilotPaletteCatalog.CycleHex(appearance.AccentColor, direction), isCustom: false);
                 break;
             case PilotEditorParameter.EyeColor:
-                appearance.EyeColor = PilotPaletteCatalog.CycleHex(appearance.EyeColor, direction);
+                appearance.SetColorHex(PilotColorSlot.Eye, PilotPaletteCatalog.CycleHex(appearance.EyeColor, direction), isCustom: false);
                 break;
             case PilotEditorParameter.BootColor:
-                appearance.BootColor = PilotPaletteCatalog.CycleHex(appearance.BootColor, direction);
+                appearance.SetColorHex(PilotColorSlot.Boot, PilotPaletteCatalog.CycleHex(appearance.BootColor, direction), isCustom: false);
                 break;
             case PilotEditorParameter.SuitColor:
-                appearance.SuitColor = PilotPaletteCatalog.CycleHex(appearance.SuitColor, direction);
+                appearance.SetColorHex(PilotColorSlot.Suit, PilotPaletteCatalog.CycleHex(appearance.SuitColor, direction), isCustom: false);
                 break;
             case PilotEditorParameter.Hat:
                 appearance.HatId = PilotCosmeticCatalog.CycleId(PilotCosmeticSlot.Hat, appearance.HatId, direction);
@@ -292,6 +299,9 @@ public static class PilotEditorCatalog
                 break;
             case PilotEditorParameter.Emblem:
                 appearance.EmblemId = PilotCosmeticCatalog.CycleId(PilotCosmeticSlot.Emblem, appearance.EmblemId, direction);
+                break;
+            case PilotEditorParameter.Cross:
+                appearance.CrossId = PilotCrossCatalog.CycleId(appearance.CrossId, direction);
                 break;
             case PilotEditorParameter.Cloak:
                 appearance.CloakId = PilotCosmeticCatalog.CycleId(PilotCosmeticSlot.Cloak, appearance.CloakId, direction);
@@ -372,10 +382,46 @@ public static class PilotEditorCatalog
     private static string FormatSize(float value)
         => value.ToString("0.00", CultureInfo.InvariantCulture) + "×";
 
-    private static string ColorText(string hex)
+    /// <summary>
+    /// Сопоставляет параметр-цвет редактора с цветовым слотом внешности.
+    /// </summary>
+    /// <param name="parameter">Параметр редактора.</param>
+    /// <param name="slot">Слот цвета при успехе.</param>
+    /// <returns><see langword="true"/>, если параметр является одним из пяти цветов.</returns>
+    public static bool TryGetColorSlot(PilotEditorParameter parameter, out PilotColorSlot slot)
+    {
+        switch (parameter)
+        {
+            case PilotEditorParameter.PrimaryColor:
+                slot = PilotColorSlot.Primary;
+                return true;
+            case PilotEditorParameter.AccentColor:
+                slot = PilotColorSlot.Accent;
+                return true;
+            case PilotEditorParameter.EyeColor:
+                slot = PilotColorSlot.Eye;
+                return true;
+            case PilotEditorParameter.BootColor:
+                slot = PilotColorSlot.Boot;
+                return true;
+            case PilotEditorParameter.SuitColor:
+                slot = PilotColorSlot.Suit;
+                return true;
+            default:
+                slot = PilotColorSlot.Primary;
+                return false;
+        }
+    }
+
+    private static string ColorText(string hex, bool isCustom)
     {
         PilotColorSwatch? swatch = PilotPaletteCatalog.FindByHex(hex);
-        return swatch is null ? hex : $"{swatch.Title} {hex}";
+        if (isCustom || swatch is null)
+        {
+            return $"Свой {hex}";
+        }
+
+        return $"{swatch.Title} {hex}";
     }
 
     private static TEnum CycleEnum<TEnum>(TEnum value, int direction)

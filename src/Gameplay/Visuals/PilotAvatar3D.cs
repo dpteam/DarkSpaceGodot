@@ -96,6 +96,7 @@ public sealed class PilotAvatar3D
         BuildArms(a);
         BuildFace(a);
         BuildEmblem(a);
+        BuildCross(a);
         BuildTierPips(a);
         BuildTierTrim(a);
         BuildHat(a);
@@ -737,7 +738,11 @@ public sealed class PilotAvatar3D
             return;
         }
 
-        Node3D parent = _breath!;
+        // Если на груди есть крестик, эмблема сдвигается на бок, чтобы не перекрывать подвеску.
+        float emblemX = PilotCrossCatalog.HasCross(a.CrossId) ? _bw * 0.44f : 0f;
+        var emblemRoot = new Node3D { Name = "EmblemRoot", Position = new Vector3(emblemX, 0f, 0f) };
+        _breath!.AddChild(emblemRoot);
+        Node3D parent = emblemRoot;
         float emblemY = BodyCenterY - (_bh * 0.10f);
         float emblemZ = a.Outfit == PilotOutfitKind.Armor
             ? _bd * 1.085f
@@ -870,6 +875,215 @@ public sealed class PilotAvatar3D
             new Vector3(width, height, 0.022f),
             material,
             new Vector3(0f, 0f, rotationZDegrees));
+    }
+
+    // ------------------------------------------------------------------ Нательный крестик
+
+    private void BuildCross(PilotAppearance a)
+    {
+        string id = PilotCrossCatalog.NormalizeId(a.CrossId);
+        if (id == PilotCrossCatalog.Atheist)
+        {
+            return;
+        }
+
+        // Крестик висит по центру груди ниже лица; эмблема при этом сдвигается вбок.
+        const float crossX = 0f;
+        float s = MathF.Min(1.0f, MathF.Max(0.78f, (_bw / BodyRadius) * 0.92f));
+        float crossY = BodyCenterY - (_bh * 0.24f);
+        float crossZ = a.Outfit == PilotOutfitKind.Armor ? _bd * 1.16f : FrontZ(crossX, crossY) + 0.060f;
+        float topY = crossY + (0.086f * s);
+        var crossRoot = new Node3D { Name = "CrossRoot", Position = new Vector3(crossX, 0f, 0f) };
+        _breath!.AddChild(crossRoot);
+        Node3D parent = crossRoot;
+
+        StandardMaterial3D metal;
+        StandardMaterial3D cord;
+        switch (id)
+        {
+            case PilotCrossCatalog.OldBeliever:
+                metal = _mat.Bronze;
+                cord = _mat.DarkStrap;
+                break;
+            case PilotCrossCatalog.Architect:
+                metal = _mat.Accent;
+                cord = _mat.Steel;
+                break;
+            case PilotCrossCatalog.Amulet:
+                metal = _mat.WoodLight;
+                cord = _mat.DarkStrap;
+                break;
+            default:
+                metal = _mat.Gold;
+                cord = _mat.Gold;
+                break;
+        }
+
+        // Шнурок/цепочка: две тонкие перекладины от шеи к подвеске.
+        float neckY = crossY + (_bh * 0.27f);
+        float neckX = _bw * 0.20f;
+        float neckZ = FrontZ(neckX, neckY) + 0.035f;
+        Vector3 cordEnd = new(0f, topY + (0.004f * s), crossZ + 0.006f);
+        foreach (float side in new[] { -1.0f, 1.0f })
+        {
+            AddRod(
+                parent,
+                "CrossCord",
+                new Vector3((side * neckX) - crossX, neckY, neckZ),
+                cordEnd,
+                0.009f * s,
+                cord);
+        }
+
+        if (id == PilotCrossCatalog.Amulet)
+        {
+            // Крест-оберег: деревянный круглый медальон с крестом и акцентной бусиной.
+            AddCylinder(
+                parent,
+                "AmuletDisc",
+                new Vector3(0f, crossY, crossZ - 0.008f),
+                0.078f * s,
+                0.078f * s,
+                0.024f * s,
+                _mat.Wood,
+                new Vector3(90f, 0f, 0f),
+                _cylSegments);
+            AddTorus(
+                parent,
+                "AmuletRim",
+                new Vector3(0f, crossY, crossZ - 0.004f),
+                0.070f * s,
+                0.086f * s,
+                _mat.WoodLight,
+                new Vector3(90f, 0f, 0f));
+            AddBox(parent, "AmuletCrossV", new Vector3(0f, crossY, crossZ + 0.012f), new Vector3(0.028f * s, 0.132f * s, 0.020f * s), _mat.WoodLight);
+            AddBox(parent, "AmuletCrossH", new Vector3(0f, crossY + (0.012f * s), crossZ + 0.014f), new Vector3(0.086f * s, 0.028f * s, 0.020f * s), _mat.WoodLight);
+            AddEllipsoid(parent, "AmuletBead", new Vector3(0f, crossY + (0.012f * s), crossZ + 0.030f), Vector3.One * (0.017f * s), _mat.Accent);
+            AddEllipsoid(parent, "AmuletTopBead", new Vector3(0f, topY + (0.016f * s), crossZ + 0.010f), Vector3.One * (0.016f * s), _mat.Accent);
+            return;
+        }
+
+        AddTorus(
+            parent,
+            "CrossBail",
+            new Vector3(0f, topY + (0.010f * s), crossZ + 0.008f),
+            0.012f * s,
+            0.022f * s,
+            metal,
+            new Vector3(90f, 0f, 0f));
+
+        switch (id)
+        {
+            case PilotCrossCatalog.OldBeliever:
+            {
+                // Старообрядческий восьмиконечный крест: три перекладины, нижняя под наклоном.
+                AddBox(parent, "CrossVertical", new Vector3(0f, crossY - (0.006f * s), crossZ), new Vector3(0.034f * s, 0.206f * s, 0.024f * s), metal);
+                AddBox(parent, "CrossTopBar", new Vector3(0f, crossY + (0.074f * s), crossZ), new Vector3(0.054f * s, 0.022f * s, 0.024f * s), metal);
+                AddBox(parent, "CrossMiddleBar", new Vector3(0f, crossY + (0.026f * s), crossZ + (0.002f * s)), new Vector3(0.104f * s, 0.028f * s, 0.024f * s), metal);
+                AddBox(
+                    parent,
+                    "CrossLowerBar",
+                    new Vector3(0f, crossY - (0.044f * s), crossZ + (0.002f * s)),
+                    new Vector3(0.072f * s, 0.022f * s, 0.024f * s),
+                    metal,
+                    new Vector3(0f, 0f, 20f));
+                AddBox(
+                    parent,
+                    "CrossCenter",
+                    new Vector3(0f, crossY + (0.026f * s), crossZ + (0.010f * s)),
+                    new Vector3(0.032f * s, 0.032f * s, 0.024f * s),
+                    _mat.Gold,
+                    new Vector3(0f, 0f, 45f));
+                break;
+            }
+
+            case PilotCrossCatalog.Architect:
+            {
+                // Архитекторский механический крест: акцентные лучи и шестигранная шестерня-гекс.
+                float hy = crossY + (0.020f * s);
+                AddBox(parent, "CrossVertical", new Vector3(0f, crossY, crossZ), new Vector3(0.026f * s, 0.172f * s, 0.022f * s), _mat.Accent);
+                AddBox(parent, "CrossHorizontal", new Vector3(0f, hy, crossZ + (0.002f * s)), new Vector3(0.112f * s, 0.026f * s, 0.022f * s), _mat.Accent);
+                foreach (float sx in new[] { -1.0f, 1.0f })
+                {
+                    foreach (float sy in new[] { -1.0f, 1.0f })
+                    {
+                        AddBox(
+                            parent,
+                            "CrossStud",
+                            new Vector3(sx * 0.040f * s, hy + (sy * 0.040f * s), crossZ + (0.004f * s)),
+                            new Vector3(0.022f * s, 0.022f * s, 0.026f * s),
+                            _mat.Steel,
+                            new Vector3(0f, 0f, 45f));
+                    }
+                }
+
+                AddCylinder(
+                    parent,
+                    "CrossHex",
+                    new Vector3(0f, hy, crossZ + (0.006f * s)),
+                    0.050f * s,
+                    0.050f * s,
+                    0.030f * s,
+                    _mat.Steel,
+                    new Vector3(90f, 0f, 0f),
+                    6);
+                AddCylinder(
+                    parent,
+                    "CrossHexCore",
+                    new Vector3(0f, hy, crossZ + (0.020f * s)),
+                    0.026f * s,
+                    0.026f * s,
+                    0.024f * s,
+                    _mat.Accent,
+                    new Vector3(90f, 0f, 0f),
+                    6);
+                AddCylinder(
+                    parent,
+                    "CrossHexPin",
+                    new Vector3(0f, hy, crossZ + (0.030f * s)),
+                    0.012f * s,
+                    0.012f * s,
+                    0.020f * s,
+                    _mat.DarkInk,
+                    new Vector3(90f, 0f, 0f),
+                    6);
+                break;
+            }
+
+            case PilotCrossCatalog.Order:
+            {
+                // Орденский крест: расширяющиеся концы и геральдический ромб в центре.
+                float hy = crossY + (0.018f * s);
+                AddBox(parent, "CrossVertical", new Vector3(0f, crossY, crossZ), new Vector3(0.036f * s, 0.156f * s, 0.024f * s), _mat.Gold);
+                AddBox(parent, "CrossHorizontal", new Vector3(0f, hy, crossZ + (0.002f * s)), new Vector3(0.128f * s, 0.034f * s, 0.024f * s), _mat.Gold);
+                foreach (float side in new[] { -1.0f, 1.0f })
+                {
+                    AddBox(parent, "CrossArmSide", new Vector3(side * 0.056f * s, hy, crossZ + (0.002f * s)), new Vector3(0.044f * s, 0.072f * s, 0.026f * s), _mat.Gold);
+                    AddBox(parent, "CrossArmEnd", new Vector3(0f, crossY + (side * 0.070f * s), crossZ), new Vector3(0.072f * s, 0.044f * s, 0.026f * s), _mat.Gold);
+                }
+
+                AddBox(parent, "CrossDiamond", new Vector3(0f, hy, crossZ + (0.008f * s)), new Vector3(0.086f * s, 0.086f * s, 0.026f * s), _mat.Accent, new Vector3(0f, 0f, 45f));
+                AddBox(parent, "CrossDiamondCore", new Vector3(0f, hy, crossZ + (0.018f * s)), new Vector3(0.042f * s, 0.042f * s, 0.022f * s), _mat.DarkInk, new Vector3(0f, 0f, 45f));
+                AddBox(parent, "CrossDiamondPin", new Vector3(0f, hy, crossZ + (0.026f * s)), new Vector3(0.020f * s, 0.020f * s, 0.020f * s), _mat.Gold, new Vector3(0f, 0f, 45f));
+                break;
+            }
+
+            default:
+            {
+                // Православный классический четырёхконечный крест с расширенными концами и акцентным ромбом.
+                float hy = crossY + (0.022f * s);
+                AddBox(parent, "CrossVertical", new Vector3(0f, crossY, crossZ), new Vector3(0.032f * s, 0.172f * s, 0.024f * s), _mat.Gold);
+                AddBox(parent, "CrossHorizontal", new Vector3(0f, hy, crossZ + (0.002f * s)), new Vector3(0.112f * s, 0.030f * s, 0.024f * s), _mat.Gold);
+                foreach (float side in new[] { -1.0f, 1.0f })
+                {
+                    AddBox(parent, "CrossArmCap", new Vector3(side * 0.054f * s, hy, crossZ + (0.002f * s)), new Vector3(0.032f * s, 0.044f * s, 0.026f * s), _mat.Gold);
+                    AddBox(parent, "CrossEndCap", new Vector3(0f, crossY + (side * 0.076f * s), crossZ), new Vector3(0.044f * s, 0.030f * s, 0.026f * s), _mat.Gold);
+                }
+
+                AddBox(parent, "CrossCenter", new Vector3(0f, hy, crossZ + (0.010f * s)), new Vector3(0.050f * s, 0.050f * s, 0.024f * s), _mat.Accent, new Vector3(0f, 0f, 45f));
+                break;
+            }
+        }
     }
 
     private void BuildTierPips(PilotAppearance a)
@@ -1507,6 +1721,7 @@ public sealed class PilotAvatar3D
         public StandardMaterial3D DarkInk { get; private init; } = null!;
         public StandardMaterial3D GlassFrame { get; private init; } = null!;
         public StandardMaterial3D Gold { get; private init; } = null!;
+        public StandardMaterial3D Bronze { get; private init; } = null!;
         public StandardMaterial3D PackShell { get; private init; } = null!;
         public StandardMaterial3D PackDark { get; private init; } = null!;
         public StandardMaterial3D TankSteel { get; private init; } = null!;
@@ -1561,6 +1776,7 @@ public sealed class PilotAvatar3D
                 DarkInk = Lit(new Color(0.04f, 0.06f, 0.10f)),
                 GlassFrame = Lit(new Color(0.88f, 0.93f, 0.98f)),
                 Gold = Lit(new Color(0.85f, 0.71f, 0.29f), 0.25f),
+                Bronze = Lit(new Color(0.58f, 0.34f, 0.16f), 0.12f),
                 PackShell = Lit(packShell),
                 PackDark = Lit(packDark),
                 TankSteel = Lit(new Color(0.56f, 0.64f, 0.74f)),

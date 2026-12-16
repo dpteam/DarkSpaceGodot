@@ -123,6 +123,24 @@ public sealed class PilotAppearance
     /// <summary>Цвет скафандра/одежды (<c>#RRGGBB</c>).</summary>
     public string SuitColor { get; set; } = PilotPaletteCatalog.DefaultSuitHex;
 
+    /// <summary>Основной цвет задан вручную (HEX-ввод или RGB-ползунки), а не выбран из палитры.</summary>
+    public bool PrimaryColorCustom { get; set; }
+
+    /// <summary>Акцентный цвет задан вручную (HEX-ввод или RGB-ползунки).</summary>
+    public bool AccentColorCustom { get; set; }
+
+    /// <summary>Цвет глаз задан вручную (HEX-ввод или RGB-ползунки).</summary>
+    public bool EyeColorCustom { get; set; }
+
+    /// <summary>Цвет обуви задан вручную (HEX-ввод или RGB-ползунки).</summary>
+    public bool BootColorCustom { get; set; }
+
+    /// <summary>Цвет скафандра задан вручную (HEX-ввод или RGB-ползунки).</summary>
+    public bool SuitColorCustom { get; set; }
+
+    /// <summary>Идентификатор нательного крестика из <see cref="PilotCrossCatalog"/> (по умолчанию «Атеист»).</summary>
+    public string CrossId { get; set; } = PilotCrossCatalog.DefaultId;
+
     /// <summary>Идентификатор шляпы из <see cref="PilotCosmeticCatalog"/>.</summary>
     public string HatId { get; set; } = PilotCosmeticCatalog.HatNone;
 
@@ -167,6 +185,12 @@ public sealed class PilotAppearance
         EyeColor = EyeColor,
         BootColor = BootColor,
         SuitColor = SuitColor,
+        PrimaryColorCustom = PrimaryColorCustom,
+        AccentColorCustom = AccentColorCustom,
+        EyeColorCustom = EyeColorCustom,
+        BootColorCustom = BootColorCustom,
+        SuitColorCustom = SuitColorCustom,
+        CrossId = CrossId,
         HatId = HatId,
         GlassesId = GlassesId,
         MustacheId = MustacheId,
@@ -196,6 +220,12 @@ public sealed class PilotAppearance
         EyeColor = normalized.EyeColor;
         BootColor = normalized.BootColor;
         SuitColor = normalized.SuitColor;
+        PrimaryColorCustom = normalized.PrimaryColorCustom;
+        AccentColorCustom = normalized.AccentColorCustom;
+        EyeColorCustom = normalized.EyeColorCustom;
+        BootColorCustom = normalized.BootColorCustom;
+        SuitColorCustom = normalized.SuitColorCustom;
+        CrossId = normalized.CrossId;
         HatId = normalized.HatId;
         GlassesId = normalized.GlassesId;
         MustacheId = normalized.MustacheId;
@@ -229,12 +259,18 @@ public sealed class PilotAppearance
         BodyThickness = ClampSize(BodyThickness, 1.0f, MinBodyThickness, MaxBodyThickness);
         HeadScale = ClampSize(HeadScale, 1.0f, MinHeadScale, MaxHeadScale);
 
-        PrimaryColor = PilotPaletteCatalog.NormalizeHex(PrimaryColor, PilotPaletteCatalog.DefaultPrimaryHex);
-        AccentColor = PilotPaletteCatalog.NormalizeHex(AccentColor, PilotPaletteCatalog.DefaultAccentHex);
-        EyeColor = PilotPaletteCatalog.NormalizeHex(EyeColor, PilotPaletteCatalog.DefaultEyeHex);
-        BootColor = PilotPaletteCatalog.NormalizeHex(BootColor, PilotPaletteCatalog.DefaultBootHex);
-        SuitColor = PilotPaletteCatalog.NormalizeHex(SuitColor, PilotPaletteCatalog.DefaultSuitHex);
+        PrimaryColorCustom = NormalizeColorFlag(PrimaryColor, PilotPaletteCatalog.DefaultPrimaryHex, PrimaryColorCustom, out string primary);
+        PrimaryColor = primary;
+        AccentColorCustom = NormalizeColorFlag(AccentColor, PilotPaletteCatalog.DefaultAccentHex, AccentColorCustom, out string accent);
+        AccentColor = accent;
+        EyeColorCustom = NormalizeColorFlag(EyeColor, PilotPaletteCatalog.DefaultEyeHex, EyeColorCustom, out string eye);
+        EyeColor = eye;
+        BootColorCustom = NormalizeColorFlag(BootColor, PilotPaletteCatalog.DefaultBootHex, BootColorCustom, out string boot);
+        BootColor = boot;
+        SuitColorCustom = NormalizeColorFlag(SuitColor, PilotPaletteCatalog.DefaultSuitHex, SuitColorCustom, out string suit);
+        SuitColor = suit;
 
+        CrossId = PilotCrossCatalog.NormalizeId(CrossId);
         HatId = PilotCosmeticCatalog.NormalizeId(PilotCosmeticSlot.Hat, HatId);
         GlassesId = PilotCosmeticCatalog.NormalizeId(PilotCosmeticSlot.Glasses, GlassesId);
         MustacheId = PilotCosmeticCatalog.NormalizeId(PilotCosmeticSlot.Mustache, MustacheId);
@@ -245,6 +281,105 @@ public sealed class PilotAppearance
 
         OutfitTier = Math.Clamp(OutfitTier, MinOutfitTier, MaxOutfitTier);
     }
+
+    /// <summary>Цвет по умолчанию для указанного компонента внешности.</summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <returns>HEX-цвет по умолчанию.</returns>
+    public static string DefaultHex(PilotColorSlot slot) => slot switch
+    {
+        PilotColorSlot.Primary => PilotPaletteCatalog.DefaultPrimaryHex,
+        PilotColorSlot.Accent => PilotPaletteCatalog.DefaultAccentHex,
+        PilotColorSlot.Eye => PilotPaletteCatalog.DefaultEyeHex,
+        PilotColorSlot.Boot => PilotPaletteCatalog.DefaultBootHex,
+        _ => PilotPaletteCatalog.DefaultSuitHex,
+    };
+
+    /// <summary>Возвращает HEX-цвет компонента (нормализованный; для мусора — цвет по умолчанию).</summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <returns>Цвет в формате <c>#RRGGBB</c>.</returns>
+    public string GetColorHex(PilotColorSlot slot) => slot switch
+    {
+        PilotColorSlot.Primary => PilotPaletteCatalog.NormalizeHex(PrimaryColor, PilotPaletteCatalog.DefaultPrimaryHex),
+        PilotColorSlot.Accent => PilotPaletteCatalog.NormalizeHex(AccentColor, PilotPaletteCatalog.DefaultAccentHex),
+        PilotColorSlot.Eye => PilotPaletteCatalog.NormalizeHex(EyeColor, PilotPaletteCatalog.DefaultEyeHex),
+        PilotColorSlot.Boot => PilotPaletteCatalog.NormalizeHex(BootColor, PilotPaletteCatalog.DefaultBootHex),
+        _ => PilotPaletteCatalog.NormalizeHex(SuitColor, PilotPaletteCatalog.DefaultSuitHex),
+    };
+
+    /// <summary>Возвращает произвольный RGB-цвет компонента вместе с признаком «свой цвет».</summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <returns>Значение цвета (для битого HEX — цвет по умолчанию).</returns>
+    public PilotColorValue GetColor(PilotColorSlot slot)
+    {
+        string hex = GetColorHex(slot);
+        PilotPaletteCatalog.TryParseHex(hex, out byte r, out byte g, out byte b);
+        return new PilotColorValue(r, g, b, IsCustomColor(slot));
+    }
+
+    /// <summary>
+    /// Задаёт произвольный RGB-цвет компонента (без немедленной полной нормализации внешности).
+    /// </summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <param name="color">Новое значение цвета (RGB 0..255 и признак «свой цвет»).</param>
+    public void SetColor(PilotColorSlot slot, PilotColorValue color)
+    {
+        string hex = color.Hex;
+        bool custom = color.IsCustom || PilotPaletteCatalog.FindByHex(hex) is null;
+        switch (slot)
+        {
+            case PilotColorSlot.Primary:
+                PrimaryColor = hex;
+                PrimaryColorCustom = custom;
+                break;
+            case PilotColorSlot.Accent:
+                AccentColor = hex;
+                AccentColorCustom = custom;
+                break;
+            case PilotColorSlot.Eye:
+                EyeColor = hex;
+                EyeColorCustom = custom;
+                break;
+            case PilotColorSlot.Boot:
+                BootColor = hex;
+                BootColorCustom = custom;
+                break;
+            default:
+                SuitColor = hex;
+                SuitColorCustom = custom;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Задаёт HEX-цвет компонента; битая строка отклоняется без изменения внешности.
+    /// </summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <param name="hex">Строка <c>#RRGGBB</c> или <c>RRGGBB</c>.</param>
+    /// <param name="isCustom">Признак «свой цвет» (палитра передаёт <see langword="false"/>).</param>
+    /// <returns><see langword="true"/>, если цвет корректен и применён.</returns>
+    public bool SetColorHex(PilotColorSlot slot, string? hex, bool isCustom = true)
+    {
+        if (!PilotPaletteCatalog.TryParseHex(hex, out byte r, out byte g, out byte b))
+        {
+            return false;
+        }
+
+        string normalized = PilotPaletteCatalog.ToHex(r, g, b);
+        SetColor(slot, new PilotColorValue(r, g, b, isCustom || PilotPaletteCatalog.FindByHex(normalized) is null));
+        return true;
+    }
+
+    /// <summary>Выбран ли для компонента «свой цвет» (флаг или HEX вне палитры).</summary>
+    /// <param name="slot">Компонент цвета.</param>
+    /// <returns><see langword="true"/>, если цвет не является свотчем палитры.</returns>
+    public bool IsCustomColor(PilotColorSlot slot) => slot switch
+    {
+        PilotColorSlot.Primary => PrimaryColorCustom || PilotPaletteCatalog.FindByHex(PrimaryColor) is null,
+        PilotColorSlot.Accent => AccentColorCustom || PilotPaletteCatalog.FindByHex(AccentColor) is null,
+        PilotColorSlot.Eye => EyeColorCustom || PilotPaletteCatalog.FindByHex(EyeColor) is null,
+        PilotColorSlot.Boot => BootColorCustom || PilotPaletteCatalog.FindByHex(BootColor) is null,
+        _ => SuitColorCustom || PilotPaletteCatalog.FindByHex(SuitColor) is null,
+    };
 
     /// <summary>Сериализует внешность в отформатированный JSON (camelCase, инвариантная культура).</summary>
     /// <returns>Текст JSON профиля.</returns>
@@ -287,6 +422,19 @@ public sealed class PilotAppearance
         {
             return false;
         }
+    }
+
+    private static bool NormalizeColorFlag(string? raw, string fallbackHex, bool custom, out string normalized)
+    {
+        if (!PilotPaletteCatalog.TryParseHex(raw, out byte r, out byte g, out byte b))
+        {
+            normalized = PilotPaletteCatalog.NormalizeHex(raw, fallbackHex);
+            return false;
+        }
+
+        normalized = PilotPaletteCatalog.ToHex(r, g, b);
+        // Цвет вне каталога палитры всегда считается «своим», даже если флаг пришёл из старого JSON без него.
+        return custom || PilotPaletteCatalog.FindByHex(normalized) is null;
     }
 
     private static float ClampSize(float value, float fallback, float min, float max)

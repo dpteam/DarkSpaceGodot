@@ -36,8 +36,15 @@ public static class PilotPaletteCatalog
     /// <summary>Цвет по умолчанию для скафандра/одежды.</summary>
     public const string DefaultSuitHex = "#FF9433";
 
+    /// <summary>Точный цвет фирменного пресета «Цвет DPT 1».</summary>
+    public const string DptColor1Hex = "#0088FF";
+
+    /// <summary>Точный цвет фирменного пресета «Цвет DPT 2».</summary>
+    public const string DptColor2Hex = "#0080FF";
+
     private static readonly PilotColorSwatch[] SwatchesInternal =
     {
+        new("light-orange", "Персиковый", "#FFC773"),
         new("orange", "Оранжевый", "#FF9433"),
         new("amber", "Янтарный", "#FFC34D"),
         new("yellow", "Жёлтый", "#F0E05A"),
@@ -57,10 +64,34 @@ public static class PilotPaletteCatalog
         new("steel", "Стальной", "#8A98AA"),
         new("white", "Белый", "#E8EEF2"),
         new("dark", "Тёмный", "#273142"),
+        new("dpt-1", "Цвет DPT 1", DptColor1Hex),
+        new("dpt-2", "Цвет DPT 2", DptColor2Hex),
     };
 
     /// <summary>Все доступные свотчи палитры в порядке прокрутки.</summary>
     public static IReadOnlyList<PilotColorSwatch> Swatches => SwatchesInternal;
+
+    /// <summary>Ищет свотч по строковому идентификатору (без учёта регистра).</summary>
+    /// <param name="id">Идентификатор свотча, например <c>dpt-1</c>.</param>
+    /// <returns>Найденный свотч или <see langword="null"/>.</returns>
+    public static PilotColorSwatch? FindById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        string trimmed = id.Trim();
+        foreach (PilotColorSwatch swatch in SwatchesInternal)
+        {
+            if (string.Equals(swatch.Id, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return swatch;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Ищет свотч по HEX-цвету (без учёта регистра и ведущего <c>#</c>).</summary>
     /// <param name="hex">Цвет в формате <c>#RRGGBB</c> или <c>RRGGBB</c>.</param>
