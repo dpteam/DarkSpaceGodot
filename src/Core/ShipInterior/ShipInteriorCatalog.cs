@@ -583,6 +583,9 @@ public sealed class ShipInteriorModel
     /// <summary>Открыта ли информационная панель (терминал/пульт/койка/ящик/отказ шлюза).</summary>
     public bool PanelOpen { get; private set; }
 
+    /// <summary>Открыта ли пауза поверх прогулки (Esc/B/Start в интерьере).</summary>
+    public bool PauseOpen { get; private set; }
+
     /// <summary>Текущая панель или <see langword="null"/>.</summary>
     public ShipInteriorPanel? Panel { get; private set; }
 
@@ -623,6 +626,7 @@ public sealed class ShipInteriorModel
     {
         IsOpen = true;
         PanelOpen = false;
+        PauseOpen = false;
         Panel = null;
         PanelScroll = 0;
         Toast = string.Empty;
@@ -638,6 +642,7 @@ public sealed class ShipInteriorModel
     {
         IsOpen = false;
         PanelOpen = false;
+        PauseOpen = false;
         Panel = null;
         PanelScroll = 0;
         Toast = string.Empty;
@@ -672,6 +677,33 @@ public sealed class ShipInteriorModel
         PanelOpen = false;
         Panel = null;
         PanelScroll = 0;
+    }
+
+    /// <summary>
+    /// Открывает паузу поверх прогулки. Если была открыта информационная панель — она закрывается,
+    /// чтобы модальные состояния не накладывались друг на друга.
+    /// </summary>
+    /// <returns><see langword="true"/>, если пауза открыта; <see langword="false"/>, если прогулка закрыта или пауза уже открыта.</returns>
+    public bool OpenPause()
+    {
+        if (!IsOpen || PauseOpen)
+        {
+            return false;
+        }
+
+        if (PanelOpen)
+        {
+            ClosePanel();
+        }
+
+        PauseOpen = true;
+        return true;
+    }
+
+    /// <summary>Закрывает паузу поверх прогулки, возвращая управление прогулке.</summary>
+    public void ClosePause()
+    {
+        PauseOpen = false;
     }
 
     /// <summary>Прокручивает панель на заданное число строк с ограничением по краям.</summary>

@@ -9,6 +9,7 @@ using DarkSpace.Core.ShipInterior;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -49,6 +50,15 @@ public partial class ShipInteriorView : Node3D
     private const float MaxCameraPitch = 1.10f;
     private const float MouseSensitivity = 0.0024f;
     private const float GamepadLookRate = 2.4f;
+    // Контекстный фон за иллюминаторами: дистанции/пределы углов для честного диска планеты/звезды.
+    private const float BackdropPlanetDistance = 46.0f;
+    private const float BackdropStarDistance = 110.0f;
+    private const float BackdropMinPlanetAngularRadius = 0.00045f;
+    private const float BackdropMaxPlanetAngularRadius = 0.55f;
+    private const float BackdropMinStarAngularRadius = 0.0012f;
+    private const float BackdropMaxStarAngularRadius = 0.30f;
+    private const int BackdropMaxVisibleSecondary = 2;
+    private static readonly Vector3 BackdropAnchor = new(0.0f, 1.55f, -4.5f);
 
     private static readonly Color ColHull = new(0.18f, 0.23f, 0.34f);
     private static readonly Color ColHullLight = new(0.27f, 0.34f, 0.47f);
@@ -97,7 +107,16 @@ public partial class ShipInteriorView : Node3D
     private OmniLight3D _airlockLampLight = null!;
     private OmniLight3D _reactorLight = null!;
     private MeshInstance3D _reactorCore = null!;
-    private ProceduralPlanetView? _planetView;
+    private Node3D _spaceBackdrop = null!;
+    private MeshInstance3D _backdropStar = null!;
+    private StandardMaterial3D _backdropStarMaterial = null!;
+    private Node3D _backdropPlanets = null!;
+    private Node3D _dockBackdrop = null!;
+    private Label3D _dockBackdropSign = null!;
+    private readonly Dictionary<int, Node3D> _backdropPlanetNodes = new();
+    private readonly List<ShipInteriorCelestialDisc> _builtBackdropDiscs = new();
+    private readonly List<ShipInteriorCelestialDisc> _visibleBackdropDiscs = new();
+    private ShipInteriorBackdrop? _spaceContext;
 
     private float _camYaw;
     private float _camPitch = 0.24f;
@@ -124,6 +143,9 @@ public partial class ShipInteriorView : Node3D
 
     /// <summary>Построен ли интерьер.</summary>
     public bool IsBuilt => _built;
+
+    /// <summary>Текущий контекст окружения за иллюминаторами (реальная позиция корабля/системы).</summary>
+    public ShipInteriorBackdrop? SpaceContext => _spaceContext;
 
     /// <summary>Текущий отсек по позиции игрока (или <see langword="null"/>).</summary>
     public ShipInteriorRoom? CurrentRoom
@@ -287,11 +309,21 @@ public partial class ShipInteriorView : Node3D
             return;
         }
 
-        _elapsed += (float)Math.Clamp(delta, 0.0, 0.1);
+        float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        _elapsed += dt;
         _reactorLight.LightEnergy = 1.35f + (0.25f * Mathf.Sin(_elapsed * 2.4f));
         if (_reactorCore != null)
         {
             _reactorCore.Scale = new Vector3(1.0f, 1.0f + (0.035f * Mathf.Sin(_elapsed * 3.1f)), 1.0f);
+        }
+
+        // Планеты за окном медленно вращаются (как ProceduralPlanetView в хабе/полёте).
+        foreach (Node3D node in _backdropPlanetNodes.Values)
+        {
+            if (node is ProceduralPlanetView planet)
+            {
+                planet.Advance(dt);
+            }
         }
     }
 
@@ -416,13 +448,16 @@ public partial class ShipInteriorView : Node3D
         _actors = new Node3D { Name = "Actors" };
         AddChild(_actors);
 
-        BuildSpaceBackdrop(worldSeed);
+        BuildSpaceBackdrop();
         BuildCockpit();
         BuildCorridor();
         BuildCrewQuarters();
         BuildCargoHold();
         BuildEngineering();
         BuildAirlock();
+        BuildDecorLines();
+        BuildDecorLabels();
+        BuildDoorways();
         BuildFloorCollider();
 
         BuildPlayerAndCamera();
@@ -464,19 +499,300 @@ public partial class ShipInteriorView : Node3D
         AddChild(new WorldEnvironment { Name = "InteriorEnvironment", Environment = environment });
     }
 
-    private void BuildSpaceBackdrop(ulong worldSeed)
+    private void BuildSpaceBackdrop()
     {
-        // Планета за иллюминатором кокпита: процедурная, без внешних ассетов.
-        _planetView = ProceduralPlanetView.Create(
-            PlanetType.Oceanic,
-            worldSeed ^ 0x53484950494E5431UL,
-            new Vector3(5.6f, 2.8f, -46.0f),
-            7.2f,
-            new Vector3(0.45f, 0.30f, 0.84f));
-        if (_planetView is not null)
+        // Фон за иллюминаторами больше не фиксированная планета: узлы создаются один раз,
+        // а UpdateSpaceContext() каждый кадр расставляет реальные тела системы/станцию по позиции корабля.
+        _spaceBackdrop = new Node3D { Name = "SpaceBackdrop" };
+        _world.AddChild(_spaceBackdrop);
+
+        _backdropStarMaterial = new StandardMaterial3D
         {
-            _world.AddChild(_planetView);
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = new Color(1.0f, 0.92f, 0.65f),
+        };
+        _backdropStar = new MeshInstance3D
+        {
+            Name = "BackdropStar",
+            Mesh = new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 16, Rings = 8 },
+            MaterialOverride = _backdropStarMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false,
+        };
+        _spaceBackdrop.AddChild(_backdropStar);
+
+        _backdropPlanets = new Node3D { Name = "BackdropPlanets" };
+        _spaceBackdrop.AddChild(_backdropPlanets);
+
+        BuildDockBackdrop();
+    }
+
+    /// <summary>
+    /// Процедурный док-узел станции для режима стыковки: рама/гантри и огни вокруг иллюминатора
+    /// (визуальный контекст «корабль в доке», показывается только при <see cref="ShipInteriorBackdropMode.DockedStation"/>).
+    /// </summary>
+    private void BuildDockBackdrop()
+    {
+        _dockBackdrop = new Node3D { Name = "DockBackdrop", Visible = false };
+        _spaceBackdrop.AddChild(_dockBackdrop);
+        Material hull = Lit(new Color(0.42f, 0.48f, 0.58f), 0.22f);
+        Material panel = Lit(new Color(0.22f, 0.28f, 0.40f), 0.18f);
+        Material warning = Unshaded(ColAmber);
+        Material beacon = Unshaded(ColOrange);
+        Material glass = Unshaded(new Color(0.25f, 0.75f, 0.95f));
+
+        // Верхняя и нижняя балки дока + боковые пилоны станции (вокруг окна кокпита, вне комнаты).
+        AddVisualBox(_dockBackdrop, "DockTopGirder", new Vector3(0.0f, 4.35f, -18.0f), new Vector3(15.0f, 2.4f, 3.4f), hull);
+        AddVisualBox(_dockBackdrop, "DockTopTrim", new Vector3(0.0f, 3.10f, -16.35f), new Vector3(14.0f, 0.20f, 0.22f), warning);
+        AddVisualBox(_dockBackdrop, "DockBottomGirder", new Vector3(0.0f, -1.35f, -18.0f), new Vector3(15.0f, 2.2f, 3.4f), hull);
+        AddVisualBox(_dockBackdrop, "DockBottomTrim", new Vector3(0.0f, -0.20f, -16.35f), new Vector3(14.0f, 0.20f, 0.22f), warning);
+        AddVisualBox(_dockBackdrop, "DockPylonL", new Vector3(-6.2f, 1.5f, -18.0f), new Vector3(2.6f, 8.2f, 3.4f), hull);
+        AddVisualBox(_dockBackdrop, "DockPylonR", new Vector3(6.2f, 1.5f, -18.0f), new Vector3(2.6f, 8.2f, 3.4f), hull);
+        AddVisualBox(_dockBackdrop, "DockPanelL", new Vector3(-4.6f, 1.8f, -17.2f), new Vector3(0.5f, 4.4f, 1.8f), panel);
+        AddVisualBox(_dockBackdrop, "DockPanelR", new Vector3(4.6f, 1.8f, -17.2f), new Vector3(0.5f, 4.4f, 1.8f), panel);
+
+        // Стыковочное кольцо-обойма (тор в плоскости XY, перед окном).
+        AddMesh(_dockBackdrop, "DockRing", new TorusMesh { InnerRadius = 4.6f, OuterRadius = 5.3f, Rings = 24, RingSegments = 8 },
+            hull, new Vector3(0.0f, 1.65f, -15.6f), new Vector3(90.0f, 0.0f, 0.0f));
+        AddVisualBox(_dockBackdrop, "DockClampTop", new Vector3(0.0f, 3.2f, -15.4f), new Vector3(2.2f, 0.32f, 0.5f), panel);
+        AddVisualBox(_dockBackdrop, "DockClampBottom", new Vector3(0.0f, 0.55f, -15.4f), new Vector3(2.2f, 0.32f, 0.5f), panel);
+        AddVisualBox(_dockBackdrop, "DockWindowL", new Vector3(-4.2f, 2.2f, -16.9f), new Vector3(0.12f, 2.2f, 1.0f), glass);
+        AddVisualBox(_dockBackdrop, "DockWindowR", new Vector3(4.2f, 2.2f, -16.9f), new Vector3(0.12f, 2.2f, 1.0f), glass);
+        for (int i = 0; i < 5; i++)
+        {
+            float x = -4.0f + (i * 2.0f);
+            AddSphere(_dockBackdrop, $"DockBeacon{i}", new Vector3(x, 3.62f, -16.35f), 0.13f, i % 2 == 0 ? beacon : warning, 8, 4);
         }
+
+        // Ближний план дока: корпус станции, балка с табличкой и стыковочная лапа в поле иллюминатора.
+        AddVisualBox(_dockBackdrop, "DockInnerHullL", new Vector3(-3.0f, 1.7f, -13.0f), new Vector3(2.4f, 3.2f, 1.2f), hull);
+        AddVisualBox(_dockBackdrop, "DockInnerPanelL", new Vector3(-3.0f, 1.7f, -12.37f), new Vector3(1.8f, 2.4f, 0.08f), panel);
+        AddVisualBox(_dockBackdrop, "DockInnerWindowL", new Vector3(-3.0f, 2.25f, -12.31f), new Vector3(0.9f, 0.20f, 0.05f), glass);
+        AddVisualBox(_dockBackdrop, "DockInnerStripeL", new Vector3(-3.0f, 0.62f, -12.31f), new Vector3(1.6f, 0.14f, 0.05f), warning);
+        AddVisualBox(_dockBackdrop, "DockInnerHullR", new Vector3(3.2f, 1.5f, -13.2f), new Vector3(2.0f, 2.6f, 1.2f), hull);
+        AddVisualBox(_dockBackdrop, "DockInnerPanelR", new Vector3(3.2f, 1.5f, -12.57f), new Vector3(1.4f, 1.9f, 0.08f), panel);
+        AddVisualBox(_dockBackdrop, "DockInnerWindowR", new Vector3(3.2f, 2.0f, -12.51f), new Vector3(0.7f, 0.18f, 0.05f), glass);
+        AddVisualBox(_dockBackdrop, "DockInnerGantry", new Vector3(0.0f, 2.18f, -12.8f), new Vector3(5.2f, 0.26f, 0.5f), hull);
+        AddVisualBox(_dockBackdrop, "DockInnerGantryTrim", new Vector3(0.0f, 2.04f, -12.55f), new Vector3(5.2f, 0.06f, 0.06f), warning);
+        AddVisualBox(_dockBackdrop, "DockInnerArm", new Vector3(-1.4f, 1.35f, -12.6f), new Vector3(1.6f, 0.16f, 0.30f), hull);
+        AddVisualBox(_dockBackdrop, "DockInnerClamp", new Vector3(-0.55f, 1.35f, -12.55f), new Vector3(0.42f, 0.36f, 0.42f), panel);
+        AddVisualBox(_dockBackdrop, "DockInnerClampLight", new Vector3(-0.34f, 1.35f, -12.32f), new Vector3(0.10f, 0.10f, 0.05f), beacon);
+        AddVisualBox(_dockBackdrop, "DockInnerBottomRail", new Vector3(0.0f, 0.55f, -12.8f), new Vector3(3.4f, 0.16f, 0.4f), panel);
+        AddSphere(_dockBackdrop, "DockInnerBeaconL", new Vector3(-1.8f, 2.18f, -12.5f), 0.09f, beacon, 8, 4);
+        AddSphere(_dockBackdrop, "DockInnerBeaconR", new Vector3(1.8f, 2.18f, -12.5f), 0.09f, warning, 8, 4);
+
+        AddOmniLight(_dockBackdrop, "DockBackdropLight", new Vector3(0.0f, 1.8f, -11.4f), new Color(0.58f, 0.78f, 1.0f), 1.35f, 10.0f);
+        _dockBackdropSign = AddLabel3D(_dockBackdrop, "DockBackdropSign", new Vector3(0.0f, 2.18f, -12.48f), "ДОК СТАНЦИИ", 26, 0.0056f, ColAmber);
+        _dockBackdropSign.OutlineSize = 4;
+    }
+
+    /// <summary>
+    /// Пересчитывает фон интерьера по реальному контексту (позиция/система/док): главная планета,
+    /// остальные тела, звезда и док-узел. Пересоздаёт узлы планет только при смене типа/сида/набора тел.
+    /// </summary>
+    /// <param name="context">Контекст, построенный <see cref="ShipInteriorBackdropBuilder"/> из снимка и модели системы.</param>
+    public void UpdateSpaceContext(ShipInteriorBackdrop context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (!_built)
+        {
+            return;
+        }
+
+        _spaceContext = context;
+        BuildVisibleBackdropDiscs(context);
+        if (BackdropNeedsRebuild(context))
+        {
+            RebuildBackdropPlanets();
+        }
+
+        UpdateBackdropTransforms(context);
+        UpdateBackdropStar(context);
+        UpdateDockBackdrop(context);
+    }
+
+    private void BuildVisibleBackdropDiscs(ShipInteriorBackdrop context)
+    {
+        _visibleBackdropDiscs.Clear();
+        if (context.PrimaryBody is { } primary)
+        {
+            _visibleBackdropDiscs.Add(primary);
+        }
+
+        int secondaryAdded = 0;
+        for (int i = 0; i < context.SecondaryBodies.Count && secondaryAdded < BackdropMaxVisibleSecondary; i++)
+        {
+            ShipInteriorCelestialDisc disc = context.SecondaryBodies[i];
+            if (disc.AngularRadiusRadians < BackdropMinPlanetAngularRadius)
+            {
+                continue;
+            }
+
+            _visibleBackdropDiscs.Add(disc);
+            secondaryAdded++;
+        }
+    }
+
+    private bool BackdropNeedsRebuild(ShipInteriorBackdrop context)
+    {
+        if (_builtBackdropDiscs.Count != _visibleBackdropDiscs.Count)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _visibleBackdropDiscs.Count; i++)
+        {
+            ShipInteriorCelestialDisc built = _builtBackdropDiscs[i];
+            ShipInteriorCelestialDisc next = _visibleBackdropDiscs[i];
+            if (built.BodyIndex != next.BodyIndex || built.Type != next.Type || built.Seed != next.Seed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RebuildBackdropPlanets()
+    {
+        foreach (Node3D node in _backdropPlanetNodes.Values)
+        {
+            if (GodotObject.IsInstanceValid(node))
+            {
+                if (node.GetParent() == _backdropPlanets)
+                {
+                    _backdropPlanets.RemoveChild(node);
+                }
+
+                node.QueueFree();
+            }
+        }
+
+        _backdropPlanetNodes.Clear();
+        _builtBackdropDiscs.Clear();
+        Vector3 sunDirection = _spaceContext is null
+            ? new Vector3(0.0f, 0.0f, 1.0f)
+            : ToGodotDirection(_spaceContext.StarDirection);
+        for (int i = 0; i < _visibleBackdropDiscs.Count; i++)
+        {
+            ShipInteriorCelestialDisc disc = _visibleBackdropDiscs[i];
+            _builtBackdropDiscs.Add(disc);
+            ProceduralPlanetView? view = ProceduralPlanetView.Create(
+                disc.Type,
+                disc.Seed,
+                Vector3.Zero,
+                1.0f,
+                sunDirection,
+                new PlanetViewOptions(
+                    Atmosphere: true,
+                    AtmosphereStrength: -1.0f,
+                    RingSystem: disc.Type == PlanetType.GasGiant,
+                    Quality: PlatformProfile.LowSpec ? 0 : 1,
+                    RadialSegments: 32,
+                    LatitudeRings: 16,
+                    SpinRadiansPerSecond: 0.02f,
+                    RingTiltDegrees: 18.0f));
+            Node3D node;
+            if (view is not null)
+            {
+                node = view;
+            }
+            else
+            {
+                // Фолбэк без шейдера: плоская сфера палитры типа планеты.
+                node = AddMesh(_backdropPlanets, $"BackdropPlanetFallback{disc.BodyIndex}",
+                    new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 24, Rings = 12 },
+                    Unshaded(PlanetVisuals.For(disc.Type).Land), Vector3.Zero);
+            }
+
+            node.Name = $"BackdropPlanet_{disc.BodyIndex}";
+            if (node.GetParent() != _backdropPlanets)
+            {
+                _backdropPlanets.AddChild(node);
+            }
+
+            _backdropPlanetNodes[disc.BodyIndex] = node;
+        }
+    }
+
+    private void UpdateBackdropTransforms(ShipInteriorBackdrop context)
+    {
+        Vector3 sunDirection = ToGodotDirection(context.StarDirection);
+        for (int i = 0; i < _visibleBackdropDiscs.Count; i++)
+        {
+            ShipInteriorCelestialDisc disc = _visibleBackdropDiscs[i];
+            if (!_backdropPlanetNodes.TryGetValue(disc.BodyIndex, out Node3D? node) || !GodotObject.IsInstanceValid(node))
+            {
+                continue;
+            }
+
+            Vector3 direction = ToGodotDirection(disc.Direction);
+            float angular = Mathf.Clamp((float)disc.AngularRadiusRadians, BackdropMinPlanetAngularRadius, BackdropMaxPlanetAngularRadius);
+            float visualRadius = BackdropPlanetDistance * Mathf.Tan(angular);
+            node.Position = BackdropAnchor + (direction * BackdropPlanetDistance);
+            node.Scale = Vector3.One * visualRadius;
+            if (node is ProceduralPlanetView planet)
+            {
+                planet.SetSunDirection(sunDirection);
+            }
+        }
+    }
+
+    private void UpdateBackdropStar(ShipInteriorBackdrop context)
+    {
+        bool visible = context.StarVisible && _backdropStar != null;
+        if (_backdropStar != null)
+        {
+            _backdropStar.Visible = visible;
+        }
+
+        if (!visible || _backdropStar == null)
+        {
+            return;
+        }
+
+        (Color starColor, float energy) = PlanetVisuals.Star(context.StarClass);
+        _backdropStarMaterial.AlbedoColor = new Color(
+            Mathf.Clamp(starColor.R * (0.7f + (0.25f * energy)), 0.0f, 1.0f),
+            Mathf.Clamp(starColor.G * (0.7f + (0.25f * energy)), 0.0f, 1.0f),
+            Mathf.Clamp(starColor.B * (0.7f + (0.25f * energy)), 0.0f, 1.0f));
+        Vector3 direction = ToGodotDirection(context.StarDirection);
+        float angular = Mathf.Clamp((float)context.StarAngularRadiusRadians, BackdropMinStarAngularRadius, BackdropMaxStarAngularRadius);
+        float visualRadius = BackdropStarDistance * Mathf.Tan(angular);
+        _backdropStar.Position = BackdropAnchor + (direction * BackdropStarDistance);
+        _backdropStar.Scale = Vector3.One * visualRadius;
+    }
+
+    private void UpdateDockBackdrop(ShipInteriorBackdrop context)
+    {
+        if (_dockBackdrop == null)
+        {
+            return;
+        }
+
+        bool docked = context.Mode == ShipInteriorBackdropMode.DockedStation;
+        _dockBackdrop.Visible = docked;
+        if (docked && _dockBackdropSign != null)
+        {
+            string station = context.StationName?.Trim() ?? string.Empty;
+            if (station.Length > 18)
+            {
+                station = string.Concat(station.AsSpan(0, 17), "…");
+            }
+
+            string text = station.Length == 0 ? "ДОК СТАНЦИИ" : $"ДОК СТАНЦИИ «{station}»";
+            if (!string.Equals(_dockBackdropSign.Text, text, StringComparison.Ordinal))
+            {
+                _dockBackdropSign.Text = text;
+            }
+        }
+    }
+
+    private static Vector3 ToGodotDirection(ShipInteriorDirection direction)
+    {
+        ShipInteriorDirection normalized = direction.Normalized();
+        var result = new Vector3((float)normalized.Right, (float)normalized.Up, (float)-normalized.Forward);
+        return result.LengthSquared() > 1e-8f ? result.Normalized() : Vector3.Forward;
     }
 
     private void BuildPlayerAndCamera()
@@ -758,9 +1074,6 @@ public partial class ShipInteriorView : Node3D
         AddVisualBox(_world, "CockpitCabinetStripL", new Vector3(-1.78f, 0.56f, -6.7f), new Vector3(0.03f, 0.08f, 1.3f), Unshaded(ColCyan));
         AddVisualBox(_world, "CockpitCabinetStripR", new Vector3(1.78f, 0.56f, -6.7f), new Vector3(0.03f, 0.08f, 1.3f), Unshaded(ColCyan));
 
-        AddLabel3D(_world, "CockpitTitleLabel", new Vector3(0.0f, 2.40f, -8.82f), "КОКПИТ · «УТРЕННЯЯ ЗВЕЗДА»", 30, 0.0034f, ColCyan);
-        AddLabel3D(_world, "CockpitDoorSign", new Vector3(0.0f, 2.34f, -3.86f), "КОКПИТ", 30, 0.0034f, ColAmber, new Vector3(0.0f, 180.0f, 0.0f));
-
         AddOmniLight(_world, "CockpitLightMain", new Vector3(0.0f, 2.30f, -6.4f), new Color(0.50f, 0.76f, 1.0f), 1.30f, 6.0f);
         AddOmniLight(_world, "CockpitLightConsole", new Vector3(0.0f, 1.35f, -8.0f), new Color(0.35f, 0.85f, 0.95f), 0.65f, 3.2f);
         AddVisualBox(_world, "CockpitCeilingLamp", new Vector3(0.0f, 2.58f, -6.4f), new Vector3(1.6f, 0.04f, 0.16f), Unshaded(new Color(0.65f, 0.85f, 1.0f)));
@@ -778,22 +1091,10 @@ public partial class ShipInteriorView : Node3D
         BuildWallX("CorridorSouthWall", 4.2f, -1.0f, 1.0f, WallHeight, Lit(ColHull),
             new WallOpening(-0.85f, 0.85f, 0.0f, DoorTop));
 
-        // Напольная направляющая и потолочные трубы/лампы.
-        AddVisualBox(_world, "CorridorFloorGuide", new Vector3(0.0f, 0.012f, 0.1f), new Vector3(0.09f, 0.024f, 7.6f), Unshaded(ColOrange));
-        AddVisualBox(_world, "CorridorFloorGuideL", new Vector3(-0.55f, 0.012f, -0.3f), new Vector3(0.04f, 0.024f, 6.4f), Unshaded(new Color(0.15f, 0.89f, 1.0f)));
-        AddVisualBox(_world, "CorridorTrimStripeL", new Vector3(-0.88f, 1.18f, 0.1f), new Vector3(0.02f, 0.07f, 7.9f), Lit(new Color(0.26f, 0.44f, 0.62f)));
-        AddVisualBox(_world, "CorridorTrimStripeR", new Vector3(0.88f, 1.18f, 0.1f), new Vector3(0.02f, 0.07f, 7.9f), Lit(new Color(0.26f, 0.44f, 0.62f)));
-        AddVisualBox(_world, "CorridorPipeA", new Vector3(-0.78f, 2.34f, 0.1f), new Vector3(0.10f, 0.10f, 8.0f), Lit(ColHullLight));
-        AddVisualBox(_world, "CorridorPipeB", new Vector3(-0.78f, 2.22f, 0.1f), new Vector3(0.06f, 0.06f, 8.0f), Unshaded(new Color(0.20f, 0.60f, 0.70f)));
-        AddVisualBox(_world, "CorridorPipeC", new Vector3(0.78f, 2.34f, 0.1f), new Vector3(0.10f, 0.10f, 8.0f), Lit(ColHullLight));
+        // Потолочные лампы; направляющие, полосы и трубы строятся из ShipInteriorDecorCatalog (BuildDecorLines).
         AddVisualBox(_world, "CorridorCeilingLampA", new Vector3(0.0f, 2.58f, -2.2f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
         AddVisualBox(_world, "CorridorCeilingLampB", new Vector3(0.0f, 2.58f, 0.6f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
         AddVisualBox(_world, "CorridorCeilingLampC", new Vector3(0.0f, 2.58f, 3.0f), new Vector3(0.42f, 0.04f, 0.14f), Unshaded(new Color(0.70f, 0.88f, 1.0f)));
-
-        AddLabel3D(_world, "CorridorSignCrew", new Vector3(-0.84f, 2.30f, -2.2f), "КУБРИК", 30, 0.0032f, ColAmber, new Vector3(0.0f, 90.0f, 0.0f));
-        AddLabel3D(_world, "CorridorSignCargo", new Vector3(0.84f, 2.30f, -2.2f), "ТРЮМ", 30, 0.0032f, ColOrange, new Vector3(0.0f, -90.0f, 0.0f));
-        AddLabel3D(_world, "CorridorSignEngineering", new Vector3(0.84f, 2.30f, 2.0f), "РЕАКТОР", 28, 0.0032f, ColCyan, new Vector3(0.0f, -90.0f, 0.0f));
-        AddLabel3D(_world, "CorridorSignAirlock", new Vector3(0.0f, 2.32f, 4.04f), "ШЛЮЗ", 30, 0.0034f, ColGreen, new Vector3(0.0f, 180.0f, 0.0f));
 
         AddOmniLight(_world, "CorridorLightA", new Vector3(0.0f, 2.25f, -2.4f), new Color(0.58f, 0.80f, 1.0f), 1.05f, 4.6f);
         AddOmniLight(_world, "CorridorLightB", new Vector3(0.0f, 2.25f, 1.4f), new Color(0.58f, 0.80f, 1.0f), 1.05f, 4.6f);
@@ -836,8 +1137,6 @@ public partial class ShipInteriorView : Node3D
         AddVisualBox(_world, "CrewStarmap", new Vector3(-2.5f, 0.465f, -0.42f), new Vector3(0.42f, 0.02f, 0.32f), Unshaded(new Color(0.15f, 0.35f, 0.58f)), new Vector3(0.0f, 14.0f, 0.0f));
         AddCylinder(_world, "CrewMug", new Vector3(-1.85f, 0.54f, -0.5f), 0.06f, 0.05f, 0.14f, Unshaded(ColOrange), 8);
         AddVisualBox(_world, "CrewLamp", new Vector3(-3.60f, 1.75f, -3.90f), new Vector3(0.5f, 0.06f, 0.10f), Unshaded(new Color(1.0f, 0.78f, 0.48f)));
-        AddLabel3D(_world, "CrewWallNote", new Vector3(-2.6f, 1.62f, -3.88f), "СМЕНА КОНЧЕНА — ЛЮК ЗАКРЫТ", 26, 0.0030f, new Color(1.0f, 0.80f, 0.55f));
-
         AddOmniLight(_world, "CrewLight", new Vector3(-3.2f, 2.20f, -1.8f), new Color(1.0f, 0.74f, 0.48f), 1.20f, 5.0f);
     }
 
@@ -853,8 +1152,6 @@ public partial class ShipInteriorView : Node3D
         AddSolidBox(_world, "LoreCrate", new Vector3(1.6f, 0.5f, -3.5f), new Vector3(1.0f, 1.0f, 0.95f), Lit(new Color(0.72f, 0.46f, 0.20f)));
         AddVisualBox(_world, "LoreCrateLid", new Vector3(1.6f, 1.02f, -3.5f), new Vector3(1.04f, 0.08f, 0.99f), Lit(ColHullDark));
         AddVisualBox(_world, "LoreCrateBand", new Vector3(1.6f, 0.52f, -3.01f), new Vector3(0.14f, 1.0f, 0.03f), Unshaded(ColAmber));
-        AddLabel3D(_world, "LoreCrateLabel", new Vector3(1.6f, 0.66f, -3.0f), "ЛИЧНОЕ", 22, 0.0028f, new Color(0.15f, 0.10f, 0.05f));
-
         // Контейнеры и грузовые ящики вдоль стен.
         AddSolidBox(_world, "ContainerTeal", new Vector3(3.6f, 0.65f, -3.55f), new Vector3(1.5f, 1.3f, 0.8f), Lit(ColTeal));
         AddVisualBox(_world, "ContainerTealRibA", new Vector3(3.2f, 0.65f, -3.14f), new Vector3(0.08f, 1.3f, 0.03f), Lit(ColHullDark));
@@ -871,9 +1168,6 @@ public partial class ShipInteriorView : Node3D
         AddVisualBox(_world, "CargoTerminalScreen", new Vector3(5.11f, 1.15f, -2.1f), new Vector3(0.04f, 0.46f, 0.74f), Unshaded(new Color(0.25f, 0.95f, 0.50f)));
         AddVisualBox(_world, "CargoTerminalKeys", new Vector3(5.11f, 0.82f, -2.1f), new Vector3(0.05f, 0.10f, 0.66f), Unshaded(new Color(0.08f, 0.12f, 0.16f)));
         AddVisualBox(_world, "CargoTerminalLed", new Vector3(5.10f, 1.45f, -1.76f), new Vector3(0.04f, 0.07f, 0.07f), Unshaded(ColAmber));
-        AddLabel3D(_world, "CargoWallSign", new Vector3(3.3f, 2.25f, -3.88f), "ТРЮМ · ГРУЗ 07", 30, 0.0034f, ColOrange);
-        AddLabel3D(_world, "CargoDoorSign", new Vector3(0.86f, 2.30f, -2.2f), "ТРЮМ", 30, 0.0032f, ColOrange, new Vector3(0.0f, 90.0f, 0.0f));
-
         AddOmniLight(_world, "CargoLight", new Vector3(3.2f, 2.25f, -2.2f), new Color(1.0f, 0.76f, 0.46f), 1.20f, 5.4f);
         AddOmniLight(_world, "CargoTerminalLight", new Vector3(4.75f, 1.25f, -2.1f), new Color(0.30f, 0.95f, 0.50f), 0.55f, 2.6f);
         AddVisualBox(_world, "CargoCeilingLamp", new Vector3(3.3f, 2.58f, -2.2f), new Vector3(1.2f, 0.04f, 0.16f), Unshaded(new Color(1.0f, 0.80f, 0.55f)));
@@ -896,9 +1190,6 @@ public partial class ShipInteriorView : Node3D
         AddMesh(_world, "ReactorBase", new CylinderMesh { TopRadius = 0.86f, BottomRadius = 0.90f, Height = 0.20f, RadialSegments = 10, Rings = 1 },
             Lit(ColHullLight), new Vector3(3.8f, 0.10f, 3.15f));
         AddColliderBox(_world, "ReactorCollider", new Vector3(3.8f, 0.95f, 3.15f), new Vector3(1.15f, 1.9f, 1.15f));
-        AddVisualBox(_world, "ReactorPipeA", new Vector3(3.8f, 2.28f, 2.0f), new Vector3(0.14f, 0.14f, 2.2f), Lit(ColHullLight));
-        AddVisualBox(_world, "ReactorPipeB", new Vector3(4.7f, 2.28f, 2.6f), new Vector3(0.12f, 0.12f, 2.8f), Lit(new Color(0.55f, 0.25f, 0.20f)));
-        AddVisualBox(_world, "ReactorPipeC", new Vector3(2.2f, 2.30f, 3.9f), new Vector3(2.8f, 0.10f, 0.10f), Lit(new Color(0.20f, 0.50f, 0.56f)));
         AddVisualBox(_world, "ReactorHazardStrip", new Vector3(3.8f, 0.012f, 2.25f), new Vector3(2.2f, 0.024f, 0.14f), Unshaded(ColAmber));
 
         // Инженерный пульт на восточной стене.
@@ -906,8 +1197,6 @@ public partial class ShipInteriorView : Node3D
         AddVisualBox(_world, "EngConsoleScreenA", new Vector3(5.08f, 1.28f, 1.16f), new Vector3(0.04f, 0.40f, 0.42f), Unshaded(ColAmber));
         AddVisualBox(_world, "EngConsoleScreenB", new Vector3(5.08f, 1.28f, 1.64f), new Vector3(0.04f, 0.40f, 0.42f), Unshaded(new Color(0.25f, 0.80f, 1.0f)));
         AddVisualBox(_world, "EngConsoleKeys", new Vector3(5.08f, 0.90f, 1.4f), new Vector3(0.05f, 0.10f, 0.78f), Unshaded(new Color(0.08f, 0.12f, 0.16f)));
-        AddLabel3D(_world, "EngConsoleLabel", new Vector3(5.07f, 1.62f, 1.4f), "РЕАКТОР · СТАТУС", 22, 0.0028f, ColCyan, new Vector3(0.0f, -90.0f, 0.0f));
-
         // Щиток на южной стене и ящик с инструментами.
         AddVisualBox(_world, "EngBreakerPanel", new Vector3(2.2f, 1.35f, 4.07f), new Vector3(1.3f, 1.0f, 0.12f), Lit(ColHullDark));
         for (int i = 0; i < 4; i++)
@@ -917,8 +1206,6 @@ public partial class ShipInteriorView : Node3D
 
         AddSolidBox(_world, "EngToolCrate", new Vector3(2.2f, 0.32f, 0.25f), new Vector3(0.86f, 0.64f, 0.52f), Lit(new Color(0.55f, 0.20f, 0.16f)));
         AddVisualBox(_world, "EngToolCrateHandle", new Vector3(2.2f, 0.70f, 0.25f), new Vector3(0.40f, 0.08f, 0.08f), Lit(ColHullDark));
-
-        AddLabel3D(_world, "EngineeringWallSign", new Vector3(3.3f, 2.25f, 4.08f), "РЕАКТОРНЫЙ ОТСЕК", 28, 0.0034f, ColCyan, new Vector3(0.0f, 180.0f, 0.0f));
 
         _reactorLight = AddOmniLight(_world, "ReactorLight", new Vector3(3.3f, 1.6f, 2.3f), new Color(0.25f, 0.75f, 1.0f), 1.40f, 5.0f);
         AddOmniLight(_world, "EngineeringLight", new Vector3(2.6f, 2.25f, 1.4f), new Color(0.62f, 0.82f, 1.0f), 1.05f, 5.4f);
@@ -964,9 +1251,138 @@ public partial class ShipInteriorView : Node3D
         AddVisualBox(_world, "AirlockSuitMarkL", new Vector3(-1.08f, 1.25f, 5.55f), new Vector3(0.03f, 0.36f, 0.34f), Unshaded(new Color(0.25f, 0.65f, 0.72f)));
         AddVisualBox(_world, "AirlockSuitMarkR", new Vector3(1.08f, 1.25f, 5.55f), new Vector3(0.03f, 0.36f, 0.34f), Unshaded(new Color(0.25f, 0.65f, 0.72f)));
 
-        AddLabel3D(_world, "AirlockSign", new Vector3(0.0f, 2.40f, 6.80f), "ШЛЮЗ · ВЫХОД", 28, 0.0032f, ColGreen, new Vector3(0.0f, 180.0f, 0.0f));
         AddOmniLight(_world, "AirlockLight", new Vector3(0.0f, 2.20f, 5.5f), new Color(0.58f, 0.88f, 0.78f), 1.05f, 4.6f);
         AddVisualBox(_world, "AirlockFloorStripe", new Vector3(0.0f, 0.012f, 6.15f), new Vector3(2.4f, 0.024f, 0.16f), Unshaded(ColAmber));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Декоративная разметка: линии/трубы, таблички, дверные рамы и створки
+    // ---------------------------------------------------------------------------------------------
+
+    private void BuildDecorLines()
+    {
+        foreach (ShipInteriorLine line in ShipInteriorDecorCatalog.Lines)
+        {
+            AddVisualBox(
+                _world,
+                line.Id,
+                new Vector3(line.X, line.Y, line.Z),
+                new Vector3(line.SizeX, line.SizeY, line.SizeZ),
+                LineMaterial(line.Style));
+        }
+    }
+
+    private Material LineMaterial(ShipInteriorLineStyle style) => style switch
+    {
+        ShipInteriorLineStyle.HullLight => Lit(ColHullLight),
+        ShipInteriorLineStyle.CyanPipe => Unshaded(new Color(0.20f, 0.60f, 0.70f)),
+        ShipInteriorLineStyle.RustPipe => Lit(new Color(0.55f, 0.25f, 0.20f)),
+        ShipInteriorLineStyle.TealPipe => Lit(new Color(0.20f, 0.50f, 0.56f)),
+        ShipInteriorLineStyle.OrangeGuide => Unshaded(ColOrange),
+        ShipInteriorLineStyle.CyanGuide => Unshaded(ColCyan),
+        _ => Lit(new Color(0.26f, 0.44f, 0.62f)),
+    };
+
+    private void BuildDecorLabels()
+    {
+        foreach (ShipInteriorLabel label in ShipInteriorDecorCatalog.Labels)
+        {
+            Vector3? rotation = Math.Abs(label.YawDegrees) > 0.001f
+                ? new Vector3(0.0f, label.YawDegrees, 0.0f)
+                : null;
+            AddLabel3D(
+                _world,
+                label.Id,
+                new Vector3(label.X, label.Y, label.Z),
+                label.Text,
+                label.FontSize,
+                label.PixelSize,
+                LabelColor(label.Style),
+                rotation);
+        }
+    }
+
+    private Color LabelColor(ShipInteriorLabelStyle style) => style switch
+    {
+        ShipInteriorLabelStyle.Cyan => ColCyan,
+        ShipInteriorLabelStyle.Amber => ColAmber,
+        ShipInteriorLabelStyle.Orange => ColOrange,
+        ShipInteriorLabelStyle.Green => ColGreen,
+        ShipInteriorLabelStyle.Warm => new Color(1.0f, 0.80f, 0.55f),
+        _ => new Color(0.15f, 0.10f, 0.05f),
+    };
+
+    private void BuildDoorways()
+    {
+        foreach (ShipInteriorDoorway doorway in ShipInteriorDecorCatalog.Doorways)
+        {
+            BuildDoorway(doorway);
+        }
+    }
+
+    /// <summary>
+    /// Визуальная рама и припаркованные открытые створки дверного проёма (без коллайдеров):
+    /// проход, триггеры и интерактивные точки остаются прежними.
+    /// </summary>
+    private void BuildDoorway(ShipInteriorDoorway doorway)
+    {
+        bool acrossX = doorway.Axis == ShipInteriorWallAxis.AcrossX;
+        Material frameMaterial = Lit(ColHullLight);
+        Material darkMaterial = Lit(ColHullDark);
+        Material panelMaterial = Lit(new Color(0.14f, 0.19f, 0.28f));
+        Material accentMaterial = Unshaded(ColAmber);
+        Material slitMaterial = Unshaded(ColCyan);
+
+        Vector3 Point(float along, float y, float normal) => acrossX
+            ? new Vector3(along, y, normal)
+            : new Vector3(normal, y, along);
+        Vector3 Size(float along, float y, float normal) => acrossX
+            ? new Vector3(along, y, normal)
+            : new Vector3(normal, y, along);
+
+        float span = doorway.OpeningMax - doorway.OpeningMin;
+        float centerAlong = (doorway.OpeningMin + doorway.OpeningMax) * 0.5f;
+        float frameWidth = ShipInteriorDecorCatalog.FrameWidth;
+        float frameDepth = ShipInteriorDecorCatalog.FrameDepth;
+        float wallThickness = ShipInteriorDecorCatalog.WallThickness;
+        float leafThickness = ShipInteriorDecorCatalog.LeafThickness;
+        string id = doorway.Id;
+
+        AddVisualBox(_world, id + "_FrameJambA", Point(doorway.OpeningMin - (frameWidth * 0.5f), doorway.OpeningTop * 0.5f, doorway.Plane),
+            Size(frameWidth, doorway.OpeningTop, frameDepth), frameMaterial);
+        AddVisualBox(_world, id + "_FrameJambB", Point(doorway.OpeningMax + (frameWidth * 0.5f), doorway.OpeningTop * 0.5f, doorway.Plane),
+            Size(frameWidth, doorway.OpeningTop, frameDepth), frameMaterial);
+        AddVisualBox(_world, id + "_FrameLintel", Point(centerAlong, doorway.OpeningTop + (frameWidth * 0.5f), doorway.Plane),
+            Size(span + (frameWidth * 2.0f), frameWidth, frameDepth), frameMaterial);
+        AddVisualBox(_world, id + "_FrameAccent", Point(centerAlong, doorway.OpeningTop + frameWidth - 0.02f, doorway.Plane),
+            Size(span + (frameWidth * 2.0f), 0.035f, frameDepth + 0.03f), accentMaterial);
+        AddVisualBox(_world, id + "_Threshold", Point(centerAlong, 0.01f, doorway.Plane),
+            Size(span, 0.02f, frameDepth * 0.85f), darkMaterial);
+
+        float leafHeight = Math.Max(0.1f, doorway.OpeningTop - 0.06f);
+        float leafCenterY = 0.02f + (leafHeight * 0.5f);
+        float normalCenter = doorway.Plane
+            + (doorway.LeafSide * ((wallThickness * 0.5f) + ShipInteriorDecorCatalog.LeafWallClearance + (leafThickness * 0.5f)));
+        float panelNormal = normalCenter + (doorway.LeafSide * ((leafThickness * 0.5f) + 0.012f));
+        float[] alongCenters =
+        {
+            doorway.OpeningMin - frameWidth - (doorway.LeafWidth * 0.5f),
+            doorway.OpeningMax + frameWidth + (doorway.LeafWidth * 0.5f),
+        };
+        string[] suffixes = { "A", "B" };
+        for (int i = 0; i < 2; i++)
+        {
+            float along = alongCenters[i];
+            string suffix = suffixes[i];
+            AddVisualBox(_world, $"{id}_Leaf{suffix}", Point(along, leafCenterY, normalCenter),
+                Size(doorway.LeafWidth, leafHeight, leafThickness), frameMaterial);
+            AddVisualBox(_world, $"{id}_LeafPanel{suffix}", Point(along, leafCenterY + 0.14f, panelNormal),
+                Size(doorway.LeafWidth * 0.62f, leafHeight * 0.60f, 0.02f), panelMaterial);
+            AddVisualBox(_world, $"{id}_LeafStripe{suffix}", Point(along, 0.34f, panelNormal),
+                Size(doorway.LeafWidth * 0.78f, 0.12f, 0.026f), accentMaterial);
+            AddVisualBox(_world, $"{id}_LeafSlit{suffix}", Point(along, leafCenterY + 0.62f, panelNormal),
+                Size(doorway.LeafWidth * 0.34f, 0.07f, 0.03f), slitMaterial);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1168,7 +1584,8 @@ public partial class ShipInteriorView : Node3D
             FontSize = fontSize,
             PixelSize = pixelSize,
             Modulate = color,
-            OutlineSize = 0,
+            OutlineSize = 4,
+            OutlineModulate = new Color(0.02f, 0.03f, 0.05f, 0.95f),
             Shaded = false,
             DoubleSided = false,
             HorizontalAlignment = HorizontalAlignment.Center,
