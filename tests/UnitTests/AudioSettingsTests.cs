@@ -144,6 +144,25 @@ public class AudioSettingsTests
     }
 
     [Fact]
+    public void GameSettings_LegacyRerollFieldIsIgnored()
+    {
+        // Старый settings.json мог содержать поле reroll — оно больше не нужно,
+        // но загрузка обязана пройти без ошибки, а новое сохранение его не пишет.
+        const string legacy = "{\"rerollPlanet\": true, \"reroll\": \"abc\", \"spinEnabled\": false, \"starsEnabled\": true}";
+        Assert.True(GameSettings.TryFromJson(legacy, out GameSettings parsed));
+        Assert.False(parsed.SpinEnabled);
+        Assert.True(parsed.StarsEnabled);
+
+        string saved = parsed.ToJson();
+        Assert.DoesNotContain("reroll", saved, StringComparison.OrdinalIgnoreCase);
+
+        foreach (System.Reflection.PropertyInfo property in typeof(GameSettings).GetProperties())
+        {
+            Assert.DoesNotContain("reroll", property.Name, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public void AudioMixMath_LinearToDbAndBack()
     {
         Assert.Equal(0f, AudioMixMath.LinearToDb(1f), 4);

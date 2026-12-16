@@ -58,7 +58,6 @@ public partial class MainMenu : Control
 
     private const float MenuAmbienceFadeInSeconds = 1.0f;
     private const float MenuAmbienceFadeOutSeconds = 0.4f;
-    private const float RerollAmbienceFadeSeconds = 0.8f;
     private const float QuitFadeSeconds = 0.15f;
     private const float QuitDelaySeconds = 0.16f;
     private const float AbortDeniedVolumeOffsetDb = -3f;
@@ -98,9 +97,6 @@ public partial class MainMenu : Control
     private ulong _hubSeed;
     private bool _quitting;
     private string _lastHints = string.Empty;
-
-    /// <summary>Сид, из которого сгенерирован текущий фон меню.</summary>
-    private ulong _backgroundSeed;
 
     private float _aspect = 1.6f;
 
@@ -263,7 +259,6 @@ public partial class MainMenu : Control
             _material.SetShaderParameter("star_amount", on ? 1.0f : 0.0f);
             _cosmos.SetStarsEnabled(on);
         };
-        _settingsPanel.RerollRequested += OnRerollRequested;
         _settingsPanel.Closed += OnSettingsClosed;
     }
 
@@ -510,12 +505,6 @@ public partial class MainMenu : Control
         {
             return WhatsNewCatalog.DefaultVersion;
         }
-    }
-
-    private void OnRerollRequested()
-    {
-        AudioDirector.SetMenuAmbience(true, _backgroundSeed, RerollAmbienceFadeSeconds);
-        RefreshBackground();
     }
 
     private void OnQuitPressed()
@@ -1246,8 +1235,8 @@ public partial class MainMenu : Control
         bool preferStationHost,
         bool animate)
     {
-        _backgroundSeed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
-        var rng = new DeterministicRandom(_backgroundSeed);
+        ulong backgroundSeed = ((ulong)GD.Randi() << 32) ^ GD.Randi();
+        var rng = new DeterministicRandom(backgroundSeed);
 
         ulong worldSeed = worldSeedOverride ?? GameContext.GetOrCreate().WorldSeed;
         int galaxyIndex = worldSeedOverride.HasValue ? 0 : rng.NextInt(0, GalaxyGenerator.MaxGalaxyCount);
