@@ -756,6 +756,7 @@ public partial class StationHubView
         AddOmni(room, "CrewLight", new Vector3(14.7f, 2.85f, 8.0f), new Color(0.78f, 0.95f, 0.90f), 1.7f, 8.5f);
         AddPendantLamp(room, new Vector3(16.1f, h, 8.5f), 0.80f, new Color(1.0f, 0.82f, 0.58f), new Color(1.0f, 0.82f, 0.60f), 0.95f, 5.0f);
         AddOmni(room, "KioskLight", new Vector3(15.3f, 1.7f, 9.55f), new Color(0.75f, 0.95f, 0.75f), 0.7f, 4.5f);
+        AddOmni(room, "ShipyardLight", new Vector3(12.66f, 1.7f, 10.2f), new Color(1.0f, 0.74f, 0.42f), 0.65f, 4.0f);
         AddCeilingTubeLamp(room, new Vector3(14.7f, h - 0.16f, 8.0f), 90.0f, new Color(0.80f, 0.98f, 0.92f));
 
         // Двухъярусные койки вдоль западной стены.
@@ -799,6 +800,9 @@ public partial class StationHubView
         AddBox(kiosk, "BaseKick", new Vector3(0.0f, 0.10f, 0.475f), new Vector3(1.84f, 0.20f, 0.04f), Lit(ColSteelDark));
         AddColliderBox(kiosk, "Collider", new Vector3(0.0f, 1.24f, 0.0f), new Vector3(2.0f, 2.48f, 0.98f));
 
+        // Терминал верфи и гаража на южной стене (левее плаката, правее коек).
+        BuildShipyardTerminal(room);
+
         // Топливные баллоны в юго-восточном углу.
         foreach (float tx in new[] { 16.65f, 17.15f })
         {
@@ -823,6 +827,45 @@ public partial class StationHubView
         // Табличка над входом (внутренняя плоскость северной стены z = 5.75).
         AddDoorwaySign(room, "CrewSign", new Vector3(13.0f, 2.95f, 5.775f), 0.0f, "КУБРИК ЭКИПАЖА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), 2.6f);
         AddPoster(room, "CrewPoster", new Vector3(14.0f, 2.0f, 11.225f), 180.0f, 1.25f, 0.46f, new Color(0.035f, 0.08f, 0.08f), new Color(0.22f, 0.42f, 0.44f), "СМЕНА КОНЧЕНА —", "ЛЮК ЗАКРЫТ", new Color(0.70f, 0.95f, 0.85f), ColAmber);
+    }
+
+    private void BuildShipyardTerminal(Node3D room)
+    {
+        // Корень развёрнут на 180°: лицевая сторона (локальная +Z) смотрит в комнату (-Z).
+        var terminal = new Node3D
+        {
+            Name = "ShipyardTerminal",
+            Position = new Vector3(12.66f, 0.0f, 11.18f),
+            RotationDegrees = new Vector3(0.0f, 180.0f, 0.0f),
+        };
+        room.AddChild(terminal);
+        Color shell = new(0.12f, 0.15f, 0.22f);
+        Color shellTrim = new(0.24f, 0.32f, 0.46f);
+        Color accent = new(1.0f, 0.62f, 0.26f);
+        Color screenDark = new(0.035f, 0.10f, 0.13f);
+        Color screenHi = new(0.24f, 0.92f, 0.98f);
+
+        AddBox(terminal, "Desk", new Vector3(0.0f, 0.50f, 0.02f), new Vector3(1.30f, 1.00f, 0.42f), Lit(shell));
+        AddBox(terminal, "DeskTop", new Vector3(0.0f, 1.01f, 0.04f), new Vector3(1.38f, 0.05f, 0.50f), Lit(shellTrim));
+        AddBox(terminal, "DeskKick", new Vector3(0.0f, 0.08f, 0.24f), new Vector3(1.26f, 0.16f, 0.04f), Lit(ColSteelDark));
+        AddBox(terminal, "ScreenBezel", new Vector3(0.0f, 1.50f, 0.06f), new Vector3(0.78f, 0.50f, 0.07f), Lit(ColSteelDark));
+        AddBox(terminal, "Screen", new Vector3(0.0f, 1.50f, 0.10f), new Vector3(0.66f, 0.38f, 0.02f), Unshaded(screenDark));
+        // Силуэт корабля на экране: нос, корпус, крыло — подсказка, что это верфь.
+        AddBox(terminal, "ScreenHull", new Vector3(0.0f, 1.50f, 0.115f), new Vector3(0.26f, 0.055f, 0.01f), Unshaded(screenHi));
+        AddBox(terminal, "ScreenNose", new Vector3(-0.17f, 1.50f, 0.115f), new Vector3(0.08f, 0.03f, 0.01f), Unshaded(accent));
+        AddBox(terminal, "ScreenWing", new Vector3(0.04f, 1.44f, 0.115f), new Vector3(0.10f, 0.12f, 0.01f), Unshaded(screenHi));
+        AddBox(terminal, "ScreenLineA", new Vector3(-0.17f, 1.64f, 0.115f), new Vector3(0.24f, 0.016f, 0.01f), Unshaded(new Color(0.30f, 0.52f, 0.62f)));
+        AddBox(terminal, "ScreenLineB", new Vector3(0.19f, 1.61f, 0.115f), new Vector3(0.16f, 0.016f, 0.01f), Unshaded(new Color(0.30f, 0.52f, 0.62f)));
+        AddBox(terminal, "ScreenLineC", new Vector3(0.19f, 1.37f, 0.115f), new Vector3(0.20f, 0.016f, 0.01f), Unshaded(new Color(0.30f, 0.52f, 0.62f)));
+        AddBox(terminal, "PostL", new Vector3(-0.44f, 1.20f, 0.0f), new Vector3(0.06f, 0.70f, 0.06f), Lit(shellTrim));
+        AddBox(terminal, "PostR", new Vector3(0.44f, 1.20f, 0.0f), new Vector3(0.06f, 0.70f, 0.06f), Lit(shellTrim));
+        AddBox(terminal, "HeaderPlate", new Vector3(0.0f, 1.94f, 0.02f), new Vector3(1.22f, 0.26f, 0.06f), Lit(new Color(0.05f, 0.08f, 0.13f)));
+        AddBox(terminal, "HeaderNeon", new Vector3(0.0f, 1.80f, 0.06f), new Vector3(1.06f, 0.03f, 0.02f), Unshaded(accent));
+        AddLabel(terminal, "HeaderLabel", new Vector3(0.0f, 1.94f, 0.062f), "ВЕРФЬ · ГАРАЖ", 36, 0.0038f, ColAmber, HorizontalAlignment.Center, 0.0f);
+        AddBox(terminal, "Keypad", new Vector3(0.38f, 1.045f, 0.20f), new Vector3(0.30f, 0.03f, 0.14f), Unshaded(new Color(0.22f, 0.72f, 0.82f)));
+        AddBox(terminal, "KeyLedA", new Vector3(-0.44f, 1.045f, 0.18f), new Vector3(0.06f, 0.025f, 0.05f), Unshaded(accent));
+        AddBox(terminal, "KeyLedB", new Vector3(-0.33f, 1.045f, 0.18f), new Vector3(0.06f, 0.025f, 0.05f), Unshaded(new Color(0.30f, 0.92f, 0.42f)));
+        AddColliderBox(terminal, "Collider", new Vector3(0.0f, 0.60f, 0.03f), new Vector3(1.36f, 1.20f, 0.52f));
     }
 
     private void AddBunk(Node3D parent, string name, Vector3 position, bool teal)

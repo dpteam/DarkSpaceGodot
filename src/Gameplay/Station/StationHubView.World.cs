@@ -65,6 +65,7 @@ public partial class StationHubView
     private static readonly Vector3 BoardingInteractPoint = new(14.0f, 0.0f, -0.5f);
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
     private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
+    private static readonly Vector3 ShipyardInteractPoint = new(12.86f, 0.0f, 10.35f);
 
     private readonly record struct WallOpening(float Min, float Max, float Bottom, float Top)
     {
@@ -1656,6 +1657,14 @@ public partial class StationHubView
             Kind = HubInteractableKind.Jukebox,
             Label = "Музыкальный автомат «Хиты смены»",
             Position = JukeboxInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "shipyard_terminal",
+            Kind = HubInteractableKind.ShipyardTerminal,
+            Label = "Терминал верфи: купить или собрать корабль",
+            Position = ShipyardInteractPoint,
             Radius = DefaultInteractRange,
         });
         RegisterInteractable(new HubInteractable

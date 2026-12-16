@@ -120,6 +120,9 @@ public partial class StationHubView : Node3D
     /// <summary>Событие: активирован музыкальный автомат «Хиты смены» в буфете (id <c>jukebox</c>). UI открывает панель караоке и вызывает <see cref="SetInputBlocked"/>.</summary>
     public event Action? JukeboxActivated;
 
+    /// <summary>Событие: активирован терминал верфи/гаража в кубрике (id <c>shipyard_terminal</c>). UI открывает панель верфи и вызывает <see cref="SetInputBlocked"/>.</summary>
+    public event Action? ShipyardTerminalActivated;
+
     /// <summary>Событие: запрошена посадка на корабль (шлюз «ШЛЮЗ 3»); сразу после него запускается сцена старта.</summary>
     public event Action? BoardingRequested;
 
@@ -1006,6 +1009,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.Jukebox:
                 JukeboxActivated?.Invoke();
+                break;
+            case HubInteractableKind.ShipyardTerminal:
+                ShipyardTerminalActivated?.Invoke();
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();
