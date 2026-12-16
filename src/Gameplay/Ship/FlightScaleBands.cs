@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using DarkSpace.Core.Systems.Orbital;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -110,26 +109,40 @@ public static class FlightScaleBands
     /// <summary>Ближняя плоскость орбитальной полосы по зазору до ближайшей поверхности, а.е.</summary>
     /// <param name="clearanceAu">Зазор до ближайшей поверхности, а.е. (отрицательный трактуется как 0).</param>
     public static double OrbitNear(double clearanceAu)
-    {
-        double clearance = Math.Max(0.0, clearanceAu);
-        return Math.Clamp(OrbitNearClearanceFactor * clearance, OrbitNearMinAu, OrbitNearMaxAu);
-    }
+        => CosmicScale.OrbitNearAu(clearanceAu, OrbitNearMinAu, OrbitNearMaxAu, OrbitNearClearanceFactor);
 
     /// <summary>Ближняя плоскость планетарной полосы по зазору до ближайшей поверхности, км.</summary>
     /// <param name="clearanceKm">Зазор до ближайшей поверхности, км (отрицательный трактуется как 0).</param>
     public static double PlanetNear(double clearanceKm)
-    {
-        double clearance = Math.Max(0.0, clearanceKm);
-        return Math.Clamp(PlanetNearClearanceFactor * clearance, PlanetNearMinKm, PlanetNearMaxKm);
-    }
+        => CosmicScale.PlanetNearKm(clearanceKm, PlanetNearMinKm, PlanetNearMaxKm, PlanetNearClearanceFactor);
 
     /// <summary>Дальняя плоскость планетарной полосы: не меньше 3 млн км и покрывает 2 радиуса Хилла.</summary>
     /// <param name="hillRadiusAu">Радиус Хилла планеты, а.е.</param>
     public static double PlanetFar(double hillRadiusAu)
-    {
-        double hillKm = Math.Max(0.0, hillRadiusAu) * AuKm;
-        return Math.Clamp(Math.Max(PlanetFarMinKm, 2.0 * hillKm), PlanetFarMinKm, PlanetFarMaxKm);
-    }
+        => CosmicScale.PlanetFarKm(hillRadiusAu, PlanetFarMinKm, PlanetFarMaxKm);
+
+    /// <summary>Ограничивает дальнюю плоскость планетарной полосы отношением far/near.</summary>
+    /// <param name="farKm">Желаемая дальняя плоскость, км.</param>
+    /// <param name="nearKm">Ближняя плоскость, км.</param>
+    public static double ClampPlanetFar(double farKm, double nearKm)
+        => CosmicScale.ClampFarByRatioKm(farKm, nearKm, PlanetFarNearRatioMax);
+
+    /// <summary>Размещение планеты в полосе P: сжатие дистанции/радиуса без изменения углового размера.</summary>
+    /// <param name="distanceKm">Реальная дистанция до центра планеты, км.</param>
+    /// <param name="radiusKm">Реальный радиус планеты, км.</param>
+    /// <param name="farKm">Дальняя плоскость камеры, км.</param>
+    public static BodyPlacement PlanetPlacement(double distanceKm, double radiusKm, double farKm)
+        => CosmicScale.PlaceBody(distanceKm, radiusKm, farKm, CosmicScale.PlanetFrontFarFraction);
+
+    /// <summary>Размещение звезды в полосе P: сжатие к дальней плоскости позади планеты.</summary>
+    /// <param name="distanceKm">Реальная дистанция до звезды, км.</param>
+    /// <param name="radiusKm">Реальный радиус звезды, км.</param>
+    /// <param name="farKm">Дальняя плоскость камеры, км.</param>
+    public static BodyPlacement StarPlacement(double distanceKm, double radiusKm, double farKm)
+        => CosmicScale.PlaceBody(distanceKm, radiusKm, farKm, CosmicScale.StarFrontFarFraction);
+
+    /// <summary>Масштаб модели пристыкованного корабля в полосе P (км на единицу модели, длина ≈ 20 м).</summary>
+    public static double DockedShipScaleKmPerUnit => CosmicScale.DockedShipModelScaleKmPerUnit;
 
     /// <summary>Переводит ускорение свободного падения в долях земного g в м/с² (физический эквивалент V2).</summary>
     /// <param name="gravityInEarthG">Гравитация в земных g (например, <c>PlanetData.Gravity</c>).</param>
@@ -138,44 +151,18 @@ public static class FlightScaleBands
 
     /// <summary>Форматирует дистанцию в AU: ближе 0.01 а.е. — в километрах, иначе в а.е.</summary>
     /// <param name="distanceAu">Дистанция, а.е.</param>
-    public static string FormatDistanceAu(double distanceAu)
-    {
-        if (!double.IsFinite(distanceAu) || distanceAu < 0.0)
-        {
-            return "—";
-        }
-
-        if (distanceAu < 0.01)
-        {
-            double km = distanceAu * AuKm;
-            return km < 100.0
-                ? km.ToString("0.0", CultureInfo.InvariantCulture) + " км"
-                : km.ToString("0", CultureInfo.InvariantCulture) + " км";
-        }
-
-        return distanceAu < 10.0
-            ? distanceAu.ToString("0.000", CultureInfo.InvariantCulture) + " а.е."
-            : distanceAu.ToString("0.00", CultureInfo.InvariantCulture) + " а.е.";
-    }
+    public static string FormatDistanceAu(double distanceAu) => CosmicScale.FormatDistanceAu(distanceAu);
 
     /// <summary>Форматирует высоту в км для посадочного HUD.</summary>
     /// <param name="altitudeKm">Высота, км.</param>
-    public static string FormatAltitudeKm(double altitudeKm)
-        => Math.Max(0.0, altitudeKm).ToString("0.0", CultureInfo.InvariantCulture) + " км";
+    public static string FormatAltitudeKm(double altitudeKm) => CosmicScale.FormatAltitudeKm(altitudeKm);
 
     /// <summary>Форматирует скорость в AU/с: обычный полёт — 4 знака, суперкруиз — 2 знака.</summary>
     /// <param name="speedAu">Скорость, а.е./с.</param>
     /// <param name="supercruise">Активен ли суперкруиз.</param>
-    public static string FormatSpeedAu(double speedAu, bool supercruise)
-    {
-        double speed = Math.Max(0.0, speedAu);
-        return supercruise
-            ? speed.ToString("0.00", CultureInfo.InvariantCulture) + " а.е./с"
-            : speed.ToString("0.0000", CultureInfo.InvariantCulture) + " а.е./с";
-    }
+    public static string FormatSpeedAu(double speedAu, bool supercruise) => CosmicScale.FormatSpeedAu(speedAu, supercruise);
 
     /// <summary>Форматирует Δv в AU/с.</summary>
     /// <param name="deltaVAu">Характеристическая скорость, а.е./с.</param>
-    public static string FormatDeltaVAu(double deltaVAu)
-        => Math.Max(0.0, deltaVAu).ToString("0.000", CultureInfo.InvariantCulture) + " а.е./с";
+    public static string FormatDeltaVAu(double deltaVAu) => CosmicScale.FormatDeltaVAu(deltaVAu);
 }
