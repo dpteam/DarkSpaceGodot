@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **3273 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **3289 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -67,6 +67,11 @@ changelog ниже сохраняются как история и не счит
 - **Боевые питомцы Phase 0 (`b811a5e`):** `src/Core/Pets/**` — 13 видов + 3 эволюции (Decoy Cat, Ducky Dino,
   Croco Vile, …), `PetAiModel` (команды/цели/кулдауны/характер/голод/настроение/эффекты), получение от сида,
   коллекция/JSON, 64 теста; `docs/combat-pets-phase0.md`.
+- **Гроза на поверхности (`85ef872`):** `storm_clouds.gdshader` + `storm_bolt.gdshader` (AABB-марш, fBm, HG,
+  Бер—Ламберт, IGN-дизеринг, ACES; LowSpec — слои), `StormSkyDeck` (купол 2300 м, пул разрядов с ветвями,
+  `OmniLight3D`-вспышка), `StormThunder` (процедурный гром, HRTF), `StormModel.Derive` по химии облаков,
+  `LightningTimeline` (детерминизм, гром = dist/343, Danger01), HUD-строка грозы/вспышка/«удар рядом»;
+  LowSpec 2.1–2.2 мс, High 3.7–4.4 мс (RTX 2060 SUPER + ANGLE); `docs/storm-clouds-surface.md`; 16 тестов.
 - **Орбитальные грозовые облака (`ecad0e9`):** `orbital_storm_clouds.gdshader` + `OrbitalStormModel/Quality/Hud` —
   слоистые облака по химии атмосферы, циклоны, тени облаков, детерминированные молнии (ореол+ломаная+засветка),
   тиры LowSpec…Ultra, бейдж «гроза/пылевая буря»; `docs/storm-clouds-orbital.md`; 19 тестов.
