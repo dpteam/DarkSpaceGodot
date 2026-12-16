@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
@@ -38,6 +39,7 @@ public partial class MultiplayerMenuPanel : Control
     private Button _browseButton = null!;
     private Button _backButton = null!;
     private RoomBrowserPanel? _browser;
+    private readonly PointerGestureTracker _touch = new();
     private bool _busy;
     private bool _open;
 
@@ -155,10 +157,39 @@ public partial class MultiplayerMenuPanel : Control
     }
 
     /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!_open || !Visible || _busy)
+        {
+            _touch.Reset();
+            return;
+        }
+
+        PointerGestureEvent? gesture = _touch.Poll(PointerGestureTracker.NowMs);
+        if (gesture is { Kind: PointerGestureKind.LongPress })
+        {
+            Close();
+        }
+    }
+
+    /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
         if (!_open || !Visible || _browser is { IsOpen: true } or { Visible: true })
         {
+            return;
+        }
+
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { Kind: PointerGestureKind.LongPress } && !_busy)
+            {
+                GetViewport().SetInputAsHandled();
+                Close();
+            }
+
             return;
         }
 
@@ -167,7 +198,26 @@ public partial class MultiplayerMenuPanel : Control
             GetViewport().SetInputAsHandled();
             Close();
         }
+        else if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } && !_busy)
+        {
+            GetViewport().SetInputAsHandled();
+            if (GetViewport().GuiGetFocusOwner() is LineEdit)
+            {
+                // ПКМ в поле ввода сначала выводит фокус, повторный ПКМ уже закрывает панель.
+                GetViewport().GuiReleaseFocus();
+                return;
+            }
+
+            Close();
+        }
     }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     private void BuildUi()
     {
@@ -267,7 +317,7 @@ public partial class MultiplayerMenuPanel : Control
         _backButton.Pressed += Close;
         root.AddChild(_backButton);
 
-        var hint = MultiplayerUi.Label("Esc — назад · Enter — нажать · в лобби C/кнопка копирует код и приглашение", 9, PsxMenuTheme.TextDim);
+        var hint = MultiplayerUi.Label("Esc/ПКМ/удержание — назад · Enter — нажать · в лобби C/кнопка копирует код", 9, PsxMenuTheme.TextDim);
         root.AddChild(hint);
 
         _browser = new RoomBrowserPanel { Name = "RoomBrowser" };

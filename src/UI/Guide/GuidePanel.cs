@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Guide;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -26,6 +27,12 @@ namespace DarkSpace.UI.Guide;
 /// <para>
 /// Вся графика рисуется процедурно в <c>_Draw</c> через <see cref="ThemeDB.FallbackFont"/>
 /// и палитру <see cref="PsxMenuTheme"/>; внешние ассеты и случайность не используются.
+/// </para>
+/// <para>
+/// Мышь и тач: наведение синхронизирует выбор строки, клик/тап по разделу выбирает его,
+/// по статье — сразу открывает статью; колесо и перетаскивание прокручивают статью (в списке
+/// колесо двигает выбор); ПКМ/долгий тап в статье возвращают к списку, в списке — просят хост
+/// закрыть путеводитель.
 /// </para>
 /// </remarks>
 public partial class GuidePanel : Control
@@ -142,6 +149,7 @@ public partial class GuidePanel : Control
     // ---------------------------------------------------------------------
 
     private const int PageScrollLines = 8;
+    private const int WheelScrollLines = 2;
     private const float TeaserLoadSeconds = 1.2f;
     private const float TeaserMaxProgress = 0.97f;
     private const int TeaserMaxPercent = 97;
@@ -183,6 +191,12 @@ public partial class GuidePanel : Control
     private float _teaserElapsed;
     private bool _teaserLoading;
     private bool _open;
+    private readonly PointerGestureTracker _touch = new();
+    private readonly DragScrollModel _dragScroll = new();
+    private Rect2 _promptRect;
+    private bool _promptHover;
+    private bool _pendingHostBack;
+    private long _releaseHostBackFrame = -1;
 
     /// <summary>
     /// Каталог, который показывает панель. По умолчанию — <see cref="GuideCatalog.Default"/>.
@@ -215,11 +229,53 @@ public partial class GuidePanel : Control
     public bool IsOpen => _open;
 
     /// <inheritdoc />
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+    }
+
+    /// <inheritdoc />
     public override void _Process(double delta)
     {
+        long frame = (long)Engine.GetProcessFrames();
+        if (_releaseHostBackFrame >= 0 && frame >= _releaseHostBackFrame)
+        {
+            _releaseHostBackFrame = -1;
+            Godot.Input.ParseInputEvent(new InputEventKey
+            {
+                Keycode = Key.Escape,
+                PhysicalKeycode = Key.Escape,
+                Pressed = false,
+            });
+        }
+
+        if (_pendingHostBack)
+        {
+            _pendingHostBack = false;
+            _releaseHostBackFrame = frame + 2;
+            Godot.Input.ParseInputEvent(new InputEventKey
+            {
+                Keycode = Key.Escape,
+                PhysicalKeycode = Key.Escape,
+                Pressed = true,
+            });
+        }
+
         if (!Visible)
         {
+            _touch.Reset();
+            _dragScroll.Reset();
             return;
+        }
+
+        if (!_open)
+        {
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            HandlePointerBack();
         }
 
         if (_mode == GuideMode.Article && _teaserLoading && _currentEntry is { Kind: GuideEntryKind.Teaser })
@@ -250,6 +306,10 @@ public partial class GuidePanel : Control
         ClampSelection();
         EnsureSectionVisible();
         EnsureEntryVisible();
+        _touch.Reset();
+        _dragScroll.Reset();
+        _promptHover = false;
+        _pendingHostBack = false;
         _open = true;
         QueueRedraw();
         UiPortalTransition.Run(this, () =>
@@ -277,6 +337,10 @@ public partial class GuidePanel : Control
         }
 
         _open = false;
+        _touch.Reset();
+        _dragScroll.Reset();
+        _promptHover = false;
+        _pendingHostBack = false;
         UiPortalTransition.Run(this, () =>
         {
             if (_open)
@@ -384,6 +448,18 @@ public partial class GuidePanel : Control
     /// <summary>Режим статьи (true) или списка (false) — для контекстных подсказок хоста.</summary>
     public bool IsArticleMode => _mode == GuideMode.Article;
 
+    /// <summary>Индекс выбранного раздела (0 — первый раздел каталога).</summary>
+    public int SelectedSectionIndex => _selectedSection;
+
+    /// <summary>Индекс выбранной статьи в текущем разделе.</summary>
+    public int SelectedEntryIndex => _selectedEntry;
+
+    /// <summary>Фокус в колонке статей (true) или разделов (false).</summary>
+    public bool IsEntryColumnFocused => _focusEntries;
+
+    /// <summary>Текущее смещение прокрутки статьи в строках (0 — начало).</summary>
+    public int ArticleScrollOffset => _scroll;
+
     /// <inheritdoc />
     public override void _Draw()
     {
@@ -424,6 +500,319 @@ public partial class GuidePanel : Control
         {
             DrawList(font, panel, footerLineY);
         }
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_open || !Visible)
+        {
+            return;
+        }
+
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { } value)
+            {
+                switch (value.Kind)
+                {
+                    case PointerGestureKind.Tap:
+                        HandlePointerTap(new Vector2(value.X, value.Y));
+                        break;
+                    case PointerGestureKind.LongPress:
+                        HandlePointerBack();
+                        break;
+                    case PointerGestureKind.DragBegin:
+                        _promptHover = false;
+                        if (_mode == GuideMode.Article && _currentEntry is not null)
+                        {
+                            _dragScroll.Begin();
+                        }
+
+                        break;
+                    case PointerGestureKind.Drag:
+                        if (_dragScroll.IsDragging)
+                        {
+                            int lines = _dragScroll.Accumulate(-value.DeltaY, BodyLineHeight);
+                            if (lines != 0)
+                            {
+                                ScrollArticle(lines);
+                            }
+                        }
+
+                        break;
+                    case PointerGestureKind.DragEnd:
+                        _dragScroll.End();
+                        break;
+                }
+            }
+
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            if (_mode == GuideMode.Article)
+            {
+                UpdatePromptHover(motion.Position);
+            }
+            else
+            {
+                HandleListHover(motion.Position);
+            }
+
+            return;
+        }
+
+        if (@event is not InputEventMouseButton { Pressed: true } mouse)
+        {
+            return;
+        }
+
+        switch (mouse.ButtonIndex)
+        {
+            case MouseButton.WheelUp:
+                GetViewport().SetInputAsHandled();
+                HandlePointerWheel(-1);
+                break;
+            case MouseButton.WheelDown:
+                GetViewport().SetInputAsHandled();
+                HandlePointerWheel(1);
+                break;
+            case MouseButton.Left:
+                GetViewport().SetInputAsHandled();
+                HandlePointerTap(mouse.Position);
+                break;
+            case MouseButton.Right:
+                GetViewport().SetInputAsHandled();
+                HandlePointerBack();
+                break;
+        }
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
+
+    private void HandlePointerWheel(int direction)
+    {
+        if (_mode == GuideMode.Article)
+        {
+            ScrollArticle(direction * WheelScrollLines);
+        }
+        else
+        {
+            MoveListSelection(direction);
+        }
+    }
+
+    private void HandlePointerTap(Vector2 position)
+    {
+        if (_mode == GuideMode.Article)
+        {
+            if (_currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
+                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(position))
+            {
+                TryPreorder();
+            }
+
+            return;
+        }
+
+        if (TryHitSection(position, out int section))
+        {
+            FocusSection(section);
+            return;
+        }
+
+        if (TryHitEntry(position, out int entry))
+        {
+            FocusEntry(entry);
+            GuideEntry? selected = GetSelectedEntry();
+            if (selected is not null)
+            {
+                OpenEntry(selected);
+            }
+        }
+    }
+
+    private void HandlePointerBack()
+    {
+        if (_mode == GuideMode.Article)
+        {
+            BackToList();
+            return;
+        }
+
+        RequestHostBack();
+    }
+
+    private void RequestHostBack()
+    {
+        if (_pendingHostBack || _releaseHostBackFrame >= 0)
+        {
+            return;
+        }
+
+        if (Controls.Instance is null)
+        {
+            Close();
+            return;
+        }
+
+        // Хост сам управляет закрытием (снимает контекст ввода и возвращает фокус),
+        // поэтому просим его нажатием Esc на следующем кадре, а не закрываемся в обход хоста.
+        _pendingHostBack = true;
+    }
+
+    private void HandleListHover(Vector2 position)
+    {
+        if (TryHitSection(position, out int section))
+        {
+            FocusSection(section);
+            return;
+        }
+
+        if (TryHitEntry(position, out int entry))
+        {
+            FocusEntry(entry);
+        }
+    }
+
+    private void FocusSection(int section)
+    {
+        int count = GetSections().Count;
+        if (count <= 0)
+        {
+            return;
+        }
+
+        int clamped = Math.Clamp(section, 0, count - 1);
+        if (!_focusEntries && _selectedSection == clamped)
+        {
+            return;
+        }
+
+        _focusEntries = false;
+        _selectedSection = clamped;
+        _selectedEntry = 0;
+        _entryScroll = 0;
+        EnsureSectionVisible();
+        QueueRedraw();
+    }
+
+    private void FocusEntry(int entry)
+    {
+        int count = GetEntryCount(GetSection(_selectedSection));
+        if (count <= 0)
+        {
+            return;
+        }
+
+        int clamped = Math.Clamp(entry, 0, count - 1);
+        if (_focusEntries && _selectedEntry == clamped)
+        {
+            return;
+        }
+
+        _focusEntries = true;
+        _selectedEntry = clamped;
+        EnsureEntryVisible();
+        QueueRedraw();
+    }
+
+    private void UpdatePromptHover(Vector2 position)
+    {
+        bool hover = _currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
+            && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(position);
+        if (hover != _promptHover)
+        {
+            _promptHover = hover;
+            QueueRedraw();
+        }
+    }
+
+    private bool TryHitSection(Vector2 position, out int index)
+    {
+        index = -1;
+        IReadOnlyList<GuideSection> sections = GetSections();
+        int count = sections.Count;
+        if (count <= 0)
+        {
+            return false;
+        }
+
+        Rect2 panel = GetPanelRect();
+        float contentTop = panel.Position.Y + ContentTopOffset;
+        int visible = GetSectionVisibleRows();
+        int scroll = _sectionScroll;
+        EnsureInWindow(_selectedSection, count, visible, ref scroll);
+        float x = panel.Position.X + ListColumnInsetLeft;
+        for (int row = 0; row < visible; row++)
+        {
+            int candidate = scroll + row;
+            if (candidate >= count)
+            {
+                break;
+            }
+
+            var rect = new Rect2(x, contentTop + (row * SectionRowHeight), SectionColumnWidth, SectionRowHeight - RowRectInsetY);
+            if (rect.HasPoint(position))
+            {
+                index = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryHitEntry(Vector2 position, out int index)
+    {
+        index = -1;
+        GuideEntry[] entries = GetEntries(GetSection(_selectedSection));
+        int count = entries.Length;
+        if (count <= 0)
+        {
+            return false;
+        }
+
+        Rect2 panel = GetPanelRect();
+        float panelRight = panel.Position.X + panel.Size.X;
+        float entriesX = panel.Position.X + EntriesColumnOffset;
+        float entriesWidth = Mathf.Max(1f, panelRight - ListInsetRight - entriesX);
+        float entriesTop = panel.Position.Y + ContentTopOffset + EntryCaptionHeight;
+        int visible = GetEntryVisibleRows();
+        int scroll = _entryScroll;
+        EnsureInWindow(_selectedEntry, count, visible, ref scroll);
+        for (int row = 0; row < visible; row++)
+        {
+            int candidate = scroll + row;
+            if (candidate >= count)
+            {
+                break;
+            }
+
+            var rect = new Rect2(entriesX, entriesTop + (row * EntryRowHeight), entriesWidth, EntryRowHeight - RowRectInsetY);
+            if (rect.HasPoint(position))
+            {
+                index = candidate;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ---------------------------------------------------------------------
@@ -572,6 +961,7 @@ public partial class GuidePanel : Control
         _currentEntry = entry;
         _mode = GuideMode.Article;
         ResetArticleState();
+        _dragScroll.Reset();
         _teaserLoading = entry.Kind == GuideEntryKind.Teaser;
         QueueRedraw();
     }
@@ -581,6 +971,7 @@ public partial class GuidePanel : Control
         _mode = GuideMode.List;
         _currentEntry = null;
         ResetArticleState();
+        _dragScroll.Reset();
         EnsureSectionVisible();
         EnsureEntryVisible();
         QueueRedraw();
@@ -610,6 +1001,8 @@ public partial class GuidePanel : Control
         _preorderMessage = string.Empty;
         _teaserElapsed = 0f;
         _teaserLoading = false;
+        _promptRect = default;
+        _promptHover = false;
     }
 
     private void ResetForCatalogChange()
@@ -1353,8 +1746,9 @@ public partial class GuidePanel : Control
         float promptTop = metrics.BodyBottom + TrayPromptOffsetY;
         float promptWidth = MeasureText(font, TeaserPromptText, PromptFontSize) + (PromptPaddingX * 2f);
         var promptRect = new Rect2(metrics.Left, promptTop, promptWidth, PromptHeight);
-        DrawRect(promptRect, AmberTint);
-        DrawRect(promptRect, Amber, false, 1f);
+        _promptRect = promptRect;
+        DrawRect(promptRect, _promptHover ? AmberTint.Lerp(Amber, 0.22f) : AmberTint);
+        DrawRect(promptRect, _promptHover ? PsxMenuTheme.Green : Amber, false, _promptHover ? 2f : 1f);
         DrawString(
             font,
             new Vector2(promptRect.Position.X, promptRect.Position.Y + PromptTextBaselineOffset),
@@ -1362,7 +1756,7 @@ public partial class GuidePanel : Control
             HorizontalAlignment.Center,
             promptRect.Size.X,
             PromptFontSize,
-            Amber);
+            _promptHover ? PsxMenuTheme.Green : Amber);
         DrawString(
             font,
             new Vector2(metrics.Left, promptRect.Position.Y + PromptTextBaselineOffset),

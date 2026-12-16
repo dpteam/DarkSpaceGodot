@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Social;
+using DarkSpace.Core.UI;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
@@ -60,6 +61,8 @@ public partial class WeeklyGatheringPanel : Control
     private static readonly Color ButtonBackground = new(0.03f, 0.05f, 0.08f, 0.9f);
 
     private WeeklyGathering? _gathering;
+    private readonly PointerGestureTracker _touch = new();
+    private bool _closeHover;
     private bool _open;
 
     /// <summary>
@@ -78,6 +81,14 @@ public partial class WeeklyGatheringPanel : Control
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Stop;
+        MouseExited += () =>
+        {
+            if (_closeHover)
+            {
+                _closeHover = false;
+                QueueRedraw();
+            }
+        };
     }
 
     /// <summary>Открывает панель, заново вычисляя сходку текущей недели и освежая доску почёта.</summary>
@@ -87,6 +98,8 @@ public partial class WeeklyGatheringPanel : Control
         ulong worldSeed = WorldSeedProvider();
         _gathering = WeeklyGatheringGenerator.Generate(weekNumber, worldSeed);
         _ = WeeklyGatheringStore.Store;
+        _touch.Reset();
+        _closeHover = false;
         _open = true;
         QueueRedraw();
         UiPortalTransition.Run(this, () =>
@@ -110,6 +123,8 @@ public partial class WeeklyGatheringPanel : Control
         }
 
         _open = false;
+        _touch.Reset();
+        _closeHover = false;
         WeeklyGatheringStore.SaveNowIfDirty();
         UiPortalTransition.Run(this, () =>
         {
@@ -127,10 +142,60 @@ public partial class WeeklyGatheringPanel : Control
     public override void _Process(double delta)
     {
         WeeklyGatheringStore.Tick(delta);
-        if (Visible)
+        if (!_open || !Visible)
         {
-            QueueRedraw();
+            _touch.Reset();
+            return;
         }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            EmitSignal(SignalName.CloseRequested);
+            return;
+        }
+
+        QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_open || !Visible || @event is not (InputEventScreenTouch or InputEventScreenDrag))
+        {
+            return;
+        }
+
+        Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        if (gesture is { } value)
+        {
+            if (value.Kind == PointerGestureKind.Tap
+                && IsOnCloseButton(new Vector2(value.X, value.Y), touch: true))
+            {
+                EmitSignal(SignalName.CloseRequested);
+            }
+            else if (value.Kind == PointerGestureKind.LongPress)
+            {
+                EmitSignal(SignalName.CloseRequested);
+            }
+        }
+
+        GetViewport().SetInputAsHandled();
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
+
+    private bool IsOnCloseButton(Vector2 position, bool touch)
+    {
+        Rect2 rect = GetCloseButtonRect(GetPanelRect());
+        return touch
+            ? rect.ExpandToTouch().HasPoint(position)
+            : rect.Grow(4f).HasPoint(position);
     }
 
     /// <inheritdoc />
@@ -143,13 +208,30 @@ public partial class WeeklyGatheringPanel : Control
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
     {
-        if (!_open || !Visible || @event is not InputEventMouseButton { Pressed: true } mouse)
+        if (!_open || !Visible || PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            bool hover = IsOnCloseButton(motion.Position, touch: false);
+            if (hover != _closeHover)
+            {
+                _closeHover = hover;
+                QueueRedraw();
+            }
+
+            return;
+        }
+
+        if (@event is not InputEventMouseButton { Pressed: true } mouse)
         {
             return;
         }
 
         bool onCloseButton = mouse.ButtonIndex == MouseButton.Left
-            && GetCloseButtonRect(GetPanelRect()).HasPoint(mouse.Position);
+            && IsOnCloseButton(mouse.Position, touch: false);
         if (onCloseButton || mouse.ButtonIndex == MouseButton.Right)
         {
             AcceptEvent();
@@ -452,15 +534,15 @@ public partial class WeeklyGatheringPanel : Control
         DrawString(
             font,
             new Vector2(left, panel.Position.Y + panel.Size.Y - 12f),
-            Controls.Format("{back} — назад · мышь: кнопка ЗАКРЫТЬ"),
+            Controls.Format("{back} — назад · мышь: кнопка ЗАКРЫТЬ / ПКМ · тач: удержание"),
             HorizontalAlignment.Left,
             -1f,
             HintsFont,
             PsxMenuTheme.TextDim);
 
         Rect2 closeButton = GetCloseButtonRect(panel);
-        DrawRect(closeButton, ButtonBackground);
-        DrawRect(closeButton, PsxMenuTheme.Cyan, false, 1f);
+        DrawRect(closeButton, _closeHover ? PsxMenuTheme.HoverBg : ButtonBackground);
+        DrawRect(closeButton, _closeHover ? PsxMenuTheme.Green : PsxMenuTheme.Cyan, false, _closeHover ? 2f : 1f);
         DrawString(
             font,
             new Vector2(closeButton.Position.X, closeButton.Position.Y + 14f),
@@ -468,7 +550,7 @@ public partial class WeeklyGatheringPanel : Control
             HorizontalAlignment.Center,
             closeButton.Size.X,
             HintsFont,
-            PsxMenuTheme.Cyan);
+            _closeHover ? PsxMenuTheme.Green : PsxMenuTheme.Cyan);
     }
 
     private Rect2 GetPanelRect()

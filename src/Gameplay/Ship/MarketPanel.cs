@@ -52,6 +52,11 @@ public enum MarketSortMode
 /// строка последнего уведомления ядра. Выбор количества сбрасывается на x1 при смене товара
 /// или сортировки/фильтра.
 /// </para>
+/// <para>
+/// Мышь (через <see cref="_GuiInput"/> панели): наведение/клик по строке выбирают товар,
+/// колесо двигает выбор по списку. Покупка/продажа и закрытие по-прежнему обрабатываются
+/// видом полёта (<c>SystemFlightView</c>), который владеет командами ядра.
+/// </para>
 /// </remarks>
 public partial class MarketPanel : Control
 {
@@ -246,7 +251,86 @@ public partial class MarketPanel : Control
     };
 
     /// <inheritdoc />
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+    }
+
+    /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
+
+    /// <inheritdoc />
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (Snapshot is not { } snapshot)
+        {
+            return;
+        }
+
+        switch (@event)
+        {
+            case InputEventMouseMotion motion:
+                if (motion.Relative.LengthSquared() > 0.01f)
+                {
+                    SelectByPointer(snapshot, motion.Position);
+                }
+
+                break;
+
+            case InputEventMouseButton { Pressed: true } button:
+                if (button.ButtonIndex == MouseButton.Left)
+                {
+                    SelectByPointer(snapshot, button.Position);
+                    AcceptEvent();
+                }
+                else if (button.ButtonIndex == MouseButton.WheelDown)
+                {
+                    MoveSelection(1);
+                    AcceptEvent();
+                }
+                else if (button.ButtonIndex == MouseButton.WheelUp)
+                {
+                    MoveSelection(-1);
+                    AcceptEvent();
+                }
+
+                break;
+        }
+    }
+
+    private void SelectByPointer(SimulationSnapshot snapshot, Vector2 position)
+    {
+        List<CommodityQuote> visible = BuildVisible(snapshot);
+        if (visible.Count == 0)
+        {
+            return;
+        }
+
+        float x = PanelX;
+        float y = PanelY;
+        float rowBaseline = y + RowStartOffset;
+        float hitTop = rowBaseline - 13f;
+        if (position.X < x + 8f || position.X > x + PanelW - 8f || position.Y < hitTop)
+        {
+            return;
+        }
+
+        int index = (int)MathF.Floor((position.Y - hitTop) / RowHeight);
+        if (index < 0 || index >= visible.Count)
+        {
+            return;
+        }
+
+        int commodityId = visible[index].CommodityId;
+        if (commodityId == Selected)
+        {
+            return;
+        }
+
+        Selected = commodityId;
+        QuantityPresetIndex = QuantityPresetOne;
+    }
 
     /// <inheritdoc />
     public override void _Draw()

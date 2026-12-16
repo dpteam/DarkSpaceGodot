@@ -5,7 +5,9 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -26,8 +28,8 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </para>
 /// <para>
 /// Управление: <c>W/S</c> или <c>↑/↓</c> — выбор; <c>Enter/Space</c> — принять выбранный контракт;
-/// <c>Esc</c>/<c>L</c> — закрыть; мышь — наведение, клик выбирает карточку, повторный клик по
-/// выбранной карточке принимает контракт. Пока панель открыта, она перехватывает ввод
+/// <c>Esc</c>/<c>L</c>/ПКМ — закрыть; мышь — наведение, одиночный клик по карточке выбирает и
+/// принимает контракт; тач — тап по карточке, долгий тап — назад. Пока панель открыта, она перехватывает ввод
 /// (<see cref="_Input"/>) и помечает его обработанным.
 /// </para>
 /// </remarks>
@@ -73,6 +75,7 @@ public partial class StationMissionBoardPanel : Control
     private string _notice = string.Empty;
     private bool _noticeWarning;
     private ulong _openedFrame;
+    private readonly PointerGestureTracker _touch = new();
     private readonly HoldTracker _abandonHold = new();
     private float _abandonProgress;
 
@@ -204,6 +207,7 @@ public partial class StationMissionBoardPanel : Control
         _noticeWarning = false;
         _tradeCargo = tradeCargo is null ? null : new Dictionary<int, int>(tradeCargo);
         _selectedIndex = 0;
+        _touch.Reset();
         _isOpen = true;
         _openedFrame = Engine.GetProcessFrames();
         Visible = true;
@@ -231,6 +235,7 @@ public partial class StationMissionBoardPanel : Control
         _notice = string.Empty;
         _noticeWarning = false;
         _selectedIndex = 0;
+        _touch.Reset();
         _abandonHold.Reset();
         _abandonProgress = 0f;
         AbandonEnabled = false;
@@ -478,7 +483,22 @@ public partial class StationMissionBoardPanel : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        if (!_isOpen)
+        {
+            _touch.Reset();
+            return;
+        }
+
         HandleActions(delta);
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            Close();
+        }
     }
 
     /// <inheritdoc />
@@ -496,9 +516,34 @@ public partial class StationMissionBoardPanel : Control
             return;
         }
 
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { } value)
+            {
+                if (value.Kind == PointerGestureKind.Tap)
+                {
+                    HandleClick(new Vector2(value.X, value.Y));
+                }
+                else if (value.Kind == PointerGestureKind.LongPress)
+                {
+                    Close();
+                }
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
         if (@event is InputEventMouseMotion motion)
         {
-            int hovered = HitTestCard(motion.Position);
+            int hovered = HitTestCard(PointerGestureTracker.ToLocal(this, motion.Position));
             if (hovered >= 0 && hovered != _selectedIndex)
             {
                 _selectedIndex = hovered;
@@ -509,11 +554,21 @@ public partial class StationMissionBoardPanel : Control
             return;
         }
 
-        if (@event is InputEventMouseButton { Pressed: true } button && button.ButtonIndex == MouseButton.Left)
+        if (@event is InputEventMouseButton { Pressed: true } button)
         {
-            HandleClick(button.Position);
-            ConsumeInput();
-            return;
+            if (button.ButtonIndex == MouseButton.Left)
+            {
+                HandleClick(PointerGestureTracker.ToLocal(this, button.Position));
+                ConsumeInput();
+                return;
+            }
+
+            if (button.ButtonIndex == MouseButton.Right)
+            {
+                Close();
+                ConsumeInput();
+                return;
+            }
         }
 
         // Клавиатура и геймпад обрабатываются действиями роутера в _Process.
@@ -522,6 +577,13 @@ public partial class StationMissionBoardPanel : Control
             ConsumeInput();
         }
     }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     /// <inheritdoc />
     public override void _Draw()
@@ -981,13 +1043,10 @@ public partial class StationMissionBoardPanel : Control
             return;
         }
 
-        if (hit == _selectedIndex)
-        {
-            Confirm();
-            return;
-        }
-
+        // Одиночный клик/тап по карточке выбирает и сразу предлагает её к оформлению
+        // (раньше требовался повторный клик по уже выбранной карточке).
         Select(hit);
+        Confirm();
     }
 
     private int HitTestCard(Vector2 position)

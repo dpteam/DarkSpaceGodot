@@ -4,7 +4,9 @@ using System.Globalization;
 using System.Text;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Buffet;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -29,8 +31,8 @@ public sealed record BarOrderRequest(int ItemId, bool Takeaway);
 /// <para>
 /// Управление: <c>W/S</c> или <c>↑/↓</c> — выбор блюда; <c>A/D</c> или <c>←/→</c> — «здесь/с собой»;
 /// <c>Enter/Space/E</c> — заказать; <c>Esc</c> — назад; <c>1–5</c> — выбрать блюдо; мышь — наведение,
-/// клик по строке выбирает/заказывает, клик по кнопке режима переключает «здесь/с собой».
-/// Пока панель открыта, она перехватывает ввод и помечает события обработанными.
+/// клик по строке выбирает/заказывает, клик по кнопке режима переключает «здесь/с собой»; ПКМ/долгий
+/// тап — назад; тап по строке/кнопке — как клик. Пока панель открыта, она перехватывает ввод и помечает события обработанными.
 /// </para>
 /// </remarks>
 public partial class BuffetOrderPanel : Control
@@ -77,6 +79,7 @@ public partial class BuffetOrderPanel : Control
     private string _notice = string.Empty;
     private bool _noticeWarning;
     private ulong _openedFrame;
+    private readonly PointerGestureTracker _touch = new();
     private int _generation;
     private string _fittedNotice = string.Empty;
 
@@ -134,6 +137,7 @@ public partial class BuffetOrderPanel : Control
         _notice = notice ?? string.Empty;
         _noticeWarning = noticeWarning;
         _fittedNotice = string.Empty;
+        _touch.Reset();
         _isOpen = true;
         _openedFrame = Engine.GetProcessFrames();
         Visible = true;
@@ -154,6 +158,7 @@ public partial class BuffetOrderPanel : Control
         _notice = string.Empty;
         _noticeWarning = false;
         _fittedNotice = string.Empty;
+        _touch.Reset();
         QueueRedraw();
         Closed?.Invoke();
     }
@@ -380,10 +385,20 @@ public partial class BuffetOrderPanel : Control
     {
         if (!_isOpen)
         {
+            _touch.Reset();
             return;
         }
 
         HandleActions();
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            Close();
+        }
     }
 
     private void HandleActions()
@@ -437,13 +452,38 @@ public partial class BuffetOrderPanel : Control
             return;
         }
 
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { } value)
+            {
+                if (value.Kind == PointerGestureKind.Tap)
+                {
+                    HandleClick(new Vector2(value.X, value.Y));
+                }
+                else if (value.Kind == PointerGestureKind.LongPress)
+                {
+                    Close();
+                }
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
         if (@event is InputEventMouseMotion motion)
         {
             // Синтетические/служебные события при захвате/освобождении мыши имеют нулевое смещение
             // и не должны перебивать выбор с клавиатуры.
             if (motion.Relative.LengthSquared() > 0.01f)
             {
-                int hit = HitTestRow(motion.Position);
+                int hit = HitTestRow(PointerGestureTracker.ToLocal(this, motion.Position));
                 if (hit >= 0 && hit != _selected)
                 {
                     Select(hit);
@@ -458,7 +498,7 @@ public partial class BuffetOrderPanel : Control
         {
             if (button.ButtonIndex == MouseButton.Left)
             {
-                HandleClick(button.Position);
+                HandleClick(PointerGestureTracker.ToLocal(this, button.Position));
                 ConsumeInput();
             }
             else if (button.ButtonIndex == MouseButton.Right)
@@ -518,6 +558,13 @@ public partial class BuffetOrderPanel : Control
 
         return -1;
     }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     private void ConsumeInput()
     {

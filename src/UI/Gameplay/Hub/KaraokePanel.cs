@@ -4,7 +4,9 @@ using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Karaoke;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 using GodotInput = Godot.Input;
 
@@ -65,6 +67,8 @@ public enum KaraokePanelMode
 /// «ПЕТЬ» — начать, 1–5 — сразу запустить песню, Esc/B/ПКМ — закрыть панель. В номере —
 /// Space/Enter/A (клавиша A), клик ЛКМ или A на геймпаде — удар в такт, Esc/B — прервать номер
 /// и вернуться к выбору. На экране итогов — Enter/Space/A — спеть ещё раз, Esc/B — к выбору.
+/// Мышь: клик по строке выбирает песню (наведение синхронизирует выбор), колесо листает песни,
+/// ПКМ — назад. Тач: тап — выбор/удар в такт, долгий тап — назад.
 /// Пока панель открыта, она поглощает весь ввод; событие открытия в том же кадре игнорируется.
 /// Записи сессии (лучший счёт по песне) живут только в памяти панели.
 /// </para>
@@ -121,6 +125,7 @@ public partial class KaraokePanel : Control
     private float _milestoneRemaining;
     private ulong _openedFrame;
     private int _hoverIndex = -1;
+    private readonly PointerGestureTracker _touch = new();
     private Key _heldNavKey = Key.None;
     private float _stickX;
     private float _stickY;
@@ -224,6 +229,7 @@ public partial class KaraokePanel : Control
         _milestoneRemaining = 0f;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         _heldNavKey = Key.None;
         _stickX = 0f;
         _stickY = 0f;
@@ -260,6 +266,7 @@ public partial class KaraokePanel : Control
         _milestoneRemaining = 0f;
         _hoverIndex = -1;
         _clickTargets.Clear();
+        _touch.Reset();
         _heldNavKey = Key.None;
         _stickDirection = null;
         Visible = false;
@@ -464,6 +471,17 @@ public partial class KaraokePanel : Control
     {
         if (!_isOpen)
         {
+            _touch.Reset();
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            HandleCommand(KaraokeCommand.Back);
+        }
+
+        if (!_isOpen)
+        {
             return;
         }
 
@@ -563,14 +581,33 @@ public partial class KaraokePanel : Control
                 ConsumeInput();
                 return;
 
+            case InputEventScreenTouch:
+            case InputEventScreenDrag:
+                HandleTouchEvent(@event);
+                ConsumeInput();
+                return;
+
             case InputEventMouseMotion mouseMotion:
-                UpdateHover(mouseMotion.Position);
+                if (PointerGestureTracker.IsEmulatedMouse(mouseMotion))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
+                UpdateHover(PointerGestureTracker.ToLocal(this, mouseMotion.Position));
                 ConsumeInput();
                 return;
 
             case InputEventMouseButton mouseButton:
+                if (PointerGestureTracker.IsEmulatedMouse(mouseButton))
+                {
+                    ConsumeInput();
+                    return;
+                }
+
                 if (mouseButton.Pressed)
                 {
+                    Vector2 local = PointerGestureTracker.ToLocal(this, mouseButton.Position);
                     if (mouseButton.ButtonIndex == MouseButton.Left)
                     {
                         if (_mode == KaraokePanelMode.Playing)
@@ -579,17 +616,59 @@ public partial class KaraokePanel : Control
                         }
                         else
                         {
-                            ClickAt(mouseButton.Position);
+                            ClickAt(local);
                         }
                     }
                     else if (mouseButton.ButtonIndex == MouseButton.Right)
                     {
                         HandleCommand(KaraokeCommand.Back);
                     }
+                    else if (mouseButton.ButtonIndex == MouseButton.WheelDown && _mode == KaraokePanelMode.Menu)
+                    {
+                        HandleCommand(KaraokeCommand.Down);
+                    }
+                    else if (mouseButton.ButtonIndex == MouseButton.WheelUp && _mode == KaraokePanelMode.Menu)
+                    {
+                        HandleCommand(KaraokeCommand.Up);
+                    }
                 }
 
                 ConsumeInput();
                 return;
+        }
+    }
+
+    private void HandleTouchEvent(InputEvent @event)
+    {
+        Vector2 viewportPosition = @event switch
+        {
+            InputEventScreenTouch touch => touch.Position,
+            InputEventScreenDrag drag => drag.Position,
+            _ => Vector2.Zero,
+        };
+        Vector2 local = PointerGestureTracker.ToLocal(this, viewportPosition);
+        PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+        if (gesture is not { } value)
+        {
+            return;
+        }
+
+        switch (value.Kind)
+        {
+            case PointerGestureKind.Tap:
+                if (_mode == KaraokePanelMode.Playing)
+                {
+                    HandleHit();
+                }
+                else
+                {
+                    ClickAt(new Vector2(value.X, value.Y));
+                }
+
+                break;
+            case PointerGestureKind.LongPress:
+                HandleCommand(KaraokeCommand.Back);
+                break;
         }
     }
 
@@ -769,15 +848,33 @@ public partial class KaraokePanel : Control
             }
         }
 
-        if (hovered == _hoverIndex)
+        bool changed = hovered != _hoverIndex;
+        if (!changed && !(_mode == KaraokePanelMode.Menu && hovered >= 0
+            && _clickTargets[hovered].Action == ClickAction.SelectSong
+            && KaraokeCatalog.NormalizeIndex(_clickTargets[hovered].Index) != _selectedSong))
         {
             return;
         }
 
-        _hoverIndex = hovered;
-        if (hovered >= 0)
+        if (changed)
         {
-            PlayCue(UiCue.Hover, -4f);
+            _hoverIndex = hovered;
+            if (hovered >= 0)
+            {
+                PlayCue(UiCue.Hover, -4f);
+            }
+        }
+
+        if (hovered >= 0 && _mode == KaraokePanelMode.Menu)
+        {
+            ClickTarget target = _clickTargets[hovered];
+            if (target.Action == ClickAction.SelectSong
+                && KaraokeCatalog.NormalizeIndex(target.Index) != _selectedSong)
+            {
+                // Наведение на строку песни синхронизирует выбор с клавиатурой (SelectSong сам играет Hover).
+                SelectSong(target.Index);
+                _hoverIndex = hovered;
+            }
         }
 
         QueueRedraw();

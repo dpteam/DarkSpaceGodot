@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -21,8 +23,8 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </para>
 /// <para>
 /// Управление: <c>W/S</c> или <c>↑/↓</c> — выбор; <c>Enter/Space/E</c> — докрутить текст / подтвердить выбор;
-/// <c>1–4</c> — сразу выбрать пункт; <c>Esc</c> — закрыть; мышь — наведение и клик по строке выбора
-/// (первый клик докручивает текст). <c>Closed</c> вызывается ровно один раз при закрытии (включая
+/// <c>1–4</c> — сразу выбрать пункт; <c>Esc</c>/ПКМ — закрыть; мышь — наведение и клик по строке выбора
+/// (первый клик докручивает текст); тач — тап вместо клика, долгий тап — назад. <c>Closed</c> вызывается ровно один раз при закрытии (включая
 /// выбор с действием <see cref="StationNpcAction.Close"/> и выбор без следующего узла).
 /// </para>
 /// </remarks>
@@ -79,6 +81,7 @@ public partial class StationDialoguePanel : Control
     private string _statusLine = string.Empty;
     private Action? _onClosed;
     private ulong _openedFrame;
+    private readonly PointerGestureTracker _touch = new();
     private int _generation;
 
     /// <summary>Диалог закрыт (любым способом: Esc, выбор «Уйти», выбор без следующего узла).</summary>
@@ -186,6 +189,7 @@ public partial class StationDialoguePanel : Control
         _revealChars = 0f;
         _selected = 0;
         _choiceCount = 0;
+        _touch.Reset();
         Action? callback = _onClosed;
         _onClosed = null;
         QueueRedraw();
@@ -418,11 +422,23 @@ public partial class StationDialoguePanel : Control
     {
         if (!_isOpen)
         {
+            _touch.Reset();
             return;
         }
 
         HandleActions();
-        if (!_isOpen || IsTextFullyRevealed)
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            Close();
+            return;
+        }
+
+        if (IsTextFullyRevealed)
         {
             return;
         }
@@ -453,11 +469,36 @@ public partial class StationDialoguePanel : Control
             return;
         }
 
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { } value)
+            {
+                if (value.Kind == PointerGestureKind.Tap)
+                {
+                    HandleClick(new Vector2(value.X, value.Y));
+                }
+                else if (value.Kind == PointerGestureKind.LongPress)
+                {
+                    Close();
+                }
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
         if (@event is InputEventMouseMotion motion)
         {
             if (IsTextFullyRevealed && TryGetVisibleChoiceCount(out _))
             {
-                int hovered = HitTestChoice(motion.Position);
+                int hovered = HitTestChoice(PointerGestureTracker.ToLocal(this, motion.Position));
                 if (hovered >= 0 && hovered != _selected)
                 {
                     _selected = hovered;
@@ -473,7 +514,12 @@ public partial class StationDialoguePanel : Control
         {
             if (button.ButtonIndex == MouseButton.Left)
             {
-                HandleClick(button.Position);
+                HandleClick(PointerGestureTracker.ToLocal(this, button.Position));
+                ConsumeInput();
+            }
+            else if (button.ButtonIndex == MouseButton.Right)
+            {
+                Close();
                 ConsumeInput();
             }
 
@@ -796,6 +842,13 @@ public partial class StationDialoguePanel : Control
         Key.Key1 or Key.Key2 or Key.Key3 or Key.Key4 => true,
         Key.Kp1 or Key.Kp2 or Key.Kp3 or Key.Kp4 => true,
         _ => false,
+    };
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
     };
 
     private void ConsumeInput()

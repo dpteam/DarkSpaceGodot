@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
 using DarkSpace.UI.Widgets;
@@ -22,6 +23,7 @@ public partial class RoomBrowserPanel : Control
     private VBoxContainer _list = null!;
     private Button _refreshButton = null!;
     private Button _closeButton = null!;
+    private readonly PointerGestureTracker _touch = new();
     private bool _loading;
     private bool _open;
 
@@ -55,6 +57,18 @@ public partial class RoomBrowserPanel : Control
         {
             action();
         }
+
+        if (!_open || !Visible)
+        {
+            _touch.Reset();
+            return;
+        }
+
+        PointerGestureEvent? gesture = _touch.Poll(PointerGestureTracker.NowMs);
+        if (gesture is { Kind: PointerGestureKind.LongPress })
+        {
+            HideBrowser();
+        }
     }
 
     /// <inheritdoc />
@@ -65,12 +79,37 @@ public partial class RoomBrowserPanel : Control
             return;
         }
 
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { Kind: PointerGestureKind.LongPress })
+            {
+                GetViewport().SetInputAsHandled();
+                HideBrowser();
+            }
+
+            return;
+        }
+
         if (@event.IsActionPressed("ui_cancel"))
         {
             GetViewport().SetInputAsHandled();
             HideBrowser();
         }
+        else if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right })
+        {
+            GetViewport().SetInputAsHandled();
+            HideBrowser();
+        }
     }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
 
     /// <summary>Открывает список и запрашивает комнаты у мастера.</summary>
     /// <param name="masterUrl">Адрес мастера.</param>
@@ -238,12 +277,12 @@ public partial class RoomBrowserPanel : Control
 
         if (rooms.Count == 0)
         {
-            _statusLabel.Text = "Активных комнат нет. Создайте комнату или обновите список.";
+            _statusLabel.Text = "Активных комнат нет. Создайте комнату или обновите список (ПКМ/Esc — назад).";
             _closeButton.CallDeferred(Control.MethodName.GrabFocus);
             return;
         }
 
-        _statusLabel.Text = $"Найдено комнат: {rooms.Count}. Enter/клик — войти по коду комнаты.";
+        _statusLabel.Text = $"Найдено комнат: {rooms.Count}. Enter/клик — войти по коду · ПКМ/Esc — назад.";
         foreach (MasterRoomListEntry room in rooms)
         {
             bool playing = string.Equals(room.Status, "playing", StringComparison.OrdinalIgnoreCase);
