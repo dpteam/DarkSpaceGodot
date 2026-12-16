@@ -99,6 +99,12 @@ internal static class StationHubUiTheme
     /// <summary>Время в мм:сс (округление вверх).</summary>
     public static string Time(double seconds) => RunUiFormat.Time(seconds);
 
+    /// <summary>Подпись срока предложения: «срок 04:26 (≈5 мин)».</summary>
+    public static string DeadlineLabel(double deadlineSeconds) => RunUiFormat.DeadlineLabel(deadlineSeconds);
+
+    /// <summary>Длительность словами: «5 мин» или «45 с».</summary>
+    public static string DeadlineSpan(double seconds) => RunUiFormat.DeadlineSpan(seconds);
+
     /// <summary>Число с одним знаком после точки (топливо, прогресс).</summary>
     public static string Decimal1(double value) => RunUiFormat.Decimal1(value);
 

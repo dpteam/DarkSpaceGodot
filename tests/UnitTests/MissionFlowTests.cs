@@ -351,6 +351,58 @@ public sealed class MissionFlowTests
     }
 
     [Fact]
+    public void MissionDeadlineSoon_EmitsSingleWarningWithRemainingTime()
+    {
+        WorldSimulation sim = M0TestKit.NewInStationSystem();
+        M0TestKit.DockAtStation(sim);
+        MissionOffer offer = FindOffer(sim.CaptureSnapshot(), MissionType.Delivery);
+        M0TestKit.Accept(sim, offer);
+
+        double threshold = MissionDeadline.WarningThreshold(offer.DeadlineSeconds);
+        sim.Advance(offer.DeadlineSeconds - threshold + 1.0);
+
+        SimulationSnapshot warned = sim.CaptureSnapshot();
+        Assert.NotNull(warned.Mission);
+        Assert.Contains(
+            warned.Notices,
+            n => n.Code == "mission-deadline-soon"
+                && n.Text.Contains("осталось")
+                && n.Text.Contains(MissionDeadline.Format(threshold - 1.0)));
+        int warnings = warned.Notices.Count(n => n.Code == "mission-deadline-soon");
+        Assert.Equal(1, warnings);
+
+        // Предупреждение разовое: второй тик не дублирует уведомление.
+        sim.Advance(1.0);
+        Assert.Equal(
+            1,
+            sim.CaptureSnapshot().Notices.Count(n => n.Code == "mission-deadline-soon"));
+    }
+
+    [Fact]
+    public void AcceptAndCompleteDelivery_WithinNewDeadline_CountsAsCompleted()
+    {
+        WorldSimulation sim = M0TestKit.NewInStationSystem();
+        M0TestKit.DockAtStation(sim);
+        MissionOffer offer = FindOffer(sim.CaptureSnapshot(), MissionType.Delivery);
+        Assert.InRange(
+            offer.DeadlineSeconds,
+            MissionGenerator.DeliveryDeadlineMinSeconds,
+            MissionGenerator.DeliveryDeadlineMaxSeconds);
+
+        M0TestKit.Accept(sim, offer);
+        double deadline = sim.ActiveMission!.DeadlineSimTime;
+        M0TestKit.LandOnBody(sim, offer.TargetBodyIndex);
+        M0TestKit.DockAtStation(sim);
+
+        SimulationSnapshot completed = sim.CaptureSnapshot();
+        Assert.Null(completed.Mission);
+        Assert.Equal(1, completed.Run.MissionsCompleted);
+        Assert.Equal(0, completed.Run.MissionsExpired);
+        Assert.True(sim.SimTime <= deadline, "Сдача должна произойти до истечения срока.");
+        Assert.DoesNotContain(completed.Notices, n => n.Code == "mission-expired");
+    }
+
+    [Fact]
     public void MissionDeadlineExpiry_FailsWithPenaltyAndAllowsNextContract()
     {
         WorldSimulation sim = M0TestKit.NewInStationSystem();
@@ -369,7 +421,12 @@ public sealed class MissionFlowTests
         Assert.Equal(0, expired.Run.MissionsCompleted);
         Assert.Equal(-WorldSimulation.MissionExpiredReputationPenalty, expired.Run.ReputationDelta);
         Assert.Equal(reputationBefore - WorldSimulation.MissionExpiredReputationPenalty, sim.ReputationFor(offer.Faction));
-        Assert.Contains(expired.Notices, n => n.Code == "mission-expired" && n.Text.Contains("Репутация −5"));
+        Assert.Contains(
+            expired.Notices,
+            n => n.Code == "mission-expired"
+                && n.Text.Contains("Срок контракта истёк")
+                && n.Text.Contains(MissionDeadline.Format(offer.DeadlineSeconds))
+                && n.Text.Contains("Репутация −5"));
         Assert.Equal(3, expired.MissionOffers.Count);
 
         // Доска по-прежнему доступна, можно взять следующий контракт.

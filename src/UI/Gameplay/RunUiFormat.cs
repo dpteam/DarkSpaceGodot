@@ -67,6 +67,22 @@ internal static class RunUiFormat
     public static string Integer(double value)
         => Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
 
+    /// <summary>Срок контракта в формате мм:сс (округление вверх до секунды).</summary>
+    /// <param name="seconds">Длительность, с.</param>
+    public static string Deadline(double seconds) => MissionDeadline.Format(seconds);
+
+    /// <summary>Длительность словами: «5 мин» для длинных, «45 с» для коротких.</summary>
+    /// <param name="seconds">Длительность, с.</param>
+    public static string DeadlineSpan(double seconds) => MissionDeadline.FormatSpan(seconds);
+
+    /// <summary>Подпись срока предложения: «срок 04:26 (≈5 мин)».</summary>
+    /// <param name="deadlineSeconds">Полный срок контракта, с.</param>
+    public static string DeadlineLabel(double deadlineSeconds) => MissionDeadline.Describe(deadlineSeconds);
+
+    /// <summary>Подпись остатка активного контракта: «осталось 04:26 (≈5 мин)».</summary>
+    /// <param name="remainingSeconds">Остаток срока, с.</param>
+    public static string RemainingLabel(double remainingSeconds) => MissionDeadline.DescribeRemaining(remainingSeconds);
+
     /// <summary>Форматирует число с одним знаком после запятой (прогресс разведки).</summary>
     public static string Decimal1(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
 

@@ -15,7 +15,7 @@ namespace DarkSpace.Core.Simulation.Missions;
 /// <param name="Quantity">Количество товара; 0 для разведки.</param>
 /// <param name="RewardCredits">Награда в кредитах при сдаче контракта на станции.</param>
 /// <param name="RewardReputation">Прибавка репутации у фракции заказчика.</param>
-/// <param name="DeadlineSeconds">Срок выполнения с момента принятия, игровые секунды.</param>
+/// <param name="DeadlineSeconds">Срок выполнения с момента принятия, игровые секунды (см. <see cref="MissionGenerator.DeadlineFor"/>).</param>
 /// <param name="HoldSeconds">Время удержания в зоне сканирования для разведки; 0 для остальных типов.</param>
 /// <param name="Faction">Фракция-заказчик (репутация меняется у неё).</param>
 public sealed record MissionOffer(

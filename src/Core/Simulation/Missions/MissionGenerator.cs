@@ -24,6 +24,11 @@ namespace DarkSpace.Core.Simulation.Missions;
 /// сида смены, поэтому любые три подряд идущих индекса (при наличии хотя бы одной пригодной для
 /// посадки планеты) содержат все три типа контрактов.
 /// </para>
+/// <para>
+/// Срок предложения считается <see cref="DeadlineFor"/>: линейно по орбитальному радиусу цели и опорной
+/// скорости пилота 0.1 AU/с плюс время на стыковку, посадку, вылазку, сканирование и закупку груза.
+/// Поэтому дальняя планета получает заметно больший срок, чем соседняя, а не общий минимум «120 с».
+/// </para>
 /// </remarks>
 public static class MissionGenerator
 {
@@ -70,13 +75,42 @@ public static class MissionGenerator
     private const int MaxDeliveryQuantity = 10;
     private const int MinSupplyQuantity = 5;
     private const int MaxSupplyQuantity = 10;
-    private const int DeliveryDeadlineMin = 150;
-    private const int DeliveryDeadlineMax = 300;
-    private const int SurveyDeadlineMin = 180;
-    private const int SurveyDeadlineMax = 330;
-    private const int SupplyDeadlineMin = 240;
-    private const int SupplyDeadlineMax = 360;
-    private const double DeadlineOrbitCoefficient = 4.0;
+    /// <summary>Минимальный срок доставки, с (5 мин: даже ближняя планета с вылазкой).</summary>
+    public const int DeliveryDeadlineMinSeconds = 300;
+
+    /// <summary>Максимальный срок доставки, с (10 мин: дальние орбиты до ~10 AU).</summary>
+    public const int DeliveryDeadlineMaxSeconds = 600;
+
+    /// <summary>Минимальный срок разведки, с (снять телеметрию можно и без посадки).</summary>
+    public const int SurveyDeadlineMinSeconds = 240;
+
+    /// <summary>Максимальный срок разведки, с.</summary>
+    public const int SurveyDeadlineMaxSeconds = 560;
+
+    /// <summary>Минимальный срок снабжения, с (закупка на рынке отнимает время).</summary>
+    public const int SupplyDeadlineMinSeconds = 360;
+
+    /// <summary>Максимальный срок снабжения, с.</summary>
+    public const int SupplyDeadlineMaxSeconds = 660;
+
+    /// <summary>Опорная скорость пилота для расчёта срока, AU/с (0.1 — вдесятеро ниже суперкруиза).</summary>
+    private const double DeadlineReferenceSpeedAuPerSecond = 0.1;
+
+    /// <summary>Время на расстыковку, подход, посадку, взлёт и стыковку, с.</summary>
+    private const int DeadlineGroundOpsSeconds = 45;
+
+    /// <summary>Запас на вылазку к точкам интереса на поверхности планеты, с.</summary>
+    private const int DeadlineSurfaceExcursionSeconds = 120;
+
+    /// <summary>Запас на снятие телеметрии у планеты без вылазки, с.</summary>
+    private const int DeadlineScanSeconds = 30;
+
+    /// <summary>Запас на закупку груза на рынке станции перед вылетом, с.</summary>
+    private const int DeadlineMarketStopSeconds = 40;
+
+    /// <summary>Множитель запаса на ручной пилотаж и неизбежные перелёты (1.2).</summary>
+    private const double DeadlineSlackFactor = 1.2;
+
     private const int DeadlineJitterMax = 30;
 
     private static readonly string[] DeliveryTemplates =
@@ -208,10 +242,8 @@ public static class MissionGenerator
                 Commodity commodity = CommodityCatalog.GetById(commodityId);
                 int reward = random.NextInt(DeliveryMinReward, DeliveryMaxReward + 1);
                 int reputation = random.NextInt(DeliveryRepMin, DeliveryRepMax + 1);
-                double deadline = DeadlineSeconds(
-                    DeliveryDeadlineMin,
-                    DeliveryDeadlineMax,
-                    120.0,
+                double deadline = DeadlineFor(
+                    MissionType.Delivery,
                     orbitRadius,
                     random.NextInt(0, DeadlineJitterMax + 1));
                 string summary = ComposeSummary(
@@ -244,10 +276,8 @@ public static class MissionGenerator
             {
                 int reward = random.NextInt(SurveyMinReward, SurveyMaxReward + 1);
                 int reputation = random.NextInt(SurveyRepMin, SurveyRepMax + 1);
-                double deadline = DeadlineSeconds(
-                    SurveyDeadlineMin,
-                    SurveyDeadlineMax,
-                    150.0,
+                double deadline = DeadlineFor(
+                    MissionType.Survey,
                     orbitRadius,
                     random.NextInt(0, DeadlineJitterMax + 1));
                 double hold = WorldSimulation.SurveyHoldSeconds;
@@ -282,10 +312,8 @@ public static class MissionGenerator
                 Commodity commodity = CommodityCatalog.GetById(commodityId);
                 int reward = random.NextInt(SupplyMinReward, SupplyMaxReward + 1);
                 int reputation = random.NextInt(DeliveryRepMin, DeliveryRepMax + 1);
-                double deadline = DeadlineSeconds(
-                    SupplyDeadlineMin,
-                    SupplyDeadlineMax,
-                    200.0,
+                double deadline = DeadlineFor(
+                    MissionType.Supply,
                     orbitRadius,
                     random.NextInt(0, DeadlineJitterMax + 1));
                 string summary = ComposeSummary(
@@ -363,7 +391,7 @@ public static class MissionGenerator
             offer.Quantity,
             planet.Description);
         double deadline = kind == RareContractKind.SpecialCake
-            ? RareContractWrappers.ApplyCakeDeadline(offer.DeadlineSeconds, DeliveryDeadlineMin, DeliveryDeadlineMax)
+            ? RareContractWrappers.ApplyCakeDeadline(offer.DeadlineSeconds, DeliveryDeadlineMinSeconds, DeliveryDeadlineMaxSeconds)
             : offer.DeadlineSeconds;
         return offer with
         {
@@ -460,10 +488,50 @@ public static class MissionGenerator
         return candidates;
     }
 
-    private static double DeadlineSeconds(int min, int max, double baseSeconds, double orbitAu, int jitter)
+    /// <summary>
+    /// Считает срок контракта по типу, орбитальному радиусу цели и детерминированной добавке.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Формула: <c>clamp(round((2·a/v_оп + место(type) + jitter)·1.2), min(type), max(type))</c>,
+    /// где <c>a</c> — большая полуось орбиты цели в AU (прокси пути «станция → цель»),
+    /// <c>v_оп = 0.1 AU/с</c> — опорная скорость пилота (вдесятеро ниже суперкруиза 1 AU/с: запас на разгон,
+    /// торможение, наведение и промахи), «место(type)» — время на стыковку, посадку, вылазку, сканирование
+    /// и закупку груза.
+    /// </para>
+    /// <para>
+    /// Зависит только от аргументов и потому детерминирована: одинаковая пара (тип, орбита) с тем же
+    /// джиттером даёт тот же срок. Расстояние входит линейно до верхней границы типа, поэтому дальние
+    /// планеты получают ощутимо больший срок, а не один и тот же «120-секундный» минимум.
+    /// </para>
+    /// </remarks>
+    /// <param name="type">Тип контракта: задаёт время на месте и границы срока.</param>
+    /// <param name="orbitAu">Большая полуось орбиты планеты-цели, AU; отрицательные и нечисловые значения трактуются как 0.</param>
+    /// <param name="jitter">Детерминированная добавка 0..<see cref="DeadlineJitterMax"/> с (значения вне диапазона зажимаются).</param>
+    /// <returns>Срок выполнения с момента принятия, игровые секунды.</returns>
+    public static double DeadlineFor(MissionType type, double orbitAu, int jitter = 0)
     {
-        double raw = Math.Round(baseSeconds + (DeadlineOrbitCoefficient * orbitAu) + jitter, MidpointRounding.AwayFromZero);
-        return Math.Clamp(raw, min, max);
+        (int min, int max, double ground) = type switch
+        {
+            MissionType.Delivery => (
+                DeliveryDeadlineMinSeconds,
+                DeliveryDeadlineMaxSeconds,
+                DeadlineGroundOpsSeconds + DeadlineSurfaceExcursionSeconds),
+            MissionType.Survey => (
+                SurveyDeadlineMinSeconds,
+                SurveyDeadlineMaxSeconds,
+                DeadlineGroundOpsSeconds + DeadlineScanSeconds + WorldSimulation.SurveyHoldSeconds),
+            _ => (
+                SupplyDeadlineMinSeconds,
+                SupplyDeadlineMaxSeconds,
+                DeadlineGroundOpsSeconds + DeadlineSurfaceExcursionSeconds + DeadlineMarketStopSeconds),
+        };
+
+        double distance = double.IsFinite(orbitAu) ? Math.Max(0.0, orbitAu) : 0.0;
+        double flight = 2.0 * distance / DeadlineReferenceSpeedAuPerSecond;
+        double clampedJitter = Math.Clamp(jitter, 0, DeadlineJitterMax);
+        double raw = (flight + ground + clampedJitter) * DeadlineSlackFactor;
+        return Math.Clamp(Math.Round(raw, MidpointRounding.AwayFromZero), min, max);
     }
 
     private static (int CommodityId, int Quantity) PickSupplyCargo(DeterministicRandom random, StarSystemModel model)

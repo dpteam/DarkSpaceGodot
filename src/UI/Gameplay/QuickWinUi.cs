@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.UI.Input;
 
@@ -179,6 +180,21 @@ internal static class QuickWinUi
         }
 
         return remainingSeconds <= DeadlineWarningSeconds ? RunUiFormat.Yellow : RunUiFormat.Green;
+    }
+
+    /// <summary>
+    /// Цвет таймера дедлайна с учётом полного срока: жёлтый на 25 % срока, красный на 10 % (но не позже 60/30 с).
+    /// </summary>
+    /// <param name="remainingSeconds">Остаток времени, секунды.</param>
+    /// <param name="deadlineSeconds">Полный срок контракта, секунды.</param>
+    public static Godot.Color DeadlineColor(double remainingSeconds, double deadlineSeconds)
+    {
+        return MissionDeadline.LevelFor(remainingSeconds, deadlineSeconds) switch
+        {
+            MissionDeadline.Level.Expired or MissionDeadline.Level.Urgent => RunUiFormat.Red,
+            MissionDeadline.Level.Warning => RunUiFormat.Yellow,
+            _ => RunUiFormat.Green,
+        };
     }
 
     /// <summary>Форматирует число с одним знаком после запятой в инвариантной культуре.</summary>
