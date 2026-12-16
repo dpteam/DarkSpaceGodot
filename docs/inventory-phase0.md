@@ -2,8 +2,10 @@
 
 **Дата:** 2026-12-15
 **Статус:** Phase 0 реализована как автономный детерминированный модуль `src/Core/Inventory/**`
-(namespace `DarkSpace.Core.Inventory`). В `WorldSimulation`, `SimulationSnapshot`, `SnapshotDigest`, golden,
-UI, сеть и `SaveGame` **не интегрирована**; снимок и существующие файлы не менялись.
+(namespace `DarkSpace.Core.Inventory`). **Обновлено 2026-12-16:** модуль интегрирован в игру —
+вылазка, рюкзак `I`, склад корабля, скафандр, сбор узлов, крафт, снимок/digest **v9** и сейв v2
+(см. `docs/expedition-inventory.md`). Ниже сохранено исходное описание Phase 0 как ядра;
+актуальное поведение в игре описано в новом документе.
 **Основание:** `ROADMAP.md` (P0.7), `docs/inventory-survival-plan.md`, `AGENT.md`.
 **Область изменений:** только новые файлы `src/Core/Inventory/*.cs`, `tests/UnitTests/Inventory*.cs`,
 `docs/inventory-phase0.md`.
@@ -385,6 +387,14 @@ MaxEnergy, Effect, Description`. Правила стаков: ресурсы —
 
 ## 10. Что НЕ входит в Phase 0
 
+> **Обновление 2026-12-16 (Phase 1).** Пункты 1–4 ниже уже сделаны: модуль подключён к
+> `WorldSimulation`/`SimulationSnapshot`/`SnapshotDigest` (схема **v9**, golden
+> `8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff`), появились команды
+> `ExpeditionCommand`/`SurfaceMoveCommand` с кодеком и политикой ролей, панель рюкзака `I`
+> с быстрыми слотами и HUD скафандра, а `ExpeditionSaveState` вошёл в `SaveGame` v2 с миграцией.
+> Что осталось — роверы, оружие/броня, боевые правила, климатическая модель, экран смерти:
+> смотрите `docs/expedition-inventory.md`, раздел «Ограничения и риски».
+
 - Интеграция в `WorldSimulation`, `SimulationSnapshot`, `SnapshotDigest`/golden (`darkspace-snapshot-v8+`) —
   снимок не менялся.
 - Команды `CommandType`/`CommandCodec` (`MoveInventoryItemCommand`, `UseItemCommand`, `EquipQuickSlotCommand`,
@@ -432,3 +442,28 @@ MaxEnergy, Effect, Description`. Правила стаков: ресурсы —
    `InventoryTests.ItemDefs_BaseIdsPreserved_NewIdsAndKindsValid`.
 10. **Интеграция:** при добавлении полей в `SimulationSnapshot` потребуется новая версия digest и ручное
     ревью golden; Phase 0 специально ничего не меняла в снимке/сети/UI.
+
+---
+
+## 12. Phase 1: статус после интеграции (2026-12-16)
+
+Полная документация фичи — [`expedition-inventory.md`](expedition-inventory.md). Кратко, что изменилось
+относительно Phase 0:
+
+- `ExpeditionSnapshot` (рюкзак, склад, быстрые слоты, инструмент, скафандр, прогулка, среда, маска
+  добычи, `Revision`) стало полем `SimulationSnapshot.Expedition`; digest — **v9**
+  (`darkspace-snapshot-v9`, 12 знаков), reviewed golden
+  `8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff`.
+- Команды `ExpeditionCommand` (10 действий) и `SurfaceMoveCommand` проходят через `CommandCodec`,
+  `NetCommandHelper` и `RolePolicy` (роль Пилот), UI шлёт только намерения.
+- Сбор узлов (`SurfaceYield`): биомный бросок по `(тип, siteSeed, index)`, тир инструмента и режим,
+  стоимость энергии 6/12/18, ящик — гарантированный редкозем без инструмента; маска добытого
+  хранится по сиду площадки и в сейве.
+- Ядро выживания работает в тике прогулки: конвертер (+4 с O2 за 0.2 энергии/с), фильтр, обогрев/охлаждение,
+  урон средой, смерть → fail-forward эвакуация с потерей 25–50 % ресурсов и полным восстановлением.
+- Сейв: `SaveGame.CurrentVersion = 2`, `ExpeditionSaveState` (`InventorySaveState` + `DepletedSites`),
+  миграция v1 → v2, автосейв при возврате на борт и при выходе из игры (только соло).
+- UI: панель `I` (РЮКЗАК/ТРЮМ/ФАБРИКАТОР, 4 быстрых слота, продажа, крафт) и приборы скафандра
+  в HUD прогулки; `I`/`E` добавлены в статьи путеводителя.
+- Что осталось: ровер в снимке/UI, оружие и броня, боевые правила, экран смерти, контрольные точки
+  чаще одного раза за вылазку, сетевая проверка дистанции до узла.

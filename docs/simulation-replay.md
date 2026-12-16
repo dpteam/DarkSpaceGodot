@@ -25,7 +25,7 @@ ReplayResult result = SimulationReplay.Run(0x51A7UL, 1.0 / 60.0, 180, commands);
 
 Типы находятся в namespace `DarkSpace.Core.Simulation`.
 
-## Канонизация v8 (история v7/v6/v5/v4/v3)
+## Канонизация v9 (история v8/v7/v6/v5/v4/v3)
 
 `SnapshotDigest.Compute` сериализует наблюдаемый снимок с invariant culture, рекурсивно сортирует
 ключи объектов JSON через ordinal comparison, сохраняет порядок массивов и считает SHA-256 UTF-8.
@@ -33,7 +33,44 @@ ReplayResult result = SimulationReplay.Run(0x51A7UL, 1.0 / 60.0, 180, commands);
 Порядок вставки ключей Cargo/TradeCargo/OrdersByItem/TakeawayItems и текущая культура ОС не влияют
 на результат.
 
-**v8 (буфет станции «здесь или с собой»):**
+**v9 (вылазка и инвентарь: рюкзак, склад, скафандр, прогулка и добыча):**
+
+- `SnapshotDigest.FormatVersion = "darkspace-snapshot-v9"`, `DecimalPlaces = 12` (без изменений
+  относительно v5…v8: 1e-12 AU ≈ 0.15 м).
+- В `SimulationSnapshot` **последним** полем добавлен `ExpeditionSnapshot Expedition`:
+  - `ContainerSnapshot Personal` — личный рюкзак: 12 слотов (`ItemStack?`, пустой — `null`), `WeightKg`,
+    `MaxWeightKg = 25`;
+  - `ContainerSnapshot ShipHold` — склад сырья корабля: 24 слота, лимит 200 кг (не торговый трюм `TradeCargo`);
+  - `IReadOnlyList<int> QuickSlots` — 4 индекса слотов рюкзака или −1;
+  - `int ActiveToolSlot` (индекс мультитула или −1), `ToolMode ActiveToolMode`;
+  - `SurvivalSnapshot Survival` — `Health`, `OxygenSeconds`, `MaxOxygenSeconds`, `SuitEnergy`,
+    `MaxSuitEnergy`, `RadiationDose`, `BodyTemperatureC`, `AirConverterActive`, `SuitSealed`,
+    `EvacuationCount`, `LastDeathCause`;
+  - `bool Outside` — идёт ли прогулка вне корабля;
+  - `WalkerSnapshot Walker` — `X`, `Y`, `Z` (м), `FacingYaw` (радианы), `HorizontalSpeed`, `VelocityY`,
+    `Grounded`; вне прогулки — нули;
+  - `EnvironmentProfile? Environment` — среда площадки во время прогулки, иначе `null`;
+  - `ulong CollectedMask` — бит `i` означает, что точка `i` текущей площадки уже добыта;
+  - `long Revision` — монотонная версия снаряжения (растёт только на успешных изменениях).
+- Порядок слотов внутри массивов сохраняется (индексы важны для быстрых слотов), сортировка ключей
+  словарей — как в v6/v8.
+- В покое (новый мир, корабль в полёте): `Personal` — стартовый набор 9.7 кг, `ShipHold` — все слоты
+  `null`, `QuickSlots = [0, 1, 2, 3]`, `ActiveToolSlot = 0`, `ActiveToolMode = Mining`, скафандр полон
+  (100 здоровья, 600 с O2, 100 энергии, тело 36.6 °C), `Outside = false`, `Walker` — нули,
+  `Environment = null`, `CollectedMask = 0`, `Revision = 0`.
+- Команды `ExpeditionCommand` (10 действий: `ExitShip`, `BoardShip`, `Collect`, `Use`, `QuickUse`,
+  `BindQuick`, `Stow`, `Retrieve`, `Sell`, `Craft`; поля `action`, `index`, `amount`) и
+  `SurfaceMoveCommand` (`moveX`, `moveForward`, `cameraYaw`, `sprint`, `jumpPressed`) добавлены в
+  `CommandType` (`Expedition`, `SurfaceMove`, в конец), `CommandCodec` (точное имя action обязательно,
+  иначе `FormatException`), `NetCommandHelper` (нормализация `PlayerId`, конечные оси) и `RolePolicy`
+  (роль `Pilot`). В ядре действует политика: смена активна, не `Descent`/`Takeoff`, снаружи запрещены
+  `Stow`/`Retrieve`/`Craft`/`Sell`, `Sell` — только в доке, `ExitShip` — только в `Landed`.
+- Тесты `ExpeditionInventoryTests` (переносы, отказы без потери предметов, привязка быстрых слотов,
+  крафт с откатом, продажа, коды `expedition-*` и `Revision`), `ExpeditionProtocolTests` (round-trip
+  команд, отказ битым пакетам, поля снимка и hash, порядок команд в реплее), `SaveManagerTests`
+  (продолжение вылазки, миграция v1, восстановление бэкапа), `DigestV6/V7/V8Tests` переведены на v9.
+
+**v8 (буфет станции «здесь или с собой» — историческая схема):**
 
 - `SnapshotDigest.FormatVersion = "darkspace-snapshot-v8"`, `DecimalPlaces = 12` (без изменений
   относительно v5/v6/v7: 1e-12 AU ≈ 0.15 м).
@@ -144,7 +181,7 @@ double между Windows и Linux (v1: Windows `fdc59111…`, Linux `72b4a76e�
 симуляции, репутацию, отложенные команды или конфигурацию: это не save/checkpoint и не полный
 state hash.
 
-## Golden flight v8
+## Golden flight v9
 
 Тест `SimulationReplayTests.EliteFlight_MatchesReviewedGolden` фиксирует:
 
@@ -166,33 +203,38 @@ state hash.
   (11 с прошло), `Run.QuotaCredits = 2500`, `EarnedCredits = 0`, счётчики 0, `Mission = null`,
   `MissionOffers` — 3 детерминированных предложения для системы 0, `Notices` — одно уведомление
   `run-started` (Id 1, Info), `Reputation` — 4 фракции по 0, `TradeCargoCapacity = 50`;
-- новые поля v7 на 660-м тике (без изменений в v8): `SpeedMode = Impulse`, `CascadeDrive` — `Phase = Idle`, `ChargeProgress = 0`,
+- новые поля v7 на 660-м тике (без изменений в v8/v9): `SpeedMode = Impulse`, `CascadeDrive` — `Phase = Idle`, `ChargeProgress = 0`,
   `Stage = 0`, `StageProgress = 0`, `CooldownRemainingSeconds = 0`, `CooldownSeconds = 10`,
   `TargetKind = None`, `TargetBodyIndex = -1`, `FuelCost = 0`, `Reason = ""`; `AutoNav` — `Active = false`,
   `Phase = Idle`, `TargetKind = None`, `TargetBodyIndex = -1`, `DistanceAu = 0`, `Progress = 0`,
   `EtaSeconds = 0`, `FuelRequired = 0`, `FuelSufficient = true`, `Reason = ""`;
-- новые поля v8 на 660-м тике (сценарий не заказывает в буфете): `Buffet` — `SpentCredits = 0`,
-  `OrdersHere = 0`, `OrdersTakeaway = 0`, `OrdersByItem = {0:0, 1:0, 2:0, 3:0, 4:0}`,
-  `TakeawayItems = {0:0, 1:0, 2:0, 3:0, 4:0}`.
+- новые поля v8 на 660-м тике (сценарий не заказывает в буфете; в v9 без изменений): `Buffet` —
+  `SpentCredits = 0`, `OrdersHere = 0`, `OrdersTakeaway = 0`, `OrdersByItem = {0:0, 1:0, 2:0, 3:0, 4:0}`,
+  `TakeawayItems = {0:0, 1:0, 2:0, 3:0, 4:0}`;
+- новое поле v9 на 660-м тике (сценарий не садится и не выходит из корабля): `Expedition` — стартовый
+  набор 9.7 кг в `Personal`, `ShipHold` из 24 `null`-слотов, `QuickSlots = [0, 1, 2, 3]`,
+  `ActiveToolSlot = 0`, `ActiveToolMode = Mining`, `Survival` — 100 здоровья / 600 с O2 / 100 энергии /
+  доза 0 / тело 36.6 °C / `AirConverterActive = false` / `SuitSealed = true` / `EvacuationCount = 0` /
+  `LastDeathCause = None`, `Outside = false`, `Walker` — нули, `Environment = null`, `CollectedMask = 0`,
+  `Revision = 0`.
 
-Hash v8:
+Hash v9:
 
 ```text
-e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
+8d9780d7b5e11d4e5312a2181fbc1734671879741fbf15a3bcb49fc511e139ff
 ```
 
-> Hash v8 пересчитан и проверен вручную после добавления поля буфета `Buffet` (схема
-> `darkspace-snapshot-v8`, 12 знаков; поля `SpentCredits`/`OrdersHere`/`OrdersTakeaway`/
-> `OrdersByItem`/`TakeawayItems` в покое нулевые). Физика V2, профиль корабля и сценарий не
-> менялись, поэтому Speed/Fuel/Position и поля v7/M0 совпадают с v7/v6/v5: корабль
-> стартует в 20 км от станции в локальном фрейме планеты-хозяина; примерно на 55-м тике выходит
-> из зоны фрейма, скорость преобразуется `v_inertial = v_rel + v_планеты` (добавляется орбитальная
-> скорость планеты ≈ 0.0148 AU/с — физически непрерывный выход без искусственного скачка, но с
-> сохранением импульса); лимитер у планеты удерживает скорость около 0.015 AU/с; за 5 с торможения
-> тягой −0.6 при `F/m(t)` гасится ≈ 0.0136 AU/с, остаётся `0.00106014 AU/с`. Топливо расходуется
-> ровно 10 с · 0.6 · (0.45/0.54) = 5.0 массы → `Fuel = 45.0` (топливный ребаланс изменил только
-> `SupercruiseFuelRate`, стоимости посадки/взлёта и цену заправки, но не импульсный профиль).
-> Прежние хеши: v7 (системы полёта, без поля `Buffet`) —
+> Hash v9 пересчитан и проверен вручную после добавления поля вылазки `Expedition` (схема
+> `darkspace-snapshot-v9`, 12 знаков). Физика V2, профиль корабля и сценарий не менялись, поэтому
+> Speed/Fuel/Position и поля M0/v7/v8 совпадают с v8: корабль стартует в 20 км от станции в локальном
+> фрейме планеты-хозяина; примерно на 55-м тике выходит из зоны фрейма, скорость преобразуется
+> `v_inertial = v_rel + v_планеты` (добавляется орбитальная скорость планеты ≈ 0.0148 AU/с —
+> физически непрерывный выход без искусственного скачка, но с сохранением импульса); лимитер у
+> планеты удерживает скорость около 0.015 AU/с; за 5 с торможения тягой −0.6 при `F/m(t)` гасится
+> ≈ 0.0136 AU/с, остаётся `0.00106014 AU/с`. Топливо расходуется ровно
+> 10 с · 0.6 · (0.45/0.54) = 5.0 массы → `Fuel = 45.0`.
+> Прежние хеши: v8 (буфет, без поля `Expedition`) —
+> `e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492`; v7 (системы полёта, без поля `Buffet`) —
 > `a9b15dfb14e5fa1c3eea929a6ac37e9374a2b0fd60c234e8b2bed73589a1a34e`; v6 (M0 «Смена», без полей систем полёта) —
 > `933bf2c4323c60a8fdb5e5d90517b01090416c233ce562c04ea0879a156ae45e`; промежуточный локальный
 > v6 под `ru-RU` до фикса культуры `DescriptionGenerator` —
@@ -210,8 +252,9 @@ e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
 - Повторные прогоны и прогон после CommandCodec round-trip совпадают для EliteAligned/Newtonian
   (включая `TakeOffCommand`, `AcceptMissionCommand`, `AbandonMissionCommand`, `RefuelCommand`,
   `NextRunCommand`, `AbandonRunCommand`, `SetAutoNavigateCommand`, `SetCascadeDriveCommand`,
-  `BarOrderCommand`; см. `CommandCodecTests`, `DigestV6Tests`, `DigestV7Tests`, `DigestV8Tests`,
-  `BuffetTests`, `AutoNavTests`, `CascadeDriveTests`).
+  `BarOrderCommand`, `ExpeditionCommand`, `SurfaceMoveCommand`; см. `CommandCodecTests`,
+  `ExpeditionProtocolTests`, `DigestV6Tests`, `DigestV7Tests`, `DigestV8Tests`, `BuffetTests`,
+  `AutoNavTests`, `CascadeDriveTests`).
 - Проверяются изменение input/seed/profile/mode, порядок команд, границы тиков и ошибочные аргументы.
 - GitHub Actions запускает общий unit suite на Linux и replay suite отдельно на Windows.
 - Локальный результат Windows не доказывает кроссплатформенный детерминизм. Отличия libm/CPU/runtime
@@ -223,3 +266,5 @@ e22b044975092f42910b974caf54bef9d3a665074022e46d7114488a0fda2492
 - Подробности M0 «Смена» (контракты, квота, таймер, уведомления, `NextRun`): `docs/gameplay-m0-implementation.md`.
 - Подробности систем полёта v7 (автонавигация, «Каскадёр», топливный ребаланс, контракт из хаба):
   `docs/flight-systems-v2.md`.
+- Подробности вылазки, инвентаря и выживания (поле `Expedition`, команды, сейв v2):
+  `docs/expedition-inventory.md`.

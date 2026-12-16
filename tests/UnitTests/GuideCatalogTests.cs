@@ -399,6 +399,14 @@ public sealed class GuideCatalogTests
     [InlineData("Z — скан")]
     [InlineData("отменить заход")]
     [InlineData("Находки")]
+    [InlineData("Рюкзак I")]
+    [InlineData("I — рюкзак")]
+    [InlineData("Фабрикатор")]
+    [InlineData("быстрые слоты")]
+    [InlineData("скафандр")]
+    [InlineData("вылазк")]
+    [InlineData("эвакуаци")]
+    [InlineData("24 ячейки")]
     public void Content_CoversRequiredTopics(string keyword)
     {
         GuideCatalog catalog = GuideCatalog.Default;

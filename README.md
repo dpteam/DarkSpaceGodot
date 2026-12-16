@@ -442,6 +442,7 @@ flowchart LR
 | [`docs/station-hub-fixes.md`](docs/station-hub-fixes.md) | реализовано | пауза в доковом хабе, кооп-аватары, таблички/коллизии, станция в космосе Phase 1 |
 | [`docs/alife-phase1-station.md`](docs/alife-phase1-station.md) | реализовано | A-Life Phase 1 «Живая станция»: CRT-новости, настроение, слухи, «Пока вас не было» |
 | [`docs/inventory-phase0.md`](docs/inventory-phase0.md) | Phase 0 | детерминированное ядро инвентаря/выживания: предметы, слоты/вес, биомы, подарки, крафт, JSON |
+| [`docs/expedition-inventory.md`](docs/expedition-inventory.md) | Phase 1 | вылазка и инвентарь `I`: рюкзак/трюм/фабрикатор, быстрые слоты, скафандр, сбор узлов, продажа, digest v9 и сейв v2 |
 | [`docs/space-curiosities.md`](docs/space-curiosities.md) | Phase 0 | «Диковинки космоса»: 14 аномальных объектов, 8 типов аномальных планет, генератор, журнал открытий |
 | [`docs/weekly-gathering.md`](docs/weekly-gathering.md) | реализовано | «Сходка недели», локальная доска почёта, «Печать признания» в «Полётном листе» |
 | [`docs/ui-transitions.md`](docs/ui-transitions.md) | реализовано | портальные переходы в меню, сетевых панелях/лобби и паузе |
