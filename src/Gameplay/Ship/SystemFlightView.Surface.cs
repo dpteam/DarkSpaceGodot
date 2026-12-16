@@ -33,9 +33,11 @@ public partial class SystemFlightView
     private SurfaceAnchor? _surfaceAnchor;
     private readonly SurfacePresence _surfacePresence = new();
     private int _surfaceBodyIndex = -1;
+    private ulong _surfacePlanetSeed;
     private ulong _surfaceSiteSeed;
     private PlanetType _surfacePlanetType;
     private double _surfaceGravityG;
+    private LandingVisualIdentity? _surfaceVisual;
     private Vector2 _surfaceLookDelta;
     private string _surfaceToast = string.Empty;
     private double _surfaceToastTimer;
@@ -81,7 +83,9 @@ public partial class SystemFlightView
         PlanetData planet = body.Planet;
         bool same = _surfaceLayout is not null
             && _surfaceAnchor is not null
+            && _surfaceVisual is not null
             && _surfaceBodyIndex == landing.BodyIndex
+            && _surfacePlanetSeed == planet.Seed
             && _surfaceSiteSeed == landing.SiteSeed
             && _surfacePlanetType == planet.Type
             && Math.Abs(_surfaceGravityG - landing.SurfaceGravityG) < 1e-9;
@@ -99,20 +103,26 @@ public partial class SystemFlightView
                 landing.SiteSeed,
                 landing.SiteKind);
             double simTime = _lastPresentSnapshot?.SimTime ?? LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0;
+            Vector3D bodyPosition = _model.BodyPosition(landing.BodyIndex, simTime);
             _surfaceAnchor = SurfaceAnchor.Create(
                 landing.BodyIndex,
                 body,
-                _model.BodyPosition(landing.BodyIndex, simTime),
+                bodyPosition,
                 landing);
+            // Направление НА звезду в мировой системе (звезда в начале координат): та же сторона
+            // дня, что у орбитальной 3D-сферы, проецируется в локальный кадр площадки.
+            Vector3D worldToSun = bodyPosition.Length > 1e-12 ? bodyPosition * -1.0 : new Vector3D(0.0, 0.0, 1.0);
+            _surfaceVisual = LandingVisualIdentity.Create(planet, landing, worldToSun, _surfaceAnchor);
             _surfaceBodyIndex = landing.BodyIndex;
+            _surfacePlanetSeed = planet.Seed;
             _surfaceSiteSeed = landing.SiteSeed;
             _surfacePlanetType = planet.Type;
             _surfaceGravityG = landing.SurfaceGravityG;
             _surfacePresence.ResetExploration();
-            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor);
+            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor, _surfaceVisual);
             Log.Info(
                 "SystemFlightView",
-                $"Поверхность построена: тело {landing.BodyIndex}, площадка {landing.SiteSeed}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.");
+                $"Поверхность построена: тело {landing.BodyIndex}, тип {planet.Type}, площадка {landing.SiteSeed}, визуальный сид {_surfaceVisual.VisualSeed}, день {_surfaceVisual.Sun.Daylight01:0.00}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.");
         }
 
         return _surfaceLayout is not null;
