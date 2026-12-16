@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.PlayerEditor;
@@ -47,6 +48,15 @@ public partial class SurfaceWorldView : Node3D
     private const float LavaLightEnergy = 3.0f;
     private const float LavaLightRange = 20.0f;
 
+    // Атмосфера: низкополигональные облака над площадкой и простые линии осадков (без частиц/текстур).
+    // Высоты сцены берутся из данных атмосферы (CloudVisualBaseMeters), число объектов уменьшается на LowSpec.
+    private const float PrecipitationTopMeters = 70.0f;
+    private const float PrecipitationSpanMeters = 90.0f;
+    private const int CloudCountNormal = 26;
+    private const int CloudCountLowSpec = 11;
+    private const int PrecipitationCountNormal = 96;
+    private const int PrecipitationCountLowSpec = 30;
+
     // Дальний план участка: тот же рельеф SurfaceLayout.HeightAt, но с шагом сетки, растянутым
     // от подробной зоны вокруг площадки (±HalfExtentMeters) до горизонта захода/взлёта.
     private const float TerrainOuterExtentMeters = 1600.0f;
@@ -80,6 +90,25 @@ public partial class SurfaceWorldView : Node3D
         public float Life;
     }
 
+    private sealed class CloudBlob
+    {
+        public Node3D Node = null!;
+        public Vector3 Origin;
+        public float Phase;
+        public float Drift;
+    }
+
+    private sealed class PrecipitationDrop
+    {
+        public Vector3 Base;
+        public float OffsetSeconds;
+        public float Speed;
+        public float CycleMeters;
+        public float SwayMeters;
+        public Vector3 Scale;
+        public float TiltRadians;
+    }
+
     private Node3D? _builtRoot;
     private SurfaceLayout? _layout;
     private SurfaceAnchor? _anchor;
@@ -110,6 +139,14 @@ public partial class SurfaceWorldView : Node3D
     private SurfaceFootstepAudio? _footstepAudio;
     private readonly List<StepPuff> _puffs = new();
     private readonly Dictionary<SurfaceGroundKind, StandardMaterial3D> _puffMaterials = new();
+    private readonly List<CloudBlob> _clouds = new();
+    private readonly List<PrecipitationDrop> _drops = new();
+    private Node3D? _cloudRoot;
+    private Node3D? _overcastPlane;
+    private MultiMeshInstance3D? _precipitationNode;
+    private MultiMesh? _precipitationMesh;
+    private ulong _atmosphereSeed;
+    private bool _precipitationReachesSurface;
     private int _puffIndex;
 
     /// <inheritdoc />
@@ -192,6 +229,7 @@ public partial class SurfaceWorldView : Node3D
         _walkPhase = 0f;
         _moveBlend = 0f;
         _surfaceCamera01 = 0.0;
+        ResetAtmosphereVisuals();
 
         _builtRoot = new Node3D { Name = "SurfaceScenery" };
         AddChild(_builtRoot);
@@ -204,11 +242,14 @@ public partial class SurfaceWorldView : Node3D
             (float)identity.Sun.LocalDirection.X,
             (float)identity.Sun.LocalDirection.Y,
             (float)identity.Sun.LocalDirection.Z);
+        _atmosphereSeed = identity.VisualSeed;
         _environment = BuildEnvironment(identity, look);
 
         BuildSun(look);
         BuildTerrain(layout, identity, look);
         BuildLiquid(layout, look);
+        BuildCloudDeck(identity, look);
+        BuildPrecipitation(look);
         BuildPad(look);
         BuildShip(layout);
         BuildPoints(layout, look);
@@ -254,6 +295,19 @@ public partial class SurfaceWorldView : Node3D
         _puffs.Clear();
         _puffMaterials.Clear();
         _crouchBlend = 0.0f;
+        ResetAtmosphereVisuals();
+    }
+
+    /// <summary>Сбрасывает ссылки на облака/осадки при пересоздании или очистке сцены.</summary>
+    private void ResetAtmosphereVisuals()
+    {
+        _cloudRoot = null;
+        _overcastPlane = null;
+        _precipitationNode = null;
+        _precipitationMesh = null;
+        _precipitationReachesSurface = false;
+        _clouds.Clear();
+        _drops.Clear();
     }
 
     /// <summary>
@@ -437,6 +491,8 @@ public partial class SurfaceWorldView : Node3D
             ember.Visible = size > 0.06f;
         }
 
+        AdvanceClouds();
+        AdvancePrecipitation();
         AdvanceStepPuffs((float)Math.Max(0.0, deltaSeconds));
     }
 
@@ -657,7 +713,18 @@ public partial class SurfaceWorldView : Node3D
         float CloudAmount,
         float FogDensity,
         float AmbientEnergy,
-        float SunLightEnergy);
+        float SunLightEnergy,
+        Color CloudColor,
+        float CloudCoverage,
+        float CloudDensity,
+        float CloudOpacity,
+        float CloudBaseMeters,
+        Color PrecipitationColor,
+        int PrecipitationKind,
+        float PrecipitationIntensity,
+        bool PrecipitationReachesSurface,
+        float VisibilityKm,
+        float WindSpeedMps);
 
     /// <summary>
     /// Преобразует производные цвета поверхности из чистого ядра (<see cref="LandingSurfaceLook"/>)
@@ -667,6 +734,7 @@ public partial class SurfaceWorldView : Node3D
     private static SurfaceLook LookFor(LandingVisualIdentity identity)
     {
         LandingSurfaceLook look = identity.Look;
+        LandingAtmosphereLook atmosphere = identity.Atmosphere;
         return new SurfaceLook(
             ToColor(look.Low),
             ToColor(look.Mid),
@@ -684,7 +752,18 @@ public partial class SurfaceWorldView : Node3D
             look.CloudAmount,
             look.FogDensity,
             look.AmbientEnergy,
-            look.SunLightEnergy);
+            look.SunLightEnergy,
+            ToColor(atmosphere.CloudColor),
+            atmosphere.CloudCoverage01,
+            atmosphere.CloudDensity01,
+            atmosphere.CloudOpacity01,
+            atmosphere.CloudVisualBaseMeters,
+            ToColor(atmosphere.PrecipitationColor),
+            (int)atmosphere.Precipitation,
+            atmosphere.PrecipitationIntensity01,
+            atmosphere.PrecipitationReachesSurface,
+            atmosphere.VisibilityKm,
+            atmosphere.WindSpeedMps);
     }
 
     private static Color ToColor(RgbColor color) => PlanetVisuals.ToColor(color);
@@ -696,8 +775,13 @@ public partial class SurfaceWorldView : Node3D
             Shader = GD.Load<Shader>("res://assets/shaders/surface_sky.gdshader"),
         };
         _skyMaterial = skyMaterial;
+        // Цвет горизонта подмешивает облачный слой: кислотная пелена Венеры/пепел вулкана читаются
+        // уже на уровне неба, тонкие водные облака почти не меняют голубой горизонт.
+        Color horizon = look.CloudCoverage > 0.01f && look.CloudDensity > 0.01f
+            ? look.SkyHorizon.Lerp(look.CloudColor, Mathf.Clamp(look.CloudOpacity * 0.35f, 0.0f, 0.50f))
+            : look.SkyHorizon;
         skyMaterial.SetShaderParameter("sky_top", look.SkyTop);
-        skyMaterial.SetShaderParameter("sky_horizon", look.SkyHorizon);
+        skyMaterial.SetShaderParameter("sky_horizon", horizon);
         skyMaterial.SetShaderParameter("ground_color", look.GroundColor);
         skyMaterial.SetShaderParameter("sun_color", look.SunColor);
         skyMaterial.SetShaderParameter("sun_direction", _sunDirection);
@@ -717,9 +801,9 @@ public partial class SurfaceWorldView : Node3D
         {
             BackgroundMode = Godot.Environment.BGMode.Sky,
             Sky = sky,
-            BackgroundColor = look.SkyHorizon,
+            BackgroundColor = horizon,
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = look.SkyHorizon.Lerp(look.SkyTop, 0.35f),
+            AmbientLightColor = horizon.Lerp(look.SkyTop, 0.35f),
             AmbientLightEnergy = look.AmbientEnergy,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,
         };
@@ -751,6 +835,285 @@ public partial class SurfaceWorldView : Node3D
         Vector3 up = Mathf.Abs(target.Y) > 0.98f ? Vector3.Right : Vector3.Up;
         sun.LookAtFromPosition(Vector3.Zero, target, up);
         _builtRoot.AddChild(sun);
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Атмосфера: низкополигональные облака и осадки (без текстур/частиц, LowSpec — меньше объектов)
+    // ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Строит облачный слой над площадкой из данных <see cref="LandingAtmosphereLook"/>: цвет/плотность/
+    /// покрытие/высота основного слоя. Кислотная пелена Венеры и пепел вулкана дают почти сплошной
+    /// потолок, тонкие водные/ледяные облака — редкие низкополигональные блобы. Число блобов зависит
+    /// от LowSpec и покрытия, а не от разрешения экрана.
+    /// </summary>
+    private void BuildCloudDeck(LandingVisualIdentity identity, SurfaceLook look)
+    {
+        if (_builtRoot is null || look.CloudCoverage <= 0.02f || look.CloudDensity <= 0.02f)
+        {
+            return;
+        }
+
+        _cloudRoot = new Node3D { Name = "CloudDeck" };
+        _builtRoot.AddChild(_cloudRoot);
+
+        var material = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = look.CloudColor,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.OpaqueOnly,
+            DisableReceiveShadows = true,
+        };
+        var mesh = new SphereMesh
+        {
+            Radius = 1.0f,
+            Height = 2.0f,
+            RadialSegments = _lowSpec ? 5 : 7,
+            Rings = 2,
+        };
+
+        float fill = Mathf.Clamp(look.CloudCoverage * (0.45f + (0.55f * look.CloudDensity)), 0.0f, 1.0f);
+        int baseCount = _lowSpec ? CloudCountLowSpec : CloudCountNormal;
+        int count = Mathf.Clamp(
+            Mathf.RoundToInt(baseCount * Mathf.Max(0.20f, fill)),
+            _lowSpec ? 4 : 6,
+            baseCount);
+        float alpha = Mathf.Clamp(0.22f + (0.55f * look.CloudOpacity), 0.18f, 0.82f);
+        float baseAltitude = Mathf.Clamp(look.CloudBaseMeters, 340.0f, 950.0f);
+        for (int i = 0; i < count; i++)
+        {
+            float angle = (i * 2.3999632f) + (Hash01(_atmosphereSeed, i, 1) * 0.9f);
+            float radius = 180.0f + (Hash01(_atmosphereSeed, i, 2) * 460.0f);
+            float height = baseAltitude + ((Hash01(_atmosphereSeed, i, 3) - 0.5f) * 80.0f);
+            var wide = 46.0f + (Hash01(_atmosphereSeed, i, 4) * 86.0f);
+            var blob = new MeshInstance3D
+            {
+                Name = $"Cloud{i}",
+                Mesh = mesh,
+                MaterialOverride = material,
+                Position = new Vector3(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius),
+                Scale = new Vector3(wide, 8.0f + (Hash01(_atmosphereSeed, i, 5) * 14.0f), wide * 0.62f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Transparency = 1.0f - alpha,
+            };
+            _cloudRoot.AddChild(blob);
+            _clouds.Add(new CloudBlob
+            {
+                Node = blob,
+                Origin = blob.Position,
+                Phase = Hash01(_atmosphereSeed, i, 6) * 6.2831853f,
+                Drift = 3.0f + (Hash01(_atmosphereSeed, i, 7) * 5.0f),
+            });
+        }
+
+        // Непрозрачный слой (Венера/вулкан, плотность×покрытие ≥ 0.85): сплошной потолок из одной
+        // плоскости — небо и облака читаются как одна пелена, но геометрия остаётся одной.
+        if (look.CloudOpacity >= AtmosphereCloudProfile.OpaqueThreshold)
+        {
+            var ceilingMaterial = new StandardMaterial3D
+            {
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                AlbedoColor = new Color(look.CloudColor.R, look.CloudColor.G, look.CloudColor.B, 0.62f),
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                DisableReceiveShadows = true,
+            };
+            _overcastPlane = new MeshInstance3D
+            {
+                Name = "CloudCeiling",
+                Mesh = new PlaneMesh
+                {
+                    Size = new Vector2(6000.0f, 6000.0f),
+                    SubdivideWidth = 1,
+                    SubdivideDepth = 1,
+                },
+                MaterialOverride = ceilingMaterial,
+                Position = new Vector3(0.0f, baseAltitude + 110.0f, 0.0f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            _cloudRoot.AddChild(_overcastPlane);
+        }
+    }
+
+    /// <summary>
+    /// Строит простые визуальные осадки по данным атмосферы: кислотный/водный/метановый дождь —
+    /// тонкие вытянутые линии, снег — хлопья, пеплопад — медленные тёмные частицы. Один
+    /// <see cref="MultiMesh"/> на всю сцену; число линий зависит от интенсивности и LowSpec.
+    /// На Венере (кислота испаряется) линии гаснут выше поверхности.
+    /// </summary>
+    private void BuildPrecipitation(SurfaceLook look)
+    {
+        if (_builtRoot is null
+            || look.PrecipitationKind == (int)AtmospherePrecipitationKind.None
+            || look.PrecipitationIntensity < 0.04f)
+        {
+            return;
+        }
+
+        var kind = (AtmospherePrecipitationKind)look.PrecipitationKind;
+        int baseCount = _lowSpec ? PrecipitationCountLowSpec : PrecipitationCountNormal;
+        int count = Mathf.Clamp(
+            Mathf.RoundToInt(baseCount * Mathf.Clamp(look.PrecipitationIntensity, 0.05f, 1.0f)),
+            6,
+            baseCount);
+
+        float speed;
+        float cycle;
+        float sway;
+        Vector3 scale;
+        float alpha;
+        switch (kind)
+        {
+            case AtmospherePrecipitationKind.AcidRain:
+                speed = 26.0f;
+                cycle = 72.0f;
+                sway = 0.0f;
+                scale = new Vector3(0.055f, 1.45f, 0.055f);
+                alpha = 0.80f;
+                break;
+            case AtmospherePrecipitationKind.MethaneRain:
+                speed = 15.0f;
+                cycle = 72.0f;
+                sway = 0.0f;
+                scale = new Vector3(0.050f, 0.95f, 0.050f);
+                alpha = 0.66f;
+                break;
+            case AtmospherePrecipitationKind.Snow:
+                speed = 1.9f;
+                cycle = 72.0f;
+                sway = 1.6f;
+                scale = new Vector3(0.11f, 0.11f, 0.11f);
+                alpha = 0.85f;
+                break;
+            case AtmospherePrecipitationKind.AshFall:
+                speed = 2.7f;
+                cycle = 72.0f;
+                sway = 2.2f;
+                scale = new Vector3(0.15f, 0.15f, 0.15f);
+                alpha = 0.88f;
+                break;
+            default:
+                speed = 19.0f;
+                cycle = 72.0f;
+                sway = 0.0f;
+                scale = new Vector3(0.040f, 1.0f, 0.040f);
+                alpha = 0.62f;
+                break;
+        }
+
+        float tilt = Mathf.Clamp(look.WindSpeedMps / 90.0f, 0.0f, 0.45f);
+        var material = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(
+                look.PrecipitationColor.R,
+                look.PrecipitationColor.G,
+                look.PrecipitationColor.B,
+                alpha),
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableReceiveShadows = true,
+        };
+
+        _precipitationMesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = false,
+            Mesh = new BoxMesh { Size = Vector3.One },
+            InstanceCount = count,
+        };
+        _precipitationNode = new MultiMeshInstance3D
+        {
+            Name = "Precipitation",
+            Multimesh = _precipitationMesh,
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _builtRoot.AddChild(_precipitationNode);
+        _precipitationReachesSurface = look.PrecipitationReachesSurface;
+        _drops.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            var drop = new PrecipitationDrop
+            {
+                Base = new Vector3(
+                    (Hash01(_atmosphereSeed, i, 11) - 0.5f) * PrecipitationSpanMeters,
+                    0.0f,
+                    (Hash01(_atmosphereSeed, i, 12) - 0.5f) * PrecipitationSpanMeters),
+                OffsetSeconds = Hash01(_atmosphereSeed, i, 13) * cycle,
+                Speed = speed * (0.85f + (Hash01(_atmosphereSeed, i, 14) * 0.3f)),
+                CycleMeters = cycle + (Hash01(_atmosphereSeed, i, 15) * 8.0f),
+                SwayMeters = sway,
+                Scale = scale,
+                TiltRadians = tilt,
+            };
+            _drops.Add(drop);
+            _precipitationMesh.SetInstanceTransform(i, HiddenTransform);
+        }
+    }
+
+    /// <summary>Прячет экземпляр MultiMesh (нулевой базис) без удаления из списка.</summary>
+    private static Transform3D HiddenTransform => new(new Basis(Vector3.Zero, Vector3.Zero, Vector3.Zero), Vector3.Zero);
+
+    /// <summary>Медленный дрейф облачных блобов (детерминированно от модельного времени).</summary>
+    private void AdvanceClouds()
+    {
+        for (int i = 0; i < _clouds.Count; i++)
+        {
+            CloudBlob cloud = _clouds[i];
+            if (!IsInstanceValid(cloud.Node))
+            {
+                continue;
+            }
+
+            float sway = Mathf.Sin((_animTime * 0.05f) + cloud.Phase) * cloud.Drift;
+            float along = Mathf.Cos((_animTime * 0.037f) + cloud.Phase) * cloud.Drift * 0.6f;
+            cloud.Node.Position = cloud.Origin + new Vector3(sway, 0.0f, along);
+        }
+    }
+
+    /// <summary>Падение осадков: линии/хлопья/пепел в одном MultiMesh, с обрывом выше поверхности там,
+    /// где осадки испаряются (Венера). Детерминированно от времени, без частиц и аллокаций на кадр.</summary>
+    private void AdvancePrecipitation()
+    {
+        if (_precipitationMesh is null || _precipitationNode is null || !IsInstanceValid(_precipitationNode))
+        {
+            return;
+        }
+
+        int count = Math.Min(_drops.Count, _precipitationMesh.InstanceCount);
+        for (int i = 0; i < count; i++)
+        {
+            PrecipitationDrop drop = _drops[i];
+            float fallen = Mathf.PosMod((_animTime * drop.Speed) + drop.OffsetSeconds, drop.CycleMeters);
+            float y = PrecipitationTopMeters - fallen;
+            if (!_precipitationReachesSurface && y < 26.0f)
+            {
+                _precipitationMesh.SetInstanceTransform(i, HiddenTransform);
+                continue;
+            }
+
+            float sway = drop.SwayMeters > 0.0f
+                ? Mathf.Sin((_animTime * 0.7f) + (i * 1.7f)) * drop.SwayMeters
+                : 0.0f;
+            var origin = new Vector3(drop.Base.X + sway, Mathf.Max(0.0f, y), drop.Base.Z);
+            var basis = new Basis(Vector3.Right, drop.TiltRadians).Scaled(drop.Scale);
+            _precipitationMesh.SetInstanceTransform(i, new Transform3D(basis, origin));
+        }
+    }
+
+    /// <summary>Детерминированный хэш [0, 1) для раскладки облаков/осадков (без Random и времени).</summary>
+    private static float Hash01(ulong seed, int index, int salt)
+    {
+        ulong x = seed + (ulong)(uint)index * 0x9E3779B97F4A7C15UL + (ulong)(uint)salt * 0xD1B54A32D192ED03UL;
+        x ^= x >> 30;
+        x *= 0xBF58476D1CE4E5B9UL;
+        x ^= x >> 27;
+        x *= 0x94D049BB133111EBUL;
+        x ^= x >> 31;
+        return (x >> 40) * (1.0f / 16777216.0f);
     }
 
     // ----------------------------------------------------------------------------------------

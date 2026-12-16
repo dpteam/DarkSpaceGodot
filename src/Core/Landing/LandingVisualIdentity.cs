@@ -1,4 +1,5 @@
 using System;
+using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
@@ -169,6 +170,13 @@ public readonly record struct LandingSurfaceLook(
     RgbColor Haze,
     RgbColor EntryHeatColor)
 {
+    /// <summary>
+    /// Атмосферный паспорт планеты (состав, небо оптики, облака, опасности), из которого выведены
+    /// небо/дымка/облачность. Пустое значение — облик только из палитры (совместимость 3-аргументного
+    /// <see cref="From(PlanetPalette, LandingBiome, SurfaceSun)"/>).
+    /// </summary>
+    public LandingAtmosphereLook Atmosphere { get; init; } = LandingAtmosphereLook.Empty;
+
     /// <summary>Относительная яркость цвета (0..1) — для тестов и подсказок HUD.</summary>
     /// <param name="color">Цвет.</param>
     public static float Luminance(RgbColor color) => (0.299f * color.R) + (0.587f * color.G) + (0.114f * color.B);
@@ -297,6 +305,127 @@ public readonly record struct LandingSurfaceLook(
             Haze: haze,
             EntryHeatColor: entryHeatColor);
     }
+
+    /// <summary>
+    /// Строит визуальный облик поверхности с учётом состава атмосферы: небо/горизонт/закат/дымка —
+    /// из <see cref="LandingAtmosphereLook"/> (оптика Венеры/Титана/Марса/льда/вулкана), облачность —
+    /// из покрытия/плотности облачного слоя, прямой свет — с затенением дымкой. Рельеф, акцент и
+    /// свечение остаются из палитры; при вакууме возвращается чисто палитровый облик.
+    /// Детерминирован и не зависит от фазы посадки.
+    /// </summary>
+    /// <param name="palette">Палитра планеты.</param>
+    /// <param name="biome">Биом площадки.</param>
+    /// <param name="sun">Сторона дня в локальном кадре.</param>
+    /// <param name="atmosphere">Атмосферный паспорт планеты.</param>
+    public static LandingSurfaceLook From(
+        PlanetPalette palette,
+        LandingBiome biome,
+        SurfaceSun sun,
+        LandingAtmosphereLook atmosphere)
+    {
+        LandingSurfaceLook look = From(palette, biome, sun);
+        if (!atmosphere.HasAtmosphere)
+        {
+            // Вакуум: облаков и дымки нет, звёзды видны максимально (палитровый облик рельефа/неба
+            // остаётся прежним). CloudAmount палитры исторически ненулевой — здесь он честно нулевой.
+            return look with
+            {
+                CloudAmount = 0.0f,
+                StarDensity = Math.Max(look.StarDensity, 0.85f),
+                FogDensity = 0.0035f,
+                Atmosphere = atmosphere,
+            };
+        }
+
+        float day = (float)sun.Daylight01;
+        // Пыль/пепел/фотодымка рассеивают свет сами: у «марсианского» мира пылевое облако
+        // перекрывает голубой рэлей и даёт охристый горизонт, у вулкана — серо-пепельный,
+        // у хлорного — жёлто-зелёный. Такие миры берут оттенок основного аэрозоля, а не палитры.
+        bool particulate = atmosphere.CloudKind is AtmosphereCloudType.Dust
+            or AtmosphereCloudType.VolcanicAsh
+            or AtmosphereCloudType.MetalSilicate
+            or AtmosphereCloudType.PhotochemicalHaze;
+        RgbColor skyTop;
+        RgbColor skyHorizon;
+        if (atmosphere.CloudKind == AtmosphereCloudType.VolcanicAsh)
+        {
+            // Вулкан: тёмное пепельное небо, но у горизонта остаётся багровое зарево раскалённой
+            // лавы из палитры (не превращаем мир в ровную серую пелену).
+            RgbColor ash = atmosphere.CloudColor;
+            skyTop = atmosphere.SkyTopFor(sun).Lerp(ash, 0.55f);
+            skyHorizon = atmosphere.SkyHorizonFor(sun).Lerp(ash, 0.45f).Lerp(look.SkyHorizon, 0.40f);
+        }
+        else if (particulate)
+        {
+            RgbColor dustColor = atmosphere.CloudColor;
+            skyTop = atmosphere.SkyTopFor(sun).Lerp(dustColor, 0.72f);
+            skyHorizon = atmosphere.SkyHorizonFor(sun).Lerp(dustColor, 0.80f);
+        }
+        else
+        {
+            RgbColor paletteTop = look.SkyTop;
+            RgbColor paletteHorizon = look.SkyHorizon;
+            skyTop = atmosphere.SkyTopFor(sun).Lerp(paletteTop, (0.16f * (1.0f - day)) + 0.28f);
+            skyHorizon = atmosphere.SkyHorizonFor(sun).Lerp(paletteHorizon, (0.14f * (1.0f - day)) + 0.28f);
+        }
+        // Дымка: оптический оттенок газа/аэрозоля, подмешанный к горизонту (чтобы тонкая ледяная
+        // атмосфера не становилась «оранжевой» от тёплого оттенка микропримесей) и к палитре.
+        RgbColor fog = atmosphere.HazeFor(sun).Lerp(skyHorizon, 0.30f).Lerp(look.Fog, 0.25f);
+        RgbColor groundColor = fog.Darkened(0.40f);
+
+        // Видимость → плотность дымки рельефа: 500 км (вакуум) ≈ 0.0035, 50 км ≈ 0.0045,
+        // 1 км ≈ 0.011, 0.3 км и меньше ≈ 0.02…0.035. Верхняя граница не «съедает» площадку.
+        float visibility = Math.Max(0.30f, atmosphere.VisibilityKm);
+        float fogDensity = Math.Clamp(
+            0.0035f + (0.008f / MathF.Pow(visibility, 0.6f)),
+            0.0035f,
+            0.035f);
+
+        // Облачность: покрытие неба × плотность слоя. Непрозрачная пелена Венеры/пепла заливает небо,
+        // а «90 % тонких водных облаков» не превращают ясный день в сплошной белый потолок:
+        // неполные слои визуально разрежаются, LowSpec уменьшает число облачных блобов отдельно.
+        float cloudCoverage = atmosphere.CloudCoverage01;
+        if (atmosphere.CloudOpacity01 < 0.85f)
+        {
+            cloudCoverage *= 0.72f;
+        }
+
+        float cloudDensity = Math.Max(0.10f, atmosphere.CloudDensity01);
+        float cloudAmount = Math.Clamp(
+            cloudCoverage * (0.45f + (0.55f * cloudDensity)),
+            0.0f,
+            0.90f);
+
+        // Дымка/пепел гасят прямой солнечный свет (Венера/вулкан), но не заливают сцену светом.
+        float dimming = atmosphere.SunDimming01;
+        RgbColor sunColor = look.SunColor.Lerp(atmosphere.Haze, dimming * 0.45f);
+        RgbColor sunLightColor = look.SunLightColor.Lerp(atmosphere.Haze, dimming * 0.35f);
+        float sunLightEnergy = look.SunLightEnergy * (1.0f - (0.55f * dimming));
+
+        return new LandingSurfaceLook(
+            look.Low,
+            look.Mid,
+            look.High,
+            look.Accent,
+            look.Emissive,
+            look.EmissiveStrength,
+            skyTop,
+            skyHorizon,
+            fog,
+            groundColor,
+            sunColor,
+            sunLightColor,
+            look.StarDensity,
+            cloudAmount,
+            fogDensity,
+            look.AmbientEnergy,
+            sunLightEnergy,
+            atmosphere.HazeFor(sun),
+            look.EntryHeatColor)
+        {
+            Atmosphere = atmosphere,
+        };
+    }
 }
 
 /// <summary>
@@ -335,6 +464,13 @@ public sealed record LandingVisualIdentity(
     SurfaceSun Sun,
     LandingSurfaceLook Look)
 {
+    /// <summary>
+    /// Атмосферный паспорт планеты: состав, цвет неба/горизонта/заката из оптики, облака, осадки,
+    /// токсичность/коррозия/парник/радиация и требования к защите. Выводится детерминированно от
+    /// сида/типа/биома и одинаков на всех стадиях посадки (read-only данные представления).
+    /// </summary>
+    public LandingAtmosphereLook Atmosphere { get; init; } = LandingAtmosphereLook.Empty;
+
     /// <summary>Метка канонического сида визуала посадки.</summary>
     public const string VisualSeedTag = "landing-visual-v1";
 
@@ -359,6 +495,7 @@ public sealed record LandingVisualIdentity(
     /// <param name="worldToSun">Мировое направление НА звезду; при нулевом векторе берётся запасное.</param>
     /// <param name="anchor">Мировой якорь площадки; может быть <see langword="null"/>.</param>
     /// <param name="bodyIndex">Индекс тела (или −1).</param>
+    /// <param name="atmosphere">Готовый атмосферный паспорт (для тестов/переиспользования); при <see langword="null"/> генерируется.</param>
     public static LandingVisualIdentity Create(
         PlanetType type,
         ulong planetSeed,
@@ -366,7 +503,8 @@ public sealed record LandingVisualIdentity(
         LandingSiteKind siteKind,
         Vector3D worldToSun,
         SurfaceAnchor? anchor = null,
-        int bodyIndex = -1)
+        int bodyIndex = -1,
+        LandingAtmosphereLook? atmosphere = null)
     {
         LandingBiome biome = BiomeFor(type);
         LandingTerrainVisual terrainVisual = TerrainVisualFor(type);
@@ -380,7 +518,9 @@ public sealed record LandingVisualIdentity(
         double skySeed01 = ((visualSeed >> 24) % 100000UL) / 100000.0;
         double terrainSeed01 = ((visualSeed >> 41) % 100000UL) / 100000.0;
         SurfaceSun sun = SurfaceSun.Resolve(worldToSun, anchor);
-        LandingSurfaceLook look = LandingSurfaceLook.From(palette, biome, sun);
+        LandingAtmosphereLook atmosphereLook = atmosphere
+            ?? LandingAtmosphereLook.Generate(planetSeed, type, biome);
+        LandingSurfaceLook look = LandingSurfaceLook.From(palette, biome, sun, atmosphereLook);
         return new LandingVisualIdentity(
             bodyIndex,
             type,
@@ -395,7 +535,10 @@ public sealed record LandingVisualIdentity(
             skySeed01,
             terrainSeed01,
             sun,
-            look);
+            look)
+        {
+            Atmosphere = atmosphereLook,
+        };
     }
 
     /// <summary>Биом по типу планеты (газовые гиганты не сажаются и трактуются как каменистые).</summary>

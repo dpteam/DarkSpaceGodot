@@ -134,9 +134,11 @@ public partial class SystemFlightView
             _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
             _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor, _surfaceVisual);
+            LandingAtmosphereLook atmosphere = _surfaceVisual.Atmosphere;
             Log.Info(
                 "SystemFlightView",
-                $"Поверхность построена: тело {landing.BodyIndex}, тип {planet.Type}, площадка {landing.SiteSeed}, визуальный сид {_surfaceVisual.VisualSeed}, день {_surfaceVisual.Sun.Daylight01:0.00}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.");
+                $"Поверхность построена: тело {landing.BodyIndex}, тип {planet.Type}, площадка {landing.SiteSeed}, визуальный сид {_surfaceVisual.VisualSeed}, день {_surfaceVisual.Sun.Daylight01:0.00}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.; "
+                + $"атмосфера {atmosphere.Preset}: {atmosphere.CompositionCode} · {atmosphere.SurfacePressureKPa:0.##} кПа · {atmosphere.SurfaceTemperatureC:0.#} °C · облака {atmosphere.CloudKind} (покрытие {atmosphere.CloudCoverage01:0.00}), видимость {atmosphere.VisibilityKm:0.0} км, осадки {atmosphere.Precipitation}.");
         }
 
         return _surfaceLayout is not null;
@@ -353,6 +355,10 @@ public partial class SystemFlightView
             + SurfaceHudFormatter.Prompt("у люка — вернуться", InputAction.UiInteract, Controls.HintDevice, Controls.AsciiFallback)
             + " · " + SurfaceHudFormatter.Prompt("вид", InputAction.SurfaceView, Controls.HintDevice, Controls.AsciiFallback)
             + " · " + SurfaceHudFormatter.Prompt("покачивание", InputAction.SurfaceHeadBob, Controls.HintDevice, Controls.AsciiFallback);
+        if (_surfaceVisual is { } walkVisual && LandingAtmosphereHud.IsDangerous(walkVisual.Atmosphere))
+        {
+            _surfaceToast += " " + LandingAtmosphereHud.ShortWarning(walkVisual.Atmosphere);
+        }
         _surfaceToastTimer = SurfaceToastSeconds;
         _surfaceWorld.ResetWalkCamera();
         foreach (SurfacePointOfInterest point in _surfaceLayout.Points)
@@ -710,6 +716,7 @@ public partial class SystemFlightView
         WalkerSnapshot walker = expedition.Walker;
         _surfaceHud.Expedition = expedition;
         _surfaceHud.Site = _surfaceLayout;
+        _surfaceHud.Atmosphere = _surfaceVisual?.Atmosphere;
         _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
         _surfaceHud.PackHint = Controls.HintDevice == InputDeviceKind.KeyboardMouse
             ? "[I] Рюкзак   [1–4] Быстрые слоты"

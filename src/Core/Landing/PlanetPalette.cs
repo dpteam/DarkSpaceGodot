@@ -54,6 +54,12 @@ public readonly record struct RgbColor(float R, float G, float B)
 /// <param name="Clouds">Плотность облаков [0, 1].</param>
 /// <param name="Emissive">Сила собственного свечения [0, 1].</param>
 /// <param name="EmissiveColor">Цвет собственного свечения.</param>
+/// <remarks>
+/// Цвета палитры остаются функцией только типа планеты (исторические константы). Детерминированная
+/// химия атмосферы добавляется отдельным слотом <see cref="AtmosphereLook"/> через
+/// <see cref="PlanetPalettes.WithAtmosphere(PlanetType, ulong)"/>; <see cref="PlanetPalettes.For(PlanetType)"/>
+/// оставлен без изменений для совместимости палитр/сидов.
+/// </remarks>
 public readonly record struct PlanetPalette(
     RgbColor Deep,
     RgbColor Land,
@@ -64,7 +70,11 @@ public readonly record struct PlanetPalette(
     float SeaLevel,
     float Clouds,
     float Emissive,
-    RgbColor EmissiveColor);
+    RgbColor EmissiveColor)
+{
+    /// <summary>Детерминированная химия атмосферы планеты (состав, небо, облака, опасности) или пустое значение.</summary>
+    public LandingAtmosphereLook AtmosphereLook { get; init; } = LandingAtmosphereLook.Empty;
+}
 
 /// <summary>
 /// Детерминированные палитры типов планет. Значения совпадают с историческими константами
@@ -110,4 +120,18 @@ public static class PlanetPalettes
             new RgbColor(0.10f, 0.10f, 0.12f), new RgbColor(0.40f, 0.38f, 0.35f), new RgbColor(0.65f, 0.63f, 0.60f),
             new RgbColor(0.40f, 0.60f, 0.90f), false, false, 0.5f, 0.10f, 0.0f, RgbColor.Black),
     };
+
+    /// <summary>
+    /// Палитра типа планеты с детерминированным атмосферным паспортом от сида планеты.
+    /// Цвета при этом те же, что у <see cref="For(PlanetType)"/>: химия добавляется аддитивно и не
+    /// меняет исторические палитры/сиды визуала.
+    /// </summary>
+    /// <param name="type">Тип планеты.</param>
+    /// <param name="planetSeed">Сид планеты.</param>
+    /// <returns>Палитра планеты с заполненным <see cref="PlanetPalette.AtmosphereLook"/>.</returns>
+    public static PlanetPalette WithAtmosphere(PlanetType type, ulong planetSeed)
+        => For(type) with
+        {
+            AtmosphereLook = LandingAtmosphereLook.Generate(planetSeed, type, LandingVisualIdentity.BiomeFor(type)),
+        };
 }

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using DarkSpace.Core.Inventory;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
 using Godot;
@@ -22,6 +23,7 @@ public partial class SurfaceHudOverlay : Control
     private static readonly Color ColAmber = new(1.0f, 0.74f, 0.30f);
     private static readonly Color ColHudText = new(0.80f, 0.88f, 0.95f);
     private static readonly Color ColTextDim = new(0.56f, 0.68f, 0.84f);
+    private static readonly Color ColDanger = new(1.0f, 0.42f, 0.32f);
     private static readonly Color ColDark = new(0.012f, 0.016f, 0.035f);
 
     /// <summary>Активен ли HUD прогулки (в кокпите/полёте скрыт).</summary>
@@ -68,6 +70,12 @@ public partial class SurfaceHudOverlay : Control
 
     /// <summary>Строка режима обзора/скрытности («ВИД: 1-е лицо · КРАДЁШСЯ · шум 4 м · лёд»).</summary>
     public string StealthLine { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Атмосферный паспорт планеты (состав/опасности/жара/радиация) для строк среды и предупреждений;
+    /// <see langword="null"/> — строки не рисуются (старые снимки/локальный стенд без атмосферы).
+    /// </summary>
+    public LandingAtmosphereLook? Atmosphere { get; set; }
 
     /// <summary>Крадётся ли игрок (подсветка индикатора шума).</summary>
     public bool Sneaking { get; set; }
@@ -117,6 +125,7 @@ public partial class SurfaceHudOverlay : Control
 
         DrawStatus(font);
         DrawStealth(font);
+        DrawAtmosphere(font);
         DrawTopRight(font);
         if (Expedition is { Outside: true } expedition && Site is not null)
         {
@@ -201,6 +210,110 @@ public partial class SurfaceHudOverlay : Control
             DrawRect(new Rect2(8.0f, 82.0f, boxW, 2.0f), WithA(ColAmber, 0.20f));
             DrawRect(new Rect2(8.0f, 82.0f, fill, 2.0f), WithA(ColAmber, 0.85f));
         }
+    }
+
+    /// <summary>
+    /// Строки среды/опасностей: состав и давление, класс токсичности и индексы, требования к фильтрам
+    /// и «Конвертеру воздуха», температура/парник, радиационный фон и погода. Все значения — из
+    /// чистого <see cref="LandingAtmosphereLook"/> (без изменения снимка мира), форматирование —
+    /// <see cref="LandingAtmosphereHud"/>. Длинные строки переносятся по ширине, чтобы не залезать
+    /// под локатор находок.
+    /// </summary>
+    private void DrawAtmosphere(Font font)
+    {
+        if (Atmosphere is not { } atmosphere)
+        {
+            return;
+        }
+
+        bool danger = LandingAtmosphereHud.IsDangerous(atmosphere);
+        string[] logical =
+        {
+            LandingAtmosphereHud.EnvironmentLine(atmosphere),
+            LandingAtmosphereHud.HazardLine(atmosphere),
+            LandingAtmosphereHud.RequirementsLine(atmosphere),
+            LandingAtmosphereHud.ThermalLine(atmosphere),
+            atmosphere.HasAtmosphere
+                ? LandingAtmosphereHud.RadiationLine(atmosphere) + " · " + LandingAtmosphereHud.WeatherLine(atmosphere)
+                : LandingAtmosphereHud.RadiationLine(atmosphere),
+        };
+        Color[] palette =
+        {
+            ColCyanBright,
+            danger ? ColDanger : ColHudText,
+            danger ? ColAmber : ColTextDim,
+            atmosphere.IsHot ? ColAmber : ColHudText,
+            ColTextDim,
+        };
+
+        const float left = 8.0f;
+        const float top = 88.0f;
+        const float maxWidth = 498.0f;
+        const int fontSize = 8;
+        const float lineHeight = 10.0f;
+        var lines = new List<string>();
+        var colors = new List<Color>();
+        for (int i = 0; i < logical.Length; i++)
+        {
+            foreach (string wrapped in WrapAtmosphereText(font, logical[i], fontSize, maxWidth - 14.0f))
+            {
+                lines.Add(wrapped);
+                colors.Add(palette[i]);
+            }
+        }
+
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        float boxWidth = 0.0f;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            boxWidth = Mathf.Max(boxWidth, font.GetStringSize(lines[i], HorizontalAlignment.Left, -1.0f, fontSize).X);
+        }
+
+        boxWidth = Mathf.Ceil((Mathf.Min(boxWidth, maxWidth - 14.0f) + 14.0f) * 0.5f) * 2.0f;
+        float boxHeight = (lines.Count * lineHeight) + 7.0f;
+        DrawRect(new Rect2(left, top, boxWidth, boxHeight), new Color(0.012f, 0.02f, 0.045f, 0.58f));
+        Color border = danger ? WithA(ColDanger, 0.55f) : WithA(ColCyan, 0.38f);
+        DrawRect(new Rect2(left, top, boxWidth, 1.0f), border);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            DrawText(font, left + 7.0f, top + 10.5f + (i * lineHeight), lines[i], fontSize, colors[i]);
+        }
+    }
+
+    private static List<string> WrapAtmosphereText(Font font, string text, int fontSize, float maxWidth)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrEmpty(text))
+        {
+            return result;
+        }
+
+        string[] words = text.Split(' ');
+        string current = string.Empty;
+        for (int i = 0; i < words.Length; i++)
+        {
+            string candidate = current.Length == 0 ? words[i] : current + " " + words[i];
+            if (current.Length > 0 && font.GetStringSize(candidate, HorizontalAlignment.Left, -1.0f, fontSize).X > maxWidth)
+            {
+                result.Add(current);
+                current = words[i];
+            }
+            else
+            {
+                current = candidate;
+            }
+        }
+
+        if (current.Length > 0)
+        {
+            result.Add(current);
+        }
+
+        return result;
     }
 
     private void DrawSuit(Font font, ExpeditionSnapshot expedition)
