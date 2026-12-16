@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Atmosphere;
+using DarkSpace.Core.Atmosphere.Storms;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.PlayerEditor;
@@ -159,6 +160,8 @@ public partial class SurfaceWorldView : Node3D
     private ulong _atmosphereSeed;
     private bool _precipitationReachesSurface;
     private int _puffIndex;
+    private StormSkyDeck? _stormDeck;
+    private StormProfile _stormProfile;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -180,6 +183,18 @@ public partial class SurfaceWorldView : Node3D
 
     /// <summary>Окружение (небо/свет/туман) для поверхности; подменяется в общем WorldEnvironment полёта.</summary>
     public Godot.Environment? Environment => _environment;
+
+    /// <summary>Профиль грозы текущего участка (или <see cref="StormProfile.None"/>): данные для HUD/QA.</summary>
+    public StormProfile StormProfile => _stormProfile;
+
+    /// <summary>Состояние грозы для HUD (профиль, вспышка, последний удар); вне грозы — пустое.</summary>
+    public StormHudState StormState
+        => _stormDeck is not null && IsInstanceValid(_stormDeck)
+            ? _stormDeck.State
+            : new StormHudState(_stormProfile, 0.0f, null, 0.0);
+
+    /// <summary>Узел грозы участка (облака/молнии/гром) или <see langword="null"/> вне грозы — для QA/логов.</summary>
+    public StormSkyDeck? StormDeck => _stormDeck;
 
     /// <summary>Цвет акцента биома (для HUD/подсветки).</summary>
     public Color AccentColor => _crystalColor;
@@ -256,6 +271,7 @@ public partial class SurfaceWorldView : Node3D
             (float)identity.Sun.LocalDirection.Y,
             (float)identity.Sun.LocalDirection.Z);
         _atmosphereSeed = identity.VisualSeed;
+        _stormProfile = StormModel.Derive(identity.Atmosphere, identity.VisualSeed);
         _environment = BuildEnvironment(identity, look);
 
         BuildSun(look);
@@ -263,6 +279,7 @@ public partial class SurfaceWorldView : Node3D
         BuildLiquid(layout, look);
         BuildCloudDeck(identity, look);
         BuildPrecipitation(look);
+        BuildStormDeck(identity, look);
         BuildPad(look);
         BuildShip(layout);
         BuildPoints(layout, look);
@@ -314,9 +331,12 @@ public partial class SurfaceWorldView : Node3D
         ResetAtmosphereVisuals();
     }
 
-    /// <summary>Сбрасывает ссылки на облака/осадки при пересоздании или очистке сцены.</summary>
+    /// <summary>Сбрасывает ссылки на облака/осадки/грозу при пересоздании или очистке сцены.</summary>
     private void ResetAtmosphereVisuals()
     {
+        _stormDeck?.Clear();
+        _stormDeck = null;
+        _stormProfile = StormProfile.None;
         _cloudRoot = null;
         _overcastPlane = null;
         _precipitationNode = null;
@@ -522,6 +542,7 @@ public partial class SurfaceWorldView : Node3D
 
         AdvanceClouds();
         AdvancePrecipitation();
+        _stormDeck?.Advance(simTime, deltaSeconds);
         AdvanceStepPuffs((float)Math.Max(0.0, deltaSeconds));
     }
 
@@ -923,6 +944,14 @@ public partial class SurfaceWorldView : Node3D
             return;
         }
 
+        // Активная гроза рисует облака объёмным штормовым слоем (StormSkyDeck): низкополигональные
+        // блобы и плоскость-потолок в этом случае не дублируют слой. Для ясной погоды, дождя без
+        // грозы и «тихих» облаков прежний низкополигональный CloudDeck остаётся как был.
+        if (_stormProfile.IsActive)
+        {
+            return;
+        }
+
         _cloudRoot = new Node3D { Name = "CloudDeck" };
         _builtRoot.AddChild(_cloudRoot);
 
@@ -1121,6 +1150,37 @@ public partial class SurfaceWorldView : Node3D
             _drops.Add(drop);
             _precipitationMesh.SetInstanceTransform(i, HiddenTransform);
         }
+    }
+
+    /// <summary>
+    /// Строит грозу над площадкой по составу атмосферы: объёмный штормовой слой, процедурные
+    /// разряды, вспышку-свет и гром (<see cref="StormSkyDeck"/>). В вакууме, ясную погоду и на
+    /// «тихих» облаках профиль равен <see cref="StormProfile.None"/> — ничего не добавляется.
+    /// Осадки (<see cref="BuildPrecipitation"/>) остаются на месте; низкополигональный облачный
+    /// слой при активной грозе не строится — его заменяет объёмный штормовой слой.
+    /// </summary>
+    private void BuildStormDeck(LandingVisualIdentity identity, SurfaceLook look)
+    {
+        if (_builtRoot is null)
+        {
+            return;
+        }
+
+        if (!_stormProfile.IsActive)
+        {
+            return;
+        }
+
+        _stormDeck = new StormSkyDeck { Name = "StormDeck" };
+        _builtRoot.AddChild(_stormDeck);
+        _stormDeck.Build(
+            _stormProfile,
+            identity.VisualSeed,
+            _lowSpec,
+            look.SkyHorizon,
+            look.SunLightColor,
+            _sunDirection,
+            look.SunLightEnergy);
     }
 
     /// <summary>Прячет экземпляр MultiMesh (нулевой базис) без удаления из списка.</summary>

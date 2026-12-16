@@ -777,6 +777,7 @@ public partial class SystemFlightView
         _surfaceHud.Expedition = expedition;
         _surfaceHud.Site = _surfaceLayout;
         _surfaceHud.Atmosphere = _surfaceVisual?.Atmosphere;
+        _surfaceHud.Storm = _surfaceWorld.StormState;
         _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
         _surfaceHud.PackHint = Controls.HintDevice == InputDeviceKind.KeyboardMouse
             ? "[I] Рюкзак   [1–4] Быстрые слоты"
