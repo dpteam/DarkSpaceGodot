@@ -44,6 +44,7 @@ public partial class MainMenu : Control
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private const string WeeklyPanelScene = "res://src/UI/Menus/WeeklyGatheringPanel.tscn";
     private const string WhatsNewPanelScene = "res://src/UI/Menus/WhatsNewPanel.tscn";
+    private const string PlayerEditorPanelScene = "res://src/UI/Menus/PlayerEditorPanel.tscn";
     private const string VersionSettingName = "application/config/version";
     private const int WhatsNewPageScrollSteps = 8;
 
@@ -75,10 +76,12 @@ public partial class MainMenu : Control
     private GuidePanel _guidePanel = null!;
     private WeeklyGatheringPanel _weeklyPanel = null!;
     private WhatsNewPanel _whatsNewPanel = null!;
+    private PlayerEditorPanel _playerEditorPanel = null!;
     private WarpOverlay _warp = null!;
     private Button _continueButton = null!;
     private Button _multiplayerButton = null!;
     private Button _weeklyButton = null!;
+    private Button _playerEditorButton = null!;
     private Button _settingsButton = null!;
     private Button _whatsNewButton = null!;
     private Label _versionLabel = null!;
@@ -127,6 +130,7 @@ public partial class MainMenu : Control
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
         _multiplayerButton = GetNode<Button>("Layout/Menu/MultiplayerButton");
         _weeklyButton = GetNode<Button>("Layout/Menu/WeeklyButton");
+        _playerEditorButton = GetNode<Button>("Layout/Menu/PlayerEditorButton");
         _settingsButton = GetNode<Button>("Layout/Menu/SettingsButton");
         _whatsNewButton = GetNode<Button>("Layout/Menu/WhatsNewButton");
         _versionLabel = GetNode<Label>("VersionLabel");
@@ -154,6 +158,11 @@ public partial class MainMenu : Control
         _whatsNewPanel.Version = gameVersion;
         AddChild(_whatsNewPanel);
         _whatsNewPanel.CloseRequested += OnWhatsNewClosed;
+
+        _playerEditorPanel = GD.Load<PackedScene>(PlayerEditorPanelScene).Instantiate<PlayerEditorPanel>();
+        _playerEditorPanel.MouseFilter = MouseFilterEnum.Stop;
+        AddChild(_playerEditorPanel);
+        _playerEditorPanel.CloseRequested += OnPlayerEditorClosed;
 
         _multiplayerPanel = new MultiplayerMenuPanel { Name = "MultiplayerMenu" };
         AddChild(_multiplayerPanel);
@@ -225,6 +234,7 @@ public partial class MainMenu : Control
         GetNode<Button>("Layout/Menu/NewGameButton").Pressed += OnNewGame;
         _continueButton.Pressed += OnContinue;
         _multiplayerButton.Pressed += OnMultiplayer;
+        _playerEditorButton.Pressed += OnPlayerEditor;
         _weeklyButton.Pressed += OnWeeklyGathering;
         GetNode<Button>("Layout/Menu/GuideButton").Pressed += OnGuide;
         _settingsButton.Pressed += OnSettings;
@@ -260,7 +270,7 @@ public partial class MainMenu : Control
     private void OnSettings()
     {
         if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
-            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -311,7 +321,7 @@ public partial class MainMenu : Control
     private void OnGuide()
     {
         if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
-            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -336,7 +346,7 @@ public partial class MainMenu : Control
     private void OnWeeklyGathering()
     {
         if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
-            || _whatsNewPanel.IsOpen)
+            || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -384,7 +394,8 @@ public partial class MainMenu : Control
 
     private void OnWhatsNew()
     {
-        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible)
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -438,6 +449,56 @@ public partial class MainMenu : Control
         _whatsNewButton.CallDeferred(Control.MethodName.GrabFocus);
     }
 
+    private void OnPlayerEditor()
+    {
+        if (_warp.IsTransitioning || _hub != null || _multiplayerPanel.IsOpen || _lobbyPanel.Visible
+            || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+        {
+            return;
+        }
+
+        if (_playerEditorPanel.IsOpen)
+        {
+            CloseMenuPlayerEditor();
+            return;
+        }
+
+        if (_guidePanel.IsOpen)
+        {
+            _guidePanel.Close();
+            PopMenuModal();
+        }
+
+        if (_settingsPanel.IsOpen)
+        {
+            _settingsPanel.Close();
+            PopMenuModal();
+        }
+
+        _playerEditorPanel.Open();
+        PopMenuModal();
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnPlayerEditorClosed()
+    {
+        if (!_playerEditorPanel.IsOpen)
+        {
+            return;
+        }
+
+        CloseMenuPlayerEditor();
+    }
+
+    private void CloseMenuPlayerEditor()
+    {
+        _playerEditorPanel.Close();
+        PopMenuModal();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _playerEditorButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
     private static string ReadGameVersion()
     {
         try
@@ -459,7 +520,8 @@ public partial class MainMenu : Control
 
     private void OnQuitPressed()
     {
-        if (_warp.IsTransitioning || _quitting || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+        if (_warp.IsTransitioning || _quitting || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen
+            || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -477,7 +539,8 @@ public partial class MainMenu : Control
     {
         // Пока идёт 3D-хаб станции, весь ввод забирают StationHubView и панели хаба; меню не вмешивается.
         if (_hub != null || _warp.IsTransitioning
-            || (!_guidePanel.IsOpen && !_weeklyPanel.IsOpen && !_whatsNewPanel.IsOpen))
+            || (!_guidePanel.IsOpen && !_weeklyPanel.IsOpen && !_whatsNewPanel.IsOpen
+                && !_playerEditorPanel.IsOpen))
         {
             return;
         }
@@ -492,7 +555,7 @@ public partial class MainMenu : Control
                 GetViewport().SetInputAsHandled();
             }
         }
-        else if ((_weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+        else if ((_weeklyPanel.IsOpen || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
             && (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion))
         {
             GetViewport().SetInputAsHandled();
@@ -513,7 +576,11 @@ public partial class MainMenu : Control
 
         if (_hub == null && !_warp.IsTransitioning)
         {
-            if (_whatsNewPanel.IsOpen)
+            if (_playerEditorPanel.IsOpen)
+            {
+                HandleMenuPlayerEditorActions();
+            }
+            else if (_whatsNewPanel.IsOpen)
             {
                 HandleMenuWhatsNewActions();
             }
@@ -577,6 +644,67 @@ public partial class MainMenu : Control
         if (step != 0)
         {
             _whatsNewPanel.ScrollBy(step);
+        }
+    }
+
+    private void HandleMenuPlayerEditorActions()
+    {
+        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
+        {
+            CloseMenuPlayerEditor();
+            return;
+        }
+
+        int nav = 0;
+        if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            nav = -1;
+        }
+        else if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            nav = 1;
+        }
+
+        if (nav != 0)
+        {
+            _playerEditorPanel.MoveSelection(nav);
+            AudioDirector.PlayUi(UiCue.Hover, -6f);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiPageUp))
+        {
+            _playerEditorPanel.ScrollBy(-5);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiPageDown))
+        {
+            _playerEditorPanel.ScrollBy(5);
+            return;
+        }
+
+        int adjust = 0;
+        if (Controls.RepeatPressed(InputAction.UiLeft) || Controls.PressedOnce(InputAction.UiTabPrev))
+        {
+            adjust = -1;
+        }
+        else if (Controls.RepeatPressed(InputAction.UiRight) || Controls.PressedOnce(InputAction.UiTabNext))
+        {
+            adjust = 1;
+        }
+
+        if (adjust != 0)
+        {
+            bool changed = _playerEditorPanel.AdjustValue(adjust);
+            AudioDirector.PlayUi(changed ? UiCue.Click : UiCue.Hover, -4f);
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            bool changed = _playerEditorPanel.ActivateSelected();
+            AudioDirector.PlayUi(changed ? UiCue.Confirm : UiCue.Click, -4f);
         }
     }
 
@@ -644,7 +772,7 @@ public partial class MainMenu : Control
     private void OnMultiplayer()
     {
         if (_warp.IsTransitioning || _hub != null || _lobbyPanel.Visible || _weeklyPanel.IsOpen
-            || _whatsNewPanel.IsOpen)
+            || _whatsNewPanel.IsOpen || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -733,7 +861,8 @@ public partial class MainMenu : Control
     private void OnNewGame()
     {
         if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
-            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen
+            || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -1023,7 +1152,8 @@ public partial class MainMenu : Control
     private void OnContinue()
     {
         if (_warp.IsTransitioning || _guidePanel.IsOpen || _settingsPanel.IsOpen || _hub != null
-            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen)
+            || _multiplayerPanel.IsOpen || _lobbyPanel.Visible || _weeklyPanel.IsOpen || _whatsNewPanel.IsOpen
+            || _playerEditorPanel.IsOpen)
         {
             return;
         }
@@ -1209,6 +1339,7 @@ public partial class MainMenu : Control
         AudioDirector.SetMenuAmbience(false, 0UL, MenuAmbienceFadeOutSeconds);
         SettingsStore.SaveNowIfDirty();
         WeeklyGatheringStore.SaveNowIfDirty();
+        PlayerProfileStore.SaveNowIfDirty();
     }
 
     private void ApplyPlanet(PlanetData planet)
