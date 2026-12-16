@@ -15,7 +15,7 @@ public sealed class CollisionResponseTests
         requireStation: true);
 
     [Fact]
-    public void EliteAligned_FullThrottleNearSurface_AutoLandsOnSurface_NotInside()
+    public void EliteAligned_FullThrottleNearSurface_BouncesWithoutAutoLanding_NotInside()
     {
         var sim = new WorldSimulation(LandingWorldSeed);
         StarSystemModel model = sim.SystemModel;
@@ -30,34 +30,35 @@ public sealed class CollisionResponseTests
         V2TestKit.PlaceAt(sim, start, nose, speed: 0.0);
         sim.Enqueue(new MoveCommand(1, 0, 1.0, 0.0, 0.0));
 
-        int guard = 0;
-        while (!sim.Destroyed && sim.LandingPhase == LandingPhase.None && guard++ < 3000)
+        double minDistance = double.MaxValue;
+        for (int tick = 0; tick < 360; tick++)
         {
             sim.Advance(V2TestKit.Dt60);
             SimulationSnapshot step = sim.CaptureSnapshot();
             double radiusNow = model.DistanceToBody(0, step.Position, step.SimTime);
             Assert.True(radiusNow >= model.BodyRadius(0) - 1e-12, "Корабль оказался внутри планеты.");
+            // Авто-посадка «мягким касанием» без команды F отключена: контакт — только отскок.
+            Assert.Equal(LandingPhase.None, step.Landing.Phase);
+            Assert.Equal(-1, step.DockedBodyIndex);
+            Assert.Equal(-1, step.Landing.BodyIndex);
+            Assert.False(step.Destroyed);
+            minDistance = Math.Min(minDistance, radiusNow);
         }
 
-        Assert.False(sim.Destroyed, "Мягкий контакт под лимитером не должен разрушать корабль.");
-        Assert.Equal(LandingPhase.Landed, sim.LandingPhase);
-        Assert.Equal(0, sim.DockedBodyIndex);
-        Assert.True(guard < 3000);
+        Assert.False(sim.Destroyed, "Контакт под лимитером не должен разрушать корабль.");
+        Assert.Equal(LandingPhase.None, sim.LandingPhase);
+        Assert.Equal(-1, sim.DockedBodyIndex);
+        double contactRadius = model.ContactRadius(0);
+        Assert.True(minDistance <= contactRadius + 1e-9,
+            $"Корабль должен был коснуться сферы контакта и отскочить: minDistance={minDistance:R}, contact={contactRadius:R}.");
+        Assert.True(minDistance >= model.BodyRadius(0) - 1e-12);
 
         SimulationSnapshot snapshot = sim.CaptureSnapshot();
-        double surfaceDistance = model.DistanceToBody(0, snapshot.Position, snapshot.SimTime);
-        double maxElevationAu = PlanetTerrain.MaxElevationKm / ScaleModelV2.AuKm;
-        Assert.InRange(surfaceDistance, model.BodyRadius(0) - 1e-12, model.BodyRadius(0) + maxElevationAu + 1e-9);
-
-        Assert.Equal(0.0, snapshot.Speed, 12);
-        Assert.Equal(0.0, snapshot.Velocity.Length, 12);
-        Assert.Equal(0.0, snapshot.GForce.Length, 12);
-        Assert.Equal(LandingPhase.Landed, snapshot.Landing.Phase);
-        Assert.Equal(0, snapshot.Landing.BodyIndex);
-        V2TestKit.Close(1.0, snapshot.Landing.Progress, 1e-15);
-        V2TestKit.Close(0.0, snapshot.Landing.AltitudeKm, 1e-15);
-        V2TestKit.Close(0.0, snapshot.Landing.EntryHeat, 1e-15);
-        V2TestKit.Close(model.Body(0).Planet.Gravity, snapshot.Landing.SurfaceGravityG, 1e-15);
+        Assert.Equal(LandingPhase.None, snapshot.Landing.Phase);
+        Assert.Equal(-1, snapshot.Landing.BodyIndex);
+        V2TestKit.Close(0.0, snapshot.Landing.Progress, 1e-15);
+        Assert.Equal(0.0, snapshot.Landing.AltitudeKm, 12);
+        Assert.Equal(0.0, snapshot.Landing.EntryHeat, 12);
     }
 
     [Fact]

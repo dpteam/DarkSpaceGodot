@@ -30,8 +30,9 @@ public readonly record struct TakeoffSample(double Progress, double AltitudeAu, 
 /// Takeoff 4 с (Liftoff 0–1 с, Ascent 1–2.5 с, Exit 2.5–4 с до 40R).
 /// </para>
 /// <para>
-/// Цены: посадка списывает 1.5 массы топлива сразу, взлёт — 2.5 массы; DockCommand требует
-/// резерва ≥ 4.0 массы, чтобы после посадки всегда можно было взлететь.
+/// Цены: посадка списывает 0.75 массы топлива сразу, взлёт — 1.25 массы; DockCommand требует
+/// резерва ≥ 2.0 массы, чтобы после посадки всегда можно было взлететь. Посадка — только явная
+/// команда в коридоре 40R (авто-касание без команды отключено; контакт с планетой — отскок/разрушение).
 /// </para>
 /// </remarks>
 public static class LandingProfile
@@ -65,12 +66,6 @@ public static class LandingProfile
 
     /// <summary>Стоимость взлёта (списывается при старте взлёта), масса топлива (1.25 после топливного ребаланса).</summary>
     public const double TakeoffFuelCost = 1.25;
-
-    /// <summary>Максимальная относительная скорость мягкого касания (авто-посадка), AU/с (≈ 1.42 км/с физ.).</summary>
-    public const double MaxTouchdownSpeed = 5.0e-4;
-
-    /// <summary>Максимальная радиальная скорость мягкого касания, AU/с.</summary>
-    public const double MaxTouchdownRadialSpeed = 2.5e-4;
 
     /// <summary>Порог разрушения при ударе о планету: выше — разрушение, ниже — отскок, AU/с (≈ 14.2 км/с физ.).</summary>
     public const double CrashSpeed = 5.0e-3;

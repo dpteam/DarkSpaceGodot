@@ -9,7 +9,8 @@ namespace DarkSpace.Gameplay.Landing;
 
 /// <summary>
 /// Процедурный полноэкранный оверлей посадки/взлёта (полоса L): снижение <c>landing_descent.gdshader</c>
-/// и биомный пейзаж поверхности <c>landing_*_terrain.gdshader</c> без внешних текстур.
+/// и биомный пейзаж касания <c>landing_*_terrain.gdshader</c> без внешних текстур. На поверхности
+/// (<see cref="LandingPhase.Landed"/>) оверлей скрыт — показывается 3D-сцена участка.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -46,10 +47,11 @@ public partial class LandingOverlay : CanvasLayer
     private const double TerrainSwitch = 0.92;
     private const double TerrainFadeEnd = 0.97;
     // Takeoff (4 с): Liftoff 0..0.25, Ascent 0.25..0.625, Exit 0.625..1.
-    // Пейзаж→снижение: 0..0.05 (пейзаж→чёрный), 0.05..0.10 (чёрный→снижение).
-    private const double TakeoffTerrainEnd = 0.05;
-    private const double TakeoffDescentStart = 0.10;
-    // Снижение прокручивается назад до 0.625; затем шторка 0.52..0.625 и проявление 3D 0.625..0.70.
+    // Первые 0.08 прогресса (≈0.32 с) видна 3D-сцена поверхности (корабль отрывается от площадки),
+    // затем шторка 0.08..0.13, снижение прокручивается назад 0.13..0.52 до Progress=1,
+    // шторка 0.52..0.625, проявление 3D-вида планеты на орбите 0.625..0.70.
+    private const double TakeoffSurfaceEnd = 0.08;
+    private const double TakeoffDescentStart = 0.13;
     private const double TakeoffShaderEnd = 0.625;
     private const double TakeoffFadeStart = 0.52;
     private const double TakeoffFadeEnd = 0.70;
@@ -85,10 +87,19 @@ public partial class LandingOverlay : CanvasLayer
     public static bool IsOverlayOpaque(LandingPhase phase, double progress) => phase switch
     {
         LandingPhase.Descent => progress >= FadeInSwitch,
-        LandingPhase.Landed => true,
-        LandingPhase.Takeoff => progress < TakeoffShaderEnd,
+        LandingPhase.Landed => false,
+        LandingPhase.Takeoff => progress >= TakeoffDescentStart && progress < TakeoffShaderEnd,
         _ => false,
     };
+
+    /// <summary>
+    /// Должна ли быть видна 3D-сцена поверхности: на площадке (<see cref="LandingPhase.Landed"/>)
+    /// и в самом начале взлёта до перехода на шейдерный оверлей (Liftoff, прогресс &lt; 0.08).
+    /// </summary>
+    /// <param name="phase">Фаза посадки/взлёта.</param>
+    /// <param name="progress">Прогресс последовательности [0, 1].</param>
+    public static bool ShowsSurfaceWorld(LandingPhase phase, double progress)
+        => phase == LandingPhase.Landed || (phase == LandingPhase.Takeoff && progress < TakeoffSurfaceEnd);
 
     /// <inheritdoc />
     public override void _Ready()
@@ -189,20 +200,22 @@ public partial class LandingOverlay : CanvasLayer
                 break;
 
             case LandingPhase.Landed:
-                mode = OverlayMode.Terrain;
-                break;
+                // На поверхности показывает настоящая 3D-сцена участка (SurfaceWorldView), а не 2D-пейзаж.
+                HideOverlay();
+                return;
 
             case LandingPhase.Takeoff:
-                if (progress < TakeoffTerrainEnd)
+                if (progress < TakeoffSurfaceEnd)
                 {
-                    mode = OverlayMode.Terrain;
-                    curtain = SmoothStep(0.0, TakeoffTerrainEnd, progress);
+                    // 3D-поверхность видна позади, плавно закрывается чёрной шторкой.
+                    mode = OverlayMode.Hidden;
+                    curtain = SmoothStep(0.0, TakeoffSurfaceEnd, progress);
                 }
                 else if (progress < TakeoffDescentStart)
                 {
                     mode = OverlayMode.Descent;
                     descentProgress = 1.0;
-                    curtain = 1.0 - SmoothStep(TakeoffTerrainEnd, TakeoffDescentStart, progress);
+                    curtain = 1.0 - SmoothStep(TakeoffSurfaceEnd, TakeoffDescentStart, progress);
                 }
                 else if (progress < TakeoffFadeStart)
                 {
