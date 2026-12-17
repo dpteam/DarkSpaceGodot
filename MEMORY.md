@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5763 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5939 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,42 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Квесты, активности и личные поручения NPC Phase 1 — 2026-12-18
+
+- **`1e7532c`:** `src/Core/Quests/**` — 20 типов/5 категорий/40 определений заданий (Story, Side,
+  PersonalNpc, Faction, Religion, Investigation, Survey, Delivery, Escort, Bounty, Rescue, Repair,
+  Diplomacy, Craft, Cooking, Trade, Archaeology, Exploration, Race, Seasonal) с условиями/наградами/
+  штрафами/выборами/повторами/кулдаунами/сроками; `QuestGenerator` (офферы/активности/сюжетные
+  главы, изолированные сиды), `PersonalQuestGenerator` (14 тем, привязка к профессии/чертам/культуре/
+  вере/расе/настроению/отношению/репутации, обязательный возврат к NPC, реплики/подарки/романтика/
+  Markov/TTS/дневник/СМИ/ачивки как данные); сюжет «Эхо Архитектора» (4 главы с ветками) и
+  побочная цепочка «Долги станции»; `QuestService` (Offer/Accept/Decline/Defer/Advance/Complete/
+  Fail/Abandon/Track/Favorite/Tick/ReturnToNpc/StartChain/ChooseChapterBranch/GetWaypoint),
+  `QuestSaveState` JSON schema 1, изоляция песочницы; `QuestMarker`/`QuestWaypoint` с `AnchorKey`/
+  `StreamRadiusMeters` под бесшовный мир; UI `QuestJournalPanel` (640×480, вкладки Сюжет/Побочные/
+  Личные/Активности/Завершённые, цели/прогресс/срок/награда/риск/выборы/метка), `PersonalQuestOfferPanel`
+  + `QuestDialogAdapter`; 100 новых тестов (`Quest*`); `docs/missions-expansion-phase1.md`.
+  Подключение панелей к хабу/диалогам и применение наград к инвентарю/репутации/СМИ — следующая фаза.
+
+#### Навигация с карты, Креатив и метки посещённых мест Phase 1 — 2026-12-18
+
+- **`2ae5b17`:** `src/Core/Navigation/**` — `NavigationTarget` (узел/система/планета/тело/станция/
+  Аттрактор/negative index/координаты), `TravelPlanner` (мультипрыжок, промежуточные точки, топливо/
+  ETA/риск, шаги «прыжок → суперкруиз → заход → посадка/стыковка/сканирование», отказы NoFuel/
+  TechLocked/TooFar/Blocked/AttractorLocked), `CreativeTravel` (бесплатный/мгновенный план, контракт
+  `sandbox.teleport`), `NavigationSession` (шаг/ETA/дистанция/угол/разворот/`CanJump/CanSupercruise/
+  CanAutoPilot`, подсказки «жми J/X/N»), `NavigationSaveState`; `VisitedPlaceLedger`/`VisitedPlacesState`
+  (автозапись систем/планет/станций/Аттракторов, история визитов, «что там осталось», заметки/иконки/
+  пины/«вернуться сюда», поиск/фильтр/сортировка/группировка, закладки карты, JSON schema 1, лимиты).
+  UI: в `UniverseMapPanel` блок «ПОЛЁТ» с планом/отказом/подсказкой и кнопками **«ЛЕТЕТЬ СЮДА»**/
+  **«КРЕАТИВ: К ЦЕЛИ»** (`Enter`/двойной клик/пада `X`/клик/тап), событие `TravelRequested`; панель
+  `VisitedPlacesPanel` (`I`, `M`, `T` — план); `NavigationMarkerOverlay` (курс/шаг/ETA/риск/угол/
+  маркер); `SystemFlightView.MapNavigation.cs` (приём `NavigationIntent`, локальные цели через
+  `SetTargetCommand`/`SetAutoNavigateCommand`, автозапись визитов, `user://visited_places.json`);
+  `MapUxHotkeys` дополнены; 76 новых тестов (`Navigation*`/`VisitedPlaces*`);
+  `docs/map-navigation-visited-phase1.md`. Межсистемный заказ Phase 1 ведёт по шагам/подсказкам без
+  телепорта; реальный `TravelToNodeCommand`/sandbox-переход — следующая фаза; golden не затронут.
 
 #### NPC разных рас в станциях/городах/поселениях Phase 1 — 2026-12-18
 
