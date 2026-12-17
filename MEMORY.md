@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **4754 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **4766 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,15 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Курсор-«рука» на кликабельном UI — 2026-12-17
+
+- **`ce6ccde`:** `CursorPolicy` (engine-free: занятый указатель → стрелка, текст → I-beam, кликабельно → рука,
+  disabled/фон → стрелка), `UiCursor`/`UiCursorRouter` (один опрос `GuiGetHoveredControl()` за кадр, авто-установка
+  для Button/CheckButton/OptionButton/TextureButton/Slider/ItemList/Tree/TabBar), `IUiHandTarget` для 17
+  custom-панелей (Guide/Pause/Slots/Achievements/Wanted/Shipyard/Editor/UniverseMap/Diagnostics/Inventory/
+  Market/MissionBoard/Buffet/Karaoke/Dialogue/WhatsNew/Weekly); сброс при уходе/фокусе/захвате мыши/портале;
+  тач не затронут; `docs/ui-cursor.md`; 12 тестов.
 
 #### Систематическое версионирование и 0.3.0 — 2026-12-17
 
