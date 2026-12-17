@@ -4,10 +4,12 @@ using System.Threading.Tasks;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Diagnostics;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Menus;
@@ -256,9 +258,13 @@ public partial class SystemFlightView
 
     private void QuickSave(SimulationSnapshot snapshot)
     {
+        DiagnosticsRuntime.RecordSave("Запрошено быстрое сохранение (F5).");
         SaveDecision decision = EvaluateSavePolicy(snapshot);
         if (!decision.Allowed)
         {
+            DiagnosticsRuntime.RecordSave(
+                "Быстрое сохранение отклонено: " + decision.Message,
+                DiagnosticLevel.Warning);
             AudioDirector.PlayUi(UiCue.Denied);
             ShowMessage("СОХРАНЕНИЕ НЕВОЗМОЖНО: " + decision.Message.ToUpperInvariant());
             return;
@@ -279,6 +285,9 @@ public partial class SystemFlightView
 
         if (_netMode != NetSessionMode.Off)
         {
+            DiagnosticsRuntime.RecordSave(
+                "Быстрая загрузка отклонена: доступна только в одиночной игре.",
+                DiagnosticLevel.Warning);
             AudioDirector.PlayUi(UiCue.Denied);
             ShowMessage("ЗАГРУЗКА ДОСТУПНА ТОЛЬКО В ОДИНОЧНОЙ ИГРЕ");
             return;
@@ -286,6 +295,7 @@ public partial class SystemFlightView
 
         // Резервируем загрузку сразу: повторный F9 не должен запускать вторую очередь.
         _loadRequested = true;
+        DiagnosticsRuntime.RecordSave("Запрошена быстрая загрузка (F9).");
         GameSession session = GameContext.GetOrCreate();
         SaveSlotId? slot;
         try
