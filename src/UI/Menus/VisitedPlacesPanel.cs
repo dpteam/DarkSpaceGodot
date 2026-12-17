@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.UI.Input;
 using Godot;
@@ -113,6 +116,7 @@ public partial class VisitedPlacesPanel : Control
     private double _currentFuel = double.NaN;
     private double _gameTime;
     private bool _creativeMode;
+    private NavigationCurrentSystem? _currentSystemContext;
     private VisitedPlacesResult? _result;
     private string _selectedPlaceId = string.Empty;
     private int _scroll;
@@ -173,6 +177,7 @@ public partial class VisitedPlacesPanel : Control
         _currentFuel = currentFuel ?? double.NaN;
         _gameTime = gameTime;
         _creativeMode = creativeMode;
+        _currentSystemContext = null;
         if (_map is null || _map.WorldSeed != worldSeed)
         {
             _map = new UniverseMap(worldSeed);
@@ -984,7 +989,7 @@ public partial class VisitedPlacesPanel : Control
             return;
         }
 
-        NavigationTarget target = NavigationTarget.FromVisitedPlace(place);
+        NavigationTarget target = ResolveTravelTarget(NavigationTarget.FromVisitedPlace(place));
         MapTravelOrder order = BuildOrder(target, "visited");
         TravelPlan plan = TravelPlanner.Plan(_map, order);
         _plan = plan;
@@ -1045,6 +1050,7 @@ public partial class VisitedPlacesPanel : Control
 
         string key = place.Id + "|" + _ledger.ReturnPinId + "|" + _galaxyIndex.ToString(CultureInfo.InvariantCulture)
             + "|" + _systemIndex.ToString(CultureInfo.InvariantCulture) + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture)
+            + "|" + (_creativeMode ? "c" : "n")
             + "|" + (double.IsNaN(_currentFuel) ? "nan" : _currentFuel.ToString("0.###", CultureInfo.InvariantCulture));
         if (_plan is not null && string.Equals(key, _planKey, StringComparison.Ordinal))
         {
@@ -1052,8 +1058,74 @@ public partial class VisitedPlacesPanel : Control
         }
 
         _planKey = key;
-        _plan = TravelPlanner.Plan(_map, BuildOrder(NavigationTarget.FromVisitedPlace(place), "visited"));
+        NavigationTarget target = ResolveTravelTarget(NavigationTarget.FromVisitedPlace(place));
+        _plan = TravelPlanner.Plan(_map, BuildOrder(target, "visited"));
         return _plan;
+    }
+
+    private NavigationCurrentSystem GetCurrentSystemContext()
+    {
+        if (_currentSystemContext is { } cached)
+        {
+            return cached;
+        }
+
+        NavigationCurrentSystem context = new(_galaxyIndex, _systemIndex, string.Empty, 0, false);
+        try
+        {
+            if (_galaxyIndex >= 0 && _galaxyIndex < UniverseMapConfig.GalaxyCount && _systemIndex >= 0)
+            {
+                GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(_worldSeed, _galaxyIndex);
+                if (_systemIndex < galaxy.StarCount)
+                {
+                    StarSystemModel model = StarSystemModel.Create(galaxy, _systemIndex);
+                    string? stationName = model.Station?.Name;
+                    string? firstBodyName = model.BodyCount > 0 ? model.Bodies[0].Planet.Name : null;
+                    context = new NavigationCurrentSystem(
+                        _galaxyIndex,
+                        _systemIndex,
+                        model.System.Name,
+                        model.BodyCount,
+                        model.HasStation,
+                        stationName,
+                        firstBodyName);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            DarkSpace.Core.Utils.Logging.Log.Warning("VisitedPlaces", $"Контекст текущей системы недоступен: {ex.Message}");
+        }
+
+        _currentSystemContext = context;
+        return context;
+    }
+
+    private NavigationTarget ResolveTravelTarget(NavigationTarget target)
+    {
+        if (target.Kind == NavigationTargetKind.None)
+        {
+            return target;
+        }
+
+        string? currentNodeId = null;
+        if (_galaxyIndex >= 0 && _systemIndex >= 0 && _galaxyIndex < UniverseMapConfig.GalaxyCount)
+        {
+            try
+            {
+                currentNodeId = NavigationTarget.SystemNodeId(_galaxyIndex, _systemIndex);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                currentNodeId = null;
+            }
+        }
+
+        NavigationLocalResolution local = NavigationContextRules.ResolveLocalTarget(
+            target,
+            GetCurrentSystemContext(),
+            currentNodeId);
+        return local.IsLocal && local.HasConcreteTarget ? local.Target : target;
     }
 
     private void NotifyLedgerChanged()

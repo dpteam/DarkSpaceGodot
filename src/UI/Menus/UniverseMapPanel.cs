@@ -7,6 +7,7 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
+using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -357,6 +358,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private string _flightPlanKey = string.Empty;
     private double _currentFuel = double.NaN;
     private double _shipGameTime;
+    private NavigationCurrentSystem? _currentSystemContext;
     private VisitedPlaceLedger? _visitedLedger;
     private bool _showVisited = true;
     private bool _suppressed;
@@ -548,6 +550,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _capability = TravelCapabilityCatalog.For(tech).Normalized();
         _currentFuel = currentFuel ?? double.NaN;
         _shipGameTime = gameTime;
+        _currentSystemContext = null;
         _suppressed = false;
 
         if (_map is null || _map.WorldSeed != worldSeed)
@@ -1230,15 +1233,15 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (pressed)
         {
-            if (HasFlightTarget() && FlyButtonRect(_creativeMode).HasPoint(position))
+            if (HasFlightTarget() && CreativeButtonRect.HasPoint(position) && _creativeMode)
             {
-                FlyToSelected(false);
+                FlyToSelected(true);
                 return;
             }
 
-            if (_creativeMode && HasFlightTarget() && CreativeButtonRect.HasPoint(position))
+            if (HasFlightTarget() && FlyButtonRect().HasPoint(position))
             {
-                FlyToSelected(true);
+                FlyToSelected(false);
                 return;
             }
 
@@ -2249,11 +2252,60 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _previewRoute = MapUxRoutePlanner.Plan(_map, _homeNodeId, new[] { selected.Id }, _capability, PlanOptions);
     }
 
-    private static Rect2 FlyButtonRect(bool creative)
-        => new(InfoLeft + InfoPaddingX, InfoTop + InfoHeight - (creative ? 48 : 26), InfoWidth - (2 * InfoPaddingX), 20);
+    private static Rect2 FlyButtonRect()
+        => new(InfoLeft + InfoPaddingX, InfoTop + InfoHeight - 26, InfoWidth - (2 * InfoPaddingX), 20);
 
     private static Rect2 CreativeButtonRect
         => new(InfoLeft + InfoPaddingX, InfoTop + InfoHeight - 48, InfoWidth - (2 * InfoPaddingX), 20);
+
+    private NavigationCurrentSystem GetCurrentSystemContext()
+    {
+        if (_currentSystemContext is { } cached)
+        {
+            return cached;
+        }
+
+        NavigationCurrentSystem context = new(_homeGalaxyIndex, _homeSystemIndex, string.Empty, 0, false);
+        try
+        {
+            GalaxyData? galaxy = GetGalaxyData(_homeGalaxyIndex);
+            if (galaxy is not null && _homeSystemIndex >= 0 && _homeSystemIndex < galaxy.StarCount)
+            {
+                StarSystemModel model = StarSystemModel.Create(galaxy, _homeSystemIndex);
+                string? stationName = model.Station?.Name;
+                string? firstBodyName = model.BodyCount > 0 ? model.Bodies[0].Planet.Name : null;
+                context = new NavigationCurrentSystem(
+                    _homeGalaxyIndex,
+                    _homeSystemIndex,
+                    model.System.Name,
+                    model.BodyCount,
+                    model.HasStation,
+                    stationName,
+                    firstBodyName);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Warning("UniverseMap", $"Контекст текущей системы недоступен: {ex.Message}");
+        }
+
+        _currentSystemContext = context;
+        return context;
+    }
+
+    private NavigationTarget ResolveTravelTarget(NavigationTarget target)
+    {
+        if (target.Kind == NavigationTargetKind.None)
+        {
+            return target;
+        }
+
+        NavigationLocalResolution local = NavigationContextRules.ResolveLocalTarget(
+            target,
+            GetCurrentSystemContext(),
+            _homeNodeId);
+        return local.IsLocal && local.HasConcreteTarget ? local.Target : target;
+    }
 
     private bool HasFlightTarget()
         => _selectedAttractorOrdinal > 0 ? _attractors?.FindByOrdinal(_selectedAttractorOrdinal) is not null : _nav?.Selected is not null;
@@ -2310,7 +2362,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return null;
         }
 
-        NavigationTarget target = BuildFlightTarget();
+        NavigationTarget target = ResolveTravelTarget(BuildFlightTarget());
         _flightTarget = target;
         if (target.Kind == NavigationTargetKind.None)
         {
@@ -2345,14 +2397,17 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        NavigationTarget target = BuildFlightTarget();
+        NavigationTarget target = ResolveTravelTarget(BuildFlightTarget());
         if (target.Kind == NavigationTargetKind.None)
         {
             ShowStatus("ЦЕЛЬ НЕ ВЫБРАНА: выберите узел карты или Аттрактор", ErrorColor);
             return;
         }
 
-        MapTravelOrder order = BuildFlightOrder(target, creative);
+        // В креативном режиме карты основная кнопка/Enter тоже ведут креативным планом:
+        // игрок уже выбрал бесплатный мгновенный переход и не должен упираться в отказ топлива/технологии.
+        bool useCreative = creative || _creativeMode;
+        MapTravelOrder order = BuildFlightOrder(target, useCreative);
         TravelPlan plan = TravelPlanner.Plan(_map, order, PlanOptions);
         _flightTarget = target;
         _flightPlan = plan;
@@ -2573,7 +2628,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             || LayersButtonRect.HasPoint(localPosition) || HelpButtonRect.HasPoint(localPosition)
             || CenterButtonRect.HasPoint(localPosition) || BackButtonRect.HasPoint(localPosition)
             || VisitedButtonRect.HasPoint(localPosition)
-            || (HasFlightTarget() && FlyButtonRect(_creativeMode).HasPoint(localPosition))
+            || (HasFlightTarget() && FlyButtonRect().HasPoint(localPosition))
             || (_creativeMode && HasFlightTarget() && CreativeButtonRect.HasPoint(localPosition))
             || _helpMode)
         {

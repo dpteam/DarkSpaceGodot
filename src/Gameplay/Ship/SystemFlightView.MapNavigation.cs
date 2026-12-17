@@ -8,6 +8,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Navigation;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.UniverseMap;
@@ -23,9 +24,10 @@ namespace DarkSpace.Gameplay.Ship;
 
 // Навигация с карты мироздания/посещённых мест в полёте: приём NavigationIntent, телеметрия
 // шага/ETA/угла/подсказок «жми J/X/N», маркер цели, автозапись посещённых мест и возврат.
-// Симуляция не мутируется напрямую: локальные цели идут через существующие команды
-// SetTargetCommand/SetAutoNavigateCommand; межсистемный/креативный переход — контракт
-// (см. docs/map-navigation-visited-phase1.md), без новых сцен и загрузок.
+// Локальные цели идут через существующие команды SetTargetCommand/SetAutoNavigateCommand;
+// креативный межсистемный переход выполняется на месте через SystemTravel (GameServer/RoomHost
+// SetCurrentSystem + пересборка мира в той же сцене, без новых сцен и загрузок);
+// обычный межсистемный курс ведёт по шагам/подсказкам (см. docs/map-navigation-visited-phase1.md).
 public partial class SystemFlightView
 {
     private const string VisitedPlacesPath = "user://visited_places.json";
@@ -34,6 +36,7 @@ public partial class SystemFlightView
     private NavigationMarkerOverlay? _navigationOverlay;
     private NavigationSession? _navigationSession;
     private double _navigationCompletedAtSimTime = -1.0;
+    private UniverseMapPanel? _wiredUniverseMap;
     private VisitedPlacesPanel? _visitedPlacesPanel;
     private bool _visitedPlacesOpen;
     private VisitedPlaceLedger? _visitedLedger;
@@ -65,12 +68,35 @@ public partial class SystemFlightView
         _visitedPlacesPanel.CloseRequested += OnVisitedPlacesCloseRequested;
         _visitedPlacesPanel.LedgerChanged += OnVisitedPlacesLedgerChanged;
 
-        if (_universeMap is not null)
-        {
-            _universeMap.TravelRequested += OnUniverseMapTravelRequested;
-            _universeMap.VisitedPlacesRequested += OnVisitedPlacesRequestedFromMap;
-        }
+        WireUniverseMapEvents();
     }
+
+    /// <summary>
+    /// Идемпотентно подписывает обработчики заказов на панель карты мироздания. Вызывается и сразу
+    /// после создания панели в <c>SetupM0Ui</c>, и из <c>SetupNavigationUi</c> — порядок вызовов
+    /// больше не может оставить «ЛЕТЕТЬ СЮДА» без обработчика.
+    /// </summary>
+    private void WireUniverseMapEvents()
+    {
+        if (_universeMap is null || ReferenceEquals(_wiredUniverseMap, _universeMap))
+        {
+            return;
+        }
+
+        if (_wiredUniverseMap is not null && GodotObject.IsInstanceValid(_wiredUniverseMap))
+        {
+            _wiredUniverseMap.TravelRequested -= OnUniverseMapTravelRequested;
+            _wiredUniverseMap.VisitedPlacesRequested -= OnVisitedPlacesRequestedFromMap;
+        }
+
+        _universeMap.TravelRequested += OnUniverseMapTravelRequested;
+        _universeMap.VisitedPlacesRequested += OnVisitedPlacesRequestedFromMap;
+        _wiredUniverseMap = _universeMap;
+    }
+
+    /// <summary>Фактический креативный режим текущей игры (план старта новой сессии/сессии).</summary>
+    private static bool IsCreativeRun()
+        => NavigationContextRules.ResolveCreativeMode(GameContext.CurrentStartPlan, GameContext.Session?.StartPlan);
 
     private VisitedPlaceLedger EnsureVisitedLedger()
     {
@@ -141,6 +167,7 @@ public partial class SystemFlightView
         }
 
         SimulationSnapshot? latest = LatestSnapshot;
+        bool creative = IsCreativeRun();
         _universeMap.SetVisitedPlaces(EnsureVisitedLedger());
         _universeMap.Open(
             GameContext.GetOrCreate().WorldSeed,
@@ -149,7 +176,12 @@ public partial class SystemFlightView
             JumpTech.Standard,
             latest?.Fuel,
             latest?.SimTime ?? 0.0,
-            _navigationSession?.Plan.IsCreative ?? false);
+            creative);
+        if (creative)
+        {
+            // Креативная игра сразу отражается в панели: жёлтый баннер, бесплатные кнопки/маршрут.
+            _universeMap.SetCreativeMode(true);
+        }
     }
 
     private void OnUniverseMapTravelRequested(NavigationIntent intent)
@@ -186,7 +218,7 @@ public partial class SystemFlightView
             JumpTech.Standard,
             present?.Fuel,
             present?.SimTime ?? 0.0,
-            _navigationSession?.Plan.IsCreative ?? false);
+            IsCreativeRun());
         _hudLayer.MoveChild(_visitedPlacesPanel, _hudLayer.GetChildCount() - 1);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
@@ -221,10 +253,17 @@ public partial class SystemFlightView
         }
 
         VisitedPlaceLedger ledger = EnsureVisitedLedger();
+        SimulationSnapshot? latest = LatestSnapshot ?? _lastPresentSnapshot;
+        NavigationLocalResolution local = ResolveLocalNavigationTarget(intent.Target, latest);
+        if (TryBuildLocalIntent(intent, local, latest, out NavigationIntent resolvedIntent))
+        {
+            intent = resolvedIntent;
+            local = ResolveLocalNavigationTarget(intent.Target, latest);
+        }
+
+        TravelPlan plan = intent.Plan;
         _navigationSession = new NavigationSession(intent);
         _navigationCompletedAtSimTime = -1.0;
-        SimulationSnapshot? latest = LatestSnapshot;
-        TravelPlan plan = intent.Plan;
         if (!plan.IsFeasible)
         {
             ShowMessage("ЦЕЛЬ НЕДОСТУПНА: " + plan.Message);
@@ -233,28 +272,9 @@ public partial class SystemFlightView
             return;
         }
 
-        bool local = IsLocalNavigationTarget(intent.Target, latest);
-        bool concreteLocal = intent.Target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station;
-        if (local && concreteLocal && latest is not null && !latest.Destroyed)
+        if (local.IsLocal && local.HasConcreteTarget && latest is not null && !latest.Destroyed)
         {
-            if (intent.Target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body)
-            {
-                int body = intent.Target.BodyIndex;
-                if (body >= 0 && body < _model.BodyCount)
-                {
-                    SendCommand(new SetTargetCommand(1, _commandSequence++, body));
-                }
-            }
-            else if (intent.Target.Kind == NavigationTargetKind.Station && _model.HasStation)
-            {
-                SendCommand(new SetTargetCommand(1, _commandSequence++, WorldSimulation.StationTargetIndex));
-            }
-
-            if (intent.AutoPilot && CurrentFlightMode == FlightMode.EliteAligned
-                && !latest.DockedStation && latest.Landing.Phase == LandingPhase.None)
-            {
-                SendCommand(new SetAutoNavigateCommand(1, _commandSequence++, true));
-            }
+            ApplyLocalTargetSelection(local, latest, engageAutoPilot: intent.AutoPilot);
         }
 
         if (plan.IsCreative)
@@ -272,21 +292,138 @@ public partial class SystemFlightView
                 }
             }
 
-            string contract = plan.SandboxCommand.Length > 0
-                ? CreativeTravel.SandboxCommandName + ": " + plan.SandboxCommand
-                : CreativeTravel.SandboxCommandName;
-            ShowMessage("КРЕАТИВ: КУРС «" + intent.Target.Name + "» · " + contract + " · якорь " + plan.AnchorKey);
-            AudioDirector.PlayUi(UiCue.Confirm);
+            CreativeTravelOutcome outcome = ExecuteCreativeTravel(intent, plan, latest, local, out string message);
+            ShowMessage(message);
+            if (outcome == CreativeTravelOutcome.Denied)
+            {
+                _runHud.PushLocalToast(NoticeKind.Warning, "КРЕАТИВ: ПЕРЕХОД НЕ ВЫПОЛНЕН");
+                AudioDirector.PlayUi(UiCue.Denied);
+            }
+            else
+            {
+                _runHud.PushLocalToast(
+                    NoticeKind.Success,
+                    outcome == CreativeTravelOutcome.Switched
+                        ? "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + intent.Target.Name + "»"
+                        : "КРЕАТИВ: КУРС «" + intent.Target.Name + "»");
+                AudioDirector.PlayUi(UiCue.Confirm);
+            }
         }
         else
         {
             string hint = plan.Steps.Count > 0 ? plan.Steps[0].Hint : "ЖМИ N — АВТОПИЛОТ";
-            string where = local ? " · ЛОКАЛЬНАЯ ЦЕЛЬ" : " · МЕЖСИСТЕМНЫЙ КУРС";
+            string where = local.IsLocal ? " · ЛОКАЛЬНАЯ ЦЕЛЬ" : " · МЕЖСИСТЕМНЫЙ КУРС";
             ShowMessage("КУРС ПРИНЯТ: «" + intent.Target.Name + "»" + where + " · " + hint);
+            _runHud.PushLocalToast(NoticeKind.Success, "КУРС ПРИНЯТ: «" + intent.Target.Name + "»");
             AudioDirector.PlayUi(UiCue.Confirm);
         }
 
         CloseNavigationPanels(fromMap);
+    }
+
+    private NavigationCurrentSystem BuildCurrentSystemContext()
+    {
+        string? stationName = _model.Station?.Name;
+        string? firstBodyName = _model.BodyCount > 0 ? _model.Body(0).Planet.Name : null;
+        return new NavigationCurrentSystem(
+            _galaxyIndex,
+            _systemIndex,
+            _model.System.Name,
+            _model.BodyCount,
+            _model.HasStation,
+            stationName,
+            firstBodyName);
+    }
+
+    private NavigationLocalResolution ResolveLocalNavigationTarget(NavigationTarget target, SimulationSnapshot? latest)
+    {
+        int galaxy = latest?.GalaxyIndex ?? _galaxyIndex;
+        int system = latest?.SystemIndex ?? _systemIndex;
+        if (galaxy != _galaxyIndex || system != _systemIndex)
+        {
+            // Снимок ещё от прежней системы (например, в кадре смены) — используем модель текущей системы.
+            galaxy = _galaxyIndex;
+            system = _systemIndex;
+        }
+
+        string? nodeId = CurrentSystemNodeId(galaxy, system);
+        return NavigationContextRules.ResolveLocalTarget(target, BuildCurrentSystemContext(), nodeId);
+    }
+
+    private void ApplyLocalTargetSelection(NavigationLocalResolution local, SimulationSnapshot? latest, bool engageAutoPilot)
+    {
+        if (!local.HasConcreteTarget)
+        {
+            return;
+        }
+
+        if (local.IsStation)
+        {
+            if (_model.HasStation)
+            {
+                SendCommand(new SetTargetCommand(1, _commandSequence++, WorldSimulation.StationTargetIndex));
+            }
+        }
+        else if (local.TargetIndex >= 0 && local.TargetIndex < _model.BodyCount)
+        {
+            SendCommand(new SetTargetCommand(1, _commandSequence++, local.TargetIndex));
+        }
+
+        if (engageAutoPilot && latest is not null && !latest.Destroyed && CurrentFlightMode == FlightMode.EliteAligned
+            && !latest.DockedStation && latest.Landing.Phase == LandingPhase.None)
+        {
+            SendCommand(new SetAutoNavigateCommand(1, _commandSequence++, true));
+        }
+    }
+
+    private bool TryBuildLocalIntent(
+        NavigationIntent intent,
+        NavigationLocalResolution local,
+        SimulationSnapshot? latest,
+        out NavigationIntent resolved)
+    {
+        resolved = intent;
+        if (!local.IsLocal || !local.HasConcreteTarget || !local.IsCurrentSystemNode
+            || intent.Plan.IsFeasible || intent.Plan.DenialReason != NavigationDenialReason.SameLocation)
+        {
+            return false;
+        }
+
+        try
+        {
+            var map = new UniverseMap(_worldSeed);
+            int galaxy = latest?.GalaxyIndex ?? _galaxyIndex;
+            int system = latest?.SystemIndex ?? _systemIndex;
+            var order = new MapTravelOrder
+            {
+                Target = local.Target,
+                Capability = TravelCapabilityCatalog.Starter,
+                ShipNodeId = CurrentSystemNodeId(galaxy, system),
+                GalaxyIndex = galaxy,
+                SystemIndex = system,
+                CurrentFuel = latest?.Fuel ?? double.NaN,
+                GameTime = latest?.SimTime ?? 0.0,
+                Source = string.IsNullOrWhiteSpace(intent.Source) ? "map" : intent.Source,
+                AutoPilot = intent.AutoPilot,
+                Creative = intent.Plan.IsCreative,
+            };
+            TravelPlan plan = TravelPlanner.Plan(
+                map,
+                order,
+                new UniverseRoutePlannerOptions { MaxExpandedNodes = 512, MaxJumpsPerLeg = 64 });
+            if (!plan.IsFeasible)
+            {
+                return false;
+            }
+
+            resolved = NavigationIntent.FromOrder(order, plan, order.Source);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Warning("Navigation", $"Не удалось построить локальный план к «{local.Target.Name}»: {ex.Message}");
+            return false;
+        }
     }
 
     private void CloseNavigationPanels(bool fromMap)
@@ -316,25 +453,6 @@ public partial class SystemFlightView
         Controls.RequireRelease(InputAction.UiBack);
         Controls.RequireRelease(InputAction.UiPause);
         Controls.RequireRelease(InputAction.MapSetTarget);
-    }
-
-    private bool IsLocalNavigationTarget(NavigationTarget target, SimulationSnapshot? latest)
-    {
-        int galaxy = latest?.GalaxyIndex ?? _galaxyIndex;
-        int system = latest?.SystemIndex ?? _systemIndex;
-        if (target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station)
-        {
-            return target.GalaxyIndex == galaxy && target.SystemIndex == system;
-        }
-
-        if (target.Kind is NavigationTargetKind.MapNode or NavigationTargetKind.System)
-        {
-            string? current = CurrentSystemNodeId(galaxy, system);
-            return !string.IsNullOrEmpty(current) && !string.IsNullOrEmpty(target.NodeId)
-                && string.Equals(current, target.NodeId, StringComparison.Ordinal);
-        }
-
-        return false;
     }
 
     private string? CurrentSystemNodeId(int galaxy, int system)

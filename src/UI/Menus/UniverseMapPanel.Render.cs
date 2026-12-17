@@ -1179,7 +1179,7 @@ public partial class UniverseMapPanel
 
         DrawString(font, new Vector2(x, y), "ПОЛЁТ", HorizontalAlignment.Left, -1f, SectionFontSize, Green);
         y += HeaderStep;
-        TravelPlan? plan = EnsureFlightPlan(false);
+        TravelPlan? plan = EnsureFlightPlan(_creativeMode);
         if (plan is null)
         {
             if (y <= bottom)
@@ -1221,7 +1221,7 @@ public partial class UniverseMapPanel
 
     private void DrawFlightButtons(Font font)
     {
-        Rect2 fly = FlyButtonRect(_creativeMode);
+        Rect2 fly = FlyButtonRect();
         DrawRect(fly, new Color(0.02f, 0.11f, 0.08f, 0.96f));
         DrawRect(fly, ReachableColor, false, 1.2f);
         DrawString(

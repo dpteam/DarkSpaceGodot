@@ -42,8 +42,24 @@ public partial class SystemFlightView
         _hudLayer.MoveChild(_curiosityOverlay, Math.Min(1, _hudLayer.GetChildCount() - 1));
 
         _curiositySession = CuriosityRuntime.ForWorld(_worldSeed);
+        ReloadCuriositiesForCurrentSystem();
+    }
+
+    /// <summary>
+    /// Перезагружает диковинки под текущую систему после смены системы на месте: журнал
+    /// открытий мира сохраняется, 3D-билборды прежней системы безопасно удаляются и строятся заново.
+    /// </summary>
+    private void ReloadCuriositiesForCurrentSystem()
+    {
         _curiositySession.LoadSystem(_worldSeed, _model.System.GalaxyIndex, _model.System.Index);
+        _curiosityBodyPositions = Array.Empty<Vector3D>();
         BuildCuriosityNodes();
+        if (_mapOverlay is not null)
+        {
+            _mapOverlay.Curiosities = _curiositySession.Curiosities;
+            _mapOverlay.DiscoveryLog = _curiositySession.Log;
+        }
+
         Log.Info(
             "SystemFlightView",
             $"Диковинки системы {_model.System.Index} (галактика {_model.System.GalaxyIndex}): {_curiositySession.Count}.");
@@ -54,7 +70,15 @@ public partial class SystemFlightView
     {
         for (int i = 0; i < _curiosityNodes.Count; i++)
         {
-            _curiosityNodes[i].QueueFree();
+            MeshInstance3D old = _curiosityNodes[i];
+            if (!GodotObject.IsInstanceValid(old))
+            {
+                continue;
+            }
+
+            old.Visible = false;
+            old.GetParent()?.RemoveChild(old);
+            old.QueueFree();
         }
 
         _curiosityNodes.Clear();
