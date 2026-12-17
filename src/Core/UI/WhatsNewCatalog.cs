@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using DarkSpace.Core.Versioning;
 
 namespace DarkSpace.Core.UI;
 
@@ -22,7 +23,7 @@ public sealed record WhatsNewEntry(string Title, string Summary);
 public static class WhatsNewCatalog
 {
     /// <summary>Версия по умолчанию (резерв, если <c>project.godot</c> недоступен).</summary>
-    public const string DefaultVersion = "0.2.2";
+    public const string DefaultVersion = GameVersion.Version;
 
     /// <summary>Максимальная длина нормализованной строки версии.</summary>
     public const int MaxVersionLength = 32;
@@ -44,7 +45,7 @@ public static class WhatsNewCatalog
         new("Сеть и кооп", "Вход по коду комнаты, роли и управление, общий хаб и плавный док."),
         new("Портальные переходы", "Панели меню, пауза и смена сцен уходят в портал; в LowSpec переход короче."),
         new("Меню и исправления", "Пресеты звука, «Скопировать диагностику», честное «Продолжить», геймпад-глифы."),
-        new("0.2.2: редактор и мир", "Редактор игрока, посадка с прогулкой, ходьба по кораблю, качество и СДВГ."),
+        new("0.3.0: голос и вселенная", "TTS и субтитры, песочница, розыск, сохранения-слоты, грозы, СМИ и дневник."),
     };
 
     /// <summary>Последние изменения в порядке показа (сверху вниз).</summary>
@@ -91,12 +92,12 @@ public static class WhatsNewCatalog
         return cleaned.Length == 0 ? DefaultVersion : cleaned;
     }
 
-    /// <summary>Короткая версия для бейджа в углу меню: «v0.2.2».</summary>
+    /// <summary>Короткая версия для бейджа в углу меню: «v0.3.0».</summary>
     /// <param name="version">Версия (может быть <see langword="null"/>).</param>
     /// <returns>Строка с префиксом <c>v</c>.</returns>
     public static string VersionBadge(string? version) => "v" + NormalizeVersion(version);
 
-    /// <summary>Подпись версии для заголовка панели: «версия 0.2.2».</summary>
+    /// <summary>Подпись версии для заголовка панели: «версия 0.3.0».</summary>
     /// <param name="version">Версия (может быть <see langword="null"/>).</param>
     /// <returns>Человекочитаемая подпись версии.</returns>
     public static string VersionLabel(string? version) => "версия " + NormalizeVersion(version);
