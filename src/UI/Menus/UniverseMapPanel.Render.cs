@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.Attractors;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
@@ -194,6 +195,11 @@ public partial class UniverseMapPanel
         DrawRouteLines(font, points, frame);
         DrawNodes(points);
         DrawLabels(font, points);
+        if (IsFilterEnabled(MapUxFilter.Attractors))
+        {
+            DrawAttractors(font);
+        }
+
         DrawMiniMap(font, points, frame);
         DrawMapChips(font, frame);
         DrawRect(MapRect, MapBorder, false, 1f);
@@ -1015,6 +1021,13 @@ public partial class UniverseMapPanel
         float x = InfoLeft + InfoPaddingX;
         float y = InfoFirstBaseline;
         float bottom = InfoTop + InfoHeight - InfoBottomMargin;
+        if (_selectedAttractorOrdinal > 0 && _attractors is not null
+            && _attractors.FindByOrdinal(_selectedAttractorOrdinal) is { } attractor)
+        {
+            DrawAttractorInfo(font, attractor, x, y, bottom);
+            return;
+        }
+
         UniverseNode? selected = _nav.Selected;
 
         if (selected is null)
@@ -1081,6 +1094,49 @@ public partial class UniverseMapPanel
         if (y + HeaderStep <= bottom)
         {
             DrawTargetsBlock(font, x, ref y, bottom);
+        }
+    }
+
+    private void DrawAttractorInfo(Font font, AttractorNode node, float x, float y, float bottom)
+    {
+        MapUxCard card = AttractorCardBuilder.Build(node, _attractorState, _creativeMode);
+        DrawString(
+            font,
+            new Vector2(x, y),
+            FitText(font, card.Title, InfoContentWidth, BodyFontSize),
+            HorizontalAlignment.Left,
+            -1f,
+            BodyFontSize,
+            SelectionColor);
+        y += LineStep;
+        for (int s = 0; s < card.Sections.Count && y + HeaderStep <= bottom; s++)
+        {
+            MapUxCardSection section = card.Sections[s];
+            Color titleColor = section.Title == "КРЕАТИВ-ХАОС" ? Yellow : Green;
+            DrawString(font, new Vector2(x, y), section.Title, HorizontalAlignment.Left, -1f, SectionFontSize, titleColor);
+            y += HeaderStep;
+            int cap = section.Title switch
+            {
+                "АТТРАКТОР" => 7,
+                "ДОСТУП" => 5,
+                "АНОМАЛИИ" => 4,
+                "КРЕАТИВ-ХАОС" => 4,
+                "РЕКОРДЫ" => 3,
+                "НАГРАДЫ" => 3,
+                _ => 4,
+            };
+            int shown = Math.Min(cap, section.Lines.Count);
+            for (int i = 0; i < shown; i++)
+            {
+                if (y > bottom)
+                {
+                    return;
+                }
+
+                DrawSectionLine(font, ref y, bottom, section.Lines[i]);
+            }
+
+            y += BlockGap;
         }
     }
 
@@ -1247,7 +1303,7 @@ public partial class UniverseMapPanel
 
     private void DrawSearchOverlay(Font font)
     {
-        int rows = _searchResults.Count;
+        int rows = _searchResults.Count + _attractorResults.Count;
         int visibleRows = Math.Max(1, rows);
         int height = 26 + (visibleRows * 15) + 16;
         var rect = new Rect2(MapLeft + 6, MapTop + 6, 306, height);
@@ -1277,7 +1333,6 @@ public partial class UniverseMapPanel
         {
             for (int i = 0; i < rows; i++)
             {
-                MapUxSearchResult result = _searchResults[i];
                 bool active = i == _searchIndex;
                 float rowY = y + (i * 15f) + 10f;
                 if (active)
@@ -1285,9 +1340,27 @@ public partial class UniverseMapPanel
                     DrawRect(new Rect2(rect.Position.X + 4f, rowY - 10f, rect.Size.X - 8f, 14f), LayerSelectedBackground);
                 }
 
-                string glyph = MapUxText.NodeKindGlyph(result.Node.Kind);
-                string name = IsKnownNode(result.Node) ? result.Node.Name : "???";
-                string right = UniverseMapText.Level(result.Node.Level);
+                string glyph;
+                string name;
+                string right;
+                Color rowColor;
+                if (i < _searchResults.Count)
+                {
+                    MapUxSearchResult result = _searchResults[i];
+                    glyph = MapUxText.NodeKindGlyph(result.Node.Kind);
+                    name = IsKnownNode(result.Node) ? result.Node.Name : "???";
+                    right = UniverseMapText.Level(result.Node.Level);
+                    rowColor = active ? SelectionColor : TextMain;
+                }
+                else
+                {
+                    AttractorNode attractor = _attractorResults[i - _searchResults.Count].Node;
+                    glyph = "⊘";
+                    name = "−" + attractor.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " " + attractor.Name;
+                    right = "АТТРАКТОР · ХАРДКОР";
+                    rowColor = active ? SelectionColor : ErrorColor;
+                }
+
                 float rightWidth = Measure(font, right, HelpSmallFontSize);
                 string leftText = FitText(font, glyph + " " + name, rect.Size.X - 30f - rightWidth, ChipFontSize);
                 DrawString(
@@ -1297,7 +1370,7 @@ public partial class UniverseMapPanel
                     HorizontalAlignment.Left,
                     -1f,
                     ChipFontSize,
-                    active ? SelectionColor : TextMain);
+                    rowColor);
                 DrawString(
                     font,
                     new Vector2(rect.End.X - 8f - rightWidth, rowY),
@@ -1305,7 +1378,7 @@ public partial class UniverseMapPanel
                     HorizontalAlignment.Left,
                     -1f,
                     HelpSmallFontSize,
-                    TextDim);
+                    i < _searchResults.Count ? TextDim : ErrorColor);
             }
         }
 
@@ -1326,7 +1399,7 @@ public partial class UniverseMapPanel
             return;
         }
 
-        int rows = MapUxFilters.Catalog.Count;
+        int rows = LayerRowCount;
         float height = LayerPanelTitleHeight + (rows * LayerPanelRowHeight) + (LayerPanelPadding * 2);
         var rect = new Rect2(LayerPanelLeft, LayerPanelTop, LayerPanelWidth, height);
         DrawRect(rect, LayerPanelBackground);
@@ -1348,8 +1421,9 @@ public partial class UniverseMapPanel
 
         for (int i = 0; i < rows; i++)
         {
-            MapUxFilterInfo info = MapUxFilters.Catalog[i];
+            MapUxFilterInfo info = LayerInfoAt(i);
             bool enabled = info.HasData && MapUxFilters.IsEnabled(_filters, info.Filter);
+            bool attractorRow = info.Filter == MapUxFilter.Attractors;
             var row = new Rect2(x - 4f, y - 12f, rect.Size.X - (2 * LayerPanelPadding) + 8f, LayerPanelRowHeight - 2f);
             if (i == _layerCursor)
             {
@@ -1358,7 +1432,10 @@ public partial class UniverseMapPanel
             }
 
             string mark = info.HasData ? (enabled ? "[x]" : "[ ]") : "[–]";
-            string hotkey = (i + 1).ToString(CultureInfo.InvariantCulture);
+            string hotkey = i < MapUxFilters.Catalog.Count ? (i + 1).ToString(CultureInfo.InvariantCulture) : "G";
+            Color labelColor = info.HasData
+                ? (attractorRow ? (enabled ? ErrorColor : Yellow) : enabled ? TextMain : TextDim)
+                : TextDisabledColor;
             DrawString(
                 font,
                 new Vector2(x, y),
@@ -1366,7 +1443,7 @@ public partial class UniverseMapPanel
                 HorizontalAlignment.Left,
                 -1f,
                 LayerFontSize,
-                info.HasData ? (enabled ? TextMain : TextDim) : TextDisabledColor);
+                labelColor);
 
             DrawString(
                 font,
@@ -1375,7 +1452,7 @@ public partial class UniverseMapPanel
                 HorizontalAlignment.Left,
                 -1f,
                 FooterFontSize,
-                info.HasData ? TextDim : ErrorColor);
+                info.HasData ? (attractorRow ? ErrorColor : TextDim) : ErrorColor);
 
             y += LayerPanelRowHeight;
         }
@@ -1413,7 +1490,7 @@ public partial class UniverseMapPanel
         {
             "◎ скопление · ○ группа · ● галактика",
             "· звезда · ◉ чёрная дыра · ✳ пульсар",
-            "▣ станция · ◆ закладка · ? неизвестно",
+            "▣ станция · ◆ закладка · ⊘ аттрактор",
             "─ ребро иерархии · ┄ маршрут (анимация)",
             "кольцо — выбор · крест — фокус · зелёный — цель",
         };
@@ -1437,7 +1514,8 @@ public partial class UniverseMapPanel
             "/ — поиск: имя, id или «звезда:имя»",
             "F — фокус · Space — центр · X — тех",
             "мышь: drag, колесо, 2×клик, ПКМ — назад",
-            "тач: перетаскивание и тап по маркеру",
+            "G — аттракторы −1…−256 · V — креатив-хаос",
+            "Аттракторы: только уровень Архитектора",
         };
         for (int i = 0; i < tipLines.Length; i++)
         {
@@ -1534,4 +1612,181 @@ public partial class UniverseMapPanel
                 ? PulsarColor
                 : PlanetVisuals.Star(node.StarClass ?? SpectralClass.G).Color,
     };
+
+    // ---------------------------------------------------------------------
+    // Слой «Аттракторы»: инвертированные галактики −1…−256
+    // ---------------------------------------------------------------------
+
+    private Vector2 AttractorPointOnMap(AttractorNode node)
+    {
+        const double maxRadiusLy = 135000.0;
+        double yawRad = (_nav?.YawDegrees ?? 0.0) * Math.PI / 180.0;
+        double angle = Math.Atan2(node.Z, node.X) + (yawRad * 0.25);
+        double radiusLy = Math.Sqrt((node.X * node.X) + (node.Z * node.Z));
+        float radiusPx = (float)(radiusLy / maxRadiusLy) * (MapSize * 0.44f);
+        float cx = MapCenter.X + (float)(Math.Cos(angle) * radiusPx) + (float)(_viewPanX * 0.35);
+        float cy = MapCenter.Y + (float)(Math.Sin(angle) * radiusPx * 0.82) + (float)(node.Y * 0.008)
+            + (float)(_viewPanY * 0.35);
+        return new Vector2(cx, cy);
+    }
+
+    private bool IsAttractorVisited(AttractorNode node)
+    {
+        if (_attractorState.VisitedIndices is null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < _attractorState.VisitedIndices.Count; i++)
+        {
+            int raw = _attractorState.VisitedIndices[i];
+            if (raw == node.SignedIndex || raw == -node.SignedIndex)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private AttractorNode? HitAttractorAt(Vector2 position)
+    {
+        if (_attractors is null || !MapRect.HasPoint(position))
+        {
+            return null;
+        }
+
+        AttractorNode? best = null;
+        float bestDistance = 9f;
+        IReadOnlyList<AttractorNode> nodes = _attractors.Nodes;
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            Vector2 point = AttractorPointOnMap(nodes[i]);
+            float distance = point.DistanceTo(position);
+            if (distance <= bestDistance)
+            {
+                bestDistance = distance;
+                best = nodes[i];
+            }
+        }
+
+        return best;
+    }
+
+    private void DrawAttractors(Font font)
+    {
+        if (_attractors is null || _nav is null)
+        {
+            return;
+        }
+
+        Rect2 bounds = MapRect.Grow(-MapInnerInset);
+        bool fog = IsFilterEnabled(MapUxFilter.UnknownFog);
+        bool labels = IsFilterEnabled(MapUxFilter.Labels);
+        float pulse = 0.5f + (0.5f * Mathf.Sin(_animTime * 4.6f));
+        IReadOnlyList<AttractorNode> nodes = _attractors.Nodes;
+
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            AttractorNode node = nodes[i];
+            Vector2 point = AttractorPointOnMap(node);
+            if (!bounds.HasPoint(point))
+            {
+                continue;
+            }
+
+            bool selected = _selectedAttractorOrdinal == node.Index.Ordinal;
+            bool visited = IsAttractorVisited(node) || selected;
+            Color accent = ParseHexColor(node.AccentHex, ErrorColor);
+            Color core = ParseHexColor(node.ColorHex, new Color(0.45f, 0.2f, 0.6f));
+            if (_creativeMode)
+            {
+                point += new Vector2(
+                    Mathf.Sin((_animTime * 9.3f) + (i * 1.7f)) * 2.4f,
+                    Mathf.Cos((_animTime * 7.1f) + (i * 2.3f)) * 2.4f);
+                if (!bounds.HasPoint(point))
+                {
+                    continue;
+                }
+            }
+
+            float radius = 1.1f + (node.DangerLevel * 0.16f) + (selected ? 1.0f : 0f);
+            if (!visited && fog && !selected)
+            {
+                // Туман неизвестности: инвертированная галактика видна только как мутное пятно.
+                DrawCircle(point, radius + 2.6f, WithAlpha(FogColor, 0.09f));
+                DrawArc(point, radius + 2.2f, 0.2f, 2.6f, 8, WithAlpha(accent, 0.28f), 1f);
+                continue;
+            }
+
+            DrawCircle(point, radius + 0.9f, WithAlpha(new Color(0f, 0f, 0f), 0.88f));
+            DrawCircle(point, radius, visited ? accent : WithAlpha(accent, 0.6f));
+            DrawCircle(point + new Vector2(-radius * 0.3f, -radius * 0.3f), Mathf.Max(0.6f, radius * 0.35f), core);
+
+            // Вывернутая дуга (анти-спираль) и разлом — визуальный код инвертированной галактики.
+            float swirl = (_animTime * 0.7f) * (i % 2 == 0 ? 1f : -1f);
+            DrawArc(point, radius + 2.4f, swirl + 2.4f, swirl + 4.2f, 8, WithAlpha(accent, 0.65f), 1f);
+            if (node.RiftSeverity > 0.45f)
+            {
+                float len = radius + 4.5f;
+                DrawLine(
+                    point + new Vector2(-len * 0.7f, len * 0.5f),
+                    point + new Vector2(len * 0.7f, -len * 0.5f),
+                    WithAlpha(ErrorColor, 0.45f),
+                    1f);
+            }
+
+            if (_creativeMode)
+            {
+                DrawArc(point, radius + 5.5f + (pulse * 2f), _animTime * 2.2f, (_animTime * 2.2f) + 2.8f, 10, WithAlpha(BlackHoleColor, 0.65f), 1.2f);
+            }
+
+            if (selected)
+            {
+                DrawGlow(point, radius + 10f + (pulse * 2f), accent, 3, 0.18f + (0.08f * pulse));
+                DrawArc(point, radius + 7f + (pulse * 1.6f), 0f, Mathf.Tau, 22, WithAlpha(SelectionColor, 0.5f + (0.25f * pulse)), 1.2f);
+                DrawArc(point, radius + 4.5f, 0f, Mathf.Tau, 18, SelectionColor, 1.8f);
+                DrawLine(point + new Vector2(-radius - 11f, 0f), point + new Vector2(-radius - 6f, 0f), SelectionColor, 1.5f);
+                DrawLine(point + new Vector2(radius + 6f, 0f), point + new Vector2(radius + 11f, 0f), SelectionColor, 1.5f);
+
+                if (labels)
+                {
+                    string label = "⊘ −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " " + node.Name;
+                    float width = Measure(font, label, HelpSmallFontSize);
+                    float lx = Mathf.Clamp(point.X + 10f, MapLeft + 4f, MapLeft + MapSize - width - 8f);
+                    float ly = Mathf.Clamp(point.Y - 8f, MapTop + 15f, MapTop + MapSize - 6f);
+                    DrawRect(new Rect2(lx - 3f, ly - 10f, width + 6f, 13f), LabelBackdrop);
+                    DrawString(font, new Vector2(lx, ly), label, HorizontalAlignment.Left, -1f, HelpSmallFontSize, SelectionColor);
+                }
+            }
+        }
+
+        if (_creativeMode)
+        {
+            string fittedBanner = FitText(font, AttractorCreativePolicy.Banner, MapSize - 16f, HelpSmallFontSize);
+            float bx = MapLeft + 8f;
+            float by = MapTop + MapSize - 10f;
+            DrawRect(new Rect2(bx - 4f, by - 11f, MapSize - 8f, 15f), WithAlpha(new Color(0.1f, 0.02f, 0.12f), 0.86f));
+            DrawString(font, new Vector2(bx, by), fittedBanner, HorizontalAlignment.Left, -1f, HelpSmallFontSize, Yellow);
+        }
+    }
+
+    private static Color ParseHexColor(string? hex, Color fallback)
+    {
+        if (string.IsNullOrEmpty(hex) || hex.Length != 7 || hex[0] != '#')
+        {
+            return fallback;
+        }
+
+        if (!int.TryParse(hex.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
+        {
+            return fallback;
+        }
+
+        return new Color(
+            ((rgb >> 16) & 0xFF) / 255f,
+            ((rgb >> 8) & 0xFF) / 255f,
+            (rgb & 0xFF) / 255f,
+            1f);
+    }
 }

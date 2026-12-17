@@ -53,6 +53,12 @@ public enum MapUxFilter
 
     /// <summary>Секреты: скрытые системы не входят в карту Phase 0 (честная заглушка).</summary>
     Secrets = 1 << 12,
+
+    /// <summary>
+    /// Аттракторы: отдельный слой 256 инвертированных галактик −1…−256 (ХАРДКОР · уровень
+    /// Архитектора). По умолчанию выключен, чтобы не ломать привычный вид карты обычных галактик.
+    /// </summary>
+    Attractors = 1 << 13,
 }
 
 /// <summary>Описание фильтра карты для панели слоёв.</summary>
@@ -81,7 +87,14 @@ public static class MapUxFilters
     public const MapUxFilter NoData = MapUxFilter.Planets | MapUxFilter.Poi | MapUxFilter.Secrets;
 
     /// <summary>Фильтры, которые реально влияют на отображение.</summary>
-    public const MapUxFilter WithData = Structural | Markers | Overlays;
+    public const MapUxFilter WithData = Structural | Markers | Overlays | MapUxFilter.Attractors;
+
+    /// <summary>Описание отдельного слоя «Аттракторы» (вне основного каталога из 13 строк).</summary>
+    public static readonly MapUxFilterInfo AttractorsInfo = new(
+        MapUxFilter.Attractors,
+        "аттракторы",
+        true,
+        "инвертированные галактики −1…−256 · ХАРДКОР · уровень Архитектора");
 
     /// <summary>Полный набор фильтров, включая заглушки.</summary>
     public const MapUxFilter All = WithData | NoData;
@@ -133,6 +146,11 @@ public static class MapUxFilters
     /// <returns>Описание либо <see langword="null"/>.</returns>
     public static MapUxFilterInfo? Find(MapUxFilter filter)
     {
+        if (filter == MapUxFilter.Attractors)
+        {
+            return AttractorsInfo;
+        }
+
         for (int i = 0; i < Entries.Length; i++)
         {
             if (Entries[i].Filter == filter)

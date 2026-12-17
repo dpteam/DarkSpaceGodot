@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.Attractors;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
@@ -258,11 +259,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         ZoomButtonTop,
         ZoomButtonSize,
         ZoomButtonSize);
+    private const int LayerRowCount = 14;
+
     private static readonly Rect2 LayerPanelRect = new(
         LayerPanelLeft,
         LayerPanelTop,
         LayerPanelWidth,
-        LayerPanelTitleHeight + (MapUxFilters.Catalog.Count * LayerPanelRowHeight) + (LayerPanelPadding * 2));
+        LayerPanelTitleHeight + (LayerRowCount * LayerPanelRowHeight) + (LayerPanelPadding * 2));
 
     private static readonly UniverseRoutePlannerOptions PlanOptions = new()
     {
@@ -332,6 +335,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private double _viewPanY;
     private int _lastTriggerZoomDirection;
     private double _triggerZoomTimer;
+    private AttractorLayer? _attractors;
+    private AttractorSaveState _attractorState = new();
+    private int _selectedAttractorOrdinal;
+    private IReadOnlyList<AttractorSearchResult> _attractorResults = Array.Empty<AttractorSearchResult>();
+    private bool _creativeMode;
 
     /// <summary>Открыта ли панель логически.</summary>
     public bool IsOpen => _open;
@@ -375,6 +383,84 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <summary>Текущие закладки и настройки карты (для отладки и тестов).</summary>
     public MapUxPreferences Preferences => _preferences;
 
+    /// <summary>Слой инвертированных галактик «Аттракторы» или <see langword="null"/> до открытия карты.</summary>
+    public AttractorLayer? Attractors => _attractors;
+
+    /// <summary>Выбранный Аттрактор (знаковый индекс −1…−256) или <see langword="null"/>.</summary>
+    public int? SelectedAttractorIndex => _selectedAttractorOrdinal > 0 ? -_selectedAttractorOrdinal : null;
+
+    /// <summary>Активен ли креативный/хаотичный режим Аттракторов.</summary>
+    public bool AttractorCreativeMode => _creativeMode;
+
+    /// <summary>Состояние Аттракторов (прогресс Архитектора, рекорды, ачивки).</summary>
+    public AttractorSaveState AttractorState => _attractorState;
+
+    /// <summary>Задаёт прогресс Архитектора для проверки допуска к Аттракторам.</summary>
+    /// <param name="progress">Прогресс Архитектора.</param>
+    public void SetArchitectProgress(ArchitectProgress progress)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+        _attractorState.SetArchitectProgress(progress);
+        QueueRedraw();
+    }
+
+    /// <summary>Задаёт состояние Аттракторов (нормализуется под текущий мировой сид).</summary>
+    /// <param name="state">Состояние или <see langword="null"/> для сброса.</param>
+    public void SetAttractorState(AttractorSaveState? state)
+    {
+        if (state is null)
+        {
+            _attractorState = new AttractorSaveState { WorldSeed = _worldSeed };
+        }
+        else
+        {
+            _attractorState = state.Normalize(_worldSeed, out _);
+        }
+
+        _creativeMode = _attractorState.Mode == AttractorMode.Creative;
+        QueueRedraw();
+    }
+
+    /// <summary>Включает/выключает креативный хаос Аттракторов (гейт снимается, сейв безопасен).</summary>
+    /// <param name="creative">Креативный режим.</param>
+    public void SetCreativeMode(bool creative)
+    {
+        _creativeMode = creative;
+        _attractorState.SetCreativeMode(creative);
+        ShowStatus(creative ? AttractorCreativePolicy.Banner : "АТТРАКТОРЫ: ХАРДКОР · уровень Архитектора", creative ? Yellow : ErrorColor);
+        QueueRedraw();
+    }
+
+    /// <summary>Включает слой «Аттракторы» (без выключения остальных слоёв).</summary>
+    /// <returns><see langword="true"/>, если слой теперь включён.</returns>
+    public bool EnsureAttractorLayer()
+    {
+        if (!MapUxFilters.IsEnabled(_filters, MapUxFilter.Attractors))
+        {
+            _filters = MapUxFilters.Toggle(_filters, MapUxFilter.Attractors);
+            _preferences.Filters = _filters;
+        }
+
+        return MapUxFilters.IsEnabled(_filters, MapUxFilter.Attractors);
+    }
+
+    /// <summary>Выбирает Аттрактор по знаковому индексу (включает слой при необходимости).</summary>
+    /// <param name="signedIndex">Знаковый индекс −1…−256.</param>
+    /// <returns><see langword="true"/>, если индекс корректен и узел выбран.</returns>
+    public bool SelectAttractor(int signedIndex)
+    {
+        if (_attractors is null || !AttractorIndex.TryFromSigned(signedIndex, out AttractorIndex index))
+        {
+            return false;
+        }
+
+        EnsureAttractorLayer();
+        _selectedAttractorOrdinal = index.Ordinal;
+        ShowAttractorStatus(_attractors.FindByOrdinal(index.Ordinal)!);
+        QueueRedraw();
+        return true;
+    }
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -412,6 +498,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         _backdrop = MapUxBackdrop.Generate(worldSeed, BackdropStarCount, BackdropBlobCount);
+        if (_attractors is null || _attractors.WorldSeed != worldSeed)
+        {
+            _attractors = new AttractorLayer(worldSeed);
+            _attractorState = new AttractorSaveState { WorldSeed = worldSeed };
+        }
+
+        _attractorState = _attractorState.Normalize(worldSeed, out _);
+        _creativeMode = _attractorState.Mode == AttractorMode.Creative;
+        _selectedAttractorOrdinal = 0;
+        _attractorResults = Array.Empty<AttractorSearchResult>();
         _knownIds = null;
         _homeNode = _map.GetSystem(galaxyIndex, systemIndex);
         _homeNodeId = _homeNode?.Id ?? _map.Root.Id;
@@ -435,6 +531,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _layerCursor = 0;
         _searchBuffer = string.Empty;
         _searchResults = Array.Empty<MapUxSearchResult>();
+        _attractorResults = Array.Empty<AttractorSearchResult>();
         _searchIndex = 0;
         _hoverNodeId = null;
         _targets = Array.Empty<UniverseDestinationStatus>();
@@ -765,7 +862,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
             if (TryGetDigit(key.PhysicalKeycode, out int row))
             {
-                if (row >= 1 && row <= MapUxFilters.Catalog.Count)
+                if (row >= 1 && row <= LayerRowCount)
                 {
                     _layerCursor = row - 1;
                     ToggleLayerAtCursor();
@@ -837,6 +934,14 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 break;
             case Key.L:
                 ToggleLabels();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.G:
+                ToggleAttractorLayer();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.V:
+                SetCreativeMode(!_creativeMode);
                 GetViewport().SetInputAsHandled();
                 break;
             case Key.Space:
@@ -1007,7 +1112,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         float rowsTop = LayerPanelTop + LayerPanelPadding + LayerPanelTitleHeight - 8f;
         int index = (int)((position.Y - rowsTop + 12f) / LayerPanelRowHeight);
-        if (index >= 0 && index < MapUxFilters.Catalog.Count)
+        if (index >= 0 && index < LayerRowCount)
         {
             _layerCursor = index;
             ToggleLayerAtCursor();
@@ -1163,9 +1268,19 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        AttractorNode? attractor = IsFilterEnabled(MapUxFilter.Attractors) ? HitAttractorAt(position) : null;
+        if (attractor is not null)
+        {
+            _selectedAttractorOrdinal = attractor.Index.Ordinal;
+            ShowAttractorStatus(attractor);
+            QueueRedraw();
+            return;
+        }
+
         UniverseMapFrame frame = CreateDisplayFrame();
         if (_nav.SelectAt(position.X, position.Y, frame))
         {
+            _selectedAttractorOrdinal = 0;
             RecordHistoryNow();
             ShowStatus("ВЫБРАНО: " + (IsKnownNode(_nav.Selected) ? _nav.Selected?.Name ?? "???" : "???"), SelectionColor);
         }
@@ -1176,6 +1291,47 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         QueueRedraw();
     }
+
+    private void ShowAttractorStatus(AttractorNode node)
+    {
+        ArchitectProgress progress = _attractorState.GetArchitectProgress();
+        ArchitectGateResult gate = ArchitectGate.Evaluate(progress, node.SignedIndex, _creativeMode);
+        if (_creativeMode)
+        {
+            ShowStatus("АТТРАКТОР −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + ": " + AttractorCreativePolicy.Banner, Yellow);
+        }
+        else if (gate.Allowed)
+        {
+            ShowStatus("АТТРАКТОР −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture)
+                + ": ХАРДКОР · уровень Архитектора · вход разрешён", ErrorColor);
+        }
+        else
+        {
+            ShowStatus("АТТРАКТОР −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + ": " + gate.Message, ErrorColor);
+        }
+    }
+
+    private void ToggleAttractorLayer()
+    {
+        _filters = MapUxFilters.Toggle(_filters, MapUxFilter.Attractors);
+        _preferences.Filters = _filters;
+        bool enabled = MapUxFilters.IsEnabled(_filters, MapUxFilter.Attractors);
+        if (!enabled)
+        {
+            _selectedAttractorOrdinal = 0;
+        }
+
+        ShowStatus(
+            enabled ? "АТТРАКТОРЫ: слой включён · 256 инвертированных галактик −1…−256 · ХАРДКОР · уровень Архитектора"
+                : "АТТРАКТОРЫ: слой выключен",
+            enabled ? ErrorColor : TextDim);
+        QueueRedraw();
+    }
+
+    private static MapUxFilterInfo LayerInfoAt(int index)
+        => index >= MapUxFilters.Catalog.Count
+            ? MapUxFilters.AttractorsInfo
+            : MapUxFilters.Catalog[Math.Clamp(index, 0, MapUxFilters.Catalog.Count - 1)];
 
     private void BackOneLevel()
     {
@@ -1428,6 +1584,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _helpMode = false;
         _searchBuffer = string.Empty;
         _searchResults = Array.Empty<MapUxSearchResult>();
+        _attractorResults = Array.Empty<AttractorSearchResult>();
         _searchIndex = 0;
         ShowStatus(EmptySearchText, Accent);
         QueueRedraw();
@@ -1485,18 +1642,38 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void MoveSearchSelection(int delta)
     {
-        if (_nav is null || _searchResults.Count == 0 || delta == 0)
+        if (_nav is null || delta == 0)
         {
             return;
         }
 
-        _searchIndex = ((_searchIndex + delta) % _searchResults.Count + _searchResults.Count) % _searchResults.Count;
-        MapUxSearchResult result = _searchResults[_searchIndex];
-        _nav.Select(result.Node.Id);
-        ShowStatus(
-            "НАЙДЕНО: " + UniverseMapText.Number(_searchResults.Count, "0") + " · «"
-            + (IsKnownNode(result.Node) ? result.Node.Name : "???") + "»",
-            Accent);
+        int total = _searchResults.Count + _attractorResults.Count;
+        if (total == 0)
+        {
+            return;
+        }
+
+        _searchIndex = ((_searchIndex + delta) % total + total) % total;
+        if (_searchIndex < _searchResults.Count)
+        {
+            MapUxSearchResult result = _searchResults[_searchIndex];
+            _selectedAttractorOrdinal = 0;
+            _nav.Select(result.Node.Id);
+            ShowStatus(
+                "НАЙДЕНО: " + UniverseMapText.Number(total, "0") + " · «"
+                + (IsKnownNode(result.Node) ? result.Node.Name : "???") + "»",
+                Accent);
+        }
+        else
+        {
+            AttractorSearchResult result = _attractorResults[_searchIndex - _searchResults.Count];
+            _selectedAttractorOrdinal = result.Node.Index.Ordinal;
+            ShowStatus(
+                "НАЙДЕНО: " + UniverseMapText.Number(total, "0") + " · АТТРАКТОР −"
+                + result.Node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " «" + result.Node.Name + "»",
+                ErrorColor);
+        }
+
         QueueRedraw();
     }
 
@@ -1513,20 +1690,38 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             _nav.VisibleNodes(),
             _searchBuffer);
         _searchResults = MapUxSearch.Search(candidates, _searchBuffer, SearchOptions);
+        _attractorResults = _attractors is null
+            ? Array.Empty<AttractorSearchResult>()
+            : _attractors.Search(_searchBuffer, 4);
         _searchIndex = 0;
-        if (_searchResults.Count == 0)
+        int total = _searchResults.Count + _attractorResults.Count;
+        if (total == 0)
         {
             ShowStatus(MapUxSearch.EmptyHint(_searchBuffer), TextDim);
             QueueRedraw();
             return;
         }
 
-        UniverseNode first = _searchResults[0].Node;
-        _nav.Select(first.Id);
-        ShowStatus(
-            "НАЙДЕНО: " + UniverseMapText.Number(_searchResults.Count, "0") + " · «"
-            + (IsKnownNode(first) ? first.Name : "???") + "»",
-            Accent);
+        if (_searchResults.Count > 0)
+        {
+            _selectedAttractorOrdinal = 0;
+            UniverseNode first = _searchResults[0].Node;
+            _nav.Select(first.Id);
+            ShowStatus(
+                "НАЙДЕНО: " + UniverseMapText.Number(total, "0") + " · «"
+                + (IsKnownNode(first) ? first.Name : "???") + "»",
+                Accent);
+        }
+        else
+        {
+            AttractorNode first = _attractorResults[0].Node;
+            _selectedAttractorOrdinal = first.Index.Ordinal;
+            ShowStatus(
+                "НАЙДЕНО: " + UniverseMapText.Number(total, "0") + " · АТТРАКТОР −"
+                + first.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " · ХАРДКОР · уровень Архитектора",
+                ErrorColor);
+        }
+
         QueueRedraw();
     }
 
@@ -1537,20 +1732,35 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_searchResults.Count == 0 && _searchBuffer.Trim().Length > 0)
+        if (_searchResults.Count + _attractorResults.Count == 0 && _searchBuffer.Trim().Length > 0)
         {
             RefreshSearch();
         }
 
-        _searchMode = false;
-        if (_searchResults.Count == 0)
+        int total = _searchResults.Count + _attractorResults.Count;
+        if (total == 0)
         {
+            _searchMode = false;
             ShowStatus("ПОИСК: ничего не найдено", TextDim);
             return;
         }
 
-        MapUxSearchResult picked = _searchResults[Math.Clamp(_searchIndex, 0, _searchResults.Count - 1)];
+        _searchMode = false;
+        int pickedIndex = Math.Clamp(_searchIndex, 0, total - 1);
+        if (pickedIndex >= _searchResults.Count)
+        {
+            AttractorNode attractor = _attractorResults[pickedIndex - _searchResults.Count].Node;
+            EnsureAttractorLayer();
+            _selectedAttractorOrdinal = attractor.Index.Ordinal;
+            ShowAttractorStatus(attractor);
+            Log.Info("UniverseMap", $"Поиск: выбран Аттрактор {attractor.SignedIndex} «{attractor.Name}».");
+            QueueRedraw();
+            return;
+        }
+
+        MapUxSearchResult picked = _searchResults[pickedIndex];
         UniverseNode node = picked.Node;
+        _selectedAttractorOrdinal = 0;
         _nav.FocusOn(node.Id);
         UniverseMapLevel targetLevel = node.Kind switch
         {
@@ -1599,7 +1809,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        int count = MapUxFilters.Catalog.Count;
+        int count = LayerRowCount;
         if (Controls.RepeatPressed(InputAction.UiDown))
         {
             _layerCursor = (_layerCursor + 1) % count;
@@ -1627,7 +1837,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        MapUxFilterInfo info = MapUxFilters.Catalog[_layerCursor];
+        if (_layerCursor < 0 || _layerCursor >= LayerRowCount)
+        {
+            return;
+        }
+
+        MapUxFilterInfo info = LayerInfoAt(_layerCursor);
         if (!info.HasData)
         {
             ShowStatus("ФИЛЬТР «" + info.Title + "»: заглушка, данных нет", TextDim);
@@ -1645,7 +1860,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _preferences.Filters = _filters;
         _nav.SetLayers(MapUxFilters.ToLayers(_filters));
         bool enabled = MapUxFilters.IsEnabled(_filters, info.Filter);
-        ShowStatus("ФИЛЬТР «" + info.Title + "»: " + (enabled ? "вкл" : "выкл"), enabled ? Green : TextDim);
+        if (!enabled && info.Filter == MapUxFilter.Attractors)
+        {
+            _selectedAttractorOrdinal = 0;
+        }
+
+        ShowStatus(
+            info.Filter == MapUxFilter.Attractors
+                ? "СЛОЙ «АТТРАКТОРЫ»: " + (enabled ? "вкл · 256 инвертированных галактик −1…−256 · ХАРДКОР" : "выкл")
+                : "ФИЛЬТР «" + info.Title + "»: " + (enabled ? "вкл" : "выкл"),
+            enabled ? (info.Filter == MapUxFilter.Attractors ? ErrorColor : Green) : TextDim);
         QueueRedraw();
     }
 
@@ -1681,6 +1905,37 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void PrepareRoute()
     {
+        if (_selectedAttractorOrdinal > 0 && _attractors is not null)
+        {
+            AttractorNode? attractor = _attractors.FindByOrdinal(_selectedAttractorOrdinal);
+            if (attractor is not null)
+            {
+                ArchitectProgress progress = _attractorState.GetArchitectProgress();
+                ArchitectGateResult gate = ArchitectGate.Evaluate(progress, attractor.SignedIndex, _creativeMode);
+                AttractorTravelEstimate estimate = AttractorRouteEstimator.Estimate(attractor, progress, _creativeMode);
+                if (_creativeMode)
+                {
+                    ShowStatus("КРЕАТИВ −" + attractor.Index.Ordinal.ToString(CultureInfo.InvariantCulture)
+                        + ": гейт снят · хаос · рекорды и ачивки отключены", Yellow);
+                }
+                else if (!gate.Allowed)
+                {
+                    ShowStatus("ВХОД ЗАКРЫТ: " + gate.Message + " · " + gate.Warning, ErrorColor);
+                }
+                else
+                {
+                    ShowStatus(
+                        "МАРШРУТ ДО АТТРАКТОРА −" + attractor.Index.Ordinal.ToString(CultureInfo.InvariantCulture)
+                        + " · риск " + ((int)Math.Round(estimate.Risk * 100)).ToString(CultureInfo.InvariantCulture)
+                        + "% · ~" + estimate.EtaSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " с · " + gate.Warning,
+                        ErrorColor);
+                }
+
+                QueueRedraw();
+                return;
+            }
+        }
+
         if (_map is null || _nav?.Selected is not { } selected)
         {
             ShowStatus("ЦЕЛЬ НЕ ВЫБРАНА: выберите узел карты", ErrorColor);
