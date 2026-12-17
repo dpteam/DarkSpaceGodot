@@ -107,6 +107,9 @@ public enum HudOverlayKind
     /// <summary>Фоторежим.</summary>
     PhotoMode = 121,
 
+    /// <summary>Диагностический журнал (F3): отладочная модалка поверх HUD и панелей.</summary>
+    Diagnostics = 122,
+
     /// <summary>Модалка потери связи/закрытия комнаты — выше остальных панелей.</summary>
     DisconnectModal = 130,
 }
@@ -160,6 +163,7 @@ public static class HudOverlayPolicy
             or HudOverlayKind.DockedHub
             or HudOverlayKind.ShipInterior
             or HudOverlayKind.PhotoMode
+            or HudOverlayKind.Diagnostics
             or HudOverlayKind.DisconnectModal => true,
         _ => false,
     };

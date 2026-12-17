@@ -13,6 +13,7 @@ using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
@@ -114,6 +115,11 @@ public partial class MainMenu : Control
     public override void _Ready()
     {
         Log.AddSink(new GodotLogSink());
+
+        // Диагностика доступна из любого экрана: журнал один на сессию, оверлей живёт в корне.
+        DiagnosticsRuntime.Initialize();
+        DiagnosticsOverlay.EnsureInstalled(this);
+        DiagnosticsOverlay.PauseWorld = true;
 
         // Рандомизируем глобальный ГПСЧ, чтобы фон/«новая игра» отличались между запусками.
         GD.Randomize();

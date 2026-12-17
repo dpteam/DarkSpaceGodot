@@ -20,6 +20,7 @@ using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.Gameplay.Landing;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
@@ -283,6 +284,7 @@ public partial class SystemFlightView : Node3D
 
         UpdateFlightAudio(_currSnapshot ?? LatestSnapshot, 0.0);
         Log.Info("SystemFlightView", $"Полёт запущен. Модель: {CurrentFlightMode}. Режим сети: {_netMode}.");
+        SetupDiagnostics();
     }
 
     /// <summary>
@@ -1249,6 +1251,7 @@ public partial class SystemFlightView : Node3D
         _qualityFrame++;
         SyncFlightQuality(delta);
         TrackAchievements(LatestSnapshot ?? _currSnapshot);
+        DiagnosticsRuntime.TrackSnapshot(LatestSnapshot ?? _currSnapshot);
         SyncHudOverlayPolicy();
         SyncGuidanceVisibility();
 
@@ -1384,7 +1387,7 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!_pauseOpen && !_photoOpen && !WheelOpen && WheelGuardTimer <= 0f)
+        if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
             // Панель могла открыться в этом кадре: скрываем чат/тост/пинги до отрисовки.
@@ -1599,6 +1602,7 @@ public partial class SystemFlightView : Node3D
         AddOpenOverlay(HudOverlayKind.DockedHub, _dockedHubOpen);
         AddOpenOverlay(HudOverlayKind.ShipInterior, _interiorOpen);
         AddOpenOverlay(HudOverlayKind.PhotoMode, _photoOpen);
+        AddOpenOverlay(HudOverlayKind.Diagnostics, DiagnosticsOverlay.IsOpen);
         _overlayStack.SetOpen(_overlayOpenBuffer);
 
         if (_crewOverlay is not null)
