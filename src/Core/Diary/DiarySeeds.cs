@@ -24,6 +24,15 @@ public enum DiarySeedPurpose : ulong
 
     /// <summary>Сид записи для последующих фаз (экспорт, скриншоты).</summary>
     EntrySeed = 6,
+
+    /// <summary>Выбор реплики голоса дневника (приветствие, подпись, шутка).</summary>
+    VoiceVariant = 7,
+
+    /// <summary>Выбор варианта сводки смены при экспорте.</summary>
+    SummaryVariant = 8,
+
+    /// <summary>Выбор обложки/заголовка ручной заметки по тону.</summary>
+    ManualHeader = 9,
 }
 
 /// <summary>
@@ -77,6 +86,17 @@ public static class DiarySeeds
         h = Mix(h ^ Mix((ulong)(uint)index + GoldenGamma));
         return h;
     }
+
+    /// <summary>
+    /// Вычисляет сид по строковому ключу сущности (друг, планета, контракт, достижение и т.п.).
+    /// </summary>
+    /// <param name="root">Корневой сид <see cref="Root"/>.</param>
+    /// <param name="purpose">Назначение броска.</param>
+    /// <param name="entityKey">Стабильный строковый ключ сущности.</param>
+    /// <param name="epoch">Номер эпохи или игровая секунда.</param>
+    /// <param name="index">Номер броска или слота.</param>
+    public static ulong ForEntity(ulong root, DiarySeedPurpose purpose, string entityKey, long epoch, int index)
+        => For(root, purpose, SeedHelper.FromString(entityKey ?? string.Empty), epoch, index);
 
     /// <summary>Смешивает произвольное значение (финализатор SplitMix64).</summary>
     /// <param name="value">Значение для перемешивания.</param>

@@ -130,6 +130,40 @@ public static class DiaryText
         _ => "обычный",
     };
 
+    /// <summary>Название вида связи записи.</summary>
+    /// <param name="kind">Вид связи.</param>
+    public static string LinkKindLabel(DiaryLinkKind kind) => kind switch
+    {
+        DiaryLinkKind.Chat => "чат",
+        DiaryLinkKind.Media => "СМИ",
+        DiaryLinkKind.Achievement => "достижение",
+        DiaryLinkKind.Screenshot => "скриншот",
+        DiaryLinkKind.Recording => "запись",
+        _ => "связь",
+    };
+
+    /// <summary>Название цвета заметки.</summary>
+    /// <param name="color">Цвет.</param>
+    public static string ColorLabel(DiaryNoteColor color) => DiaryNotePalette.Label(color);
+
+    /// <summary>Название группировки поиска.</summary>
+    /// <param name="groupBy">Группировка.</param>
+    public static string GroupLabel(DiaryGroupBy groupBy) => groupBy switch
+    {
+        DiaryGroupBy.Chapter => "по главам",
+        DiaryGroupBy.Day => "по дням",
+        DiaryGroupBy.Place => "по местам",
+        DiaryGroupBy.Importance => "по важности",
+        DiaryGroupBy.Kind => "по типу",
+        DiaryGroupBy.Tone => "по тону",
+        DiaryGroupBy.Tag => "по тегам",
+        _ => "без групп",
+    };
+
+    /// <summary>Название сущности автозаписи.</summary>
+    /// <param name="kind">Тип сущности.</param>
+    public static string EntityKindLabel(DiaryEntityKind kind) => DiaryHookCatalog.Label(kind);
+
     /// <summary>Пояснение итога автозаписи для отладки и панели.</summary>
     /// <param name="status">Итог.</param>
     public static string WriteStatusLabel(DiaryWriteStatus status) => status switch

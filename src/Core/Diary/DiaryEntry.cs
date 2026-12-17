@@ -44,6 +44,12 @@ public sealed record DiaryEntry
     /// <summary>Максимальная длина ссылки на скриншот или запись, символы.</summary>
     public const int MaxLinkLength = 160;
 
+    /// <summary>Максимальная длина названия главы ручной заметки, символы.</summary>
+    public const int MaxChapterLength = 40;
+
+    /// <summary>Максимальная длина ссылки на достижение, символы.</summary>
+    public const int MaxAchievementIdLength = 80;
+
     /// <summary>Идентификатор записи (уникален внутри дневника, начинается с 1).</summary>
     public required ulong Id { get; init; }
 
@@ -61,6 +67,12 @@ public sealed record DiaryEntry
 
     /// <summary>Закреплена ли запись (закреплённые не вытесняются ротацией).</summary>
     public required bool IsPinned { get; init; }
+
+    /// <summary>Цветовая метка ручной заметки (для авто — <see cref="DiaryNoteColor.Default"/>).</summary>
+    public DiaryNoteColor Color { get; init; } = DiaryNoteColor.Default;
+
+    /// <summary>Глава или раздел заметки (пустая строка — без главы).</summary>
+    public string Chapter { get; init; } = string.Empty;
 
     /// <summary>Крупная шкала важности.</summary>
     public required DiaryImportance Importance { get; init; }
@@ -101,6 +113,15 @@ public sealed record DiaryEntry
     /// <summary>Ссылка на запись или клип в локальном хранилище (пустая — нет).</summary>
     public required string RecordingRef { get; init; }
 
+    /// <summary>Ссылка на сообщение чата или диалог (пустая — нет).</summary>
+    public string ChatRef { get; init; } = string.Empty;
+
+    /// <summary>Ссылка на публикацию СМИ или новость (пустая — нет).</summary>
+    public string MediaRef { get; init; } = string.Empty;
+
+    /// <summary>Идентификатор связанного достижения (пустая строка — нет).</summary>
+    public string AchievementId { get; init; } = string.Empty;
+
     /// <summary>Оценка интересности 0…1 (для автозаписей; у ручных обычно 1).</summary>
     public required double Interest01 { get; init; }
 
@@ -124,6 +145,12 @@ public sealed record DiaryEntry
     /// <param name="screenshotRef">Ссылка на скриншот (необязательно).</param>
     /// <param name="recordingRef">Ссылка на запись (необязательно).</param>
     /// <param name="seed">Сид записи (0 — будет вычислен хранилищем).</param>
+    /// <param name="color">Цветовая метка заметки.</param>
+    /// <param name="chapter">Глава/раздел заметки (необязательно).</param>
+    /// <param name="pinned">Закрепить ли заметку сразу.</param>
+    /// <param name="chatRef">Ссылка на чат (необязательно).</param>
+    /// <param name="mediaRef">Ссылка на СМИ (необязательно).</param>
+    /// <param name="achievementId">Связанное достижение (необязательно).</param>
     public static DiaryEntry CreateManual(
         ulong id,
         string title,
@@ -137,7 +164,13 @@ public sealed record DiaryEntry
         IEnumerable<string>? participants = null,
         string? screenshotRef = null,
         string? recordingRef = null,
-        ulong seed = 0)
+        ulong seed = 0,
+        DiaryNoteColor color = DiaryNoteColor.Default,
+        string? chapter = null,
+        bool pinned = false,
+        string? chatRef = null,
+        string? mediaRef = null,
+        string? achievementId = null)
     {
         return new DiaryEntry
         {
@@ -146,7 +179,9 @@ public sealed record DiaryEntry
             Title = title ?? string.Empty,
             Text = text ?? string.Empty,
             Tags = NormalizeList(tags, MaxTags, MaxTagLength),
-            IsPinned = false,
+            IsPinned = pinned,
+            Color = color,
+            Chapter = chapter ?? string.Empty,
             Importance = importance,
             ImportanceScore = ImportanceToScore(importance),
             Tone = tone,
@@ -160,6 +195,9 @@ public sealed record DiaryEntry
             SourceNote = string.Empty,
             ScreenshotRef = screenshotRef ?? string.Empty,
             RecordingRef = recordingRef ?? string.Empty,
+            ChatRef = chatRef ?? string.Empty,
+            MediaRef = mediaRef ?? string.Empty,
+            AchievementId = achievementId ?? string.Empty,
             Interest01 = 1.0,
             Fingerprint = 0UL,
             Seed = seed,
@@ -243,10 +281,14 @@ public sealed record DiaryEntry
             Title = DiarySafety.Sanitize(Title, MaxTitleLength),
             Text = DiarySafety.Sanitize(Text, MaxTextLength),
             Tags = tags,
+            Chapter = DiarySafety.Sanitize(Chapter, MaxChapterLength),
             Participants = NormalizeList(Participants, MaxParticipants, MaxParticipantLength),
             SourceNote = DiarySafety.Sanitize(SourceNote, MaxSourceNoteLength),
             ScreenshotRef = DiarySafety.Sanitize(ScreenshotRef, MaxLinkLength),
             RecordingRef = DiarySafety.Sanitize(RecordingRef, MaxLinkLength),
+            ChatRef = DiarySafety.Sanitize(ChatRef, MaxLinkLength),
+            MediaRef = DiarySafety.Sanitize(MediaRef, MaxLinkLength),
+            AchievementId = DiarySafety.Sanitize(AchievementId, MaxAchievementIdLength),
             GameSecond = Math.Max(0L, GameSecond),
             ImportanceScore = Math.Clamp(ImportanceScore, 0, 100),
             Interest01 = double.IsFinite(Interest01) ? Math.Clamp(Interest01, 0.0, 1.0) : 0.0,
@@ -277,6 +319,11 @@ public sealed record DiaryEntry
             throw new ArgumentOutOfRangeException(nameof(Importance), Importance, "Неизвестная важность, тон, настроение или источник.");
         }
 
+        if (!Enum.IsDefined(typeof(DiaryNoteColor), Color))
+        {
+            throw new ArgumentOutOfRangeException(nameof(Color), Color, "Неизвестный цвет заметки.");
+        }
+
         if (EventKind.HasValue && !Enum.IsDefined(typeof(DiaryEventKind), EventKind.Value))
         {
             throw new ArgumentOutOfRangeException(nameof(EventKind), EventKind, "Неизвестный тип события.");
@@ -290,8 +337,12 @@ public sealed record DiaryEntry
         RequireText(Title, MaxTitleLength, nameof(Title), "Заголовок");
         RequireText(Text, MaxTextLength, nameof(Text), "Текст");
         RequireText(SourceNote, MaxSourceNoteLength, nameof(SourceNote), "Примечание источника");
+        RequireText(Chapter, MaxChapterLength, nameof(Chapter), "Глава");
         RequireText(ScreenshotRef, MaxLinkLength, nameof(ScreenshotRef), "Ссылка на скриншот");
         RequireText(RecordingRef, MaxLinkLength, nameof(RecordingRef), "Ссылка на запись");
+        RequireText(ChatRef, MaxLinkLength, nameof(ChatRef), "Ссылка на чат");
+        RequireText(MediaRef, MaxLinkLength, nameof(MediaRef), "Ссылка на СМИ");
+        RequireText(AchievementId, MaxAchievementIdLength, nameof(AchievementId), "Ссылка на достижение");
 
         if (Tags == null || Tags.Count > MaxTags)
         {
@@ -377,9 +428,15 @@ public sealed record DiaryEntry
         var parts = new System.Text.StringBuilder(64 + Text.Length);
         parts.Append(Title).Append('\n');
         parts.Append(Text).Append('\n');
+        parts.Append(Chapter).Append('\n');
         for (int i = 0; i < Tags.Count; i++)
         {
             parts.Append(Tags[i]).Append(' ');
+        }
+
+        if (SourceNote.Length > 0)
+        {
+            parts.Append(SourceNote).Append(' ');
         }
 
         for (int i = 0; i < Participants.Count; i++)
