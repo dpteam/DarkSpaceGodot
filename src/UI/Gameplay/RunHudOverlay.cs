@@ -8,6 +8,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.UI;
 using DarkSpace.Gameplay.Ship;
 using DarkSpace.UI.Input;
 using Godot;
@@ -36,14 +37,14 @@ namespace DarkSpace.UI.Gameplay;
 /// </remarks>
 public partial class RunHudOverlay : Control
 {
-    private const float StripHeight = 26f;
-    private const float TrackerWidth = 306f;
-    private const float TrackerRightMargin = 8f;
-    private const float TrackerTop = 54f;
-    private const float FeedWidth = 300f;
-    private const float FeedRightMargin = 8f;
-    private const float FeedBottomReserve = 146f; // приборная панель 104 + строка подсказок и зазор
-    private const float TrackerToFeedGap = 6f;
+    // Раскладка берётся из единой модели зон 640×480 (HudLayoutZones): верхняя полоса смены,
+    // правая колонка трекера/ленты, левые плашки розыска и компаса не пересекаются.
+    private static readonly HudRect TopBarZone = HudLayoutZones.TopBar;
+    private static readonly HudRect TrackerZone = HudLayoutZones.RightTracker;
+    private static readonly HudRect FeedZone = HudLayoutZones.RightFeed;
+    private static readonly HudRect CompassZone = HudLayoutZones.LeftCompass;
+    private static readonly HudRect WantedZone = HudLayoutZones.LeftWanted;
+    private const float TrackerToFeedGap = 4f;
     private const double NoticeLifetimeSeconds = 5.0;
     private const double NoticeFadeSeconds = 1.0;
     private const int MaxVisibleNotices = 4;
@@ -56,24 +57,11 @@ public partial class RunHudOverlay : Control
     private const int TrackerFont = 11;
     private const int TrackerSmallFont = 10;
 
-    private const float CompassX = 8f;
-    private const float CompassY = 104f;
-    private const float CompassWidth = 308f;
-    private const float CompassHeight = 38f;
-
-    private const float WantedBadgeX = 8f;
-    private const float WantedBadgeY = 90f;
-    private const float WantedBadgeWidth = 214f;
-    private const float WantedBadgeHeight = 28f;
-
-    /// <summary>Сдвиг компаса цели вниз, когда над ним показан индикатор розыска.</summary>
-    private const float WantedCompassShift = 24f;
-
     private readonly List<NoticeEntry> _entries = new();
     private long _lastSeenNoticeId;
     private string _deadlineWarnedMissionKey = string.Empty;
     private float _blinkTime;
-    private float _feedTop = TrackerTop + 60f;
+    private float _feedTop = FeedZone.Y;
 
     /// <summary>
     /// Компактный индикатор розыска для полётного HUD: уровень, полоса 0–6 и мигание при погоне.
@@ -264,7 +252,7 @@ public partial class RunHudOverlay : Control
         Color accent = badge.Chase
             ? (bright ? RunUiFormat.Red : new Color(0.46f, 0.12f, 0.1f))
             : badge.Hidden ? RunUiFormat.Cyan : RunUiFormat.Yellow;
-        var rect = new Rect2(WantedBadgeX, WantedBadgeY, WantedBadgeWidth, WantedBadgeHeight);
+        var rect = new Rect2(WantedZone.X, WantedZone.Y, WantedZone.Width, WantedZone.Height);
         DrawRect(rect, RunUiFormat.HudBg);
         DrawRect(rect, RunUiFormat.WithAlpha(accent, 0.8f), false, 1f);
         DrawRect(new Rect2(rect.Position.X, rect.Position.Y, 3f, rect.Size.Y), accent);
@@ -275,7 +263,7 @@ public partial class RunHudOverlay : Control
             + (badge.Hidden ? " · СКРЫТ" : string.Empty);
         DrawString(
             font,
-            new Vector2(rect.Position.X + 8f, rect.Position.Y + 12f),
+            new Vector2(rect.Position.X + 8f, rect.Position.Y + 11f),
             RunUiFormat.FitSingleLine(font, line, rect.Size.X - 14f, 10),
             HorizontalAlignment.Left,
             -1f,
@@ -285,7 +273,7 @@ public partial class RunHudOverlay : Control
         const float cellWidth = 9f;
         const float cellHeight = 5f;
         const float cellGap = 2f;
-        float cellY = rect.Position.Y + 17f;
+        float cellY = rect.Position.Y + 15f;
         for (int i = 0; i < badge.MaxLevel; i++)
         {
             var cell = new Rect2(rect.Position.X + 8f + (i * (cellWidth + cellGap)), cellY, cellWidth, cellHeight);
@@ -397,8 +385,9 @@ public partial class RunHudOverlay : Control
     {
         RunSnapshot run = snapshot.Run;
         float w = size.X;
-        DrawRect(new Rect2(0f, 0f, w, StripHeight), RunUiFormat.PanelBg);
-        DrawLine(new Vector2(0f, StripHeight), new Vector2(w, StripHeight), RunUiFormat.Green, 1.5f);
+        float stripHeight = TopBarZone.Height;
+        DrawRect(new Rect2(0f, 0f, w, stripHeight), RunUiFormat.PanelBg);
+        DrawLine(new Vector2(0f, stripHeight), new Vector2(w, stripHeight), RunUiFormat.Green, 1.5f);
 
         const float baseline = 18f;
         DrawString(
@@ -470,9 +459,11 @@ public partial class RunHudOverlay : Control
 
     private void DrawMissionTracker(Font font, SimulationSnapshot snapshot, Vector2 size)
     {
-        float x = size.X - TrackerWidth - TrackerRightMargin;
-        float y = TrackerTop;
-        float w = TrackerWidth;
+        // Правая колонка: координаты из модели зон (x=326..632, y=86..166), чтобы трекер не
+        // залезал на верхний тост и строку цели.
+        float x = TrackerZone.X;
+        float y = TrackerZone.Y;
+        float w = TrackerZone.Width;
 
         if (snapshot.Mission is { } mission)
         {
@@ -744,10 +735,11 @@ public partial class RunHudOverlay : Control
         string sector = CompassSector(yawDegrees);
         _ = lift;
 
-        float x = CompassX;
-        float y = Wanted is null ? CompassY : CompassY + WantedCompassShift;
-        float w = CompassWidth;
-        float h = CompassHeight;
+        // Компас живёт в собственной зоне под плашкой розыска и не сдвигается/не перекрывает её.
+        float x = CompassZone.X;
+        float y = CompassZone.Y;
+        float w = CompassZone.Width;
+        float h = CompassZone.Height;
         var rect = new Rect2(x, y, w, h);
         Color accent = readyToReport ? RunUiFormat.Green : RunUiFormat.Yellow;
         DrawRect(rect, RunUiFormat.HudBg);
@@ -826,10 +818,11 @@ public partial class RunHudOverlay : Control
             return;
         }
 
-        float x = size.X - FeedWidth - FeedRightMargin;
-        float y = _feedTop;
-        float bottomLimit = size.Y - FeedBottomReserve;
-        float textWidth = FeedWidth - FeedTextPadX - 6f;
+        float x = FeedZone.X;
+        float y = Math.Max(_feedTop, FeedZone.Y);
+        float bottomLimit = FeedZone.Bottom;
+        float feedWidth = FeedZone.Width;
+        float textWidth = feedWidth - FeedTextPadX - 6f;
 
         // Новые уведомления сверху; старые уходят вниз и плавно гаснут в последнюю секунду.
         for (int i = _entries.Count - 1; i >= 0; i--)
@@ -856,9 +849,9 @@ public partial class RunHudOverlay : Control
             }
 
             Color accent = RunUiFormat.NoticeColor(entry.Kind);
-            DrawRect(new Rect2(x, y, FeedWidth, boxHeight), RunUiFormat.WithAlpha(RunUiFormat.HudBg, RunUiFormat.HudBg.A * alpha));
+            DrawRect(new Rect2(x, y, feedWidth, boxHeight), RunUiFormat.WithAlpha(RunUiFormat.HudBg, RunUiFormat.HudBg.A * alpha));
             DrawRect(new Rect2(x, y, 3f, boxHeight), RunUiFormat.WithAlpha(accent, alpha));
-            DrawRect(new Rect2(x, y, FeedWidth, boxHeight), RunUiFormat.WithAlpha(accent, 0.4f * alpha), false, 1f);
+            DrawRect(new Rect2(x, y, feedWidth, boxHeight), RunUiFormat.WithAlpha(accent, 0.4f * alpha), false, 1f);
             DrawMultilineString(
                 font,
                 new Vector2(x + FeedTextPadX, y + FeedPadY),

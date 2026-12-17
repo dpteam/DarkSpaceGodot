@@ -42,11 +42,14 @@ public partial class GuidanceOverlay : Control
     /// <summary>Время пульсации, секунды.</summary>
     public float PulseTime { get; set; }
 
-    /// <summary>Верхняя координата нижней строки шага в логической сетке 640×480.</summary>
-    public float BarY { get; set; } = 310.0f;
+    /// <summary>
+    /// Верхняя координата нижней строки шага в логической сетке 640×480. По умолчанию строка
+    /// центрируется в зоне <see cref="HudLayoutZones.BottomCenterPrompt"/> (y=300..334).
+    /// </summary>
+    public float BarY { get; set; } = 306.0f;
 
-    /// <summary>Максимальная ширина нижней строки шага.</summary>
-    public float BarMaxWidth { get; set; } = 460.0f;
+    /// <summary>Максимальная ширина нижней строки шага (не шире зоны главного промпта).</summary>
+    public float BarMaxWidth { get; set; } = HudLayoutZones.BottomCenterPrompt.Width;
 
     /// <summary>Основной акцент (рамка строки, кольцо маркера).</summary>
     public Color AccentColor { get; set; } = Amber;
@@ -198,8 +201,9 @@ public partial class GuidanceOverlay : Control
             labelCenter = point - (dir * ((boxWidth * 0.5f) + 34.0f));
         }
 
+        HudRect field = HudLayoutZones.FlightMarkerField;
         float x = Mathf.Clamp(Mathf.Round(labelCenter.X - (boxWidth * 0.5f)), 6.0f, DesignWidth - boxWidth - 6.0f);
-        float y = Mathf.Clamp(Mathf.Round(labelCenter.Y - 9.0f), 30.0f, DesignHeight - 26.0f);
+        float y = Mathf.Clamp(Mathf.Round(labelCenter.Y - 9.0f), field.Top, field.Bottom - 16.0f);
         DrawRect(new Rect2(x, y, boxWidth, 16.0f), LabelBg);
         DrawRect(new Rect2(x, y, boxWidth, 1.0f), WithA(color, 0.45f));
         DrawString(font, new Vector2(x + 7.0f + 1.0f, y + 12.0f + 1.0f), label, HorizontalAlignment.Left, -1.0f, LabelFontSize, Shadow);
@@ -210,12 +214,14 @@ public partial class GuidanceOverlay : Control
     {
         float pulse = 0.72f + (0.28f * Mathf.Sin(PulseTime * 4.5f));
         Color accent = state.HighlightInteractable ? AccentColor.Lerp(Colors.White, 0.25f * pulse) : AccentColor;
-        float available = Mathf.Max(120.0f, BarMaxWidth - (BarPadX * 2.0f) - BarIconWidth);
+        HudRect promptZone = HudLayoutZones.BottomCenterPrompt;
+        float maxWidth = Mathf.Min(BarMaxWidth, promptZone.Width);
+        float available = Mathf.Max(120.0f, maxWidth - (BarPadX * 2.0f) - BarIconWidth);
         string text = RunUiFormat.FitSingleLine(font, state.BarText, available, BarFontSize);
         float textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, BarFontSize).X;
-        float boxWidth = Mathf.Min(BarMaxWidth, Mathf.Ceil((textWidth + BarIconWidth + (BarPadX * 2.0f)) * 0.5f) * 2.0f);
-        float x = Mathf.Round((DesignWidth - boxWidth) * 0.5f);
-        float y = Mathf.Clamp(BarY, 26.0f, DesignHeight - BarHeight - 4.0f);
+        float boxWidth = Mathf.Min(maxWidth, Mathf.Ceil((textWidth + BarIconWidth + (BarPadX * 2.0f)) * 0.5f) * 2.0f);
+        float x = Mathf.Round(promptZone.CenterX - (boxWidth * 0.5f));
+        float y = Mathf.Clamp(BarY, promptZone.Top, promptZone.Bottom - BarHeight);
 
         DrawRect(new Rect2(x, y, boxWidth, BarHeight), PanelBg);
         DrawRect(new Rect2(x, y, boxWidth, 1.5f), WithA(accent, 0.88f * pulse));

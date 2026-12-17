@@ -28,8 +28,8 @@ public partial class CuriosityFlightOverlay : Control
     private const float BoxHeight = 16.0f;
     private const float BoxPadX = 7.0f;
     private const float LabelMaxWidth = 196.0f;
-    private const float TopReserve = 28.0f;
-    private const float BottomReserve = 150.0f;
+    private static readonly float TopReserve = HudLayoutZones.FlightMarkerField.Top;
+    private static readonly float BottomReserve = HudLayoutZones.DesignHeight - HudLayoutZones.FlightMarkerField.Bottom;
 
     private static readonly Color PanelBg = new(0.012f, 0.017f, 0.032f, 0.86f);
     private static readonly Color DarkOutline = new(0f, 0f, 0f, 0.85f);

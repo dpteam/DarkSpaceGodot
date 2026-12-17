@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Onboarding;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using Godot;
 using GodotInput = Godot.Input;
@@ -81,6 +82,12 @@ public partial class OnboardingOverlay : Control
 
     /// <summary>Развёрнута ли панель краткой помощи.</summary>
     public bool Expanded { get; set; }
+
+    /// <summary>
+    /// Временно скрыть компактную карточку, когда главный промпт/следующий шаг уже показывает
+    /// более приоритетный оверлей (строка ведения «СДВГ» или навигация с карты).
+    /// </summary>
+    public bool SuppressedByPrimaryPrompt { get; set; }
 
     /// <summary>Этап игры (определяет список статей краткой помощи).</summary>
     public OnboardingStage Stage
@@ -201,7 +208,7 @@ public partial class OnboardingOverlay : Control
     /// <returns><see langword="true"/>, если клик попал в элемент оверлея.</returns>
     public bool HandleClick(float x, float y)
     {
-        if (!Active || State is null)
+        if (!Active || State is null || SuppressedByPrimaryPrompt)
         {
             return false;
         }
@@ -315,7 +322,7 @@ public partial class OnboardingOverlay : Control
     /// <inheritdoc />
     public override void _Draw()
     {
-        if (!Active || State is null || Profile is null)
+        if (!Active || State is null || Profile is null || SuppressedByPrimaryPrompt)
         {
             return;
         }
@@ -376,10 +383,12 @@ public partial class OnboardingOverlay : Control
         GameplayHint hint = Hint ?? StepToHint(Step!);
         Color accent = AccentFor(hint.Kind);
         bool showDetail = hint.Body.Length > 0 && profile.Detail != HintDetailLevel.Minimal;
-        float height = showDetail ? 62.0f : 48.0f;
-        float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - CardMaxWidth - 4.0f);
-        float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - height - 4.0f);
-        var rect = new Rect2(x, y, CardMaxWidth, height);
+        Rect2 rect = ResolveCompactRect(showDetail);
+        float x = rect.Position.X;
+        float y = rect.Position.Y;
+        float width = rect.Size.X;
+        float height = rect.Size.Y;
+        bool compactZone = UsesSafeZone();
         float pulse = 0.72f + (0.28f * Mathf.Sin((PulseTime * 3.6f) + 0.4f));
         if (hint.DurationSeconds > 0.0f)
         {
@@ -388,46 +397,48 @@ public partial class OnboardingOverlay : Control
         }
 
         DrawRect(rect, PanelBg);
-        DrawRect(new Rect2(x, y, rect.Size.X, 1.5f), WithA(accent, 0.9f * pulse));
-        DrawRect(new Rect2(x, y + height - 1.5f, rect.Size.X, 1.5f), WithA(accent, 0.42f));
+        DrawRect(new Rect2(x, y, width, 1.5f), WithA(accent, 0.9f * pulse));
+        DrawRect(new Rect2(x, y + height - 1.5f, width, 1.5f), WithA(accent, 0.42f));
         DrawRect(new Rect2(x, y, 3.0f, height), WithA(accent, 0.95f));
 
         float textX = x + 8.0f;
-        float maxTextWidth = CardMaxWidth - 18.0f;
+        float maxTextWidth = width - 18.0f;
         string header = KindTag(hint.Kind) + " · " + profile.Label;
-        DrawText(font, new Vector2(textX, y + 11.0f), Fit(font, header, maxTextWidth - 46.0f, HeaderFont), HeaderFont, WithA(accent, 0.95f));
+        float headerBaseline = compactZone ? y + 9.0f : y + 11.0f;
+        DrawText(font, new Vector2(textX, headerBaseline), Fit(font, header, maxTextWidth - 46.0f, HeaderFont), HeaderFont, WithA(accent, 0.95f));
 
         string openHint = "F2 — помощь";
         float openWidth = font.GetStringSize(openHint, HorizontalAlignment.Left, -1.0f, HeaderFont).X;
-        DrawText(font, new Vector2(x + CardMaxWidth - openWidth - 8.0f, y + 11.0f), openHint, HeaderFont, TextDim);
+        DrawText(font, new Vector2(x + width - openWidth - 8.0f, headerBaseline), openHint, HeaderFont, TextDim);
 
+        float titleBaseline = compactZone ? y + 21.0f : y + 25.0f;
         string title = Fit(font, hint.Title, maxTextWidth - 10.0f, TitleFont);
-        DrawText(font, new Vector2(textX + 0.6f, y + 25.6f), title, TitleFont, Shadow);
-        DrawText(font, new Vector2(textX, y + 25.0f), title, TitleFont, TextMain);
+        DrawText(font, new Vector2(textX + 0.6f, titleBaseline + 0.6f), title, TitleFont, Shadow);
+        DrawText(font, new Vector2(textX, titleBaseline), title, TitleFont, TextMain);
 
         string action = hint.ActionHint.Length > 0 ? hint.ActionHint : Step?.ActionHint ?? string.Empty;
         if (action.Length > 0)
         {
             action = Fit(font, action, maxTextWidth - 10.0f, ActionFont);
-            DrawText(font, new Vector2(textX, y + 38.0f), action, ActionFont, CyanSoft);
+            DrawText(font, new Vector2(textX, compactZone ? y + 32.0f : y + 38.0f), action, ActionFont, CyanSoft);
         }
 
         if (showDetail)
         {
             string detail = Fit(font, hint.Body, maxTextWidth, DetailFont);
-            DrawText(font, new Vector2(textX, y + 52.0f), detail, DetailFont, TextDim);
+            DrawText(font, new Vector2(textX, compactZone ? y + 42.0f : y + 52.0f), detail, DetailFont, TextDim);
         }
 
         if (hint.DurationSeconds > 0.0f && TipTimeTotal > 0.0f && TipTimeLeft > 0.0f)
         {
             float fraction = Mathf.Clamp(TipTimeLeft / TipTimeTotal, 0.0f, 1.0f);
-            DrawRect(new Rect2(x + 3.0f, y + height - 2.5f, CardMaxWidth - 3.0f, 1.0f), WithA(accent, 0.22f));
-            DrawRect(new Rect2(x + 3.0f, y + height - 2.5f, (CardMaxWidth - 3.0f) * fraction, 1.0f), WithA(accent, 0.86f));
+            DrawRect(new Rect2(x + 3.0f, y + height - 2.5f, width - 3.0f, 1.0f), WithA(accent, 0.22f));
+            DrawRect(new Rect2(x + 3.0f, y + height - 2.5f, (width - 3.0f) * fraction, 1.0f), WithA(accent, 0.86f));
         }
 
         if (hint.Dismissible && state.HintsEnabled)
         {
-            Vector2 dismissCenter = new(x + CardMaxWidth - 9.0f, y + height - 10.0f);
+            Vector2 dismissCenter = new(x + width - 9.0f, y + height - 10.0f);
             DrawLine(dismissCenter + new Vector2(-3.0f, -3.0f), dismissCenter + new Vector2(3.0f, 3.0f), WithA(TextDim, 0.7f), 1.0f);
             DrawLine(dismissCenter + new Vector2(3.0f, -3.0f), dismissCenter + new Vector2(-3.0f, 3.0f), WithA(TextDim, 0.7f), 1.0f);
         }
@@ -435,9 +446,16 @@ public partial class OnboardingOverlay : Control
 
     private void DrawTab(Font font)
     {
-        float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - 48.0f);
-        float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - 22.0f);
-        var rect = new Rect2(x, y, 44.0f, 18.0f);
+        Rect2 rect = UsesSafeZone()
+            ? ResolveCompactRect(showDetail: false)
+            : new Rect2(
+                Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - 48.0f),
+                Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - 22.0f),
+                44.0f,
+                18.0f);
+        float x = rect.Position.X;
+        float y = rect.Position.Y;
+        rect = new Rect2(x, y, 44.0f, 18.0f);
         DrawRect(rect, PanelBgSoft);
         DrawRect(new Rect2(x, y, rect.Size.X, 1.0f), WithA(Amber, 0.8f));
         DrawTextCentered(font, x + (rect.Size.X * 0.5f), y + 12.5f, "? F2", PanelSmallFont, Amber);
@@ -547,14 +565,42 @@ public partial class OnboardingOverlay : Control
         }
         else
         {
-            float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - CardMaxWidth - 4.0f);
-            float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - 70.0f);
+            Rect2 card = ResolveCompactRect(showDetail: true);
+            float x = card.Position.X;
+            float y = card.Position.Y;
             _tabRect = new Rect2(x, y, 44.0f, 18.0f);
-            _cardRect = new Rect2(x, y, CardMaxWidth, 62.0f);
-            _dismissRect = new Rect2(x + CardMaxWidth - 18.0f, y + 30.0f, 18.0f, 18.0f);
+            _cardRect = card;
+            _dismissRect = new Rect2(x + card.Size.X - 18.0f, y + card.Size.Y - 24.0f, 18.0f, 18.0f);
         }
 
         _layoutValid = true;
+    }
+
+    private bool UsesSafeZone() => Stage is OnboardingStage.Flight or OnboardingStage.Surface;
+
+    /// <summary>
+    /// В полёте и на поверхности карточка привязана к своей безопасной зоне из
+    /// <see cref="HudLayoutZones"/>, поэтому не ложится на панель систем/локатор/тосты.
+    /// В хабе станции сохраняется заданная интегратором позиция (PanelX/PanelY).
+    /// </summary>
+    private Rect2 ResolveCompactRect(bool showDetail)
+    {
+        if (Stage == OnboardingStage.Flight)
+        {
+            HudRect zone = HudLayoutZones.LeftOnboarding;
+            return new Rect2(zone.X, zone.Y, zone.Width, zone.Height);
+        }
+
+        if (Stage == OnboardingStage.Surface)
+        {
+            HudRect zone = HudLayoutZones.SurfaceOnboarding;
+            return new Rect2(zone.X, zone.Y, zone.Width, zone.Height);
+        }
+
+        float height = showDetail ? 62.0f : 48.0f;
+        float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - CardMaxWidth - 4.0f);
+        float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - height - 4.0f);
+        return new Rect2(x, y, CardMaxWidth, height);
     }
 
     private static GameplayHint StepToHint(OnboardingStep step) => new()

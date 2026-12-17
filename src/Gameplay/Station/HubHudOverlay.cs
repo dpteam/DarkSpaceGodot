@@ -1,3 +1,5 @@
+using DarkSpace.Core.UI;
+using DarkSpace.UI.Gameplay.Hub;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -170,10 +172,11 @@ public partial class HubHudOverlay : Control
     {
         if (font != null && HeaderAlpha > 0.01f)
         {
-            DrawText(font, new Vector2(12.0f, 23.0f), StationCaption, 12, WithA(ColCyanBright, HeaderAlpha), shadow: true);
+            HudRect topZone = HudLayoutZones.StationTopBar;
+            DrawText(font, new Vector2(topZone.X + 12.0f, 20.0f), StationCaption, 12, WithA(ColCyanBright, HeaderAlpha), shadow: true);
             if (!string.IsNullOrEmpty(RoomTitle))
             {
-                DrawTextRight(font, 628.0f, 23.0f, RoomTitle, 10, WithA(ColAmber, HeaderAlpha), shadow: true);
+                DrawTextRight(font, topZone.Right - 12.0f, 20.0f, RoomTitle, 10, WithA(ColAmber, HeaderAlpha), shadow: true);
             }
         }
 
@@ -196,15 +199,16 @@ public partial class HubHudOverlay : Control
         }
 
         const int fontSize = 10;
-        float textWidth = font.GetStringSize(BannerText, HorizontalAlignment.Left, -1.0f, fontSize).X;
-        float barWidth = Mathf.Min(600.0f, Mathf.Ceil((textWidth + 24.0f) * 0.5f) * 2.0f);
-        float x = Mathf.Round((640.0f - barWidth) * 0.5f);
-        // Выше промпта и панели ведения «режима СДВГ», чтобы тост не перекрывал подсказку шага.
-        const float y = 296.0f;
-        DrawRect(new Rect2(x, y, barWidth, 18.0f), new Color(0.012f, 0.02f, 0.045f, 0.82f * alpha));
+        HudRect zone = HudLayoutZones.StationBanner;
+        string fitted = StationHubUiTheme.FitSingleLine(font, BannerText, zone.Width - 24.0f, fontSize);
+        float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, fontSize).X;
+        float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 24.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
+        float y = zone.Y;
+        DrawRect(new Rect2(x, y, barWidth, zone.Height), new Color(0.012f, 0.02f, 0.045f, 0.82f * alpha));
         DrawRect(new Rect2(x, y, barWidth, 1.0f), WithA(ColAmber, 0.62f * alpha));
-        DrawRect(new Rect2(x, y + 17.0f, barWidth, 1.0f), WithA(ColCyan, 0.35f * alpha));
-        DrawTextCentered(font, 320.0f, y + 13.0f, BannerText, fontSize, WithA(ColAmber, alpha), shadow: true);
+        DrawRect(new Rect2(x, y + zone.Height - 1.0f, barWidth, 1.0f), WithA(ColCyan, 0.35f * alpha));
+        DrawTextCentered(font, zone.CenterX, y + 13.0f, fitted, fontSize, WithA(ColAmber, alpha), shadow: true);
     }
 
     private void DrawHold(Font font)
@@ -214,10 +218,11 @@ public partial class HubHudOverlay : Control
             return;
         }
 
-        const float barW = 240.0f;
+        HudRect zone = HudLayoutZones.StationHold;
+        float barW = zone.Width;
         const float barH = 8.0f;
-        float x = Mathf.Round((640.0f - barW) * 0.5f);
-        float y = 364.0f;
+        float x = zone.X;
+        float y = zone.Y + 6.0f;
         float progress = Mathf.Clamp(HoldProgress, 0.0f, 1.0f);
         DrawRect(new Rect2(x - 2.0f, y - 2.0f, barW + 4.0f, barH + 4.0f), new Color(0.012f, 0.02f, 0.045f, 0.86f));
         DrawRect(new Rect2(x, y, barW, barH), new Color(0.10f, 0.14f, 0.22f, 1.0f));
@@ -235,13 +240,16 @@ public partial class HubHudOverlay : Control
             return;
         }
 
-        float textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, 9).X;
-        float barWidth = Mathf.Ceil((textWidth + 26.0f) * 0.5f) * 2.0f;
-        float x = Mathf.Round((640.0f - barWidth) * 0.5f);
-        DrawRect(new Rect2(x, 32.0f, barWidth, 20.0f), new Color(0.012f, 0.02f, 0.045f, 0.74f * alpha));
-        DrawRect(new Rect2(x, 32.0f, barWidth, 1.0f), WithA(ColCyan, 0.32f * alpha));
-        DrawRect(new Rect2(x, 51.0f, barWidth, 1.0f), WithA(ColCyan, 0.20f * alpha));
-        DrawTextCentered(font, 320.0f, 46.0f, text, 9, WithA(ColHudText, alpha), shadow: true);
+        HudRect zone = HudLayoutZones.StationHint;
+        string fitted = StationHubUiTheme.FitSingleLine(font, text, zone.Width - 26.0f, 9);
+        float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 9).X;
+        float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 26.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
+        float y = zone.Y + 2.0f;
+        DrawRect(new Rect2(x, y, barWidth, 20.0f), new Color(0.012f, 0.02f, 0.045f, 0.74f * alpha));
+        DrawRect(new Rect2(x, y, barWidth, 1.0f), WithA(ColCyan, 0.32f * alpha));
+        DrawRect(new Rect2(x, y + 19.0f, barWidth, 1.0f), WithA(ColCyan, 0.20f * alpha));
+        DrawTextCentered(font, zone.CenterX, y + 14.0f, fitted, 9, WithA(ColHudText, alpha), shadow: true);
     }
 
     private void DrawPrompt(Font font)
@@ -254,16 +262,18 @@ public partial class HubHudOverlay : Control
 
         string key = string.IsNullOrEmpty(PromptKey) ? "E" : PromptKey;
         const int fontSize = 13;
-        float labelWidth = font.GetStringSize(PromptText, HorizontalAlignment.Left, -1.0f, fontSize).X;
         float keyBox = 26.0f;
-        float boxWidth = Mathf.Ceil((16.0f + keyBox + 10.0f + labelWidth + 16.0f) * 0.5f) * 2.0f;
-        float x = Mathf.Round((640.0f - boxWidth) * 0.5f);
-        float y = 404.0f;
+        HudRect zone = HudLayoutZones.StationPrompt;
+        string fitted = StationHubUiTheme.FitSingleLine(font, PromptText, zone.Width - 60.0f, fontSize);
+        float labelWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, fontSize).X;
+        float boxWidth = Mathf.Min(zone.Width, Mathf.Ceil((16.0f + keyBox + 10.0f + labelWidth + 16.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (boxWidth * 0.5f));
+        float y = zone.Y;
         float pulse = 0.72f + (0.28f * Mathf.Sin(PulseTime * 5.0f));
 
-        DrawRect(new Rect2(x, y, boxWidth, 36.0f), new Color(0.012f, 0.02f, 0.045f, 0.90f * alpha));
+        DrawRect(new Rect2(x, y, boxWidth, zone.Height), new Color(0.012f, 0.02f, 0.045f, 0.90f * alpha));
         DrawRect(new Rect2(x, y, boxWidth, 2.0f), WithA(ColAmber, 0.85f * alpha * pulse));
-        DrawRect(new Rect2(x, y + 34.0f, boxWidth, 2.0f), WithA(ColCyan, 0.45f * alpha));
+        DrawRect(new Rect2(x, y + zone.Height - 2.0f, boxWidth, 2.0f), WithA(ColCyan, 0.45f * alpha));
 
         float kx = x + 12.0f;
         float ky = y + 7.0f;
@@ -272,7 +282,7 @@ public partial class HubHudOverlay : Control
         DrawTextCentered(font, kx + (keyBox * 0.5f), ky + 17.0f, key, 14, WithA(ColAmber, alpha));
 
         float tx = kx + keyBox + 10.0f;
-        DrawText(font, new Vector2(tx, y + 23.0f), PromptText, fontSize, WithA(ColCyanBright, alpha), shadow: true);
+        DrawText(font, new Vector2(tx, y + 23.0f), fitted, fontSize, WithA(ColCyanBright, alpha), shadow: true);
     }
 
     private void DrawLaunch(Font? font)
@@ -313,13 +323,16 @@ public partial class HubHudOverlay : Control
             return;
         }
 
-        float textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, 11).X;
-        float barWidth = Mathf.Ceil((textWidth + 28.0f) * 0.5f) * 2.0f;
-        float x = Mathf.Round((640.0f - barWidth) * 0.5f);
-        DrawRect(new Rect2(x, 454.0f, barWidth, 22.0f), new Color(0.012f, 0.02f, 0.045f, 0.86f * alpha));
-        DrawRect(new Rect2(x, 454.0f, barWidth, 2.0f), WithA(ColCyan, 0.45f * alpha));
-        DrawRect(new Rect2(x, 474.0f, barWidth, 2.0f), WithA(ColCyan, 0.25f * alpha));
-        DrawTextCentered(font, 320.0f, 470.0f, text, 11, WithA(ColHudText, alpha), shadow: true);
+        HudRect zone = HudLayoutZones.StationBottomHint;
+        string fitted = StationHubUiTheme.FitSingleLine(font, text, zone.Width - 28.0f, 11);
+        float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 11).X;
+        float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 28.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
+        float y = zone.Y;
+        DrawRect(new Rect2(x, y, barWidth, zone.Height), new Color(0.012f, 0.02f, 0.045f, 0.86f * alpha));
+        DrawRect(new Rect2(x, y, barWidth, 2.0f), WithA(ColCyan, 0.45f * alpha));
+        DrawRect(new Rect2(x, y + zone.Height - 2.0f, barWidth, 2.0f), WithA(ColCyan, 0.25f * alpha));
+        DrawTextCentered(font, zone.CenterX, y + 16.0f, fitted, 11, WithA(ColHudText, alpha), shadow: true);
     }
 
     private void DrawText(Font font, Vector2 position, string text, int fontSize, Color color, bool shadow = false)

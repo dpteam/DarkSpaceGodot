@@ -637,25 +637,39 @@ public partial class SystemFlightView : Node3D
         // Читаемость на 640×480: чуть крупнее шрифт, ярче цвет и тёмная обводка — HUD не тонет
         // в звёздной пыли. Подробные клавиши уезжают в три короткие строки внизу, а полный
         // список — в путеводитель (H).
-        _status.OffsetTop = 28f;
-        _status.OffsetBottom = 86f;
-        _status.OffsetRight = 216f;
-        _status.AddThemeFontSizeOverride("font_size", 12);
+        // Раскладка 640×480 из HudLayoutZones: статус, цель и главный контекстный промпт
+        // занимают свои непересекающиеся зоны (раньше цель шириной 436 px залезала на тост,
+        // а подсказка — на чат/субтитры).
+        var statusZone = DarkSpace.Core.UI.HudLayoutZones.LeftStatus;
+        _status.OffsetLeft = statusZone.X;
+        _status.OffsetTop = statusZone.Y;
+        _status.OffsetRight = statusZone.Right;
+        _status.OffsetBottom = statusZone.Bottom;
+        _status.AddThemeFontSizeOverride("font_size", 11);
         _status.AddThemeColorOverride("font_color", new Color(0.58f, 1.0f, 0.30f));
         _status.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
         _status.AddThemeConstantOverride("outline_size", 2);
-        _targetInfo.OffsetLeft = -436f;
-        _targetInfo.OffsetTop = 30f;
-        _targetInfo.OffsetBottom = 52f;
-        _targetInfo.AddThemeFontSizeOverride("font_size", 11);
+        var targetZone = DarkSpace.Core.UI.HudLayoutZones.RightTarget;
+        _targetInfo.OffsetLeft = targetZone.X - 640f;
+        _targetInfo.OffsetTop = targetZone.Y;
+        _targetInfo.OffsetRight = targetZone.Right - 640f;
+        _targetInfo.OffsetBottom = targetZone.Bottom;
+        _targetInfo.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _targetInfo.ClipText = true;
+        _targetInfo.AddThemeFontSizeOverride("font_size", 10);
         _targetInfo.AddThemeColorOverride("font_color", new Color(0.96f, 0.98f, 1f));
         _targetInfo.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
         _targetInfo.AddThemeConstantOverride("outline_size", 2);
-        // Короткая контекстная подсказка (1–2 строки) над приборной панелью и ниже ленты уведомлений;
-        // полный список клавиш живёт в путеводителе (H/F1).
-        _help.OffsetTop = -146f;
-        _help.OffsetBottom = -104f;
-        _help.AddThemeFontSizeOverride("font_size", 11);
+        // Единственный главный контекстный промпт над приборной панелью: зона BottomCenterPrompt
+        // (x=96..544, y=300..334). При активном ведении/навигации подсказка уступает зону им.
+        var helpZone = DarkSpace.Core.UI.HudLayoutZones.BottomCenterPrompt;
+        _help.OffsetLeft = helpZone.X;
+        _help.OffsetRight = helpZone.Right - 640f;
+        _help.OffsetTop = helpZone.Y - 480f;
+        _help.OffsetBottom = helpZone.Bottom - 480f;
+        _help.HorizontalAlignment = HorizontalAlignment.Center;
+        _help.VerticalAlignment = VerticalAlignment.Center;
+        _help.AddThemeFontSizeOverride("font_size", 9);
         _help.AddThemeColorOverride("font_color", new Color(0.78f, 0.86f, 0.94f));
         _help.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.95f));
         _help.AddThemeConstantOverride("outline_size", 2);
@@ -1535,6 +1549,7 @@ public partial class SystemFlightView : Node3D
             // но полётный ввод уже отключён; камера, мир и HUD принадлежат SurfaceWorldView/SurfaceHudOverlay.
             UpdateSurfaceWalking(present, currentSnapshot, delta);
             UpdateOnboarding(present, currentSnapshot);
+            SyncHudPrimaryPrompt();
             return;
         }
 
@@ -1576,6 +1591,7 @@ public partial class SystemFlightView : Node3D
         UpdateNavigationOverlay(present, currentSnapshot);
         UpdateVisitedPlaces(present, currentSnapshot);
         UpdateOnboarding(present, currentSnapshot);
+        SyncHudPrimaryPrompt();
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
     }
@@ -1624,22 +1640,68 @@ public partial class SystemFlightView : Node3D
             _achievementToast.Suppressed = !HudOverlayPolicy.AchievementToastVisible(_overlayStack);
         }
 
-        if (HudOverlayPolicy.AmbientHudVisible(_overlayStack))
+        if (!HudOverlayPolicy.AmbientHudVisible(_overlayStack))
+        {
+            if (_pingOverlay is not null)
+            {
+                _pingOverlay.Visible = false;
+            }
+
+            if (_curiosityOverlay is not null)
+            {
+                _curiosityOverlay.Visible = false;
+            }
+
+            _guidanceOverlay?.Clear();
+            _navigationOverlay?.Clear();
+        }
+
+        SyncHudPrimaryPrompt();
+    }
+
+    /// <summary>
+    /// Единый главный контекстный промпт и подавление вторичных подсказок: модалка/развёрнутый чат
+    /// скрывают подписи, ведение «СДВГ» уступает место только модалке и владеет зоной промпта,
+    /// навигация с карты уступает ведению, онбординг уступает обоим (не дублируем «следующий шаг»).
+    /// </summary>
+    private void SyncHudPrimaryPrompt()
+    {
+        if (_hudLayer is null || _help is null || _status is null || _targetInfo is null)
         {
             return;
         }
 
-        if (_pingOverlay is not null)
+        LandingPhase phase = _lastPresentSnapshot?.Landing.Phase ?? LandingPhase.None;
+        bool landing = !_surfaceWalking && phase != LandingPhase.None && !LandingOverlay.ShowsSurfaceWorld(phase, _lastPresentSnapshot?.Landing.Progress ?? 0.0);
+        bool guidanceBar = _guidanceOverlay?.State is { Visible: true } guidanceState
+            && !string.IsNullOrEmpty(guidanceState.BarText);
+        var context = new DarkSpace.Core.UI.HudLayoutContext(
+            InFlight: !_surfaceWalking && !landing,
+            Landing: landing,
+            Surface: _surfaceWalking,
+            StationHub: false,
+            GuidanceBarActive: guidanceBar,
+            NavigationActive: _navigationOverlay?.HasBarContent == true,
+            OnboardingActive: _onboardingOverlay is { Active: true });
+        DarkSpace.Core.UI.HudPromptOwner owner =
+            DarkSpace.Core.UI.HudLayoutRules.ResolvePromptOwner(context, _overlayStack);
+        bool ambient = HudOverlayPolicy.AmbientHudVisible(_overlayStack) && !_leaving && _hudLayer.Visible;
+        bool navigationActive = context.NavigationActive;
+        _navigationOverlay?.SetPrimarySuppressed(navigationActive
+            && !DarkSpace.Core.UI.HudLayoutRules.ShowNavigationBar(context, owner));
+        if (_onboardingOverlay is not null)
         {
-            _pingOverlay.Visible = false;
+            bool showCard = DarkSpace.Core.UI.HudLayoutRules.ShowOnboardingCard(context, owner);
+            if (_onboardingOverlay.SuppressedByPrimaryPrompt != !showCard)
+            {
+                _onboardingOverlay.SuppressedByPrimaryPrompt = !showCard;
+                _onboardingOverlay.QueueRedraw();
+            }
         }
 
-        if (_curiosityOverlay is not null)
-        {
-            _curiosityOverlay.Visible = false;
-        }
-
-        _guidanceOverlay?.Clear();
+        _status.Visible = ambient;
+        _targetInfo.Visible = ambient;
+        _help.Visible = ambient && DarkSpace.Core.UI.HudLayoutRules.ShowContextHelp(owner);
     }
 
     private void AddOpenOverlay(HudOverlayKind kind, bool open)

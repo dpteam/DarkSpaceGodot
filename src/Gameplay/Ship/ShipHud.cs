@@ -3,6 +3,7 @@ using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay;
 using Godot;
 
@@ -116,11 +117,26 @@ public partial class ShipHud : Control
             return;
         }
 
-        // Строка над приборной панелью слева: не перекрывает прицел, маркеры и подсказку помощи.
+        // Строка событий неба — в отдельной правой нижней зоне (не поверх чата/субтитров/помощи).
+        Font? font = ThemeDB.FallbackFont;
+        if (font is null)
+        {
+            return;
+        }
+
         Color color = SkyEventDanger >= 2 ? new Color(1f, 0.55f, 0.32f)
             : SkyEventDanger == 1 ? Gold
             : Cyan;
-        DrawTextSmall(new Vector2(14f, size.Y - DashboardHeight - 8f), SkyEventLine, color);
+        HudRect zone = HudLayoutZones.BottomRightInfo;
+        string fitted = RunUiFormat.FitSingleLine(font, SkyEventLine, zone.Width - 6f, 9);
+        DrawString(
+            font,
+            new Vector2(zone.X + 3f, zone.Y + 11f),
+            fitted,
+            HorizontalAlignment.Left,
+            -1f,
+            9,
+            color);
     }
 
     private void DrawSkyMarkers()
@@ -168,11 +184,13 @@ public partial class ShipHud : Control
 
             if (marker.IsTarget && marker.Label.Length > 0 && font is not null)
             {
-                // Подпись цели не залезает на нижнюю подсказку (Hud/Help) и приборную панель.
-                float labelBottom = Size.Y - DashboardHeight - 46f;
+                // Подпись цели держится внутри безопасного поля маркеров, не залезая на
+                // зарезервированные зоны HUD (верхние подписи/тост, нижний промпт, панель).
+                HudRect field = HudLayoutZones.FlightMarkerField;
+                float labelBottom = field.Bottom - 4f;
                 Vector2 textPos = new(
-                    Mathf.Clamp(p.X - 24f, 6f, Mathf.Max(6f, Size.X - 150f)),
-                    Mathf.Clamp(p.Y + 20f, 20f, Mathf.Max(20f, labelBottom)));
+                    Mathf.Clamp(p.X - 24f, field.X, Mathf.Max(field.X, Size.X - 150f)),
+                    Mathf.Clamp(p.Y + 20f, field.Top, Mathf.Max(field.Top, labelBottom)));
                 DrawTextSmall(textPos + new Vector2(1f, 1f), marker.Label, new Color(0f, 0f, 0f, 0.85f));
                 DrawTextSmall(textPos, marker.Label, color);
             }
