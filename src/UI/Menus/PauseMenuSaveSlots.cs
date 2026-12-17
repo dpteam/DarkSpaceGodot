@@ -51,6 +51,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     private const float PreviewGap = 8f;
     private const float FooterHeight = 28f;
     private const float ConfirmHeight = 150f;
+    private const float ConfirmCooldownSeconds = 1.15f;
 
     private const int TitleFontSize = 16;
     private const int SubtitleFontSize = 9;
@@ -75,6 +76,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     private bool _confirming;
     private int _confirmHover = -1;
     private bool _busy;
+    private readonly DangerCooldown _confirmCooldown = new();
+    private float _animTime;
 
     /// <summary>Панель открыта логически.</summary>
     public bool IsOpen => _open;
@@ -117,6 +120,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _confirming = false;
         _confirmHover = -1;
         _busy = false;
+        _confirmCooldown.Cancel();
+        _animTime = 0f;
         SetSlots(slots);
 
         _selected = 0;
@@ -198,6 +203,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _open = false;
         _confirming = false;
         _busy = false;
+        _confirmCooldown.Cancel();
         _touch.Reset();
         Visible = false;
         UiPortalTransition.ReleaseFocusInside(this);
@@ -221,6 +227,14 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         if (_busy)
         {
             QueueRedraw();
+            return;
+        }
+
+        float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        _animTime += dt;
+        if (_confirmCooldown.IsActive && _confirmCooldown.Advance(dt))
+        {
+            ExecuteConfirmYes();
             return;
         }
 
@@ -492,6 +506,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     {
         _confirming = true;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
         AudioDirector.PlayUi(UiCue.Click);
         QueueRedraw();
     }
@@ -500,12 +515,32 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     {
         _confirming = false;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
         AudioDirector.PlayUi(UiCue.Back);
         QueueRedraw();
     }
 
     private void ConfirmYes()
     {
+        if (_confirmCooldown.IsActive)
+        {
+            return;
+        }
+
+        if (_selected < 0 || _selected >= _slots.Count)
+        {
+            CancelConfirm();
+            return;
+        }
+
+        _confirmCooldown.Begin(ConfirmCooldownSeconds);
+        AudioDirector.PlayUi(UiCue.Click, -4f);
+        QueueRedraw();
+    }
+
+    private void ExecuteConfirmYes()
+    {
+        _confirmCooldown.Cancel();
         if (_selected < 0 || _selected >= _slots.Count)
         {
             CancelConfirm();
@@ -623,6 +658,14 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
 
         if (_confirming)
         {
+            if (_confirmCooldown.IsActive)
+            {
+                string busy = DangerButtonFx.BusyLabel("ПОДТВЕРЖДЕНИЕ", _confirmCooldown.Percent);
+                return KeyboardHints
+                    ? busy + " · Esc — отмена"
+                    : busy + " · B — отмена";
+            }
+
             return KeyboardHints ? "Enter — да · Esc — нет" : "A — да · B — нет";
         }
 
@@ -831,11 +874,18 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         Rect2 no = GetConfirmRect(false);
         bool yesHover = _confirmHover == 1;
         bool noHover = _confirmHover == 0;
-        DrawRect(yes, yesHover ? RunUiFormat.Highlight.Lerp(RunUiFormat.Green, 0.22f) : RunUiFormat.Highlight);
-        DrawRect(yes, RunUiFormat.Green, false, yesHover ? 2f : 1.5f);
+        bool cooling = _confirmCooldown.IsActive;
+        DrawRect(yes, yesHover || cooling ? RunUiFormat.Highlight.Lerp(RunUiFormat.Green, 0.22f) : RunUiFormat.Highlight);
+        DrawRect(yes, RunUiFormat.Green, false, yesHover || cooling ? 2f : 1.5f);
         DrawRect(no, noHover ? ItemBg.Lerp(RunUiFormat.Cyan, 0.16f) : ItemBg);
         DrawRect(no, RunUiFormat.Cyan, false, noHover ? 2f : 1f);
-        DrawString(font, new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f), "Enter — да",
+        if (cooling)
+        {
+            DangerButtonFx.DrawCooldownFill(this, yes, _confirmCooldown.Progress01, _animTime, RunUiFormat.Green);
+        }
+
+        DrawString(font, new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),
+            cooling ? DangerButtonFx.BusyLabel("ДА", _confirmCooldown.Percent) : "Enter — да",
             HorizontalAlignment.Center, yes.Size.X - 8f, ConfirmFontSize, RunUiFormat.Green);
         DrawString(font, new Vector2(no.Position.X + 4f, no.Position.Y + 18f), "Esc — нет",
             HorizontalAlignment.Center, no.Size.X - 8f, ConfirmFontSize, RunUiFormat.Cyan);

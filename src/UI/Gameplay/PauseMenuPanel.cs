@@ -117,6 +117,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private const float ConfirmButtonHeight = 26f;
     private const float ConfirmButtonGap = 16f;
     private const float ConfirmButtonBottomInset = 14f;
+    private const float ConfirmCooldownSeconds = 1.15f;
 
     private const int TitleFontSize = 20;
     private const int SubtitleFontSize = 10;
@@ -164,6 +165,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private bool _confirming;
     private bool _confirmPending;
     private int _confirmHover = -1;
+    private readonly DangerCooldown _confirmCooldown = new();
+    private float _animTime;
     private readonly PointerGestureTracker _touch = new();
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
@@ -360,6 +363,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirming = false;
         _confirmPending = false;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
+        _animTime = 0f;
         _touch.Reset();
         _slots?.Close();
         _open = true;
@@ -404,6 +409,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirmPending = false;
         _confirming = false;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
         _touch.Reset();
         CloseSubpanels();
         UiPortalTransition.ReleaseFocusInside(this);
@@ -460,6 +466,14 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         if (_confirmPending)
         {
             QueueRedraw();
+            return;
+        }
+
+        float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        _animTime += dt;
+        if (_confirming && _confirmCooldown.IsActive && _confirmCooldown.Advance(dt))
+        {
+            ExecuteConfirm();
             return;
         }
 
@@ -803,6 +817,12 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     {
         if (_confirming)
         {
+            if (_confirmCooldown.IsActive)
+            {
+                string busy = DangerButtonFx.BusyLabel("ПОДТВЕРЖДЕНИЕ", _confirmCooldown.Percent);
+                return KeyboardHints ? busy + " · Esc — отмена" : busy + " · B — отмена";
+            }
+
             return KeyboardHints
                 ? "Enter — подтвердить · Esc — отмена"
                 : "A — подтвердить · B — отмена";
@@ -815,11 +835,24 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     private void ConfirmPending()
     {
+        if (_confirmPending || !_confirming || _confirmCooldown.IsActive)
+        {
+            return;
+        }
+
+        _confirmCooldown.Begin(ConfirmCooldownSeconds);
+        AudioDirector.PlayUi(UiCue.Click, -4f);
+        QueueRedraw();
+    }
+
+    private void ExecuteConfirm()
+    {
         if (_confirmPending)
         {
             return;
         }
 
+        _confirmCooldown.Cancel();
         PauseLeaveKind kind = _confirmKind;
         _confirming = false;
         _confirmHover = -1;
@@ -845,6 +878,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         _confirmPending = true;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
         AudioDirector.PlayUi(UiCue.Click);
         UiPortalTransition.Run(this, () =>
         {
@@ -871,6 +905,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         _confirmPending = true;
         _confirmHover = -1;
+        _confirmCooldown.Cancel();
         AudioDirector.PlayUi(UiCue.Back);
         UiPortalTransition.Run(this, () =>
         {
@@ -1277,14 +1312,20 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         Rect2 no = GetConfirmRect(false);
         bool yesHover = _confirmHover == 1;
         bool noHover = _confirmHover == 0;
-        DrawRect(yes, yesHover ? RunUiFormat.Highlight.Lerp(RunUiFormat.Green, 0.22f) : RunUiFormat.Highlight);
-        DrawRect(yes, RunUiFormat.Green, false, yesHover ? 2f : 1.5f);
+        bool cooling = _confirmCooldown.IsActive;
+        DrawRect(yes, yesHover || cooling ? RunUiFormat.Highlight.Lerp(RunUiFormat.Green, 0.22f) : RunUiFormat.Highlight);
+        DrawRect(yes, RunUiFormat.Green, false, yesHover || cooling ? 2f : 1.5f);
         DrawRect(no, noHover ? ItemBg.Lerp(RunUiFormat.Cyan, 0.16f) : ItemBg);
         DrawRect(no, RunUiFormat.Cyan, false, noHover ? 2f : 1f);
+        if (cooling)
+        {
+            DangerButtonFx.DrawCooldownFill(this, yes, _confirmCooldown.Progress01, _animTime, RunUiFormat.Green);
+        }
+
         DrawString(
             font,
             new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),
-            "Enter — да",
+            cooling ? DangerButtonFx.BusyLabel("ДА", _confirmCooldown.Percent) : "Enter — да",
             HorizontalAlignment.Center,
             yes.Size.X - 8f,
             ConfirmButtonFontSize,

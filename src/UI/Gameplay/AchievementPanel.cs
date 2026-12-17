@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Rewards;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -19,7 +21,8 @@ namespace DarkSpace.UI.Gameplay;
 /// Панель только отображает и переключает косметику через <see cref="Achievements"/>: открытие
 /// достижений происходит из игровых событий, а здесь можно надеть/снять открытый титул или рамку.
 /// Секретные достижения до разблокировки показываются как «???» (название, описание, условие и награда
-/// скрыты). Сброс прогресса — двукратное нажатие <c>R</c> или кнопка «СБРОС» с подтверждением.
+/// скрыты). Сброс прогресса — клавиша <c>R</c> или кнопка «СБРОС» с анимированным кулдауном
+/// (загрузка внутри кнопки; отмена — закрытием панели/<c>Esc</c> до завершения).
 /// </para>
 /// <para>
 /// Управление: <c>W/S</c> / стрелки / D-pad — выбор строки, <c>A/D</c> / <c>Q/E</c> / LB/RB —
@@ -44,7 +47,7 @@ public partial class AchievementPanel : Control, IUiHandTarget
     private const int RowGlyphFontSize = 18;
     private const int FooterFontSize = 8;
 
-    private const float ResetArmedSeconds = 2.5f;
+    private const float ResetCooldownSeconds = 1.15f;
 
     private static readonly Color Backdrop = new(0f, 0f, 0f, 0.72f);
     private static readonly Color PanelBg = new(0.012f, 0.017f, 0.032f, 0.97f);
@@ -64,8 +67,8 @@ public partial class AchievementPanel : Control, IUiHandTarget
     private int _tabIndex;
     private int _selected;
     private int _scrollRow;
-    private bool _resetArmed;
-    private float _resetTimer;
+    private readonly DangerCooldown _resetCooldown = new();
+    private float _animTime;
     private bool _resetKeyHeld;
     private int _hoveredRow = -1;
     private int _hoveredTab = -1;
@@ -97,8 +100,9 @@ public partial class AchievementPanel : Control, IUiHandTarget
     {
         Achievements.EnsureLoaded();
         IsOpen = true;
-        _resetArmed = false;
-        _resetTimer = 0f;
+        _resetCooldown.Cancel();
+        _animTime = 0f;
+        _resetKeyHeld = Godot.Input.IsPhysicalKeyPressed(Key.R);
         _hoveredRow = -1;
         _hoveredTab = -1;
         _hoveredClose = false;
@@ -121,7 +125,7 @@ public partial class AchievementPanel : Control, IUiHandTarget
         }
 
         IsOpen = false;
-        _resetArmed = false;
+        _resetCooldown.Cancel();
         _touchActive = false;
         Visible = false;
         Achievements.SaveNowIfDirty();
@@ -140,13 +144,10 @@ public partial class AchievementPanel : Control, IUiHandTarget
         }
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
-        if (_resetArmed)
+        _animTime += dt;
+        if (_resetCooldown.IsActive && _resetCooldown.Advance(dt))
         {
-            _resetTimer -= dt;
-            if (_resetTimer <= 0f)
-            {
-                _resetArmed = false;
-            }
+            CompleteReset();
         }
 
         bool resetHeld = Godot.Input.IsPhysicalKeyPressed(Key.R);
@@ -561,10 +562,12 @@ public partial class AchievementPanel : Control, IUiHandTarget
         float x = panel.Position.X + 14f;
         float w = panel.Size.X - 28f;
         float baseline = panel.Position.Y + panel.Size.Y - 13f;
+        bool cooling = _resetCooldown.IsActive;
         string hint;
-        if (_resetArmed)
+        if (cooling)
         {
-            hint = "СБРОС: нажмите R ещё раз (или кнопку «СБРОС») — прогресс достижений будет очищен";
+            string remaining = _resetCooldown.RemainingSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+            hint = $"СБРОС ЧЕРЕЗ {remaining} с · Esc — отмена";
         }
         else if (Controls.HintDevice == InputDeviceKind.KeyboardMouse)
         {
@@ -583,17 +586,23 @@ public partial class AchievementPanel : Control, IUiHandTarget
             HorizontalAlignment.Left,
             -1f,
             FooterFontSize,
-            _resetArmed ? Red : TextDim);
+            cooling ? Red : TextDim);
 
-        Color resetColor = _resetArmed ? Red : (_hoveredReset ? Yellow : TextDim);
-        DrawRect(resetRect, _hoveredReset || _resetArmed ? new Color(0.12f, 0.03f, 0.03f, 0.9f) : RowBg);
+        Color resetColor = cooling ? Red : (_hoveredReset ? Yellow : TextDim);
+        DrawRect(resetRect, _hoveredReset || cooling ? new Color(0.12f, 0.03f, 0.03f, 0.9f) : RowBg);
         DrawRect(resetRect, resetColor, false, 1f);
+        string resetLabel = cooling ? DangerButtonFx.BusyLabel("СБРОС", _resetCooldown.Percent) : "СБРОС";
+        if (cooling)
+        {
+            DangerButtonFx.DrawCooldownFill(this, resetRect, _resetCooldown.Progress01, _animTime, Red);
+        }
+
         DrawString(
             font,
-            new Vector2(resetRect.Position.X, resetRect.Position.Y + 12f),
-            _resetArmed ? "ТОЧНО?" : "СБРОС",
+            new Vector2(resetRect.Position.X + 2f, resetRect.Position.Y + 12f),
+            RunUiFormat.FitSingleLine(font, resetLabel, resetRect.Size.X - 4f, FooterFontSize),
             HorizontalAlignment.Center,
-            resetRect.Size.X,
+            resetRect.Size.X - 4f,
             FooterFontSize,
             resetColor);
     }
@@ -845,17 +854,19 @@ public partial class AchievementPanel : Control, IUiHandTarget
 
     private void HandleResetRequest()
     {
-        if (!_resetArmed)
+        if (_resetCooldown.IsActive)
         {
-            _resetArmed = true;
-            _resetTimer = ResetArmedSeconds;
-            AudioDirector.PlayUi(UiCue.Click, -4f);
-            QueueRedraw();
             return;
         }
 
-        _resetArmed = false;
-        _resetTimer = 0f;
+        _resetCooldown.Begin(ResetCooldownSeconds);
+        AudioDirector.PlayUi(UiCue.Click, -4f);
+        QueueRedraw();
+    }
+
+    private void CompleteReset()
+    {
+        _resetCooldown.Cancel();
         Achievements.ResetAll();
         _revision = -1;
         RefreshBoard(force: true);
@@ -1013,5 +1024,5 @@ public partial class AchievementPanel : Control, IUiHandTarget
         => new(panel.Position.X + panel.Size.X - 34f, panel.Position.Y + 8f, 22f, 18f);
 
     private static Rect2 GetResetRect(Rect2 panel)
-        => new(panel.Position.X + panel.Size.X - 76f, panel.Position.Y + panel.Size.Y - 24f, 62f, 16f);
+        => new(panel.Position.X + panel.Size.X - 90f, panel.Position.Y + panel.Size.Y - 25f, 76f, 17f);
 }

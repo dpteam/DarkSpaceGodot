@@ -65,7 +65,7 @@ dotnet test tests/UnitTests/UnitTests.csproj
 dotnet test tests/IntegrationTests/IntegrationTests.csproj
 ```
 
-Текущий срез: **5142 unit + 44 integration** тестов (xUnit), сборка без предупреждений; golden-регрессия `darkspace-snapshot-v9` (`7dcd9848…`, см. [`simulation-replay.md`](simulation-replay.md)). Перед коммитом также полезно прогнать `git diff --check`.
+Текущий срез: **5224 unit + 44 integration** тестов (xUnit), сборка без предупреждений; golden-регрессия `darkspace-snapshot-v9` (`7dcd9848…`, см. [`simulation-replay.md`](simulation-replay.md)). Перед коммитом также полезно прогнать `git diff --check`.
 
 ## Серверы для мультиплеера
 
