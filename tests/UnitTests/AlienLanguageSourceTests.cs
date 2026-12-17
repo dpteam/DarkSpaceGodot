@@ -72,6 +72,13 @@ public sealed class AlienLanguageSourceTests
                 continue;
             }
 
+            // Phase 1 UI — автономная панель AlienLanguagePanel (не подключена к сценам): рисует
+            // глифы, книгу фраз, словарь и голос из языкового ядра. Это единственный UI-потребитель.
+            if (normalized.EndsWith("/src/UI/Gameplay/AlienLanguagePanel.cs", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             string text = File.ReadAllText(file);
             if (text.Contains("DarkSpace.Core.Language", StringComparison.Ordinal)
                 || text.Contains("AlienLanguage", StringComparison.Ordinal)
