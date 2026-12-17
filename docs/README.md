@@ -149,7 +149,7 @@
 | [`small-wonders-ideas.md`](small-wonders-ideas.md) | идеи | 169 маленьких чудес по 21 системе, 20 микрособытий «а что если», 12 кросс-цепочек, топ-25 и 40 быстрых побед |
 | [`unique-mechanics-ideas.md`](unique-mechanics-ideas.md) | идеи | 144 необычные механики по 11 разделам, 14 кросс-цепочек, топ-20, 41 быстрая победа и 15 предложений в ROADMAP |
 | [`horror-fear-bricks-phase0.md`](horror-fear-bricks-phase0.md) | Phase 0 | страх/паника и «кирпичи» с физикой: триггеры, стадии, спаун-спеки, лимиты/кулдауны, реплики, JSON schema 1 |
-| [`danger-button-cooldown.md`](danger-button-cooldown.md) | реализовано | анимированный кулдаун опасных кнопок (сброс ачивок, перезапись/загрузка сохранения, опасные подтверждения паузы) |
+| [`danger-button-cooldown.md`](danger-button-cooldown.md) | реализовано | удержание опасных кнопок 12 с (сброс ачивок, перезапись/загрузка сохранения, опасные подтверждения паузы); отпустил — отмена |
 | [`character-creation-phase1.md`](character-creation-phase1.md) | Phase 1 | меню старта: создание персонажа (13 профессий, ник, режим Дефолт/Креатив, сложность-заглушка), интеграция в `MainMenu`/`GameContext`, JSON |
 | [`usability-phase1.md`](usability-phase1.md) | Phase 1 | юзабилити и онбординг: «Что дальше?», профили помощи, подсказки движения, F2-панель, `onboarding.json` |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |

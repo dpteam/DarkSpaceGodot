@@ -6,6 +6,15 @@ namespace DarkSpace.Tests.Unit;
 public class DangerCooldownTests
 {
     [Fact]
+    public void DefaultDuration_IsInTenToFifteenSecondsRange()
+    {
+        Assert.InRange(DangerCooldown.DefaultDurationSeconds, 10.0, 15.0);
+        var cooldown = new DangerCooldown();
+        Assert.True(cooldown.Begin());
+        Assert.Equal(DangerCooldown.DefaultDurationSeconds, cooldown.DurationSeconds);
+    }
+
+    [Fact]
     public void Begin_StartsInactiveProgressZero()
     {
         var cooldown = new DangerCooldown();
@@ -24,27 +33,50 @@ public class DangerCooldownTests
     }
 
     [Fact]
-    public void Advance_ProgressesAndCompletesExactlyOnce()
+    public void Advance_WhileHeld_ProgressesAndCompletesExactlyOnce()
     {
         var cooldown = new DangerCooldown();
         cooldown.Begin(1.0);
 
-        Assert.False(cooldown.Advance(0.25));
+        Assert.False(cooldown.Advance(0.25, held: true));
         Assert.True(cooldown.IsActive);
         Assert.Equal(0.25f, cooldown.Progress01, 4);
         Assert.Equal(25, cooldown.Percent);
         Assert.Equal(0.75, cooldown.RemainingSeconds, 6);
 
-        Assert.False(cooldown.Advance(0.5));
+        Assert.False(cooldown.Advance(0.5, held: true));
         Assert.Equal(75, cooldown.Percent);
 
-        Assert.True(cooldown.Advance(0.25));
+        Assert.True(cooldown.Advance(0.25, held: true));
         Assert.False(cooldown.IsActive);
         Assert.Equal(0f, cooldown.Progress01);
         Assert.Equal(0, cooldown.Percent);
 
         // Повторное продвижение после завершения ничего не делает.
-        Assert.False(cooldown.Advance(10.0));
+        Assert.False(cooldown.Advance(10.0, held: true));
+    }
+
+    [Fact]
+    public void Advance_Released_CancelsAndResetsProgress()
+    {
+        var cooldown = new DangerCooldown();
+        cooldown.Begin(12.0);
+
+        Assert.False(cooldown.Advance(5.0, held: true));
+        Assert.True(cooldown.IsActive);
+        Assert.True(cooldown.Progress01 > 0.4f);
+
+        // Отпустили кнопку — мгновенная отмена, прогресс обнулён.
+        Assert.False(cooldown.Advance(0.1, held: false));
+        Assert.False(cooldown.IsActive);
+        Assert.Equal(0f, cooldown.Progress01);
+        Assert.Equal(0.0, cooldown.ElapsedSeconds);
+
+        // Повторное нажатие начинает удержание с нуля.
+        Assert.True(cooldown.Begin(12.0));
+        Assert.Equal(0f, cooldown.Progress01);
+        Assert.False(cooldown.Advance(5.0, held: true));
+        Assert.True(cooldown.Progress01 < 0.45f);
     }
 
     [Fact]
@@ -53,9 +85,9 @@ public class DangerCooldownTests
         var cooldown = new DangerCooldown();
         cooldown.Begin(0.5);
 
-        Assert.True(cooldown.Advance(5.0));
+        Assert.True(cooldown.Advance(5.0, held: true));
         Assert.False(cooldown.IsActive);
-        Assert.False(cooldown.Advance(0.1));
+        Assert.False(cooldown.Advance(0.1, held: true));
     }
 
     [Fact]
@@ -63,7 +95,7 @@ public class DangerCooldownTests
     {
         var cooldown = new DangerCooldown();
         cooldown.Begin(1.0);
-        cooldown.Advance(0.4);
+        cooldown.Advance(0.4, held: true);
 
         Assert.False(cooldown.Begin(5.0));
         Assert.Equal(1.0, cooldown.DurationSeconds);
@@ -76,18 +108,18 @@ public class DangerCooldownTests
     {
         var cooldown = new DangerCooldown();
         cooldown.Begin(1.0);
-        cooldown.Advance(0.6);
+        cooldown.Advance(0.6, held: true);
         cooldown.Cancel();
 
         Assert.False(cooldown.IsActive);
         Assert.Equal(0f, cooldown.Progress01);
         Assert.Equal(0.0, cooldown.ElapsedSeconds);
-        Assert.False(cooldown.Advance(0.5));
+        Assert.False(cooldown.Advance(0.5, held: true));
 
         Assert.True(cooldown.Begin(0.8));
         Assert.Equal(0.8, cooldown.DurationSeconds);
-        Assert.False(cooldown.Advance(0.79));
-        Assert.True(cooldown.Advance(0.01));
+        Assert.False(cooldown.Advance(0.79, held: true));
+        Assert.True(cooldown.Advance(0.01, held: true));
     }
 
     [Fact]
@@ -112,24 +144,24 @@ public class DangerCooldownTests
     }
 
     [Fact]
-    public void Advance_InvalidDelta_DoesNotBreakProgress()
+    public void Advance_InvalidDelta_KeepsProgressWhileHeld()
     {
         var cooldown = new DangerCooldown();
         cooldown.Begin(1.0);
 
-        Assert.False(cooldown.Advance(0.0));
-        Assert.False(cooldown.Advance(-1.0));
-        Assert.False(cooldown.Advance(double.NaN));
-        Assert.False(cooldown.Advance(double.PositiveInfinity));
+        Assert.False(cooldown.Advance(0.0, held: true));
+        Assert.False(cooldown.Advance(-1.0, held: true));
+        Assert.False(cooldown.Advance(double.NaN, held: true));
+        Assert.False(cooldown.Advance(double.PositiveInfinity, held: true));
         Assert.Equal(0.0, cooldown.ElapsedSeconds);
         Assert.Equal(0f, cooldown.Progress01);
 
-        Assert.False(cooldown.Advance(0.5));
+        Assert.False(cooldown.Advance(0.5, held: true));
         Assert.Equal(50, cooldown.Percent);
     }
 
     [Fact]
-    public void Advance_ManySmallFrames_CompletesAtDuration()
+    public void Advance_ManySmallFrames_CompletesAtDurationWhileHeld()
     {
         var cooldown = new DangerCooldown();
         cooldown.Begin(0.6);
@@ -137,7 +169,26 @@ public class DangerCooldownTests
         int fired = 0;
         for (int i = 0; i < 600; i++)
         {
-            if (cooldown.Advance(1.0 / 60.0))
+            if (cooldown.Advance(1.0 / 60.0, held: true))
+            {
+                fired++;
+            }
+        }
+
+        Assert.Equal(1, fired);
+        Assert.False(cooldown.IsActive);
+    }
+
+    [Fact]
+    public void Advance_TwelveSecondsHold_CompletesAtDefaultDuration()
+    {
+        var cooldown = new DangerCooldown();
+        cooldown.Begin();
+
+        int fired = 0;
+        for (int i = 0; i < 720; i++)
+        {
+            if (cooldown.Advance(1.0 / 60.0, held: true))
             {
                 fired++;
             }
@@ -153,19 +204,19 @@ public class DangerCooldownTests
         var cooldown = new DangerCooldown();
         cooldown.Begin(1.0);
 
-        cooldown.Advance(0.004);
+        cooldown.Advance(0.004, held: true);
         Assert.Equal(0, cooldown.Percent);
 
         cooldown.Cancel();
         cooldown.Begin(1.0);
-        cooldown.Advance(0.005);
+        cooldown.Advance(0.005, held: true);
         Assert.Equal(1, cooldown.Percent);
 
         cooldown.Cancel();
         cooldown.Begin(1.0);
-        cooldown.Advance(0.995);
+        cooldown.Advance(0.995, held: true);
         Assert.Equal(100, cooldown.Percent);
-        Assert.True(cooldown.Advance(0.005));
+        Assert.True(cooldown.Advance(0.005, held: true));
     }
 
     [Fact]
@@ -178,8 +229,8 @@ public class DangerCooldownTests
 
         for (int i = 0; i < 40; i++)
         {
-            a.Advance(0.025);
-            b.Advance(0.025);
+            a.Advance(0.025, held: true);
+            b.Advance(0.025, held: true);
             Assert.Equal(a.Progress01, b.Progress01);
             Assert.Equal(a.ElapsedSeconds, b.ElapsedSeconds);
             Assert.Equal(a.IsActive, b.IsActive);

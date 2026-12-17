@@ -117,7 +117,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private const float ConfirmButtonHeight = 26f;
     private const float ConfirmButtonGap = 16f;
     private const float ConfirmButtonBottomInset = 14f;
-    private const float ConfirmCooldownSeconds = 1.15f;
+    private const float ConfirmHoldSeconds = 12f;
 
     private const int TitleFontSize = 20;
     private const int SubtitleFontSize = 10;
@@ -167,6 +167,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private int _confirmHover = -1;
     private readonly DangerCooldown _confirmCooldown = new();
     private float _animTime;
+    private bool _confirmMouseHeld;
+    private bool _confirmTouchHeld;
     private readonly PointerGestureTracker _touch = new();
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
@@ -364,6 +366,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirmPending = false;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         _animTime = 0f;
         _touch.Reset();
         _slots?.Close();
@@ -410,6 +414,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirming = false;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         _touch.Reset();
         CloseSubpanels();
         UiPortalTransition.ReleaseFocusInside(this);
@@ -471,11 +477,6 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
         _animTime += dt;
-        if (_confirming && _confirmCooldown.IsActive && _confirmCooldown.Advance(dt))
-        {
-            ExecuteConfirm();
-            return;
-        }
 
         PointerGestureEvent? gesture = _touch.Poll(PointerGestureTracker.NowMs);
         if (gesture is { Kind: PointerGestureKind.LongPress })
@@ -492,10 +493,25 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 return;
             }
 
-            if (Controls.PressedOnce(InputAction.UiConfirm))
+            bool held = IsConfirmHeld();
+            if (held)
             {
-                ConfirmPending();
-                return;
+                if (!_confirmCooldown.IsActive)
+                {
+                    _confirmCooldown.Begin(ConfirmHoldSeconds);
+                    AudioDirector.PlayUi(UiCue.Click, -6f);
+                }
+
+                if (_confirmCooldown.Advance(dt, held: true))
+                {
+                    ExecuteConfirm();
+                    return;
+                }
+            }
+            else if (_confirmCooldown.IsActive)
+            {
+                _confirmCooldown.Cancel();
+                AudioDirector.PlayUi(UiCue.Back, -8f);
             }
 
             QueueRedraw();
@@ -533,7 +549,32 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             return;
         }
 
-        if (@event is not (InputEventScreenTouch or InputEventScreenDrag))
+        if (@event is InputEventScreenTouch confirmTouch && _confirming)
+        {
+            Vector2 confirmLocal = PointerGestureTracker.ToLocal(this, confirmTouch.Position);
+            if (confirmTouch.Pressed)
+            {
+                if (GetConfirmRect(true).ExpandToTouch().HasPoint(confirmLocal))
+                {
+                    _confirmTouchHeld = true;
+                    GetViewport().SetInputAsHandled();
+                }
+                else if (GetConfirmRect(false).ExpandToTouch().HasPoint(confirmLocal))
+                {
+                    CancelConfirm();
+                    GetViewport().SetInputAsHandled();
+                }
+            }
+            else if (_confirmTouchHeld)
+            {
+                _confirmTouchHeld = false;
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
+        if (_confirming || @event is not (InputEventScreenTouch or InputEventScreenDrag))
         {
             return;
         }
@@ -597,6 +638,17 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
             case InputEventMouseButton mouseButton:
             {
+                if (mouseButton.ButtonIndex == MouseButton.Left && !mouseButton.Pressed)
+                {
+                    if (_confirmMouseHeld)
+                    {
+                        _confirmMouseHeld = false;
+                        AcceptEvent();
+                    }
+
+                    return;
+                }
+
                 if (!mouseButton.Pressed)
                 {
                     return;
@@ -619,7 +671,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 {
                     if (GetConfirmRect(true).Grow(4f).HasPoint(mouseButton.Position))
                     {
-                        ConfirmPending();
+                        _confirmMouseHeld = true;
                     }
                     else if (GetConfirmRect(false).Grow(4f).HasPoint(mouseButton.Position))
                     {
@@ -656,15 +708,6 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     {
         if (_confirming)
         {
-            if (GetConfirmRect(true).ExpandToTouch().HasPoint(position))
-            {
-                ConfirmPending();
-            }
-            else if (GetConfirmRect(false).ExpandToTouch().HasPoint(position))
-            {
-                CancelConfirm();
-            }
-
             return;
         }
 
@@ -819,13 +862,13 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         {
             if (_confirmCooldown.IsActive)
             {
-                string busy = DangerButtonFx.BusyLabel("ПОДТВЕРЖДЕНИЕ", _confirmCooldown.Percent);
-                return KeyboardHints ? busy + " · Esc — отмена" : busy + " · B — отмена";
+                string busy = DangerButtonFx.BusyLabel("ДЕРЖИТЕ", _confirmCooldown.Percent);
+                return KeyboardHints ? busy + " · отпустите/Esc — отмена" : busy + " · отпустите/B — отмена";
             }
 
             return KeyboardHints
-                ? "Enter — подтвердить · Esc — отмена"
-                : "A — подтвердить · B — отмена";
+                ? "Удерживайте Enter/Space на «да» 12 с · Esc — нет"
+                : "Удерживайте A на «да» 12 с · B — нет";
         }
 
         return KeyboardHints
@@ -833,16 +876,27 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             : "D-pad — выбор · A — выбрать · B — продолжить";
     }
 
-    private void ConfirmPending()
+    private bool IsConfirmHeld()
     {
-        if (_confirmPending || !_confirming || _confirmCooldown.IsActive)
+        if (Controls.IsPressed(InputAction.UiConfirm))
         {
-            return;
+            return true;
         }
 
-        _confirmCooldown.Begin(ConfirmCooldownSeconds);
-        AudioDirector.PlayUi(UiCue.Click, -4f);
-        QueueRedraw();
+        if (_confirmMouseHeld)
+        {
+            if (!Godot.Input.IsMouseButtonPressed(MouseButton.Left)
+                || !GetConfirmRect(true).Grow(4f).HasPoint(GetLocalMousePosition()))
+            {
+                _confirmMouseHeld = false;
+            }
+            else
+            {
+                return true;
+            }
+        }
+
+        return _confirmTouchHeld;
     }
 
     private void ExecuteConfirm()
@@ -853,6 +907,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         }
 
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         PauseLeaveKind kind = _confirmKind;
         _confirming = false;
         _confirmHover = -1;
@@ -879,6 +935,9 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirmPending = true;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
+        Controls.RequireRelease(InputAction.UiConfirm);
         AudioDirector.PlayUi(UiCue.Click);
         UiPortalTransition.Run(this, () =>
         {
@@ -906,6 +965,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirmPending = true;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         AudioDirector.PlayUi(UiCue.Back);
         UiPortalTransition.Run(this, () =>
         {
@@ -1301,8 +1362,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset + (ConfirmLineStep * 2f)),
             _mode == PauseMenuMode.Single
-                ? "Это действие нельзя отменить."
-                : "Остальные игроки получат уведомление.",
+                ? "Необратимо. Удерживайте «да» 12 с."
+                : "Удерживайте «да» 12 с; остальные получат уведомление.",
             HorizontalAlignment.Center,
             box.Size.X - 20f,
             DescriptionFontSize,
@@ -1325,7 +1386,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         DrawString(
             font,
             new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),
-            cooling ? DangerButtonFx.BusyLabel("ДА", _confirmCooldown.Percent) : "Enter — да",
+            cooling ? DangerButtonFx.BusyLabel("ДЕРЖИ", _confirmCooldown.Percent) : "Enter — да",
             HorizontalAlignment.Center,
             yes.Size.X - 8f,
             ConfirmButtonFontSize,

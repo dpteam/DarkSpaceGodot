@@ -3,30 +3,32 @@ using System;
 namespace DarkSpace.Core.UI;
 
 /// <summary>
-/// Анимированный кулдаун опасной кнопки («загрузка» внутри кнопки): запускается нажатием,
-/// копит время по кадрам и ровно один раз сообщает о завершении. Пока кулдаун активен,
-/// повторные нажатия игнорируются; отмена (<see cref="Cancel"/>) сбрасывает прогресс.
-/// Не зависит от FPS и внешних часов — только от переданных delta.
+/// Анимированное удержание опасной кнопки («загрузка» внутри кнопки): игрок должен
+/// зажать кнопку и непрерывно удерживать её <see cref="DefaultDurationSeconds"/> секунд
+/// (12 с, в диапазоне 10–15 с). Прогресс копится только пока кнопка удерживается;
+/// отпускание или <see cref="Cancel"/> мгновенно сбрасывает прогресс. По завершении
+/// удержания ровно один раз возвращается <see langword="true"/>.
+/// Не зависит от FPS и внешних часов — только от переданных delta и флага удержания.
 /// </summary>
 public sealed class DangerCooldown
 {
-    /// <summary>Длительность по умолчанию для опасных подтверждений, с.</summary>
-    public const double DefaultDurationSeconds = 1.15;
+    /// <summary>Длительность удержания по умолчанию для опасных подтверждений, с.</summary>
+    public const double DefaultDurationSeconds = 12.0;
 
     private double _duration;
     private double _elapsed;
     private bool _active;
 
-    /// <summary>Идёт ли сейчас анимированный кулдаун.</summary>
+    /// <summary>Идёт ли сейчас удержание.</summary>
     public bool IsActive => _active;
 
-    /// <summary>Длительность текущего/последнего кулдауна, с.</summary>
+    /// <summary>Длительность текущего/последнего удержания, с.</summary>
     public double DurationSeconds => _duration;
 
-    /// <summary>Сколько секунд уже накоплено, с.</summary>
+    /// <summary>Сколько секунд уже накоплено удержанием, с.</summary>
     public double ElapsedSeconds => _elapsed;
 
-    /// <summary>Сколько секунд осталось до срабатывания, с (0 вне кулдауна).</summary>
+    /// <summary>Сколько секунд осталось удерживать, с (0 вне удержания).</summary>
     public double RemainingSeconds => _active ? Math.Max(0.0, _duration - _elapsed) : 0.0;
 
     /// <summary>Доля заполнения 0..1 для анимации кнопки.</summary>
@@ -52,11 +54,11 @@ public sealed class DangerCooldown
     public int Percent => (int)Math.Round(Progress01 * 100f, MidpointRounding.AwayFromZero);
 
     /// <summary>
-    /// Запускает кулдаун. Если он уже активен, повторный запуск игнорируется.
+    /// Начинает удержание. Если удержание уже идёт, повторный запуск игнорируется.
     /// Некорректная длительность заменяется на <see cref="DefaultDurationSeconds"/>.
     /// </summary>
-    /// <param name="durationSeconds">Длительность, с.</param>
-    /// <returns><see langword="true"/> — кулдаун запущен этим вызовом.</returns>
+    /// <param name="durationSeconds">Длительность удержания, с.</param>
+    /// <returns><see langword="true"/> — удержание начато этим вызовом.</returns>
     public bool Begin(double durationSeconds = DefaultDurationSeconds)
     {
         if (_active)
@@ -73,14 +75,22 @@ public sealed class DangerCooldown
     }
 
     /// <summary>
-    /// Продвигает кулдаун на кадр. Возвращает <see langword="true"/> ровно один раз,
-    /// когда прогресс достигает 100% (после этого кулдаун перестаёт быть активным).
+    /// Продвигает удержание на кадр. Пока <paramref name="held"/> равен <see langword="true"/>,
+    /// прогресс растёт; если кнопку отпустили — прогресс сбрасывается (отмена).
+    /// Возвращает <see langword="true"/> ровно один раз, когда удержание достигает 100%.
     /// </summary>
     /// <param name="deltaSeconds">Кадровое время, с.</param>
-    public bool Advance(double deltaSeconds)
+    /// <param name="held">Удерживается ли кнопка в этом кадре.</param>
+    public bool Advance(double deltaSeconds, bool held)
     {
         if (!_active)
         {
+            return false;
+        }
+
+        if (!held)
+        {
+            Cancel();
             return false;
         }
 
@@ -99,7 +109,7 @@ public sealed class DangerCooldown
         return false;
     }
 
-    /// <summary>Отменяет кулдаун и сбрасывает прогресс.</summary>
+    /// <summary>Отменяет удержание и сбрасывает прогресс.</summary>
     public void Cancel()
     {
         _active = false;

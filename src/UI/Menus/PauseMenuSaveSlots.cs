@@ -51,7 +51,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     private const float PreviewGap = 8f;
     private const float FooterHeight = 28f;
     private const float ConfirmHeight = 150f;
-    private const float ConfirmCooldownSeconds = 1.15f;
+    private const float ConfirmHoldSeconds = 12f;
 
     private const int TitleFontSize = 16;
     private const int SubtitleFontSize = 9;
@@ -78,6 +78,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     private bool _busy;
     private readonly DangerCooldown _confirmCooldown = new();
     private float _animTime;
+    private bool _confirmMouseHeld;
+    private bool _confirmTouchHeld;
 
     /// <summary>Панель открыта логически.</summary>
     public bool IsOpen => _open;
@@ -121,6 +123,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _confirmHover = -1;
         _busy = false;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         _animTime = 0f;
         SetSlots(slots);
 
@@ -204,6 +208,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _confirming = false;
         _busy = false;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         _touch.Reset();
         Visible = false;
         UiPortalTransition.ReleaseFocusInside(this);
@@ -232,11 +238,6 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
         _animTime += dt;
-        if (_confirmCooldown.IsActive && _confirmCooldown.Advance(dt))
-        {
-            ExecuteConfirmYes();
-            return;
-        }
 
         PointerGestureEvent? gesture = _touch.Poll(PointerGestureTracker.NowMs);
         if (gesture is { Kind: PointerGestureKind.LongPress })
@@ -253,10 +254,25 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
                 return;
             }
 
-            if (Controls.PressedOnce(InputAction.UiConfirm))
+            bool held = IsConfirmHeld();
+            if (held)
             {
-                ConfirmYes();
-                return;
+                if (!_confirmCooldown.IsActive)
+                {
+                    _confirmCooldown.Begin(ConfirmHoldSeconds);
+                    AudioDirector.PlayUi(UiCue.Click, -6f);
+                }
+
+                if (_confirmCooldown.Advance(dt, held: true))
+                {
+                    ExecuteConfirmYes();
+                    return;
+                }
+            }
+            else if (_confirmCooldown.IsActive)
+            {
+                _confirmCooldown.Cancel();
+                AudioDirector.PlayUi(UiCue.Back, -8f);
             }
 
             QueueRedraw();
@@ -289,12 +305,37 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_open || !Visible || _busy || _confirming)
+        if (!_open || !Visible || _busy)
         {
             return;
         }
 
-        if (@event is not (InputEventScreenTouch or InputEventScreenDrag))
+        if (@event is InputEventScreenTouch confirmTouch && _confirming)
+        {
+            Vector2 confirmLocal = PointerGestureTracker.ToLocal(this, confirmTouch.Position);
+            if (confirmTouch.Pressed)
+            {
+                if (GetConfirmRect(true).ExpandToTouch().HasPoint(confirmLocal))
+                {
+                    _confirmTouchHeld = true;
+                    GetViewport().SetInputAsHandled();
+                }
+                else if (GetConfirmRect(false).ExpandToTouch().HasPoint(confirmLocal))
+                {
+                    CancelConfirm();
+                    GetViewport().SetInputAsHandled();
+                }
+            }
+            else if (_confirmTouchHeld)
+            {
+                _confirmTouchHeld = false;
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
+        if (_confirming || @event is not (InputEventScreenTouch or InputEventScreenDrag))
         {
             return;
         }
@@ -356,6 +397,17 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
 
             case InputEventMouseButton button:
             {
+                if (button.ButtonIndex == MouseButton.Left && !button.Pressed)
+                {
+                    if (_confirmMouseHeld)
+                    {
+                        _confirmMouseHeld = false;
+                        AcceptEvent();
+                    }
+
+                    return;
+                }
+
                 if (!button.Pressed)
                 {
                     return;
@@ -378,7 +430,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
                 {
                     if (GetConfirmRect(true).Grow(4f).HasPoint(button.Position))
                     {
-                        ConfirmYes();
+                        _confirmMouseHeld = true;
                     }
                     else if (GetConfirmRect(false).Grow(4f).HasPoint(button.Position))
                     {
@@ -415,15 +467,6 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     {
         if (_confirming)
         {
-            if (GetConfirmRect(true).ExpandToTouch().HasPoint(position))
-            {
-                ConfirmYes();
-            }
-            else if (GetConfirmRect(false).ExpandToTouch().HasPoint(position))
-            {
-                CancelConfirm();
-            }
-
             return;
         }
 
@@ -507,6 +550,9 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _confirming = true;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
+        Controls.RequireRelease(InputAction.UiConfirm);
         AudioDirector.PlayUi(UiCue.Click);
         QueueRedraw();
     }
@@ -516,31 +562,40 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         _confirming = false;
         _confirmHover = -1;
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         AudioDirector.PlayUi(UiCue.Back);
         QueueRedraw();
     }
 
-    private void ConfirmYes()
+    private bool IsConfirmHeld()
     {
-        if (_confirmCooldown.IsActive)
+        if (Controls.IsPressed(InputAction.UiConfirm))
         {
-            return;
+            return true;
         }
 
-        if (_selected < 0 || _selected >= _slots.Count)
+        if (_confirmMouseHeld)
         {
-            CancelConfirm();
-            return;
+            if (!Godot.Input.IsMouseButtonPressed(MouseButton.Left)
+                || !GetConfirmRect(true).Grow(4f).HasPoint(GetLocalMousePosition()))
+            {
+                _confirmMouseHeld = false;
+            }
+            else
+            {
+                return true;
+            }
         }
 
-        _confirmCooldown.Begin(ConfirmCooldownSeconds);
-        AudioDirector.PlayUi(UiCue.Click, -4f);
-        QueueRedraw();
+        return _confirmTouchHeld;
     }
 
     private void ExecuteConfirmYes()
     {
         _confirmCooldown.Cancel();
+        _confirmMouseHeld = false;
+        _confirmTouchHeld = false;
         if (_selected < 0 || _selected >= _slots.Count)
         {
             CancelConfirm();
@@ -660,13 +715,15 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         {
             if (_confirmCooldown.IsActive)
             {
-                string busy = DangerButtonFx.BusyLabel("ПОДТВЕРЖДЕНИЕ", _confirmCooldown.Percent);
+                string busy = DangerButtonFx.BusyLabel("ДЕРЖИТЕ", _confirmCooldown.Percent);
                 return KeyboardHints
-                    ? busy + " · Esc — отмена"
-                    : busy + " · B — отмена";
+                    ? busy + " · отпустите/Esc — отмена"
+                    : busy + " · отпустите/B — отмена";
             }
 
-            return KeyboardHints ? "Enter — да · Esc — нет" : "A — да · B — нет";
+            return KeyboardHints
+                ? "Удерживайте Enter/Space на «да» 12 с · Esc — нет"
+                : "Удерживайте A на «да» 12 с · B — нет";
         }
 
         if (_busy)
@@ -885,7 +942,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         }
 
         DrawString(font, new Vector2(yes.Position.X + 4f, yes.Position.Y + 18f),
-            cooling ? DangerButtonFx.BusyLabel("ДА", _confirmCooldown.Percent) : "Enter — да",
+            cooling ? DangerButtonFx.BusyLabel("ДЕРЖИ", _confirmCooldown.Percent) : "Enter — да",
             HorizontalAlignment.Center, yes.Size.X - 8f, ConfirmFontSize, RunUiFormat.Green);
         DrawString(font, new Vector2(no.Position.X + 4f, no.Position.Y + 18f), "Esc — нет",
             HorizontalAlignment.Center, no.Size.X - 8f, ConfirmFontSize, RunUiFormat.Cyan);
