@@ -617,7 +617,7 @@ public partial class SystemFlightView
         }
 
         float dt = (float)Math.Min(Math.Max(delta, 0.0), 0.05);
-        bool blocked = _pauseOpen || _summaryOpen || AnyModalOpen() || _photoOpen || !Controls.AppFocused;
+        bool blocked = _pauseOpen || _summaryOpen || AnyModalOpen() || _photoOpen || _onboardingExpanded || !Controls.AppFocused;
         ControlsSettings settings = Controls.Settings;
         float sensitivity = SurfaceMouseSensitivity * settings.LookSensitivity;
         if (_surfaceLookDelta != Vector2.Zero)

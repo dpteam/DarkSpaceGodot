@@ -243,6 +243,7 @@ public partial class SystemFlightView : Node3D
         Controls.Reset(InputContext.Flight);
         SetupM0Ui();
         SetupGuidanceUi();
+        SetupOnboardingUi();
         SetupShipInteriorUi();
 
         _netSession = NetSession.Instance;
@@ -1256,6 +1257,7 @@ public partial class SystemFlightView : Node3D
         SyncHudOverlayPolicy();
         UpdateTts(delta);
         SyncGuidanceVisibility();
+        SyncOnboardingFrame(delta);
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
         if (_dockedHubOpen)
@@ -1531,6 +1533,7 @@ public partial class SystemFlightView : Node3D
             // Прогулка по поверхности: симуляция/смена продолжают идти (в соло и у хоста),
             // но полётный ввод уже отключён; камера, мир и HUD принадлежат SurfaceWorldView/SurfaceHudOverlay.
             UpdateSurfaceWalking(present, currentSnapshot, delta);
+            UpdateOnboarding(present, currentSnapshot);
             return;
         }
 
@@ -1569,6 +1572,7 @@ public partial class SystemFlightView : Node3D
         UpdateHud(present, currentSnapshot, delta);
         UpdateCuriosities(present);
         UpdateGuidance(present, currentSnapshot);
+        UpdateOnboarding(present, currentSnapshot);
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
     }
@@ -2591,6 +2595,11 @@ public partial class SystemFlightView : Node3D
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (HandleOnboardingRawEvent(@event))
+        {
+            return;
+        }
+
         if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen || _photoOpen
             || Controls.Current != InputContext.Flight || !Controls.AppFocused)
         {
@@ -3897,6 +3906,12 @@ public partial class SystemFlightView : Node3D
     /// </summary>
     private void ApplyTickInput(double tickSeconds)
     {
+        // Открыта панель помощи онбординга (F2): не крутим корабль и не шлём тягу, пока игрок читает.
+        if (_onboardingExpanded)
+        {
+            return;
+        }
+
         SimulationSnapshot? snapshot = LatestSnapshot;
         bool autoNavActive = snapshot?.AutoNav.Active ?? false;
 

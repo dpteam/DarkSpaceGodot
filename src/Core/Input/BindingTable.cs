@@ -299,6 +299,9 @@ public static class BindingTable
         Add(InputAction.SurfaceView, Binding.Key(KeyId.Z));
         Add(InputAction.SurfaceSneak, Binding.Key(KeyId.Ctrl));
         Add(InputAction.SurfaceHeadBob, Binding.Key(KeyId.B));
+        // F2 — карточка «Что дальше?»/краткая помощь (на геймпаде отдельной свободной кнопки нет:
+        // подсказка показывается автоматически, а полный путеводитель открывается по Y/View).
+        Add(InputAction.OnboardingHelp, Binding.Key(KeyId.F2));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));

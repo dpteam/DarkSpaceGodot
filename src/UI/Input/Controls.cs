@@ -42,6 +42,7 @@ public partial class Controls : Node
         InputAction.SurfaceView,
         InputAction.SurfaceSneak,
         InputAction.SurfaceHeadBob,
+        InputAction.OnboardingHelp,
     };
 
     private static readonly InputAction[] RepeatableActions =

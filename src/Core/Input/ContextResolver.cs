@@ -105,7 +105,8 @@ public sealed class ContextResolver
         {
             case InputContext.Menu:
                 return IsUiNavigation(action)
-                    || action is InputAction.UiConfirm or InputAction.UiBack or InputAction.GuideToggle;
+                    || action is InputAction.UiConfirm or InputAction.UiBack or InputAction.GuideToggle
+                        or InputAction.OnboardingHelp;
 
             case InputContext.Intro:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;
@@ -114,7 +115,7 @@ public sealed class ContextResolver
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.UiRecaptureMouse
-                        or InputAction.EmoteWheel;
+                        or InputAction.EmoteWheel or InputAction.OnboardingHelp;
 
             case InputContext.StationLaunch:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;
@@ -124,17 +125,18 @@ public sealed class ContextResolver
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
                         or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior or InputAction.Inventory
-                        or InputAction.QuickSave or InputAction.QuickLoad;
+                        or InputAction.QuickSave or InputAction.QuickLoad or InputAction.OnboardingHelp;
 
             case InputContext.ShipInterior:
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
-                        or InputAction.UiRecaptureMouse or InputAction.ShipInterior;
+                        or InputAction.UiRecaptureMouse or InputAction.ShipInterior or InputAction.OnboardingHelp;
 
             case InputContext.FlightLanding:
                 return action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                     or InputAction.FlightLand or InputAction.FlightMarket or InputAction.FlightComputer
-                    or InputAction.FlightGuide or InputAction.UiConfirm or InputAction.UiRecaptureMouse;
+                    or InputAction.FlightGuide or InputAction.UiConfirm or InputAction.UiRecaptureMouse
+                    or InputAction.OnboardingHelp;
 
             default:
                 return false;
