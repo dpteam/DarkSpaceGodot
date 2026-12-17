@@ -2,6 +2,7 @@ using System;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Rewards;
+using DarkSpace.Core.UI;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -21,12 +22,11 @@ public partial class AchievementToastOverlay : Control
     private const float ToastSeconds = 4.2f;
     private const float FadeInSeconds = 0.22f;
     private const float FadeOutSeconds = 0.45f;
-    private const float PanelWidth = 420f;
-    private const float PanelHeight = 50f;
-    private const float TopOffset = 34f;
-    private const int TitleFontSize = 12;
-    private const int RewardFontSize = 9;
-    private const int GlyphFontSize = 20;
+    private const float SlideInset = 4f;
+    private const int TitleFontSize = 10;
+    private const int RewardFontSize = 8;
+    private const int GlyphFontSize = 18;
+    private static readonly HudRect ToastZone = HudLayoutZones.TopToast;
 
     private static readonly Color PanelBg = new(0.012f, 0.017f, 0.032f, 0.94f);
     private static readonly Color TextMain = new(0.92f, 0.96f, 1f);
@@ -137,10 +137,24 @@ public partial class AchievementToastOverlay : Control
             viewport = new Vector2(640f, 480f);
         }
 
-        float width = Mathf.Min(PanelWidth, viewport.X - 16f);
-        float x = (viewport.X - width) * 0.5f;
-        float y = TopOffset + ((1f - alpha) * -8f);
-        var panel = new Rect2(x, y, width, PanelHeight);
+        // Тост занимает только верхнюю центральную зону 640×480 (между статусом и целью);
+        // на других разрешениях letterbox-преобразование сохраняет раскладку.
+        HudViewportTransform transform = HudLayoutModel.ComputeTransform(viewport.X, viewport.Y);
+        if (transform.Scale <= 0.0001f)
+        {
+            return;
+        }
+
+        DrawSetTransform(
+            new Vector2(transform.OffsetX, transform.OffsetY),
+            0f,
+            new Vector2(transform.Scale, transform.Scale));
+
+        float width = ToastZone.Width;
+        float height = ToastZone.Height - SlideInset;
+        float x = ToastZone.X;
+        float y = ToastZone.Y + ((1f - alpha) * SlideInset);
+        var panel = new Rect2(x, y, width, height);
         Color tierColor = TierColor(_current.Tier);
         DrawRect(panel, new Color(PanelBg.R, PanelBg.G, PanelBg.B, PanelBg.A * alpha));
         DrawRect(panel, new Color(tierColor.R, tierColor.G, tierColor.B, alpha), false, 2f);
@@ -150,12 +164,13 @@ public partial class AchievementToastOverlay : Control
             false,
             1f);
 
-        var glyphBox = new Rect2(panel.Position.X + 8f, panel.Position.Y + 8f, 34f, 34f);
+        const float glyphSize = 28f;
+        var glyphBox = new Rect2(panel.Position.X + 6f, panel.Position.Y + ((height - glyphSize) * 0.5f), glyphSize, glyphSize);
         DrawRect(glyphBox, new Color(0.03f, 0.05f, 0.08f, 0.95f * alpha));
         DrawRect(glyphBox, new Color(tierColor.R, tierColor.G, tierColor.B, 0.9f * alpha), false, 1f);
         DrawString(
             font,
-            new Vector2(glyphBox.Position.X, glyphBox.Position.Y + 25f),
+            new Vector2(glyphBox.Position.X, glyphBox.Position.Y + 20f),
             _current.Glyph,
             HorizontalAlignment.Center,
             glyphBox.Size.X,
@@ -165,8 +180,8 @@ public partial class AchievementToastOverlay : Control
         string title = AchievementText.FormatToastTitle(_current);
         DrawString(
             font,
-            new Vector2(panel.Position.X + 52f, panel.Position.Y + 20f),
-            RunUiFormat.FitSingleLine(font, title, width - 62f, TitleFontSize),
+            new Vector2(panel.Position.X + 42f, panel.Position.Y + 17f),
+            RunUiFormat.FitSingleLine(font, title, width - 50f, TitleFontSize),
             HorizontalAlignment.Left,
             -1f,
             TitleFontSize,
@@ -175,8 +190,8 @@ public partial class AchievementToastOverlay : Control
         string reward = $"{AchievementText.FormatToastReward(_current)} · {AchievementText.TierName(_current.Tier)}";
         DrawString(
             font,
-            new Vector2(panel.Position.X + 52f, panel.Position.Y + 38f),
-            RunUiFormat.FitSingleLine(font, reward, width - 62f, RewardFontSize),
+            new Vector2(panel.Position.X + 42f, panel.Position.Y + 32f),
+            RunUiFormat.FitSingleLine(font, reward, width - 50f, RewardFontSize),
             HorizontalAlignment.Left,
             -1f,
             RewardFontSize,

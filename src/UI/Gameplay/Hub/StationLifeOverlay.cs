@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using DarkSpace.Core.UI;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -18,13 +19,14 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </remarks>
 public partial class StationLifeOverlay : Control
 {
-    private const float DesignWidth = 640.0f;
-    private const float DesignHeight = 480.0f;
-    private const float CardLeft = 12.0f;
-    private const float CardBottom = 386.0f;
+    private const float DesignWidth = HudLayoutZones.DesignWidth;
+    private const float DesignHeight = HudLayoutZones.DesignHeight;
+    private static readonly HudRect CardZone = HudLayoutZones.StationLife;
+    private static readonly float CardLeft = CardZone.X + 4.0f;
+    private static readonly float CardBottom = CardZone.Bottom;
     private const float CardPadX = 10.0f;
-    private const float CardPadY = 7.0f;
-    private const float MaxCardWidth = 392.0f;
+    private const float CardPadY = 5.0f;
+    private static readonly float MaxCardWidth = CardZone.Width - 8.0f;
     private const float VisibleSeconds = 12.0f;
     private const float FadeSeconds = 1.2f;
     private const int TitleFont = 11;
@@ -155,14 +157,14 @@ public partial class StationLifeOverlay : Control
         }
 
         float cardWidth = Mathf.Min(MaxCardWidth, contentWidth + (CardPadX * 2.0f));
-        float cardHeight = (CardPadY * 2.0f) + 15.0f + (_lines.Length * 14.0f);
+        float cardHeight = Mathf.Min(CardZone.Height, (CardPadY * 2.0f) + 12.0f + (_lines.Length * 12.0f));
         float cardTop = CardBottom - cardHeight;
         var card = new Rect2(CardLeft, cardTop, cardWidth, cardHeight);
         DrawRect(card, StationHubUiTheme.WithAlpha(StationHubUiTheme.HudBg, 0.92f * alpha));
         DrawRect(card, StationHubUiTheme.WithAlpha(StationHubUiTheme.DimBorder, alpha), false, 1.0f);
         DrawRect(new Rect2(CardLeft, cardTop, 3.0f, cardHeight), StationHubUiTheme.WithAlpha(StationHubUiTheme.Yellow, alpha));
 
-        float y = cardTop + CardPadY + 10.0f;
+        float y = cardTop + CardPadY + 9.0f;
         DrawString(
             font,
             new Vector2(CardLeft + CardPadX + 1.0f, y + 1.0f),
@@ -179,10 +181,10 @@ public partial class StationLifeOverlay : Control
             -1.0f,
             TitleFont,
             StationHubUiTheme.WithAlpha(StationHubUiTheme.Yellow, alpha));
-        y += 4.0f;
+        y += 3.0f;
         for (int i = 0; i < fitted.Length; i++)
         {
-            y += 14.0f;
+            y += 12.0f;
             DrawString(
                 font,
                 new Vector2(CardLeft + CardPadX + 1.0f, y + 1.0f),

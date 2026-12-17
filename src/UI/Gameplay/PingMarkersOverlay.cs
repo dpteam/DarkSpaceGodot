@@ -3,6 +3,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.UI;
 using DarkSpace.Gameplay.Ship;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Net;
@@ -206,10 +207,15 @@ public partial class PingMarkersOverlay : Control
 
     private void ComputeScreen(Vector3 world, Vector2 size, out Vector2 screen, out bool onScreen, out Vector2 arrowDir)
     {
+        // Прижимаем оффскрин-стрелки к безопасному полю маркеров, чтобы они не залезали
+        // на верхние подписи/тост, нижний промпт и приборную панель.
+        HudRect field = HudLayoutZones.FlightMarkerField;
         Vector2 center = size * 0.5f;
         Vector2 half = new(
             Mathf.Max(1.0f, (size.X * 0.5f) - MarkerMargin),
             Mathf.Max(1.0f, (size.Y * 0.5f) - MarkerMargin));
+        var fieldMin = new Vector2(field.X + MarkerMargin, field.Top + MarkerMargin);
+        var fieldMax = new Vector2(field.Right - MarkerMargin, field.Bottom - MarkerMargin);
         Camera3D camera = _camera!;
 
         if (camera.IsPositionBehind(world))
@@ -225,6 +231,9 @@ public partial class PingMarkersOverlay : Control
             float scaleX = Mathf.Abs(dir.X) > 1e-5f ? half.X / Mathf.Abs(dir.X) : float.MaxValue;
             float scaleY = Mathf.Abs(dir.Y) > 1e-5f ? half.Y / Mathf.Abs(dir.Y) : float.MaxValue;
             screen = center + (dir * Mathf.Min(scaleX, scaleY));
+            screen = new Vector2(
+                Mathf.Clamp(screen.X, fieldMin.X, fieldMax.X),
+                Mathf.Clamp(screen.Y, fieldMin.Y, fieldMax.Y));
             onScreen = false;
             arrowDir = dir;
             return;
@@ -241,8 +250,8 @@ public partial class PingMarkersOverlay : Control
         }
 
         screen = new Vector2(
-            Mathf.Clamp(raw.X, MarkerMargin, size.X - MarkerMargin),
-            Mathf.Clamp(raw.Y, MarkerMargin, size.Y - MarkerMargin));
+            Mathf.Clamp(raw.X, fieldMin.X, fieldMax.X),
+            Mathf.Clamp(raw.Y, fieldMin.Y, fieldMax.Y));
         var offscreenDir = raw - center;
         if (offscreenDir.LengthSquared() < 1e-8f)
         {
@@ -304,8 +313,9 @@ public partial class PingMarkersOverlay : Control
         Vector2 textSize = font.GetStringSize(fitted, HorizontalAlignment.Left, -1f, (int)LabelFontSize);
         float boxWidth = textSize.X + 14.0f;
         const float boxHeight = 16.0f;
-        float boxX = Mathf.Clamp(screen.X + 12.0f, 4.0f, Mathf.Max(4.0f, size.X - boxWidth - 4.0f));
-        float boxY = Mathf.Clamp(screen.Y - 26.0f, 28.0f, Mathf.Max(28.0f, size.Y - 44.0f - boxHeight));
+        HudRect field = HudLayoutZones.FlightMarkerField;
+        float boxX = Mathf.Clamp(screen.X + 12.0f, field.X, Mathf.Max(field.X, field.Right - boxWidth));
+        float boxY = Mathf.Clamp(screen.Y - 26.0f, field.Top, Mathf.Max(field.Top, field.Bottom - boxHeight));
         var box = new Rect2(boxX, boxY, boxWidth, boxHeight);
         DrawRect(box, new Color(0.02f, 0.03f, 0.055f, 0.88f * alpha));
         DrawRect(box, new Color(color.R, color.G, color.B, 0.8f * alpha), false, 1.0f);

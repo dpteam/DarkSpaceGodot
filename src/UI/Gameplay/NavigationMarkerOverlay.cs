@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using DarkSpace.Core.Navigation;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.UniverseMap;
 using Godot;
 
@@ -19,14 +20,12 @@ public readonly record struct NavMarkerPoint(float X, float Y, bool OnScreen);
 /// </summary>
 public partial class NavigationMarkerOverlay : Control
 {
-    private const float DesignWidth = 640.0f;
-    private const float DesignHeight = 480.0f;
-    private const float BarX = 10.0f;
-    private const float BarY = 58.0f;
-    private const float BarWidth = 372.0f;
-    private const float BarHeight = 54.0f;
-    private const int BarFontSize = 11;
-    private const int SmallFontSize = 10;
+    private const float DesignWidth = HudLayoutZones.DesignWidth;
+    private const float DesignHeight = HudLayoutZones.DesignHeight;
+    private static readonly HudRect PromptZone = HudLayoutZones.BottomCenterPrompt;
+    private static readonly HudRect MarkerField = HudLayoutZones.FlightMarkerField;
+    private const int BarFontSize = 10;
+    private const int SmallFontSize = 9;
 
     private static readonly Color PanelBg = new(0.012f, 0.018f, 0.034f, 0.9f);
     private static readonly Color TextMain = new(0.93f, 0.97f, 1.0f, 1f);
@@ -47,6 +46,12 @@ public partial class NavigationMarkerOverlay : Control
 
     /// <summary>Время пульсации, секунды.</summary>
     public float PulseTime { get; set; }
+
+    /// <summary>
+    /// Уступает ли оверлей главный промпт более приоритетному ведению «СДВГ» (тогда строка и
+    /// маркер навигации не рисуются, чтобы не дублировать следующий шаг).
+    /// </summary>
+    public bool SuppressedByPrimaryPrompt { get; set; }
 
     /// <inheritdoc />
     public override void _Ready()
@@ -79,9 +84,31 @@ public partial class NavigationMarkerOverlay : Control
         PulseTime = pulseTime;
         bool show = telemetry is { Active: true } || telemetry is { State: NavigationSessionState.Completed }
             || (telemetry is null && ReturnHint is not null);
-        Visible = show;
-        if (show)
+        Visible = show && !SuppressedByPrimaryPrompt;
+        if (Visible)
         {
+            QueueRedraw();
+        }
+    }
+
+    /// <summary>Применяет подавление главным промптом и синхронизирует видимость.</summary>
+    /// <param name="suppressed">Уступает ли оверлей ведению «СДВГ».</param>
+    public void SetPrimarySuppressed(bool suppressed)
+    {
+        if (SuppressedByPrimaryPrompt == suppressed)
+        {
+            return;
+        }
+
+        SuppressedByPrimaryPrompt = suppressed;
+        if (suppressed)
+        {
+            Visible = false;
+        }
+        else if (Telemetry is { Active: true } or { State: NavigationSessionState.Completed }
+            || (Telemetry is null && ReturnHint is not null))
+        {
+            Visible = true;
             QueueRedraw();
         }
     }
@@ -95,9 +122,18 @@ public partial class NavigationMarkerOverlay : Control
         Visible = false;
     }
 
+    /// <summary>Есть ли активная строка курса/возврат, которой можно владеть в зоне промпта.</summary>
+    public bool HasBarContent => Telemetry is { Active: true } or { State: NavigationSessionState.Completed }
+        || (Telemetry is null && ReturnHint is not null);
+
     /// <inheritdoc />
     public override void _Draw()
     {
+        if (SuppressedByPrimaryPrompt)
+        {
+            return;
+        }
+
         Vector2 size = Size;
         if (size.X < 1.0f || size.Y < 1.0f)
         {
@@ -184,7 +220,7 @@ public partial class NavigationMarkerOverlay : Control
             ? new Vector2(point.X, point.Y - 20f)
             : point - (dir * ((boxWidth * 0.5f) + 30f));
         float x = Mathf.Clamp(Mathf.Round(labelCenter.X - (boxWidth * 0.5f)), 6f, DesignWidth - boxWidth - 6f);
-        float y = Mathf.Clamp(Mathf.Round(labelCenter.Y - 9f), 30f, DesignHeight - 26f);
+        float y = Mathf.Clamp(Mathf.Round(labelCenter.Y - 9f), MarkerField.Top, MarkerField.Bottom - 16f);
         DrawRect(new Rect2(x, y, boxWidth, 16f), PanelBg);
         DrawRect(new Rect2(x, y, boxWidth, 1f), WithA(color, 0.6f));
         DrawString(font, new Vector2(x + 7f + 1f, y + 12f + 1f), label, HorizontalAlignment.Left, -1f, SmallFontSize, Shadow);
@@ -195,20 +231,24 @@ public partial class NavigationMarkerOverlay : Control
     {
         bool completed = telemetry.State == NavigationSessionState.Completed;
         Color accent = completed ? Green : telemetry.IsCreative ? Amber : Cyan;
-        DrawRect(new Rect2(BarX, BarY, BarWidth, BarHeight), PanelBg);
-        DrawRect(new Rect2(BarX, BarY, 3f, BarHeight), accent);
-        DrawRect(new Rect2(BarX, BarY, BarWidth, 1f), WithA(accent, 0.55f));
+        float barX = PromptZone.X;
+        float barY = PromptZone.Y;
+        float barWidth = PromptZone.Width;
+        float barHeight = PromptZone.Height;
+        DrawRect(new Rect2(barX, barY, barWidth, barHeight), PanelBg);
+        DrawRect(new Rect2(barX, barY, 3f, barHeight), accent);
+        DrawRect(new Rect2(barX, barY, barWidth, 1f), WithA(accent, 0.55f));
 
-        float x = BarX + 9f;
-        float width = BarWidth - 18f;
+        float x = barX + 9f;
+        float width = barWidth - 18f;
         string title = completed ? "ЦЕЛЬ ДОСТИГНУТА: " + telemetry.TargetName : "КУРС: " + telemetry.TargetName;
-        DrawString(font, new Vector2(x + 1f, BarY + 15f + 1f), Fit(font, title, width - 70f, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, Shadow);
-        DrawString(font, new Vector2(x, BarY + 15f), Fit(font, title, width - 70f, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, accent);
+        DrawString(font, new Vector2(x + 1f, barY + 11f + 1f), Fit(font, title, width - 70f, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, Shadow);
+        DrawString(font, new Vector2(x, barY + 11f), Fit(font, title, width - 70f, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, accent);
         if (!completed && telemetry.StepCount > 0)
         {
             string stepNumber = (telemetry.CurrentStepIndex + 1).ToString(CultureInfo.InvariantCulture)
                 + "/" + telemetry.StepCount.ToString(CultureInfo.InvariantCulture);
-            DrawString(font, new Vector2(BarX + BarWidth - 52f, BarY + 15f), stepNumber, HorizontalAlignment.Right, 44f, SmallFontSize, TextMain);
+            DrawString(font, new Vector2(barX + barWidth - 52f, barY + 11f), stepNumber, HorizontalAlignment.Right, 44f, SmallFontSize, TextMain);
         }
 
         string info;
@@ -229,16 +269,16 @@ public partial class NavigationMarkerOverlay : Control
                 + " · угол " + angle;
         }
 
-        DrawString(font, new Vector2(x, BarY + 29f), Fit(font, info, width, SmallFontSize), HorizontalAlignment.Left, -1f, SmallFontSize, TextMain);
-        DrawString(font, new Vector2(x, BarY + 43f), Fit(font, telemetry.Hint, width, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, Amber);
+        DrawString(font, new Vector2(x, barY + 21f), Fit(font, info, width, SmallFontSize), HorizontalAlignment.Left, -1f, SmallFontSize, TextMain);
+        DrawString(font, new Vector2(x, barY + 31f), Fit(font, telemetry.Hint, width, BarFontSize), HorizontalAlignment.Left, -1f, BarFontSize, Amber);
     }
 
     private void DrawReturnHint(Font font, string hint)
     {
-        const float width = 300f;
+        float x = PromptZone.X;
+        float y = PromptZone.Y + 8f;
+        float width = PromptZone.Width;
         const float height = 18f;
-        const float x = 10f;
-        const float y = 58f;
         DrawRect(new Rect2(x, y, width, height), PanelBg);
         DrawRect(new Rect2(x, y, width, 1f), WithA(Pink, 0.6f));
         DrawString(font, new Vector2(x + 7f, y + 13f), Fit(font, hint, width - 14f, SmallFontSize), HorizontalAlignment.Left, -1f, SmallFontSize, Pink);

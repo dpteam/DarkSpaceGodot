@@ -16,13 +16,18 @@ namespace DarkSpace.Gameplay.Ship;
 // строка «Следующий шаг: …». Логика шага и проекции — в чистом ядре (DarkSpace.Core.UI.GuidanceModel).
 public partial class SystemFlightView
 {
-    private const double GuidanceLogicalWidth = 640.0;
-    private const double GuidanceLogicalHeight = 480.0;
-    private const float GuidanceBarY = 310.0f;
-    private const float GuidanceBarMaxWidth = 440.0f;
+    private const double GuidanceLogicalWidth = HudLayoutZones.DesignWidth;
+    private const double GuidanceLogicalHeight = HudLayoutZones.DesignHeight;
+    private static readonly float GuidanceBarY = HudLayoutZones.BottomCenterPrompt.Y + 6.0f;
+    private static readonly float GuidanceBarMaxWidth = HudLayoutZones.BottomCenterPrompt.Width;
 
-    // Безопасная зона маркера: ниже верхней строки/статуса/цели, выше строки шага и подсказок.
-    private static readonly GuidanceRect FlightGuidanceRect = new(28.0, 64.0, 584.0, 236.0);
+    // Безопасная зона маркера: внутри поля FlightMarkerField, ниже верхних подписей/тоста,
+    // выше нижней полосы промпта/чата/субтитров — не перекрывает зарезервированные зоны HUD.
+    private static readonly GuidanceRect FlightGuidanceRect = new(
+        HudLayoutZones.FlightMarkerField.X,
+        HudLayoutZones.FlightMarkerField.Y,
+        HudLayoutZones.FlightMarkerField.Width,
+        HudLayoutZones.FlightMarkerField.Height);
 
     private GuidanceOverlay? _guidanceOverlay;
 

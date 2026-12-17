@@ -4,6 +4,8 @@ using DarkSpace.Core.Inventory;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
+using DarkSpace.Core.UI;
+using DarkSpace.UI.Gameplay;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Landing;
@@ -231,34 +233,37 @@ public partial class SurfaceHudOverlay : Control
             width = Mathf.Max(width, lineWidth);
         }
 
-        float boxW = Mathf.Ceil((width + 20.0f) * 0.5f) * 2.0f;
-        DrawRect(new Rect2(8.0f, 10.0f, boxW, 52.0f), new Color(0.012f, 0.02f, 0.045f, 0.62f));
-        DrawRect(new Rect2(8.0f, 10.0f, boxW, 1.0f), WithA(ColCyan, 0.45f));
-        for (int i = 0; i < lines.Length; i++)
+        HudRect zone = HudLayoutZones.SurfaceStatus;
+        float boxW = Mathf.Min(zone.Width, Mathf.Ceil((width + 20.0f) * 0.5f) * 2.0f);
+        DrawRect(new Rect2(zone.X, zone.Y, boxW, zone.Height), new Color(0.012f, 0.02f, 0.045f, 0.62f));
+        DrawRect(new Rect2(zone.X, zone.Y, boxW, 1.0f), WithA(ColCyan, 0.45f));
+        for (int i = 0; i < lines.Length && i < 3; i++)
         {
             int fontSize = i == 0 ? 11 : 8;
             Color color = i == 0 ? ColCyanBright : ColHudText;
-            DrawText(font, 16.0f, 26.0f + (i * 13.0f), lines[i], fontSize, color);
+            DrawText(font, zone.X + 8.0f, zone.Y + 16.0f + (i * 13.0f), lines[i], fontSize, color);
         }
     }
 
     private void DrawTopRight(Font font)
     {
+        HudRect zone = HudLayoutZones.SurfaceTopRight;
+        float right = zone.Right - 2.0f;
         if (!string.IsNullOrEmpty(ShiftLine))
         {
-            DrawTextRight(font, 630.0f, 23.0f, ShiftLine, 9, ColAmber);
+            DrawTextRight(font, right, zone.Y + 13.0f, RunUiFormat.FitSingleLine(font, ShiftLine, zone.Width, 9), 9, ColAmber);
         }
 
         if (!string.IsNullOrEmpty(CollectedLine))
         {
-            DrawTextRight(font, 630.0f, 37.0f, CollectedLine, 9, ColCyanBright);
+            DrawTextRight(font, right, zone.Y + 27.0f, RunUiFormat.FitSingleLine(font, CollectedLine, zone.Width, 9), 9, ColCyanBright);
         }
 
         if (!string.IsNullOrEmpty(SkyLine))
         {
             // Небо: спокойные явления — циан, опасные (пираты, бури, радиация) — амбра.
             Color color = SkyDanger >= 2 ? ColAmber : ColTextDim;
-            DrawTextRight(font, 630.0f, 51.0f, SkyLine, 9, color);
+            DrawTextRight(font, right, zone.Y + 41.0f, RunUiFormat.FitSingleLine(font, SkyLine, zone.Width, 9), 9, color);
         }
     }
 
@@ -270,13 +275,14 @@ public partial class SurfaceHudOverlay : Control
     {
         if (!string.IsNullOrEmpty(FeatureLine))
         {
-            DrawTextRight(font, 522.0f, 65.0f, FeatureLine, 8, ColCyanBright);
+            HudRect zone = HudLayoutZones.SurfaceFeature;
+            DrawTextRight(font, zone.Right, zone.Y + 10.0f, RunUiFormat.FitSingleLine(font, FeatureLine, zone.Width, 8), 8, ColCyanBright);
         }
 
         if (!string.IsNullOrEmpty(JournalLine))
         {
-            string text = JournalLine.Length > 96 ? JournalLine.Substring(0, 95) + "…" : JournalLine;
-            DrawTextCentered(font, 320.0f, 456.0f, text, 8, WithA(ColTextDim, 0.94f));
+            HudRect zone = HudLayoutZones.SurfaceJournal;
+            DrawTextCentered(font, zone.CenterX, zone.Y + 9.0f, RunUiFormat.FitSingleLine(font, JournalLine, zone.Width - 16.0f, 8), 8, WithA(ColTextDim, 0.94f));
         }
     }
 
@@ -291,20 +297,22 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
-        float width = font.GetStringSize(StealthLine, HorizontalAlignment.Left, -1.0f, 8).X;
-        float boxW = Mathf.Ceil((width + 16.0f) * 0.5f) * 2.0f;
+        HudRect zone = HudLayoutZones.SurfaceStealth;
+        string fitted = RunUiFormat.FitSingleLine(font, StealthLine, zone.Width - 16.0f, 8);
+        float width = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 8).X;
+        float boxW = Mathf.Min(zone.Width, Mathf.Ceil((width + 16.0f) * 0.5f) * 2.0f);
         float breath = Mathf.Clamp(Breath01, 0.0f, 1.0f);
         Color accent = Sneaking ? ColCyanBright : ColAmber;
         Color border = Sneaking ? WithA(ColCyan, 0.55f) : WithA(ColAmber, 0.45f);
-        DrawRect(new Rect2(8.0f, 66.0f, boxW, 15.0f), new Color(0.012f, 0.02f, 0.045f, 0.60f));
-        DrawRect(new Rect2(8.0f, 66.0f, boxW, 1.0f), border);
-        DrawText(font, 15.0f, 77.0f, StealthLine, 8, Sneaking ? accent : ColHudText);
+        DrawRect(new Rect2(zone.X, zone.Y, boxW, 15.0f), new Color(0.012f, 0.02f, 0.045f, 0.60f));
+        DrawRect(new Rect2(zone.X, zone.Y, boxW, 1.0f), border);
+        DrawText(font, zone.X + 7.0f, zone.Y + 11.0f, fitted, 8, Sneaking ? accent : ColHudText);
         if (breath > 0.35f)
         {
             // Дыхание: короткая полоса под индикатором, только когда действительно выдохся.
             float fill = boxW * Mathf.Clamp((breath - 0.35f) / 0.65f, 0.0f, 1.0f);
-            DrawRect(new Rect2(8.0f, 82.0f, boxW, 2.0f), WithA(ColAmber, 0.20f));
-            DrawRect(new Rect2(8.0f, 82.0f, fill, 2.0f), WithA(ColAmber, 0.85f));
+            DrawRect(new Rect2(zone.X, zone.Bottom - 2.0f, boxW, 2.0f), WithA(ColAmber, 0.20f));
+            DrawRect(new Rect2(zone.X, zone.Bottom - 2.0f, fill, 2.0f), WithA(ColAmber, 0.85f));
         }
     }
 
@@ -354,9 +362,10 @@ public partial class SurfaceHudOverlay : Control
             palette.Add(storm.IsNearStrike || StormHud.IsDangerous(storm.Profile) ? ColDanger : ColAmber);
         }
 
-        const float left = 8.0f;
-        const float top = 88.0f;
-        const float maxWidth = 498.0f;
+        HudRect zone = HudLayoutZones.SurfaceAtmosphere;
+        float left = zone.X;
+        float top = zone.Y;
+        float maxWidth = zone.Width;
         const int fontSize = 8;
         const float lineHeight = 10.0f;
         var lines = new List<string>();
@@ -382,7 +391,7 @@ public partial class SurfaceHudOverlay : Control
         }
 
         boxWidth = Mathf.Ceil((Mathf.Min(boxWidth, maxWidth - 14.0f) + 14.0f) * 0.5f) * 2.0f;
-        float boxHeight = (lines.Count * lineHeight) + 7.0f;
+        float boxHeight = Mathf.Min(zone.Height, (lines.Count * lineHeight) + 7.0f);
         DrawRect(new Rect2(left, top, boxWidth, boxHeight), new Color(0.012f, 0.02f, 0.045f, 0.58f));
         Color border = danger ? WithA(ColDanger, 0.55f) : WithA(ColCyan, 0.38f);
         DrawRect(new Rect2(left, top, boxWidth, 1.0f), border);
@@ -452,6 +461,7 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
+        HudRect zone = HudLayoutZones.SurfaceHazard;
         string status = SurfaceHudFormatter.HazardStatusLine(hazard);
         string detail = SurfaceHudFormatter.HazardDetailLine(hazard);
         bool alarm = hazard.IsAlarm;
@@ -459,17 +469,18 @@ public partial class SurfaceHudOverlay : Control
             ? 0.55f + (0.45f * Mathf.Abs(Mathf.Sin(PulseTime * 6.0f)))
             : 1.0f;
         Color accent = alarm ? WithA(ColDanger, pulse) : WithA(ColTextDim, 0.9f);
-        DrawRect(new Rect2(8.0f, 360.0f, 624.0f, 26.0f), WithA(ColDark, 0.78f));
-        DrawRect(new Rect2(8.0f, 360.0f, 624.0f, 1.0f), alarm ? accent : WithA(ColCyan, 0.35f));
-        DrawText(font, 15.0f, 371.0f, status, 9, alarm ? accent : ColCyanBright);
-        DrawText(font, 15.0f, 382.0f, detail, 8, alarm ? WithA(ColAmber, pulse) : ColTextDim);
+        DrawRect(new Rect2(zone.X, zone.Y, zone.Width, zone.Height), WithA(ColDark, 0.78f));
+        DrawRect(new Rect2(zone.X, zone.Y, zone.Width, 1.0f), alarm ? accent : WithA(ColCyan, 0.35f));
+        DrawText(font, zone.X + 7.0f, zone.Y + 11.0f, RunUiFormat.FitSingleLine(font, status, zone.Width - 14.0f, 9), 9, alarm ? accent : ColCyanBright);
+        DrawText(font, zone.X + 7.0f, zone.Y + 22.0f, RunUiFormat.FitSingleLine(font, detail, zone.Width - 14.0f, 8), 8, alarm ? WithA(ColAmber, pulse) : ColTextDim);
     }
 
     private void DrawSuit(Font font, ExpeditionSnapshot expedition)
     {
         SurvivalSnapshot suit = expedition.Survival;
         ContainerSnapshot pack = expedition.Personal;
-        DrawRect(new Rect2(8, 388, 624, 64), WithA(ColDark, 0.84f));
+        HudRect zone = HudLayoutZones.SurfaceSuit;
+        DrawRect(new Rect2(zone.X, zone.Y, zone.Width, zone.Height), WithA(ColDark, 0.84f));
         DrawMeter(font, 18, "ЗДОРОВЬЕ", $"{suit.Health:0}", suit.Health / SurvivalState.MaxHealthValue);
         DrawMeter(font, 170, suit.AirConverterActive ? "КОНВЕРТОР" : "O2  БАЛЛОН",
             SurfaceHudFormatter.TimeRemaining(suit.OxygenSeconds), suit.OxygenSeconds / suit.MaxOxygenSeconds);
@@ -513,7 +524,8 @@ public partial class SurfaceHudOverlay : Control
     {
         const float radius = 44f;
         const float rangeMeters = 80f;
-        var center = new Vector2(580, 100);
+        HudRect zone = HudLayoutZones.SurfaceLocator;
+        var center = new Vector2(zone.CenterX, zone.Y + 46f);
         WalkerSnapshot walker = expedition.Walker;
         DrawCircle(center, radius, WithA(ColDark, 0.75f));
         DrawArc(center, radius, 0, Mathf.Tau, 48, WithA(ColCyan, 0.64f));
@@ -558,9 +570,9 @@ public partial class SurfaceHudOverlay : Control
         DrawRect(new Rect2(ship - Vector2.One * 4, Vector2.One * 8), ColCyan, false, 2f);
         DrawCircle(center, 2, Colors.White);
         double distance = Math.Sqrt(Math.Pow(site.HatchX - walker.X, 2) + Math.Pow(site.HatchZ - walker.Z, 2));
-        DrawTextCentered(font, center.X, 158, $"Корабль  {distance:0} м", 10, ColCyanBright);
-        DrawTextCentered(font, center.X, 171, "Добыча  ·  □ ящик", 9, ColAmber);
-        DrawTextCentered(font, center.X, 184, "◇ руина/поселение", 8, ColTextDim);
+        DrawTextCentered(font, center.X, zone.Y + 100f, $"Корабль  {distance:0} м", 10, ColCyanBright);
+        DrawTextCentered(font, center.X, zone.Y + 113f, "Добыча  ·  □ ящик", 9, ColAmber);
+        DrawTextCentered(font, center.X, zone.Y + 126f, "◇ руина/поселение", 8, ColTextDim);
     }
 
     private void DrawCrosshair(Font font)
@@ -578,17 +590,19 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
+        HudRect zone = HudLayoutZones.SurfacePrompt;
         const int fontSize = 11;
-        float textWidth = font.GetStringSize(PromptLine, HorizontalAlignment.Left, -1.0f, fontSize).X;
-        float boxW = Mathf.Ceil((textWidth + 34.0f) * 0.5f) * 2.0f;
-        float x = Mathf.Round((640.0f - boxW) * 0.5f);
-        const float y = 326.0f;
-        const float h = 30.0f;
+        string fitted = RunUiFormat.FitSingleLine(font, PromptLine, zone.Width - 34.0f, fontSize);
+        float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, fontSize).X;
+        float boxW = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 34.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (boxW * 0.5f));
+        float y = zone.Y;
+        float h = zone.Height;
         float pulse = 0.7f + (0.3f * Mathf.Sin(PulseTime * 5.0f));
         DrawRect(new Rect2(x, y, boxW, h), new Color(0.012f, 0.02f, 0.045f, 0.78f));
         DrawRect(new Rect2(x, y, boxW, 1.0f), WithA(ColAmber, 0.85f * pulse));
         DrawRect(new Rect2(x, y + h - 1.0f, boxW, 1.0f), WithA(ColAmber, 0.4f * pulse));
-        DrawTextCentered(font, 320.0f, y + 20.0f, PromptLine, fontSize, ColAmber.Lerp(Colors.White, 0.25f));
+        DrawTextCentered(font, zone.CenterX, y + 20.0f, fitted, fontSize, ColAmber.Lerp(Colors.White, 0.25f));
     }
 
     private void DrawToast(Font font)
@@ -598,19 +612,20 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
+        HudRect zone = HudLayoutZones.SurfaceToast;
         const int fontSize = 9;
-        const float maxWidth = 430.0f;
+        float maxWidth = zone.Width - 20.0f;
         List<string> lines = WrapText(font, Toast, fontSize, maxWidth);
-        float height = 12.0f + (lines.Count * 12.0f);
-        const float y = 246.0f;
+        float height = Mathf.Min(zone.Height, 10.0f + (lines.Count * 12.0f));
+        float y = zone.Y;
         Color border = WithA(ColCyan, 0.55f * ToastAlpha);
-        DrawRect(new Rect2(88.0f, y, 464.0f, height), new Color(0.012f, 0.02f, 0.045f, 0.72f * ToastAlpha));
-        DrawRect(new Rect2(88.0f, y, 464.0f, 1.0f), border);
-        DrawRect(new Rect2(88.0f, y + height - 1.0f, 464.0f, 1.0f), WithA(ColCyan, 0.28f * ToastAlpha));
+        DrawRect(new Rect2(zone.X, y, zone.Width, height), new Color(0.012f, 0.02f, 0.045f, 0.72f * ToastAlpha));
+        DrawRect(new Rect2(zone.X, y, zone.Width, 1.0f), border);
+        DrawRect(new Rect2(zone.X, y + height - 1.0f, zone.Width, 1.0f), WithA(ColCyan, 0.28f * ToastAlpha));
         Color color = WithA(ColHudText, ToastAlpha);
-        for (int i = 0; i < lines.Count; i++)
+        for (int i = 0; i < lines.Count && i < 3; i++)
         {
-            DrawTextCentered(font, 320.0f, y + 15.0f + (i * 12.0f), lines[i], fontSize, color);
+            DrawTextCentered(font, zone.CenterX, y + 14.0f + (i * 12.0f), lines[i], fontSize, color);
         }
     }
 
@@ -621,7 +636,8 @@ public partial class SurfaceHudOverlay : Control
             return;
         }
 
-        DrawTextCentered(font, 320.0f, 468.0f, HintLine, 8, WithA(ColTextDim, 0.92f));
+        HudRect zone = HudLayoutZones.SurfaceHint;
+        DrawTextCentered(font, zone.CenterX, zone.Y + 9.0f, RunUiFormat.FitSingleLine(font, HintLine, zone.Width - 16.0f, 8), 8, WithA(ColTextDim, 0.92f));
     }
 
     private static List<string> WrapText(Font font, string text, int fontSize, float maxWidth)

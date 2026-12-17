@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.UI;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -23,16 +24,17 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </remarks>
 public partial class StationHubInfoOverlay : Control
 {
-    private const float DesignWidth = 640.0f;
-    private const float DesignHeight = 480.0f;
-    private const float RightEdge = 630.0f;
-    private const float CardTop = 60.0f;
+    private const float DesignWidth = HudLayoutZones.DesignWidth;
+    private const float DesignHeight = HudLayoutZones.DesignHeight;
+    private static readonly HudRect InfoZone = HudLayoutZones.StationInfo;
+    private static readonly float RightEdge = InfoZone.Right;
+    private static readonly float CardTop = InfoZone.Y;
     private const float CardPadX = 8.0f;
     private const float CardPadY = 5.0f;
     private const int StatusFont = 10;
     private const int LineFont = 10;
     private const int SmallFont = 9;
-    private const float MaxCardWidth = 430.0f;
+    private static readonly float MaxCardWidth = InfoZone.Width;
 
     private string _status = string.Empty;
     private string _objective = string.Empty;
@@ -209,12 +211,12 @@ public partial class StationHubInfoOverlay : Control
         contentWidth = Mathf.Max(contentWidth, Measure(font, contract, SmallFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, living, SmallFont));
         float cardWidth = Mathf.Min(MaxCardWidth, contentWidth + (CardPadX * 2.0f));
-        float cardHeight = CardPadY * 2.0f + 13.0f + 14.0f
+        float cardHeight = Mathf.Min(InfoZone.Height, CardPadY * 2.0f + 13.0f + 14.0f
             + (stationTitle.Length > 0 ? 13.0f : 0.0f)
             + (stationDetail.Length > 0 ? 12.0f : 0.0f)
             + (mapPrompt.Length > 0 ? 13.0f : 0.0f)
             + (contract.Length > 0 ? 12.0f : 0.0f)
-            + (living.Length > 0 ? 12.0f : 0.0f);
+            + (living.Length > 0 ? 12.0f : 0.0f));
         float cardX = RightEdge - cardWidth;
         var cardRect = new Rect2(cardX, CardTop, cardWidth, cardHeight);
         DrawRect(cardRect, RunUiFormat.HudBg);

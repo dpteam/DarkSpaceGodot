@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.Simulation.Missions;
+using DarkSpace.Core.UI;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -17,11 +18,12 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </remarks>
 public partial class StationHubHud : Control
 {
-    private const float StripHeight = 26f;
+    private static readonly float StripHeight = HudLayoutZones.StationTopBar.Height;
     private const float ObjectiveWidth = 232f;
-    private const float ObjectiveTop = 34f;
-    private const float ObjectiveRightMargin = 8f;
-    private const float BottomStripHeight = 22f;
+    private static readonly float ObjectiveTop = HudLayoutZones.StationInfo.Y;
+    private const float ObjectiveRightMargin = 10f;
+    private static readonly HudRect BottomStripZone = HudLayoutZones.StationBottomHint;
+    private static readonly float BottomStripHeight = BottomStripZone.Height;
     private const int StationFont = 12;
     private const int InfoFont = 10;
     private const int HeaderFont = 9;
@@ -189,7 +191,7 @@ public partial class StationHubHud : Control
                 2,
                 out int objectiveLines);
             int safeLines = Math.Max(1, objectiveLines);
-            float boxHeight = 30f + (safeLines * 15f) + (contractLine.Length > 0 ? 17f : 5f);
+            float boxHeight = Mathf.Min(HudLayoutZones.StationInfo.Height, 30f + (safeLines * 15f) + (contractLine.Length > 0 ? 17f : 5f));
             var box = new Rect2(left, ObjectiveTop, ObjectiveWidth, boxHeight);
             DrawRect(box, StationHubUiTheme.HudBg);
             DrawRect(box, StationHubUiTheme.DimBorder, false, 1f);
@@ -229,15 +231,15 @@ public partial class StationHubHud : Control
         // Нижняя полоса подсказки по управлению.
         if (!string.IsNullOrEmpty(_controlsHint))
         {
-            float top = size.Y - BottomStripHeight;
+            float top = BottomStripZone.Y;
             DrawRect(new Rect2(0f, top, size.X, BottomStripHeight), StationHubUiTheme.HudBg);
             DrawLine(new Vector2(0f, top), new Vector2(size.X, top), StationHubUiTheme.DimBorder, 1f);
             DrawString(
                 font,
-                new Vector2(8f, size.Y - 7f),
-                StationHubUiTheme.FitSingleLine(font, _controlsHint, size.X - 16f, HintFont),
+                new Vector2(BottomStripZone.X, top + 15f),
+                StationHubUiTheme.FitSingleLine(font, _controlsHint, BottomStripZone.Width, HintFont),
                 HorizontalAlignment.Center,
-                size.X - 16f,
+                BottomStripZone.Width,
                 HintFont,
                 StationHubUiTheme.TextDim);
         }

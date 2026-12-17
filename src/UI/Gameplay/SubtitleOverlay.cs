@@ -1,13 +1,15 @@
 using System;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Audio.Tts;
+using DarkSpace.Core.UI;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
 
 /// <summary>
-/// Субтитры бортового компьютера: короткая панель в нижней левой части кадра 640×480,
-/// две строки русского текста и (опционально) строка инопланетного оригинала.
+/// Субтитры бортового компьютера: короткая панель в нижней центральной зоне 640×480
+/// (<see cref="HudLayoutZones.BottomCenterSubtitles"/>), две строки русского текста и
+/// (опционально) строка инопланетного оригинала; не пересекается с чатом и промптом.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,17 +24,15 @@ namespace DarkSpace.UI.Gameplay;
 /// </remarks>
 public partial class SubtitleOverlay : Control
 {
-    private const float ReferenceWidth = 640f;
-    private const float ReferenceHeight = 480f;
-    private const float BaselineBottom = 302f;
-    private const float PanelLeft = 12f;
-    private const float PanelWidth = 322f;
-    private const float PanelPadX = 7f;
-    private const float PanelPadY = 5f;
-    private const float LineGap = 2f;
+    private const float ReferenceWidth = HudLayoutZones.DesignWidth;
+    private const float ReferenceHeight = HudLayoutZones.DesignHeight;
+    private static readonly HudRect SubtitleZone = HudLayoutZones.BottomCenterSubtitles;
+    private const float PanelPadX = 5f;
+    private const float PanelPadY = 2f;
+    private const float LineGap = 0f;
     private const float FadeSeconds = 0.18f;
-    private const int NormalFontSize = 11;
-    private const int LargeFontSize = 13;
+    private const int NormalFontSize = 10;
+    private const int LargeFontSize = 11;
 
     private static readonly Color PanelBackground = new(0.01f, 0.02f, 0.035f, 0.86f);
     private static readonly Color PanelBorder = new(0.0f, 0.85f, 0.95f, 0.75f);
@@ -170,12 +170,14 @@ public partial class SubtitleOverlay : Control
         int fontSize = _large ? LargeFontSize : NormalFontSize;
         float lineHeight = fontSize + LineGap;
         int lineCount = _lines.Length + (_alienLine.Length > 0 ? 1 : 0);
-        float panelHeight = (lineCount * lineHeight) + (PanelPadY * 2f) - LineGap;
-        float top = BaselineBottom - panelHeight;
+        float panelHeight = Mathf.Min(SubtitleZone.Height, (lineCount * lineHeight) + (PanelPadY * 2f) - LineGap);
+        float panelLeft = SubtitleZone.X;
+        float panelWidth = SubtitleZone.Width;
+        float top = SubtitleZone.Bottom - panelHeight;
 
-        DrawRect(new Rect2(PanelLeft, top, PanelWidth, panelHeight), PanelBackground.Lerp(Colors.Transparent, 1f - alpha));
+        DrawRect(new Rect2(panelLeft, top, panelWidth, panelHeight), PanelBackground.Lerp(Colors.Transparent, 1f - alpha));
         DrawRect(
-            new Rect2(PanelLeft, top, PanelWidth, panelHeight),
+            new Rect2(panelLeft, top, panelWidth, panelHeight),
             PanelBorder.Lerp(Colors.Transparent, 1f - alpha),
             false,
             1f);
@@ -185,10 +187,10 @@ public partial class SubtitleOverlay : Control
         {
             DrawString(
                 font,
-                new Vector2(PanelLeft + PanelPadX, y),
+                new Vector2(panelLeft + PanelPadX, y),
                 _lines[i],
                 HorizontalAlignment.Left,
-                PanelWidth - (PanelPadX * 2f),
+                panelWidth - (PanelPadX * 2f),
                 fontSize,
                 TextColor.Lerp(Colors.Transparent, 1f - alpha));
             y += lineHeight;
@@ -198,10 +200,10 @@ public partial class SubtitleOverlay : Control
         {
             DrawString(
                 font,
-                new Vector2(PanelLeft + PanelPadX, y),
+                new Vector2(panelLeft + PanelPadX, y),
                 _alienLine,
                 HorizontalAlignment.Left,
-                PanelWidth - (PanelPadX * 2f),
+                panelWidth - (PanelPadX * 2f),
                 fontSize - 1,
                 AlienColor.Lerp(Colors.Transparent, 1f - alpha));
         }

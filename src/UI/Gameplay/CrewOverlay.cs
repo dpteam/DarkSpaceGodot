@@ -8,6 +8,7 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.Chat;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay.Activities;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
@@ -59,35 +60,40 @@ public partial class CrewOverlay : Control
     private const int ModalTitleFontSize = 18;
     private const int ModalTextFontSize = 11;
 
-    // Раскладка в координатах 640×480: правая колонка (x=326..632) над полосой экипажа (y=334..374).
-    // Трекер контракта заканчивается не ниже y=128, поэтому раскрытая панель начинается с y=132.
-    private const float CrewX = 326.0f;
-    private const float CrewY = 334.0f;
-    private const float CrewWidth = 306.0f;
-    private const float CrewHeight = 40.0f;
+    // Раскладка в координатах 640×480: компактный чат и строка экипажа — в нижней левой
+    // зоне HudLayoutZones.BottomLeftChat; раскрытая панель — в правой колонке (x=326..632),
+    // не залезая на нижнюю строку главного промпта (y≥300). При открытом чате фоновый HUD
+    // скрывается политикой HudOverlayPolicy.
+    private static readonly HudRect ChatZone = HudLayoutZones.BottomLeftChat;
+    private const float CrewX = 8.0f;
+    private static readonly float CrewY = ChatZone.Y;
+    private const float CrewWidth = 196.0f;
+    private const float CrewHeight = 13.0f;
 
-    private const float ChatX = 326.0f;
-    private const float ChatWidth = 306.0f;
-    private const float ExpandedTop = 132.0f;
-    private const float ExpandedHeight = 200.0f;
+    private static readonly float ChatX = ChatZone.X;
+    private static readonly float ChatWidth = ChatZone.Width;
+    private static readonly float ExpandedTop = HudLayoutZones.RightTracker.Y;
+    private static readonly float ExpandedHeight = 246.0f;
     private const float HeaderBaselineOffset = 12.0f;
     private const float TabsOffsetY = 17.0f;
     private const float TabsHeight = 14.0f;
-    private const float MessagesTopY = 166.0f;
-    private const float MessagesBottomBaseline = 291.0f;
+    private static readonly float MessagesTopY = ExpandedTop + 34.0f;
+    private static readonly float MessagesBottomBaseline = ExpandedTop + 159.0f;
     private const float ChatLineHeight = 13.0f;
-    private const float QuickRowY = 294.0f;
+    private static readonly float QuickRowY = ExpandedTop + 162.0f;
     private const float QuickRowHeight = 12.0f;
-    private const float ChatInputX = 327.0f;
-    private const float ChatInputY = 307.0f;
+    private static readonly float ChatInputX = HudLayoutZones.RightTracker.X + 1.0f;
+    private static readonly float ChatInputY = ExpandedTop + 175.0f;
     private const float ChatInputWidth = 304.0f;
     private const float ChatInputHeight = 23.0f;
 
-    private const float CompactStatusBaseline = 291.0f;
-    private const float CompactBottomBaseline = 330.0f;
-    private const float CompactLineHeight = 13.0f;
+    private static readonly float CompactStatusBaselineOffline = ChatZone.Y + 11.0f;
+    private static readonly float CompactStatusBaselineOnline = ChatZone.Y + 24.0f;
+    private static readonly float CompactBottomBaselineOffline = ChatZone.Y + 33.0f;
+    private static readonly float CompactBottomBaselineOnline = ChatZone.Y + 34.0f;
+    private const float CompactLineHeight = 11.0f;
     private const int ExpandedCharsPerLine = 48;
-    private const int CompactCharsPerLine = 50;
+    private const int CompactCharsPerLine = 30;
 
     private const float TabsPad = 4.0f;
     private const float TabsGap = 2.0f;
@@ -1264,56 +1270,45 @@ public partial class CrewOverlay : Control
         string header = new StringBuilder("СЕТЬ")
             .Append(" · ").Append(session.RoomCode.Length > 0 ? "КОД " + session.RoomCode : "LAN")
             .Append(" · ").Append(session.IsHost ? "ХОСТ" : session.PingMs > 0 ? session.PingMs.ToString(CultureInfo.InvariantCulture) + " мс" : "… мс").ToString();
-        DrawString(font, new Vector2(CrewX + 6f, CrewY + 10f), header, HorizontalAlignment.Left, -1f, CrewHeaderFontSize, new Color(0f, 0.9f, 0.9f, 0.9f));
-
         if (LinkWarning)
         {
-            DrawString(
-                font,
-                new Vector2(CrewX + 6f, CrewY + 10f),
-                "СВЯЗЬ С ХОСТОМ…",
-                HorizontalAlignment.Right,
-                CrewWidth - 12f,
-                CrewHeaderFontSize,
-                ErrorColor);
+            header = "СВЯЗЬ С ХОСТОМ…";
         }
 
+        // Компактная однострочная полоса экипажа в нижней левой зоне: имя/роль/пинг игроков
+        // перечисляются в той же строке, чтобы не занимать отдельную панель поверх помощи/чата.
         LobbyState? lobby = session.Lobby;
         IReadOnlyList<LobbyPlayerDto>? players = lobby?.Players;
-        if (players is null)
+        if (players is not null && players.Count > 0)
         {
-            return;
-        }
-
-        int slotIndex = 0;
-        foreach (LobbyPlayerDto player in players)
-        {
-            float columnX = CrewX + 6f + ((slotIndex % 2) * 152f);
-            float rowY = CrewY + 22f + ((slotIndex / 2) * 11f);
-            Color color = MultiplayerText.PlayerColor(player.PlayerId);
-            DrawCircle(new Vector2(columnX + 3f, rowY - 3f), 2.4f, color);
-
-            NetRole role = MultiplayerText.ParseRole(player.Role);
-            int ping = player.PingMs;
-            if (session.IsClient && player.PlayerId == session.LocalPlayerId)
+            var names = new StringBuilder(header);
+            for (int i = 0; i < players.Count; i++)
             {
-                ping = Math.Max(ping, session.PingMs);
+                LobbyPlayerDto player = players[i];
+                NetRole role = MultiplayerText.ParseRole(player.Role);
+                int ping = player.PingMs;
+                if (session.IsClient && player.PlayerId == session.LocalPlayerId)
+                {
+                    ping = Math.Max(ping, session.PingMs);
+                }
+
+                string pingText = player.IsHost ? "хост" : ping > 0 ? ping.ToString(CultureInfo.InvariantCulture) : "…";
+                names.Append(" · ").Append(player.Name).Append(player.IsHost ? "★" : string.Empty)
+                    .Append(' ').Append(MultiplayerText.RoleShort(role)).Append(' ').Append(pingText);
             }
 
-            string pingText = player.IsHost ? "хост" : ping > 0 ? ping.ToString(CultureInfo.InvariantCulture) : "…";
-            string line = new StringBuilder()
-                .Append(player.Name).Append(player.IsHost ? "★" : string.Empty)
-                .Append(' ').Append(MultiplayerText.RoleShort(role))
-                .Append(' ').Append(pingText).ToString();
-            if (session.IsClient && player.PlayerId == session.LocalPlayerId)
-            {
-                line = "►" + line;
-            }
-
-            string fitted = FitText(font, line, 142f, CrewFontSize);
-            DrawString(font, new Vector2(columnX + 9f, rowY), fitted, HorizontalAlignment.Left, -1f, CrewFontSize, color);
-            slotIndex++;
+            header = names.ToString();
         }
+
+        string fitted = FitText(font, header, CrewWidth - 10f, CrewHeaderFontSize);
+        DrawString(
+            font,
+            new Vector2(CrewX + 5f, CrewY + 9f),
+            fitted,
+            HorizontalAlignment.Left,
+            -1f,
+            CrewHeaderFontSize,
+            LinkWarning ? ErrorColor : new Color(0f, 0.9f, 0.9f, 0.9f));
     }
 
     private void DrawChat(Font font)
@@ -1345,13 +1340,17 @@ public partial class CrewOverlay : Control
             }
         }
 
+        bool online = _session is { IsActive: true };
+        float statusBaseline = online ? CompactStatusBaselineOnline : CompactStatusBaselineOffline;
+        float bottomBaseline = online ? CompactBottomBaselineOnline : CompactBottomBaselineOffline;
+        int maxLines = online ? 1 : 2;
         if (visibleMessages.Count > 0)
         {
             visibleMessages.Reverse();
             IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(visibleMessages, CompactCharsPerLine);
             int drawn = 0;
             const double fadeEdge = 1.5;
-            for (int i = lines.Count - 1; i >= 0 && drawn < MaxVisibleChatLines; i--)
+            for (int i = lines.Count - 1; i >= 0 && drawn < maxLines; i--)
             {
                 ChatDisplayLine line = lines[i];
                 double life = line.Kind is ChatMessageKind.System or ChatMessageKind.Activity
@@ -1368,8 +1367,8 @@ public partial class CrewOverlay : Control
                 color = new Color(color.R, color.G, color.B, alpha);
                 string fitted = FitText(font, line.Text, ChatWidth - 10f, ChatFontSize);
                 float width = Math.Min(ChatWidth, font.GetStringSize(fitted, HorizontalAlignment.Left, -1f, ChatFontSize).X + 10f);
-                float baseline = CompactBottomBaseline - (drawn * CompactLineHeight);
-                DrawRect(new Rect2(ChatX, baseline - 10f, width, 13f), new Color(0.01f, 0.015f, 0.03f, 0.62f * alpha));
+                float baseline = bottomBaseline - (drawn * CompactLineHeight);
+                DrawRect(new Rect2(ChatX, baseline - 9f, width, 11f), new Color(0.01f, 0.015f, 0.03f, 0.62f * alpha));
                 DrawString(font, new Vector2(ChatX + 4f, baseline), fitted, HorizontalAlignment.Left, -1f, ChatFontSize, color);
                 drawn++;
             }
@@ -1378,11 +1377,11 @@ public partial class CrewOverlay : Control
         // Компактная строка-статус: подсказка открытия, текущий канал и счётчик непрочитанного.
         int unread = _model.UnreadTotal;
         string status = $"{Controls.Prompt(InputAction.FlightChat)} чат · {ChatFormatter.ChannelLabel(_model.ActiveChannel)}";
-        DrawString(font, new Vector2(ChatX + 4f, CompactStatusBaseline), status, HorizontalAlignment.Left, ChatWidth - 10f, CrewHeaderFontSize, new Color(0.56f, 0.68f, 0.82f, 0.9f));
+        DrawString(font, new Vector2(ChatX + 4f, statusBaseline), status, HorizontalAlignment.Left, ChatWidth - 10f, CrewHeaderFontSize, new Color(0.56f, 0.68f, 0.82f, 0.9f));
         if (unread > 0)
         {
             string badge = "● " + unread.ToString(CultureInfo.InvariantCulture);
-            DrawString(font, new Vector2(ChatX + 4f, CompactStatusBaseline), badge, HorizontalAlignment.Right, ChatWidth - 8f, CrewHeaderFontSize, AccentGreen);
+            DrawString(font, new Vector2(ChatX + 4f, statusBaseline), badge, HorizontalAlignment.Right, ChatWidth - 8f, CrewHeaderFontSize, AccentGreen);
         }
     }
 
@@ -1528,8 +1527,11 @@ public partial class CrewOverlay : Control
         return new Rect2(x, QuickRowY, width, QuickRowHeight);
     }
 
-    private static Rect2 CompactStatusRect()
-        => new(ChatX, CompactStatusBaseline - 11f, ChatWidth, 14f);
+    private Rect2 CompactStatusRect()
+    {
+        float baseline = _session is { IsActive: true } ? CompactStatusBaselineOnline : CompactStatusBaselineOffline;
+        return new Rect2(ChatX, baseline - 11f, ChatWidth, 14f);
+    }
 
     private static Rect2 InputFieldRect()
         => new(ChatInputX, ChatInputY, ChatInputWidth, ChatInputHeight);
