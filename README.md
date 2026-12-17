@@ -516,6 +516,7 @@ flowchart LR
 | [`docs/sectant-empire-phase0.md`](docs/sectant-empire-phase0.md) | Phase 0 | Сектанты (Гроксы): эскалация/−70/−100, уничтожение/союз, пираты-остатки, 15 значков и ранги до «Высшего существа», артефакты/радар, пряность |
 | [`docs/npc-interaction-phase0.md`](docs/npc-interaction-phase0.md) | Phase 0 | взаимодействие с NPC: чат-интенты RU/EN, эффекты, команды с правами, тон/громкость, жесты и культурная матрица |
 | [`docs/alien-media-phase0.md`](docs/alien-media-phase0.md) | Phase 0 | инопланетные СМИ: 16 архетипов изданий, новости из A-Life событий, координаты всех уровней, версии/слухи/фильтры |
+| [`docs/micro-interactions-ideas.md`](docs/micro-interactions-ideas.md) | идеи | 295 микро-взаимодействий по 25 системам, 12 кросс-цепочек, топ-20 и 50 быстрых побед |
 | [`docs/diagnostics-journal.md`](docs/diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`docs/sandbox-phase0.md`](docs/sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`docs/cosmic-events-phase0.md`](docs/cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
