@@ -74,6 +74,14 @@ focus_mode = 0
 theme_override_font_sizes/font_size = 12
 text = "УПРАВЛЕНИЕ"
 
+[node name="TabVoice" type="Button" parent="Center/Frame/Content/Tabs"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 12
+text = "ГОЛОС"
+
 [node name="Pages" type="VBoxContainer" parent="Center/Frame/Content"]
 custom_minimum_size = Vector2(0, 312)
 layout_mode = 2
@@ -1184,6 +1192,205 @@ theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
 theme_override_font_sizes/font_size = 9
 text = "Профиль меняется при старте новой игры из меню.\nВ сети профиль выбирает хост."
 horizontal_alignment = 1
+
+[node name="VoicePage" type="VBoxContainer" parent="Center/Frame/Content/Pages"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 3
+
+[node name="VoiceHeader" type="Label" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.9, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+text = "ГОЛОС И СУБТИТРЫ"
+
+[node name="VoiceTogglesRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VoiceEnabledToggle" type="CheckButton" parent="Center/Frame/Content/Pages/VoicePage/VoiceTogglesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+button_pressed = true
+text = "Озвучка"
+
+[node name="ImportantOnlyToggle" type="CheckButton" parent="Center/Frame/Content/Pages/VoicePage/VoiceTogglesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+button_pressed = true
+text = "Только важное"
+
+[node name="ModeRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ModeLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/ModeRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Режим"
+
+[node name="ModeButton" type="Button" parent="Center/Frame/Content/Pages/VoicePage/ModeRow"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "Процедурный"
+
+[node name="LangRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LangLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/LangRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Язык"
+
+[node name="LangButton" type="Button" parent="Center/Frame/Content/Pages/VoicePage/LangRow"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "Русский"
+
+[node name="VoiceRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VoiceLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Голос"
+
+[node name="VoiceSlider" type="HSlider" parent="Center/Frame/Content/Pages/VoicePage/VoiceRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 1.0
+step = 1.0
+
+[node name="VoiceValue" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Бортовой ИИ"
+horizontal_alignment = 2
+
+[node name="VoiceVolumeRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VoiceVolumeLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceVolumeRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Громкость голоса"
+
+[node name="VoiceVolumeSlider" type="HSlider" parent="Center/Frame/Content/Pages/VoicePage/VoiceVolumeRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 100.0
+step = 5.0
+value = 80.0
+
+[node name="VoiceVolumeValue" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceVolumeRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "80%"
+horizontal_alignment = 2
+
+[node name="VoiceRateRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VoiceRateLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceRateRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Скорость речи"
+
+[node name="VoiceRateSlider" type="HSlider" parent="Center/Frame/Content/Pages/VoicePage/VoiceRateRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 50.0
+max_value = 200.0
+step = 5.0
+value = 100.0
+
+[node name="VoiceRateValue" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoiceRateRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "1.00×"
+horizontal_alignment = 2
+
+[node name="VoicePitchRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VoicePitchLabel" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoicePitchRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Высота голоса"
+
+[node name="VoicePitchSlider" type="HSlider" parent="Center/Frame/Content/Pages/VoicePage/VoicePitchRow"]
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 50.0
+max_value = 200.0
+step = 5.0
+value = 100.0
+
+[node name="VoicePitchValue" type="Label" parent="Center/Frame/Content/Pages/VoicePage/VoicePitchRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "1.00×"
+horizontal_alignment = 2
+
+[node name="SubtitleRow" type="HBoxContainer" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SubtitlesToggle" type="CheckButton" parent="Center/Frame/Content/Pages/VoicePage/SubtitleRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+button_pressed = true
+text = "Субтитры"
+
+[node name="SubtitleSizeSlider" type="HSlider" parent="Center/Frame/Content/Pages/VoicePage/SubtitleRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 1.0
+step = 1.0
+
+[node name="SubtitleSizeValue" type="Label" parent="Center/Frame/Content/Pages/VoicePage/SubtitleRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Обычный"
+horizontal_alignment = 2
+
+[node name="VoiceHint" type="Label" parent="Center/Frame/Content/Pages/VoicePage"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
+theme_override_font_sizes/font_size = 10
+text = "↑/↓ — выбор · ←/→ — значение · Enter — переключить"
+autowrap_mode = 2
 
 [node name="Footer" type="HBoxContainer" parent="Center/Frame/Content"]
 layout_mode = 2

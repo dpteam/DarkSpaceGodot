@@ -32,6 +32,12 @@ public static class Achievements
     /// <summary>Событие изменения состояния достижений (открытие, смена титула/рамки, сброс).</summary>
     public static event Action? Changed;
 
+    /// <summary>
+    /// Событие открытия нового достижения (для озвучки и внешних подсказок). Тост в HUD
+    /// ставится независимо; обработчик не должен блокировать поток и менять состояние.
+    /// </summary>
+    public static event Action<AchievementDefinition>? Unlocked;
+
     /// <summary>Номер версии состояния в текущем процессе (увеличивается при каждом изменении).</summary>
     public static int Revision => _revision;
 
@@ -222,6 +228,7 @@ public static class Achievements
 
     private static void EnqueueToasts(IReadOnlyList<AchievementDefinition> definitions)
     {
+        List<AchievementDefinition>? accepted = null;
         lock (Sync)
         {
             for (int i = 0; i < definitions.Count; i++)
@@ -235,8 +242,25 @@ public static class Achievements
                 if (QueuedToastIds.Add(definition.Id))
                 {
                     ToastQueue.Enqueue(definition);
+                    (accepted ??= new List<AchievementDefinition>()).Add(definition);
                 }
             }
+        }
+
+        if (accepted is null)
+        {
+            return;
+        }
+
+        Action<AchievementDefinition>? handler = Unlocked;
+        if (handler is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < accepted.Count; i++)
+        {
+            handler(accepted[i]);
         }
     }
 }

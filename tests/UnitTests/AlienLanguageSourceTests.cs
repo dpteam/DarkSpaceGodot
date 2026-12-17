@@ -64,6 +64,14 @@ public sealed class AlienLanguageSourceTests
                 continue;
             }
 
+            // TTS Phase 1 — единственный разрешённый потребитель языкового модуля: сервис озвучки
+            // превращает фонемы языка в процедурную речь. Все остальные файлы вне Core/Language
+            // по-прежнему не должны ссылаться на языковые типы.
+            if (normalized.EndsWith("/src/Gameplay/Audio/TtsService.cs", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             string text = File.ReadAllText(file);
             if (text.Contains("DarkSpace.Core.Language", StringComparison.Ordinal)
                 || text.Contains("AlienLanguage", StringComparison.Ordinal)

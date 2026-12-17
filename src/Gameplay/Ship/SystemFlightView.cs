@@ -273,6 +273,7 @@ public partial class SystemFlightView : Node3D
         SetupInventory();
 
         SetupCrewOverlay();
+        SetupTtsUi();
 
         // Цель по умолчанию — тело 0, но контракт из хаба уже мог выставить свою цель с тика 0.
         // Клиент не шлёт автоцель: её выставит хост, а команда может быть запрещена ролью.
@@ -1250,6 +1251,7 @@ public partial class SystemFlightView : Node3D
         SyncFlightQuality(delta);
         TrackAchievements(LatestSnapshot ?? _currSnapshot);
         SyncHudOverlayPolicy();
+        UpdateTts(delta);
         SyncGuidanceVisibility();
 
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
