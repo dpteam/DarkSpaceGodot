@@ -278,6 +278,7 @@ public static class SelfTest
         var app = MasterApi.BuildApp(config, registry, log, DateTimeOffset.UtcNow);
         await app.StartAsync().ConfigureAwait(false);
         using var http = CreateHttpClient(masterPort);
+        await WaitForHealthAsync(http, log).ConfigureAwait(false);
         try
         {
             using (var health = await SendAsync(http, HttpMethod.Get, "/healthz").ConfigureAwait(false))
@@ -557,6 +558,7 @@ public static class SelfTest
         var app = MasterApi.BuildApp(config, registry, log, DateTimeOffset.UtcNow);
         await app.StartAsync().ConfigureAwait(false);
         using var http = CreateHttpClient(masterPort);
+        await WaitForHealthAsync(http, log).ConfigureAwait(false);
         try
         {
             string code;
@@ -1036,6 +1038,7 @@ public static class SelfTest
         var app = MasterApi.BuildApp(config, registry, log, DateTimeOffset.UtcNow);
         await app.StartAsync().ConfigureAwait(false);
         using var http = CreateHttpClient(masterPort);
+        await WaitForHealthAsync(http, log).ConfigureAwait(false);
         try
         {
             using (var health = await SendAsync(http, HttpMethod.Get, "/healthz").ConfigureAwait(false))
@@ -1063,12 +1066,47 @@ public static class SelfTest
 
     private static HttpClient CreateHttpClient(int port)
     {
-        var handler = new SocketsHttpHandler { UseProxy = false };
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+        };
         return new HttpClient(handler)
         {
             BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-            Timeout = TimeSpan.FromSeconds(6),
+            Timeout = TimeSpan.FromSeconds(15),
         };
+    }
+
+    /// <summary>
+    /// Ждёт готовности мастера: на медленных/загруженных раннерах первый запрос после
+    /// <c>StartAsync</c> может не успеть до таймаута, поэтому healthz опрашивается с повторами.
+    /// </summary>
+    private static async Task WaitForHealthAsync(HttpClient http, ServerLog log)
+    {
+        Exception? last = null;
+        for (int attempt = 0; attempt < 40; attempt++)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var response = await http.GetAsync("/healthz", cts.Token).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    return;
+                }
+
+                last = new HttpRequestException($"GET /healthz -> {(int)response.StatusCode}");
+            }
+            catch (Exception ex) when (ex is TaskCanceledException or HttpRequestException or IOException)
+            {
+                last = ex;
+            }
+
+            await Task.Delay(250).ConfigureAwait(false);
+        }
+
+        log.Warn($"master /healthz did not become ready in time: {last?.Message}");
     }
 
     private static int GetFreePort()
