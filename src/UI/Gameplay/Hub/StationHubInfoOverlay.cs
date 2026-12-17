@@ -38,7 +38,19 @@ public partial class StationHubInfoOverlay : Control
     private string _objective = string.Empty;
     private string _contract = string.Empty;
     private string _livingLine = string.Empty;
+    private string _stationTitle = string.Empty;
+    private string _stationDetail = string.Empty;
+    private string _mapPrompt = string.Empty;
     private Color _contractColor = RunUiFormat.Green;
+
+    /// <summary>Строка идентичности станции (название, тир, население) для карточки хаба.</summary>
+    public string StationTitleLine => _stationTitle;
+
+    /// <summary>Строка параметров станции (палубы, комнаты, службы, тайны, якоря).</summary>
+    public string StationDetailLine => _stationDetail;
+
+    /// <summary>Подсказка открытия карты станции (например, «КАРТА СТАНЦИИ (M)»).</summary>
+    public string MapPrompt => _mapPrompt;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -116,6 +128,30 @@ public partial class StationHubInfoOverlay : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Задаёт блок мега-станции в карточке хаба: идентичность, параметры плана и подсказку карты.
+    /// </summary>
+    /// <param name="titleLine">Название/тир/население или пустая строка.</param>
+    /// <param name="detailLine">Палубы/комнаты/службы/тайны/якоря или пустая строка.</param>
+    /// <param name="mapPrompt">Подсказка «КАРТА СТАНЦИИ (M)» или пустая строка.</param>
+    public void SetStationProfile(string? titleLine, string? detailLine, string? mapPrompt = null)
+    {
+        string title = titleLine ?? string.Empty;
+        string detail = detailLine ?? string.Empty;
+        string prompt = mapPrompt ?? string.Empty;
+        if (string.Equals(title, _stationTitle, StringComparison.Ordinal)
+            && string.Equals(detail, _stationDetail, StringComparison.Ordinal)
+            && string.Equals(prompt, _mapPrompt, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _stationTitle = title;
+        _stationDetail = detail;
+        _mapPrompt = prompt;
+        QueueRedraw();
+    }
+
     /// <inheritdoc />
     public override void _Draw()
     {
@@ -142,28 +178,41 @@ public partial class StationHubInfoOverlay : Control
             Mathf.Round((size.Y - (DesignHeight * scale)) * 0.5f));
         DrawSetTransform(offset, 0.0f, new Vector2(scale, scale));
 
+        string stationTitle = _stationTitle;
+        string stationDetail = _stationDetail;
+        string mapPrompt = _mapPrompt;
         string status = _status;
         string objective = _objective.Length > 0 ? "ЦЕЛЬ: " + _objective : string.Empty;
         string contract = _contract;
         string living = _livingLine;
-        if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0)
+        if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0
+            && stationTitle.Length == 0 && stationDetail.Length == 0 && mapPrompt.Length == 0)
         {
             return;
         }
 
         // Ширина карточки — по самой длинной строке, но не шире отведённой зоны справа.
         float textLimit = MaxCardWidth - (CardPadX * 2.0f);
+        stationTitle = StationHubUiTheme.FitSingleLine(font, stationTitle, textLimit, LineFont);
+        stationDetail = StationHubUiTheme.FitSingleLine(font, stationDetail, textLimit, SmallFont);
+        mapPrompt = StationHubUiTheme.FitSingleLine(font, mapPrompt, textLimit, SmallFont);
         status = StationHubUiTheme.FitSingleLine(font, status, textLimit, StatusFont);
         objective = StationHubUiTheme.FitSingleLine(font, objective, textLimit, LineFont);
         contract = StationHubUiTheme.FitSingleLine(font, contract, textLimit, SmallFont);
         living = StationHubUiTheme.FitSingleLine(font, living, textLimit, SmallFont);
         float contentWidth = 0.0f;
+        contentWidth = Mathf.Max(contentWidth, Measure(font, stationTitle, LineFont));
+        contentWidth = Mathf.Max(contentWidth, Measure(font, stationDetail, SmallFont));
+        contentWidth = Mathf.Max(contentWidth, Measure(font, mapPrompt, SmallFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, status, StatusFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, objective, LineFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, contract, SmallFont));
         contentWidth = Mathf.Max(contentWidth, Measure(font, living, SmallFont));
         float cardWidth = Mathf.Min(MaxCardWidth, contentWidth + (CardPadX * 2.0f));
         float cardHeight = CardPadY * 2.0f + 13.0f + 14.0f
+            + (stationTitle.Length > 0 ? 13.0f : 0.0f)
+            + (stationDetail.Length > 0 ? 12.0f : 0.0f)
+            + (mapPrompt.Length > 0 ? 13.0f : 0.0f)
             + (contract.Length > 0 ? 12.0f : 0.0f)
             + (living.Length > 0 ? 12.0f : 0.0f);
         float cardX = RightEdge - cardWidth;
@@ -173,6 +222,24 @@ public partial class StationHubInfoOverlay : Control
 
         float right = cardX + cardWidth - CardPadX;
         float y = CardTop + CardPadY + 9.0f;
+        if (stationTitle.Length > 0)
+        {
+            DrawStringRight(font, right, y, stationTitle, LineFont, RunUiFormat.Green);
+            y += 13.0f;
+        }
+
+        if (stationDetail.Length > 0)
+        {
+            DrawStringRight(font, right, y, stationDetail, SmallFont, RunUiFormat.TextMain);
+            y += 12.0f;
+        }
+
+        if (mapPrompt.Length > 0)
+        {
+            DrawStringRight(font, right, y, mapPrompt, SmallFont, RunUiFormat.Yellow);
+            y += 13.0f;
+        }
+
         if (status.Length > 0)
         {
             DrawStringRight(font, right, y, status, StatusFont, RunUiFormat.Cyan);

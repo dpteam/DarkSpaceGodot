@@ -523,7 +523,7 @@ public static class PromptFormatter
         }
 
         return Format(
-            "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {guide} путеводитель · {pause} пауза",
+            "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {map} карта станции · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
     }

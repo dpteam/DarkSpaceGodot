@@ -115,7 +115,7 @@ public sealed class ContextResolver
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.UiRecaptureMouse
-                        or InputAction.EmoteWheel or InputAction.OnboardingHelp;
+                        or InputAction.EmoteWheel or InputAction.OnboardingHelp or InputAction.MapToggle;
 
             case InputContext.StationLaunch:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;

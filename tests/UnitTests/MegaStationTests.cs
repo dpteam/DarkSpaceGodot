@@ -10,6 +10,7 @@ using DarkSpace.Core.PlanetsExtra;
 using DarkSpace.Core.Seamless;
 using DarkSpace.Core.StationGen;
 using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.Utils;
 using Xunit;
 
 namespace DarkSpace.Tests.Unit;
@@ -1881,6 +1882,314 @@ public class MegaStationTests
     private static void AssertClose(double expected, double actual, double tolerance = 1e-17)
     {
         Assert.InRange(actual, expected - tolerance, expected + tolerance);
+    }
+
+    // ---------------- Стартовая/текущая станция: крупный процедурный план ----------------
+
+    private static MegaStationPlan StartingPlan(
+        ulong worldSeed,
+        int systemIndex,
+        int stationIndex = 0,
+        MegaStationConfig? config = null)
+        => StationMegaIntegration.ResolveStartingPlan(worldSeed, systemIndex, stationIndex, config);
+
+    [Fact]
+    public void StartingStation_IsAlwaysLargeGrandOrMegastructure_AndValid()
+    {
+        for (int i = 0; i < 48; i++)
+        {
+            ulong world = BaseWorld + ((ulong)i * 7919UL);
+            int system = (i * 13) % MegaStationGenerator.MaxSystemIndexExclusive;
+            MegaStationPlan plan = StartingPlan(world, system);
+            Assert.True(plan.Tier >= MegaStationTier.Grand, $"Сид {i}: тир {plan.Tier} меньше Grand.");
+            Assert.Contains(plan.Tier, new[] { MegaStationTier.Grand, MegaStationTier.Megastructure });
+            Assert.Equal(StationMegaIntegration.SelectTier(world, 0, system), plan.Tier);
+            Assert.True(plan.PublicRoomCount >= 78, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 78");
+            Assert.True(plan.Decks.Count >= 7, $"{plan.Tier}: палуб {plan.Decks.Count} < 7");
+            if (plan.Tier == MegaStationTier.Megastructure)
+            {
+                Assert.True(plan.PublicRoomCount >= 132, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 132");
+                Assert.True(plan.Decks.Count >= 9, $"{plan.Tier}: палуб {plan.Decks.Count} < 9");
+            }
+
+            int allowedSecretDeck = plan.Decks.Any(d => d.IsSecret) ? 1 : 0;
+            int maxDecks = plan.Tier == MegaStationTier.Megastructure ? 12 : 10;
+            Assert.InRange(plan.Decks.Count, plan.Tier == MegaStationTier.Megastructure ? 9 : 7, Math.Min(12, maxDecks + allowedSecretDeck));
+            Assert.True(plan.Rooms.Count <= MegaStationConfig.MaxRoomsSupported);
+            Assert.True(plan.Population > 0);
+            Assert.False(string.IsNullOrWhiteSpace(plan.Name));
+            Assert.True(MegaStationValidator.Validate(plan).IsValid);
+        }
+    }
+
+    [Fact]
+    public void StartingStation_TierSelectionIsDeterministic_AndCoversBothLargeTiers()
+    {
+        var seen = new HashSet<MegaStationTier>();
+        for (int i = 0; i < 80; i++)
+        {
+            ulong world = BaseWorld + ((ulong)i * 7919UL);
+            int system = (i * 17) % MegaStationGenerator.MaxSystemIndexExclusive;
+            MegaStationTier first = StationMegaIntegration.SelectTier(world, 0, system, 0);
+            MegaStationTier second = StationMegaIntegration.SelectTier(world, 0, system, 0);
+            Assert.Equal(first, second);
+            Assert.True(first is MegaStationTier.Grand or MegaStationTier.Megastructure);
+            Assert.Equal(first, StartingPlan(world, system).Tier);
+            seen.Add(first);
+        }
+
+        Assert.Contains(MegaStationTier.Grand, seen);
+        Assert.Contains(MegaStationTier.Megastructure, seen);
+
+        // Закреплённый вектор: тир выводится из изолированного потока StartingTierPurpose.
+        ulong root = MegaStationSeeds.Root(BaseWorld);
+        ulong key = MegaStationSeeds.PackLocation(0, 0);
+        ulong hash = MegaStationSeeds.For(root, MegaStationDomain.Layout, key, StationMegaIntegration.StartingTierPurpose, 0);
+        MegaStationTier expected = new DeterministicRandom(hash).NextInt(100) < StationMegaIntegration.MegastructureChancePercent
+            ? MegaStationTier.Megastructure
+            : MegaStationTier.Grand;
+        Assert.Equal(expected, StationMegaIntegration.SelectTier(BaseWorld, 0, 0, 0));
+        Assert.Equal(expected, StationMegaIntegration.CreateStartingRequest(BaseWorld, 0).Tier);
+    }
+
+    [Fact]
+    public void StartingStation_SameSeedAndLocation_AreIdentical_AndDifferAcrossSeeds()
+    {
+        const ulong world = BaseWorld + 12345UL;
+        const int system = 137;
+        MegaStationPlan a = StartingPlan(world, system);
+        MegaStationPlan b = StartingPlan(world, system);
+        Assert.Same(a, b);
+        Assert.Equal(Fingerprint(a), Fingerprint(b));
+
+        // Кэш — только оптимизация: прямая генерация по тому же запросу даёт тот же план.
+        MegaStationRequest request = StationMegaIntegration.CreateStartingRequest(world, system);
+        MegaStationPlan direct = MegaStationGenerator.Generate(request);
+        Assert.Equal(Fingerprint(a), Fingerprint(direct));
+
+        MegaStationPlan otherWorld = StartingPlan(world + 1UL, system);
+        MegaStationPlan otherSystem = StartingPlan(world, system + 1);
+        Assert.NotEqual(a.StationSeed, otherWorld.StationSeed);
+        Assert.NotEqual(a.StationSeed, otherSystem.StationSeed);
+        Assert.NotEqual(Fingerprint(a), Fingerprint(otherWorld));
+        Assert.NotEqual(Fingerprint(a), Fingerprint(otherSystem));
+    }
+
+    [Fact]
+    public void StartingStation_ContainsMandatoryServicesAnchorsAndSummary()
+    {
+        foreach (string? type in new[] { null, "coriolis_trade", "asteroid_mining", "order_monastery", "naval_police", "free_pirate", "hydroponic_agri" })
+        {
+            ulong world = BaseWorld + (type is null ? 0UL : (ulong)(type.Length * 7919));
+            int system = type is null ? 0 : type.Length * 13 % MegaStationGenerator.MaxSystemIndexExclusive;
+            MegaStationConfig? config = type is null ? null : new MegaStationConfig { MinRooms = 30, MaxRooms = 260 };
+            MegaStationRequest request = StationMegaIntegration.CreateStartingRequest(world, system, 0, config);
+            request = new MegaStationRequest
+            {
+                WorldSeed = request.WorldSeed,
+                GalaxyIndex = request.GalaxyIndex,
+                SystemIndex = request.SystemIndex,
+                StationIndex = request.StationIndex,
+                StationTypeId = type,
+                Tier = request.Tier,
+                Config = request.Config,
+            };
+            MegaStationPlan plan = MegaStationGenerator.Generate(request);
+            Assert.True(plan.Tier >= MegaStationTier.Grand);
+            Assert.Equal(StationMegaIntegration.TierTitle(plan.Tier), StationMegaIntegration.BuildSummary(plan).TierTitle);
+
+            foreach (StationServiceKind service in MegaStationCatalog.MandatoryServices)
+            {
+                Assert.True(plan.HasService(service), $"{type ?? "seed"}: нет обязательной службы {service}.");
+                List<int> serviceRooms = plan.GetServiceRooms(service);
+                Assert.NotEmpty(serviceRooms);
+                Assert.NotEmpty(plan.ComputeRoute(plan.EntryRoomId, serviceRooms[0]));
+            }
+
+            MegaStationHubPlan hub = MegaStationHubAdapter.Build(plan);
+            Assert.True(hub.CanOpenCurrentHub);
+            Assert.InRange(hub.CentralHubRoomId, 0, plan.Rooms.Count - 1);
+            Assert.True(hub.MappedRoomCount >= 5);
+            Assert.True(hub.AnchorRoomCount > 0);
+            Assert.True(hub.KnownHubSlotCount > 0);
+            Assert.Contains(hub.Anchors, a => a.HubInteractableId == "mission_terminal" && a.IsKnownInCurrentHub);
+            Assert.Contains(hub.Anchors, a => a.HubInteractableId == "boarding_gate" && a.IsKnownInCurrentHub);
+            Assert.Contains(hub.Anchors, a => a.HubInteractableId == "npc:clerk" && a.IsKnownInCurrentHub);
+            Assert.Contains(hub.Anchors, a => a.HubInteractableId == "refuel_kiosk" && a.IsKnownInCurrentHub);
+            foreach (MegaHubAnchor anchor in hub.Anchors)
+            {
+                Assert.InRange(anchor.RoomId, 0, plan.Rooms.Count - 1);
+                Assert.InRange(anchor.SlotIndex, 0, plan.Rooms[anchor.RoomId].Slots.Count - 1);
+                Assert.False(string.IsNullOrWhiteSpace(anchor.HubInteractableId));
+            }
+
+            foreach (StationRoom room in plan.Rooms)
+            {
+                if (room.IsHubAnchor)
+                {
+                    Assert.False(string.IsNullOrEmpty(room.HubRoomId));
+                    Assert.False(room.IsSecret);
+                }
+            }
+
+            StationMegaSummary summary = StationMegaIntegration.BuildSummary(plan, hub);
+            Assert.Equal(plan.Name, summary.Name);
+            Assert.Equal(plan.RegistryCode, summary.RegistryCode);
+            Assert.Equal(plan.StationTypeId, summary.StationTypeId);
+            Assert.Equal(plan.Tier, summary.Tier);
+            Assert.Equal(plan.WorldSeed, summary.WorldSeed);
+            Assert.Equal(plan.StationSeed, summary.StationSeed);
+            Assert.Equal(plan.Population, summary.Population);
+            Assert.Equal(plan.Decks.Count, summary.DeckCount);
+            Assert.Equal(plan.Rooms.Count, summary.RoomCount);
+            Assert.Equal(plan.PublicRoomCount, summary.PublicRoomCount);
+            Assert.Equal(plan.SecretRoomCount, summary.HiddenRoomCount);
+            Assert.Equal(plan.Secrets.Count, summary.SecretCount);
+            Assert.True(summary.ServiceCount >= MegaStationCatalog.MandatoryServices.Count);
+            Assert.Equal(MegaStationCatalog.MandatoryServices.Count, summary.MandatoryServiceCount);
+            Assert.Equal(plan.EntryRoomId, summary.EntryRoomId);
+            Assert.False(string.IsNullOrWhiteSpace(summary.EntryRoomCode));
+            Assert.False(string.IsNullOrWhiteSpace(summary.EntryRoomName));
+            Assert.Equal(hub.MappedRoomCount, summary.MappedRoomCount);
+            Assert.Equal(hub.AnchorRoomCount, summary.AnchorRoomCount);
+            Assert.Equal(hub.Anchors.Count, summary.AnchorSlotCount);
+            Assert.Equal(hub.KnownHubSlotCount, summary.KnownAnchorSlotCount);
+            Assert.True(summary.CanOpenCurrentHub);
+            Assert.True(summary.ChunkCount > 0);
+            Assert.Equal(plan.Streaming.Chunks.Count, summary.ChunkCount);
+            Assert.Equal(plan.Streaming.ActiveRoomBudget, summary.ActiveRoomBudget);
+            Assert.Equal(plan.Streaming.MaxLoadedChunks, summary.MaxLoadedChunks);
+        }
+    }
+
+    [Fact]
+    public void StartingStation_StreamingAndSeamlessAnchorsSupportLowSpec()
+    {
+        MegaStationConfig lowConfig = StationMegaIntegration.ConfigFor(lowSpec: true);
+        Assert.Equal(StationQualityProfile.LowSpec, lowConfig.Quality);
+        Assert.Equal(StationQualityProfile.Balanced, StationMegaIntegration.ConfigFor(lowSpec: false).Quality);
+        MegaStationPlan plan = StartingPlan(BaseWorld + 4242UL, 77, 0, lowConfig);
+        Assert.True(plan.Tier >= MegaStationTier.Grand);
+        Assert.True(MegaStationValidator.Validate(plan).IsValid);
+        Assert.Equal(StationQualityProfile.LowSpec, plan.Streaming.Quality);
+        Assert.True(plan.Streaming.ActiveRoomBudget <= 8);
+        Assert.Equal(1, plan.Streaming.ActiveDeckBudget);
+        Assert.True(plan.Streaming.MaxLoadedChunks <= 2);
+        Assert.True(plan.Streaming.ChunkSize <= 4);
+        Assert.True(plan.Streaming.Lod0RoomLimit <= 4);
+
+        var seen = new HashSet<int>();
+        foreach (MegaStationStreamChunk chunk in plan.Streaming.Chunks)
+        {
+            Assert.InRange(chunk.RoomIds.Count, 1, plan.Streaming.ChunkSize);
+            foreach (int roomId in chunk.RoomIds)
+            {
+                Assert.True(seen.Add(roomId));
+                Assert.Equal(plan.Rooms[roomId].DeckIndex, chunk.DeckIndex);
+            }
+        }
+
+        Assert.Equal(plan.Rooms.Count, seen.Count);
+        StationMegaSummary summary = StationMegaIntegration.BuildSummary(plan);
+        Assert.Equal(StationQualityProfile.LowSpec, summary.Quality);
+        Assert.Equal(plan.Streaming.Chunks.Count, summary.ChunkCount);
+        Assert.Equal(plan.Streaming.Lod0RoomLimit, summary.Lod0RoomLimit);
+
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        Assert.Equal(plan.Rooms.Count, binding.RoomAnchors.Count);
+        Assert.Equal(plan.Decks.Count, binding.DeckAnchors.Count);
+        Assert.Equal(plan.Streaming.Chunks.Count, binding.ChunkAnchors.Count);
+        var graph = new WorldAnchorGraph();
+        Assert.Equal(binding.Anchors.Count, binding.RegisterAnchors(graph));
+        var planner = new SeamlessStreamingPlanner(graph);
+        Assert.Equal(plan.Streaming.Chunks.Count + 1, binding.RegisterStreamTargets(planner, includeExterior: true));
+    }
+
+    [Fact]
+    public void StartingStation_CacheSeparatesOverrideRequests_AndReturnsSameInstance()
+    {
+        MegaStationPlanCache.Clear();
+        try
+        {
+            ulong world = BaseWorld + 777UL;
+            int system = 17;
+            MegaStationPlan starting = StartingPlan(world, system);
+            MegaStationPlan defaultPlan = MegaStationPlanCache.GetOrGenerate(world, 0, system, 0);
+            Assert.NotSame(starting, defaultPlan);
+            Assert.True(starting.Tier >= MegaStationTier.Grand);
+            Assert.Equal(Fingerprint(MegaStationGenerator.Generate(world, 0, system, 0)), Fingerprint(defaultPlan));
+            Assert.Same(starting, StartingPlan(world, system));
+
+            MegaStationTier oppositeTier = starting.Tier == MegaStationTier.Grand
+                ? MegaStationTier.Megastructure
+                : MegaStationTier.Grand;
+            MegaStationPlan opposite = MegaStationPlanCache.GetOrGenerate(new MegaStationRequest
+            {
+                WorldSeed = world,
+                GalaxyIndex = 0,
+                SystemIndex = system,
+                StationIndex = 0,
+                Tier = oppositeTier,
+            });
+            Assert.Equal(oppositeTier, opposite.Tier);
+            Assert.NotSame(starting, opposite);
+
+            MegaStationPlan byId = MegaStationPlanCache.GetOrGenerate(new MegaStationRequest
+            {
+                WorldSeed = world,
+                GalaxyIndex = 0,
+                SystemIndex = system,
+                StationIndex = 0,
+                Tier = starting.Tier,
+                StationId = "start-dock",
+            });
+            Assert.NotSame(starting, byId);
+            Assert.InRange(MegaStationPlanCache.Count, 2, MegaStationPlanCache.DefaultCapacity);
+        }
+        finally
+        {
+            MegaStationPlanCache.Clear();
+        }
+    }
+
+    [Fact]
+    public void StartingStation_StateJsonRoundTrip_IsStable()
+    {
+        MegaStationPlan plan = StartingPlan(BaseWorld + 9001UL, 5);
+        MegaStationState state = MegaStationState.Create(plan);
+        state.MarkRoomVisited(plan.Rooms[^1].Id);
+        state.DiscoverSecret(0);
+        state.HearRumor(plan.Secrets.Count - 1);
+        state.CollectReward(plan.Secrets.Count - 1);
+        MegaStationStateSaveState dto = MegaStationStateSaveState.FromState(state);
+        string json = dto.ToJson();
+        Assert.Equal(json, dto.ToJson());
+        Assert.Contains("\"SchemaVersion\":1", json);
+        MegaStationStateSaveState loaded = MegaStationStateSaveState.FromJson(json);
+        Assert.Equal(json, loaded.ToJson());
+        MegaStationState restored = loaded.ToState(plan);
+        Assert.Equal(Fingerprint(plan), Fingerprint(StationMegaIntegration.ResolveStartingPlan(plan.WorldSeed, plan.SystemIndex)));
+        Assert.Equal(plan.StationSeed, restored.StationSeed);
+        Assert.True(restored.IsRoomVisited(plan.Rooms[^1].Id));
+        Assert.True(restored.IsSecretDiscovered(0));
+        Assert.True(restored.IsRewardCollected(plan.Secrets.Count - 1));
+        Assert.True(restored.IsRumorHeard(plan.Secrets.Count - 1));
+    }
+
+    [Fact]
+    public void StartingStation_InvalidInputsAreRejected()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.SelectTier(BaseWorld, -1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.SelectTier(BaseWorld, 0, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.SelectTier(BaseWorld, 0, MegaStationGenerator.MaxSystemIndexExclusive));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.SelectTier(BaseWorld, 0, 0, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.SelectTier(BaseWorld, 0, 0, MegaStationGenerator.MaxStationIndexExclusive));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.CreateStartingRequest(BaseWorld, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StationMegaIntegration.ResolveStartingPlan(BaseWorld, 0, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MegaStationPlanCache.GetOrGenerate(new MegaStationRequest { WorldSeed = BaseWorld, SystemIndex = -1 }));
+        Assert.Throws<ArgumentNullException>(() => MegaStationPlanCache.GetOrGenerate((MegaStationRequest)null!));
+        Assert.Throws<ArgumentNullException>(() => StationMegaIntegration.BuildSummary(null!));
+        Assert.Throws<ArgumentNullException>(() => StationMegaIntegration.BuildSummary(StartingPlan(BaseWorld, 0), null!));
     }
 
     // ---------------- Запрещённые API ----------------

@@ -9,6 +9,11 @@
 `src/UI/Gameplay/Hub/StationMegaMapPanel.cs`, безопасная интеграция в `StationHubController`
 (клавиша `M` в хабе), 82 тест-кейса `tests/UnitTests/MegaStationTests.cs` и этот документ.
 
+> **Phase 1.5 (`docs/mega-stations-phase1.5.md`):** стартовая/текущая станция теперь всегда получает
+> крупный план (`Grand`/`Megastructure`) через `StationMegaIntegration`; `StationHubView` показывает
+> процедурное имя/тир/население/палубы/комнаты/службы/тайны и подсказку `КАРТА СТАНЦИИ (M)`, карта
+> открывается по `M` и `D-pad вправо`. Историческое описание ниже относится к исходной Phase 1.
+>
 > Существующий `StationGen` (Phase 0), `StationHubView` (3D-хаб) и legacy-генераторы **не изменялись**.
 > `SettingsPanel*`, `Tts*`, `UniverseMap*`, `MainMenu*`, `docs/README.md`, `README.md`, `MEMORY.md`,
 > `ROADMAP.md`, `src/Core/Simulation/**`, golden-снимки — вне изменений. Golden-снимки не сдвигаются:

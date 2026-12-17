@@ -9,6 +9,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Station.Mega;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
@@ -1476,6 +1477,14 @@ public partial class MainMenu : Control
             model: model,
             dockedMode: false,
             acceptOffer: offer => GameContext.SetPendingMissionOffer(offer.OfferIndex));
+
+        if (_hubController is not null)
+        {
+            StationMegaSummary mega = _hubController.MegaSummary;
+            Log.Info(
+                "MainMenu",
+                $"Мега-станция старта: «{mega.Name}» ({mega.TierTitle}), палуб {mega.DeckCount}, комнат {mega.RoomCount}, служб {mega.ServiceCount}, тайн {mega.SecretCount}, население {mega.Population}.");
+        }
 
         AudioDirector.SetState(AudioState.Menu, seed, MenuAmbienceFadeOutSeconds);
         Log.Info(

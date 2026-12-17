@@ -1,10 +1,12 @@
+using System;
 using System.Collections.Generic;
 
 namespace DarkSpace.Core.Station.Mega;
 
 /// <summary>
-/// Небольшой потокобезопасный FIFO-кэш мега-планов по сиду и настройкам (для UI-карты и повторных
-/// запросов в рамках сессии). Генерация детерминирована, поэтому кэш — только оптимизация.
+/// Небольшой потокобезопасный FIFO-кэш мега-планов по сиду, настройкам и переопределениям запроса
+/// (для UI-карты и повторных запросов в рамках сессии). Генерация детерминирована, поэтому кэш —
+/// только оптимизация.
 /// </summary>
 public static class MegaStationPlanCache
 {
@@ -16,6 +18,13 @@ public static class MegaStationPlanCache
         int GalaxyIndex,
         int SystemIndex,
         int StationIndex,
+        string StationId,
+        string StationTypeId,
+        int Tier,
+        int Faction,
+        int Culture,
+        int TechLevel,
+        int Wealth,
         int MinRooms,
         int MaxRooms,
         int MinDecks,
@@ -54,14 +63,41 @@ public static class MegaStationPlanCache
         int systemIndex,
         int stationIndex = 0,
         MegaStationConfig? config = null)
+        => GetOrGenerate(new MegaStationRequest
+        {
+            WorldSeed = worldSeed,
+            GalaxyIndex = galaxyIndex,
+            SystemIndex = systemIndex,
+            StationIndex = stationIndex,
+            Config = config,
+        });
+
+    /// <summary>
+    /// Возвращает план из кэша или генерирует его по полному запросу (с учётом переопределений типа,
+    /// тира, фракции, культуры, теха, богатства и строкового id станции) и кладёт в кэш.
+    /// </summary>
+    /// <param name="request">Параметры генерации; <see langword="null"/> запрещён.</param>
+    /// <returns>Тот же экземпляр плана для эквивалентного запроса или новый детерминированный план.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="request"/> равен <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Некорректные индексы, переопределения или настройки.</exception>
+    /// <exception cref="ArgumentException">Неизвестный идентификатор типа станции.</exception>
+    public static MegaStationPlan GetOrGenerate(MegaStationRequest request)
     {
-        MegaStationConfig cfg = config ?? MegaStationConfig.Default;
+        ArgumentNullException.ThrowIfNull(request);
+        MegaStationConfig cfg = request.Config ?? MegaStationConfig.Default;
         cfg.Validate();
         var key = new CacheKey(
-            worldSeed,
-            galaxyIndex,
-            systemIndex,
-            stationIndex,
+            request.WorldSeed,
+            request.GalaxyIndex,
+            request.SystemIndex,
+            request.StationIndex,
+            request.StationId ?? string.Empty,
+            request.StationTypeId ?? string.Empty,
+            request.Tier.HasValue ? (int)request.Tier.Value : -1,
+            request.Faction.HasValue ? (int)request.Faction.Value : -1,
+            request.Culture.HasValue ? (int)request.Culture.Value : -1,
+            request.TechLevel ?? -1,
+            request.Wealth ?? -1,
             cfg.MinRooms,
             cfg.MaxRooms,
             cfg.MinDecks,
@@ -77,7 +113,7 @@ public static class MegaStationPlanCache
             }
         }
 
-        MegaStationPlan generated = MegaStationGenerator.Generate(worldSeed, galaxyIndex, systemIndex, stationIndex, cfg);
+        MegaStationPlan generated = MegaStationGenerator.Generate(request);
         lock (Sync)
         {
             if (Plans.TryGetValue(key, out MegaStationPlan? cached))
