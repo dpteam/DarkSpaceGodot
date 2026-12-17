@@ -114,6 +114,15 @@ public enum AlienSeedPurpose : ulong
 
     /// <summary>Просодия фразы (ударения и паузы).</summary>
     UtterancePick = 21,
+
+    /// <summary>Оценка слова переводчиком (покрытие зависит от класса переводчика).</summary>
+    TranslatorPick = 22,
+
+    /// <summary>Прогресс изучения слова учеником.</summary>
+    LearningPick = 23,
+
+    /// <summary>Выбор в книге фраз (стабильные ключи и порядок).</summary>
+    PhrasebookPick = 24,
 }
 
 /// <summary>Класс фонемы.</summary>
