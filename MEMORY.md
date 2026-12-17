@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **4582 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **4661 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,14 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### MarkovReasoning и разговоры NPC Phase 0 — 2026-12-17
+
+- **`cdb08db`:** `src/Core/MarkovReasoning/**` — 20 типов мыслей/10 стилей, корпуса/диалекты/мутации/обучение,
+  цепи Маркова 1–3 порядка (старт/конец/сглаживание/антиповтор), `ThoughtGenerator` с настроением/памятью,
+  `NpcConversation`/`ConversationCompatibility`/`ConversationScheduler`, `SpeechBubbleModel` (LOD 6/14/26 м,
+  лимит 6, приоритеты, скрытие в бою/паузе), `ProximityAudioModel` (дистанция/окклюзия/вакуум/шлем/толпа,
+  азимут/высота/усиление/ФНЧ), JSON schema 1; 79 тестов; `docs/markov-reasoning-phase0.md`.
 
 #### Струнная физика и математическое ядро Phase 0 — 2026-12-17
 
