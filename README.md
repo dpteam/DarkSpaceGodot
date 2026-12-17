@@ -280,14 +280,19 @@ dotnet test tests/IntegrationTests/IntegrationTests.csproj
 
 ### Готовые сборки (Windows x64)
 
-> **[Скачать nightly →](https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly)** — свежая сборка с `main`: скачайте `DarkSpace-client-windows-x64.zip`, распакуйте в отдельную папку и запустите `DarkSpace.exe`; серверы для игры с друзьями — `DarkSpace-servers-win-x64.zip`. Если игра не стартует или видны артефакты рендера: `DarkSpace.exe --rendering-method gl_compatibility`. Теги `v*` создают отдельный версионированный релиз с теми же архивами (`client` и `servers`).
+> **[Скачать nightly (pre-release) →](https://github.com/dpteam/DarkSpaceGodot/releases/tag/nightly)** — свежая сборка с `main` (обновляется на каждый push и помечена как **pre-release**): прямые ссылки
+> - клиент: `https://github.com/dpteam/DarkSpaceGodot/releases/download/nightly/DarkSpace-client-windows-x64.zip`
+> - серверы: `https://github.com/dpteam/DarkSpaceGodot/releases/download/nightly/DarkSpace-servers-win-x64.zip`
+> - через nightly.link: `https://nightly.link/dpteam/DarkSpaceGodot/workflows/release.yml/main/DarkSpace-client-windows-x64.zip`
+>
+> Скачайте `DarkSpace-client-windows-x64.zip`, распакуйте в отдельную папку и запустите `DarkSpace.exe`; серверы для игры с друзьями — `DarkSpace-servers-win-x64.zip`. Если игра не стартует или видны артефакты рендера: `DarkSpace.exe --rendering-method gl_compatibility`. Теги `v*` создают отдельный версионированный релиз с теми же архивами (`client` и `servers`); теги с `-alpha`/`-beta`/`-rc` публикуются как pre-release.
 
 ### GitHub Actions
 
 | Workflow | Когда запускается | Что делает |
 |---|---|---|
 | [`CI`](.github/workflows/ci.yml) | push и pull request в `main`, вручную | Release-сборка solution, unit- и integration-тесты с TRX-отчётами, replay-регрессия на Windows, Godot 4.7.2 .NET headless import и smoke главной сцены; артефакты `darkspace-build-<sha>`, `test-reports-<sha>`, `replay-windows-<sha>`, `godot-logs-<sha>` (хранятся 14 дней) |
-| [`Release Build`](.github/workflows/release.yml) | push в `main`, теги `v*`, вручную | Экспорт Windows x64 через Godot 4.7.2 .NET и export templates, упаковка `DarkSpace-client-windows-x64.zip` + `DarkSpace-servers-win-x64.zip`, обновление релиза `nightly` (или релиза тега) и артефакт `darkspace-client-windows-x64-<sha>` (хранится 30 дней) |
+| [`Release Build`](.github/workflows/release.yml) | push в `main`, теги `v*`, вручную | Экспорт Windows x64 через Godot 4.7.2 .NET и export templates, упаковка `DarkSpace-client-windows-x64.zip` + `DarkSpace-servers-win-x64.zip`, обновление **pre-release** `nightly` (или релиза тега) с прямыми ссылками на ассеты, стабильные артефакты для nightly.link (`DarkSpace-client-windows-x64`, `DarkSpace-servers-win-x64`) и артефакт `darkspace-client-windows-x64-<sha>` |
 
 Артефакты доступны во вкладке **Actions → нужный workflow run → Artifacts**. `darkspace-build-<sha>` содержит сборки C# и метаданные; готовый к запуску EXE — в релизе `nightly` (архив `client`) или в артефакте `darkspace-client-windows-x64-<sha>`; серверы — `DarkSpace-servers-win-x64.zip` / `darkspace-servers-win-x64-<sha>`.
 

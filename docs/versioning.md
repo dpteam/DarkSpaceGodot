@@ -55,7 +55,14 @@ GameVersion.Badge     // "v0.3.0" для угла меню
 
 - Релизный тег: `vX.Y.Z` (или `vX.Y.Z-rc.N` для предрелиза), только на `main`.
 - Тег запускает `.github/workflows/release.yml`: Windows-клиент, серверы, GitHub Release.
-- `nightly` — автоматическая сборка с `main`, не считается релизом.
+- Теги с `-alpha`/`-beta`/`-rc` публикуются как **pre-release**; обычные `vX.Y.Z` — как релиз.
+- Каждый push в `main` обновляет **pre-release с тегом `nightly`** (не «Latest»): файлы доступны напрямую
+  `https://github.com/dpteam/DarkSpaceGodot/releases/download/nightly/DarkSpace-client-windows-x64.zip`
+  и `.../DarkSpace-servers-win-x64.zip`; это быстрее, чем ждать Actions-артефакт.
+- Для `https://nightly.link` дополнительно публикуются артефакты со стабильными именами
+  `DarkSpace-client-windows-x64` / `DarkSpace-servers-win-x64` на ветке `main`.
+  Пример: `https://nightly.link/dpteam/DarkSpaceGodot/workflows/release.yml/main/DarkSpace-client-windows-x64.zip`.
+- `nightly` — автоматическая сборка с `main`, не считается финальным релизом.
 - Один релиз = один bump версии + запись в «Что нового» + обновление `MEMORY.md`/`README.md`.
 
 Чек-лист релиза:

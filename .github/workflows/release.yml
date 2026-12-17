@@ -117,21 +117,42 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload nightly.link artifacts (stable names)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkSpace-client-windows-x64
+          path: artifacts/DarkSpace-client-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload nightly.link server artifact (stable name)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkSpace-servers-win-x64
+          path: artifacts/DarkSpace-servers-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $isPrerelease = $true
           if ($env:GITHUB_REF -like 'refs/tags/*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
             $title = "Dark Space $tag — client + servers"
+            $isPrerelease = $tag -match '-(alpha|beta|rc)'
           } else {
             $tag = 'nightly'
-            $title = 'Dark Space — nightly (client + servers, свежая сборка с main)'
+            $title = 'Dark Space — nightly (pre-release: свежая сборка с main)'
           }
+          $kind = if ($isPrerelease) { 'pre-release (ночная/предрелизная сборка)' } else { 'релиз' }
           $notes = @"
-          Автоматическая сборка Windows x64 из коммита $env:GITHUB_SHA.
+          Автоматическая сборка Windows x64 из коммита $env:GITHUB_SHA ($kind).
 
           Как играть: распакуйте ``DarkSpace-client-windows-x64.zip`` и запустите ``DarkSpace.exe``.
 
@@ -140,11 +161,22 @@ jobs:
           "@
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $title --notes $notes --target $env:GITHUB_SHA
+            $argsCreate = @('release', 'create', $tag, '--title', $title, '--notes', $notes, '--target', $env:GITHUB_SHA)
+            $argsEdit = @('release', 'edit', $tag, '--title', $title, '--notes', $notes)
+            if ($isPrerelease) {
+              $argsCreate += '--prerelease'
+              $argsEdit += '--prerelease'
+            }
+            gh @argsCreate
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
           } else {
-            gh release edit $tag --title $title --notes $notes
+            $argsEdit = @('release', 'edit', $tag, '--title', $title, '--notes', $notes)
+            if ($isPrerelease) { $argsEdit += '--prerelease' }
+            gh @argsEdit
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed: $LASTEXITCODE" }
           }
           gh release upload $tag artifacts/DarkSpace-client-windows-x64.zip artifacts/DarkSpace-servers-win-x64.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
+          Write-Host "Published $tag as $(if ($isPrerelease) { 'prerelease' } else { 'release' })"
+          Write-Host "Client:  https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/DarkSpace-client-windows-x64.zip"
+          Write-Host "Servers: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/DarkSpace-servers-win-x64.zip"
