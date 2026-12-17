@@ -87,6 +87,18 @@ public partial class TtsService : Node
     /// <summary>Сколько фраз ждёт в очереди.</summary>
     public int QueuedCount => _queue.Count;
 
+    /// <summary>Звучит ли фраза или в очереди есть ожидающие (для тестового «болтуна»).</summary>
+    public bool IsSpeaking => _current is not null || _queue.Count > 0;
+
+    /// <summary>Немедленно останавливает текущую фразу и очищает очередь.</summary>
+    public void StopSpeech()
+    {
+        StopCurrent();
+        _queue.Clear();
+        _currentLeft = 0.0;
+        _activeUtterance = 0;
+    }
+
     /// <summary>Текст последней произнесённой фразы (для QA и headless-лога).</summary>
     public string LastSpokenText => _last?.Text ?? string.Empty;
 

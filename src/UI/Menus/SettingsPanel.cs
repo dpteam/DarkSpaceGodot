@@ -7,6 +7,7 @@ using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.UI;
 using DarkSpace.Gameplay;
+using DarkSpace.Gameplay.Audio;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
@@ -154,7 +155,11 @@ public partial class SettingsPanel : PanelContainer
     private HSlider _subtitleSizeSlider = null!;
     private Label _subtitleSizeValue = null!;
     private Button _advancedTtsButton = null!;
+    private Button _chatterButton = null!;
+    private Label _voiceHint = null!;
     private TtsAdvancedPanel _ttsAdvanced = null!;
+    private TtsChatterBox? _chatter;
+    private string _lastVoiceHint = string.Empty;
     private readonly List<(string Id, string Label)> _voiceOptions = new();
 
     /// <summary>Состояние переключателя «Вращение планеты» (без эмиссии сигнала).</summary>
@@ -312,6 +317,8 @@ public partial class SettingsPanel : PanelContainer
         _subtitleSizeSlider = GetNode<HSlider>($"{voice}/SubtitleRow/SubtitleSizeSlider");
         _subtitleSizeValue = GetNode<Label>($"{voice}/SubtitleRow/SubtitleSizeValue");
         _advancedTtsButton = GetNode<Button>($"{voice}/AdvancedTtsButton");
+        _chatterButton = GetNode<Button>($"{voice}/ChatterButton");
+        _voiceHint = GetNode<Label>($"{voice}/VoiceHint");
 
         _volumeRows.Add(new VolumeRow(AudioGroup.Master, _masterSlider, GetNode<Label>($"{sound}/MasterRow/MasterValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Music, GetNode<HSlider>($"{sound}/MusicRow/MusicSlider"), GetNode<Label>($"{sound}/MusicRow/MusicValue")));
@@ -349,6 +356,7 @@ public partial class SettingsPanel : PanelContainer
         SetupPageFocusables();
         SetupFocusNavigation();
         SetupAdvancedTtsPanel();
+        SetupChatter();
         SettingsStore.EnsureLoaded();
         SyncFromSettings();
         SyncControlsFromSettings();
@@ -445,6 +453,7 @@ public partial class SettingsPanel : PanelContainer
         _pageFocusables[4].Add(_subtitlesToggle);
         _pageFocusables[4].Add(_subtitleSizeSlider);
         _pageFocusables[4].Add(_advancedTtsButton);
+        _pageFocusables[4].Add(_chatterButton);
     }
 
     private void SetupAdvancedTtsPanel()
@@ -453,6 +462,67 @@ public partial class SettingsPanel : PanelContainer
         AddChild(_ttsAdvanced);
         _ttsAdvanced.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _ttsAdvanced.CloseRequested += OnAdvancedTtsCloseRequested;
+        _ttsAdvanced.VisibilityChanged += () =>
+        {
+            if (_ttsAdvanced is { IsOpen: true })
+            {
+                StopChatter();
+            }
+        };
+    }
+
+    private void SetupChatter()
+    {
+        _chatter = new TtsChatterBox { Name = "TtsChatterBox" };
+        AddChild(_chatter);
+        UpdateChatterButton();
+    }
+
+    private void OnChatterPressed()
+    {
+        if (_chatter is null)
+        {
+            return;
+        }
+
+        if (_chatter.IsActive)
+        {
+            _chatter.Stop();
+            AudioDirector.PlayUi(UiCue.ToggleOff);
+        }
+        else
+        {
+            _chatter.ApplySettings(SettingsStore.Current);
+            _chatter.Start(SettingsStore.Current);
+            AudioDirector.PlayUi(UiCue.ToggleOn);
+        }
+
+        _lastVoiceHint = string.Empty;
+        UpdateChatterButton();
+        QueueRedraw();
+    }
+
+    private void StopChatter()
+    {
+        if (_chatter is null || !_chatter.IsActive)
+        {
+            UpdateChatterButton();
+            return;
+        }
+
+        _chatter.Stop();
+        _lastVoiceHint = string.Empty;
+        UpdateChatterButton();
+    }
+
+    private void UpdateChatterButton()
+    {
+        if (_chatterButton is null)
+        {
+            return;
+        }
+
+        _chatterButton.Text = _chatter is { IsActive: true } ? "ЗАТКНИСЬ" : "ЗАБОЛТАЙ";
     }
 
     /// <summary>
@@ -515,6 +585,11 @@ public partial class SettingsPanel : PanelContainer
         }
 
         UpdateCloseNeighbors();
+        if (_activeTab != 4)
+        {
+            StopChatter();
+        }
+
         if (focus)
         {
             FocusFirstOnActiveTab();
@@ -540,6 +615,7 @@ public partial class SettingsPanel : PanelContainer
     /// <remarks>Появление панели происходит на пике короткого портального перехода.</remarks>
     public void Open()
     {
+        StopChatter();
         _ttsAdvanced?.CloseImmediate();
         SyncFromSettings();
         SyncControlsFromSettings();
@@ -565,6 +641,7 @@ public partial class SettingsPanel : PanelContainer
     /// <remarks>Скрытие происходит на пике короткого портального перехода; фокус снимается тогда же.</remarks>
     public void Close()
     {
+        StopChatter();
         if (_ttsAdvanced is { IsOpen: true })
         {
             _ttsAdvanced.CloseImmediate();
@@ -638,7 +715,17 @@ public partial class SettingsPanel : PanelContainer
     {
         if (!Visible)
         {
+            StopChatter();
             return;
+        }
+
+        string voiceHint = _chatter is { IsActive: true }
+            ? (_chatter.LastPhrase.Length > 0 ? "Болтаю: " + _chatter.LastPhrase : "Болтаю…")
+            : Controls.Format("{up}/{down} — выбор · {left}/{right} — значение · {confirm} — переключить");
+        if (!string.Equals(voiceHint, _lastVoiceHint, StringComparison.Ordinal))
+        {
+            _lastVoiceHint = voiceHint;
+            _voiceHint.Text = voiceHint;
         }
 
         string hint = Controls.SettingsFooterHint();
@@ -820,6 +907,7 @@ public partial class SettingsPanel : PanelContainer
         _subtitlesToggle.Toggled += OnSubtitlesToggled;
         _subtitleSizeSlider.ValueChanged += OnSubtitleSizeChanged;
         _advancedTtsButton.Pressed += OnAdvancedTtsPressed;
+        _chatterButton.Pressed += OnChatterPressed;
     }
 
     private void OnAdvancedTtsPressed()
@@ -829,6 +917,7 @@ public partial class SettingsPanel : PanelContainer
             return;
         }
 
+        StopChatter();
         UiPortalTransition.ReleaseFocusInside(this);
         _ttsAdvanced.Open();
         AudioDirector.PlayUi(UiCue.PanelOpen);
@@ -1011,6 +1100,7 @@ public partial class SettingsPanel : PanelContainer
             _subtitlesToggle.SetPressedNoSignal(tts.SubtitlesEnabled);
             _subtitleSizeSlider.SetValueNoSignal((int)tts.SubtitleSize);
             _subtitleSizeValue.Text = tts.SubtitleSize == TtsSubtitleSize.Large ? "Крупный" : "Обычный";
+            UpdateChatterButton();
         }
         finally
         {

@@ -1391,6 +1391,13 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "РАСШИРЕННЫЕ НАСТРОЙКИ TTS"
 
+[node name="ChatterButton" type="Button" parent="Center/Frame/Content/Pages/VoicePage"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "ЗАБОЛТАЙ"
+tooltip_text = "Тест голоса: болтает случайные фразы с паузами. Нажмите ещё раз, чтобы остановить."
+
 [node name="VoiceHint" type="Label" parent="Center/Frame/Content/Pages/VoicePage"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.5, 0.6, 0.75, 1)
