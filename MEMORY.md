@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **4189 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **4249 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,16 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Каталог читов/команд Phase 0 — 2026-12-17
+
+- **`10bbdb1`:** `src/Core/Commands/**` — 43 команды (addCargo/listSpecies/listEmpires/solarRollover/picking/debug/
+  trade/rares/flyto …/money/day/siderealDay/year/zones/setRelationship/setArchetype/setEmpireTrait/startEvent/
+  rename/planet/addAllies/clearPlanet/runCinematic/forceAdventure/dump/wildlife/reach/initStarRecords/
+  initPlanetRecords/allEmpires/speedUI/vtune/dumpEventTimes/listComm/forceAutoSave/enableGetOut/lateGame/
+  testTravel/alex/demo/cheatHelp) с RU/EN-алиасами, типами/диапазонами, ролями, подтверждениями, аудитом,
+  `CommandParser` с кавычками/автодополнением, `CommandService` Allow/Deny/NeedsConfirm, bridge в Sandbox-аудит,
+  JSON schema 1; 60 тестов; `docs/cheat-commands-phase0.md`.
 
 #### Сектанты, пираты, значки, артефакты и пряность Phase 0 — 2026-12-17
 
