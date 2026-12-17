@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5609 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5679 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,25 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Сон и пробуждение NPC + крик в микрофон Phase 1 — 2026-12-17
+
+- **`985df41`:** `src/Core/Npc/Sleep/**` — `NpcSleepSimulation` (роли/окна сна/усталость/джиттер,
+  состояния Awake/Sleeping/Waking/Woken/Grumpy/ReturningToSleep), `WakeService` (Interactive/
+  MicrophoneShout/LoudNoise/Siren/Shove/NeighborChain; исходы Woken/GrumpyWoken/Refused/Cooldown/
+  TooQuiet…), недовольство (прирост 0.12–0.45 × чувствительность роли, спад 0.22/ч, отношение
+  −5…−17, цены до +15%, качество сервиса до −25%, настроение Tired/Wary без агрессии), кулдауны
+  25/12 с, лимит 6/сутки, цепочка соседей/охрана/питомец, социальные действия Apology/Treat/LetSleep,
+  TTS/Markov/дневник/СМИ/тосты/ачивки как данные, JSON schema 1 (`NpcSleepSaveState`/`NpcSleepSettings`).
+- Микрофон: `MicrophoneShoutDetector` (уровни/RMS, калибровка фона, порог+длительность, гистерезис,
+  антидребезг/кулдаун, fallback) + `MicrophoneShoutInput` (Godot `AudioStreamMicrophone` +
+  `AudioEffectCapture`, отдельная шина, opt-in, сырой звук не пишется, тихая деградация в headless/без
+  устройства); настройки `user://npc_sleep.json` (микрофон по умолчанию выкл, fallback вкл).
+- UI: `HubNpcSleepCompanion` + `HubSleepPanel` (Zzz, недовольство, реплики, сосед, микрофон,
+  локальные клавиши F6/F7/F8/F3/F4/R в `StationRoam`; компаньон готов к подключению в `StationHubController`),
+  70 новых тестов (`NpcSleepTests` 48 + `MicrophoneShoutTests` 22); `docs/npc-sleep-wake-phase1.md`;
+  бесшовный мир: локальные сущности станции/города в иерархии якорей, LOD стриминг сна (Full/Cheap/Culled,
+  LowSpec), без сцен/загрузок; golden/снимок не затронуты.
 
 #### Мега-станции: многоэтажные процедурные станции Phase 1 — 2026-12-17
 
