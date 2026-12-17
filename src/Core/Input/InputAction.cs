@@ -116,6 +116,9 @@ public enum InputAction
 
     /// <summary>Включить/выключить покачивание камеры (head bob) в прогулке по поверхности.</summary>
     SurfaceHeadBob,
+
+    /// <summary>Карточка «Что дальше?» и краткая помощь по контексту (клавиатура F2).</summary>
+    OnboardingHelp,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -203,6 +206,7 @@ public static class InputActionNames
         InputAction.SurfaceView => "surface_view",
         InputAction.SurfaceSneak => "surface_sneak",
         InputAction.SurfaceHeadBob => "surface_head_bob",
+        InputAction.OnboardingHelp => "onboarding_help",
         _ => action.ToString().ToLowerInvariant(),
     };
 
