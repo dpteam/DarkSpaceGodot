@@ -12,6 +12,7 @@
 | `run-game.cmd` | Запускает игру с compatibility-рендером. |
 | `build-and-test.cmd` | `dotnet build` + unit- и интеграционные тесты (headless). |
 | `build-artifacts.cmd` | Локальная сборка релизных Windows-архивов клиента и серверов в `artifacts\` (через `package-build.ps1`; папка в `.gitignore`). |
+| `fetch-godot-templates.py` | Докачивает только Windows x86_64 release export templates из `.tpz` через HTTP Range (~36 МБ вместо ~1.2 ГБ); вызывается из `package-build.ps1` автоматически. |
 
 ## Игровые сцены
 

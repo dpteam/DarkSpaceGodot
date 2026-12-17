@@ -8,8 +8,8 @@
 # Outputs (artifacts/ is git-ignored):
 #   artifacts/DarkSpace-client-windows-x64.zip
 #   artifacts/DarkSpace-servers-win-x64.zip
-#   artifacts/DarkSpace-client-windows-x64-<version>.zip   (unless -NoVersionedCopies)
-#   artifacts/DarkSpace-servers-win-x64-<version>.zip
+#   artifacts/DarkSpace-client-windows-x64-<version>.zip   (only with -VersionedCopies)
+#   artifacts/DarkSpace-servers-win-x64-<version>.zip      (only with -VersionedCopies)
 #   artifacts/SHA256SUMS.txt, artifacts/build-info.txt
 #
 # Does NOT touch the default Release server build output (so a running
@@ -25,7 +25,7 @@ param(
     [switch]$SkipServers,
     [switch]$SkipTests,
     [switch]$DownloadTemplates,
-    [switch]$NoVersionedCopies
+    [switch]$VersionedCopies
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,14 +85,26 @@ function Resolve-Godot {
 
 function Ensure-ExportTemplates([string]$godotVersion) {
     $templateDir = Join-Path $env:APPDATA "Godot/export_templates/$godotVersion.stable.mono"
-    $hasWindows = (Test-Path $templateDir) -and ((Get-ChildItem $templateDir -Filter "windows_release*.exe" -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)
+    $hasWindows = (Test-Path $templateDir) -and ((Get-ChildItem $templateDir -Filter "windows_release_x86_64.exe" -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)
     if ($hasWindows) { return $templateDir }
 
-    if (-not $DownloadTemplates) {
-        Fail "Godot .NET export templates not found in '$templateDir'. Install them (Editor -> Manage Export Templates) or re-run with -DownloadTemplates."
+    # Preferred: fetch only the Windows x86_64 release template via HTTP Range (~40 MB instead of ~1.2 GB).
+    $python = Get-Command "python" -ErrorAction SilentlyContinue
+    $partialHelper = Join-Path $root "tools/fetch-godot-templates.py"
+    if ($python -and (Test-Path $partialHelper)) {
+        Write-Step "Installing Windows x86_64 export templates (partial download, once)..."
+        & $python.Source $partialHelper --version $godotVersion --dest $templateDir
+        if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $templateDir "windows_release_x86_64.exe"))) {
+            return $templateDir
+        }
+        Write-Warning "Partial template fetch failed; falling back to full archive (requires -DownloadTemplates)."
     }
 
-    Write-Step "Downloading Godot $godotVersion .NET export templates (~1 GB, once)..."
+    if (-not $DownloadTemplates) {
+        Fail "Godot .NET export templates not found in '$templateDir'. Install them (Editor -> Manage Export Templates), install Python for the partial Windows helper, or re-run with -DownloadTemplates."
+    }
+
+    Write-Step "Downloading full Godot $godotVersion .NET export templates (~1.2 GB, once)..."
     $temp = Join-Path $env:TEMP "darkspace-templates"
     if (Test-Path $temp) { Remove-Item $temp -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $temp | Out-Null
@@ -202,7 +214,7 @@ try {
     if ($builtClient) { $produced += $clientZip }
     if ($builtServers) { $produced += $serversZip }
 
-    if (-not $NoVersionedCopies) {
+    if ($VersionedCopies) {
         if ($builtClient) {
             $versionedClient = Join-Path $artifacts "DarkSpace-client-windows-x64-$version.zip"
             Copy-Item $clientZip $versionedClient -Force

@@ -44,8 +44,12 @@ changelog ниже сохраняются как история и не счит
 - `tools/package-build.ps1` + `tools/build-artifacts.cmd` — локальная сборка тех же Windows-архивов, что делает
   `Release Build`: тесты (Debug, чтобы не трогать Release-вывод серверов), C# Release + Godot export, `dotnet publish`
   серверов win-x64 self-contained, `--selftest`, упаковка `artifacts/DarkSpace-client-windows-x64.zip` и
-  `artifacts/DarkSpace-servers-win-x64.zip`, версионированные копии, `SHA256SUMS.txt`, `build-info.txt`;
-  `-SkipTests/-SkipClient/-SkipServers/-NoVersionedCopies/-DownloadTemplates`. `artifacts/` в `.gitignore`.
+  `artifacts/DarkSpace-servers-win-x64.zip`, `SHA256SUMS.txt`, `build-info.txt`;
+  `-SkipTests/-SkipClient/-SkipServers/-VersionedCopies/-DownloadTemplates`. `artifacts/` в `.gitignore`.
+  Версионированные копии (`*-<version>.zip`) создаются только с `-VersionedCopies` (по умолчанию в `artifacts/`
+  ровно два архива — клиент и серверы, как в GitHub-релизе). `tools/fetch-godot-templates.py` при отсутствии
+  export templates автоматически докачивает только Windows x86_64 release-шаблон (~36 МБ через HTTP Range)
+  в `%APPDATA%\Godot\export_templates\4.7.1.stable.mono`; `-DownloadTemplates` — запасной полный архив (~1.2 ГБ).
 - `.github/workflows/release.yml`: артефакты Actions разделены на `darkspace-client-windows-x64-<sha>` и
   `darkspace-servers-win-x64-<sha>` (раньше оба zip лежали в одном «клиентском» артефакте); при публикации релиза
   удаляются устаревшие `DarkSpace-*.zip` (например старый общий `DarkSpace-windows-x64.zip` в `nightly`); тег
