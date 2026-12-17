@@ -35,7 +35,7 @@ public sealed record BarOrderRequest(int ItemId, bool Takeaway);
 /// тап — назад; тап по строке/кнопке — как клик. Пока панель открыта, она перехватывает ввод и помечает события обработанными.
 /// </para>
 /// </remarks>
-public partial class BuffetOrderPanel : Control
+public partial class BuffetOrderPanel : Control, IUiHandTarget
 {
     private const float PanelX = 18f;
     private const float PanelY = 30f;
@@ -544,6 +544,25 @@ public partial class BuffetOrderPanel : Control
         {
             Select(hit);
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_isOpen || !Visible)
+        {
+            return false;
+        }
+
+        Vector2 position = PointerGestureTracker.ToLocal(this, localPosition);
+        if (_takeawayRect.HasPoint(position))
+        {
+            // «С СОБОЙ» недоступно для блюд «только здесь»: там стрелка.
+            BarMenuItem? item = BarMenu.Find(_selected);
+            return item is null || item.TakeawayAllowed;
+        }
+
+        return _hereRect.HasPoint(position) || HitTestRow(position) >= 0;
     }
 
     private int HitTestRow(Vector2 position)

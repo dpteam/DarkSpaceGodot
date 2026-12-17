@@ -36,7 +36,7 @@ namespace DarkSpace.UI.Menus;
 /// <see cref="UiPortalTransition"/>.
 /// </para>
 /// </remarks>
-public partial class PlayerEditorPanel : Control
+public partial class PlayerEditorPanel : Control, IUiHandTarget
 {
     /// <summary>Пользователь запросил закрыть панель (кнопка мышью, правый клик).</summary>
     [Signal]
@@ -2165,6 +2165,20 @@ public partial class PlayerEditorPanel : Control
             _hoverAutoRotate = overToggle;
             QueueRedrawAll();
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        UpdateHover(localPosition);
+
+        // Кнопки, строки параметров, палитра, поле HEX, 3D-студия и тумблер авто-вращения.
+        return _hoverButton != 0 || _hoverRow >= 0 || _hoverSwatch >= 0 || _hoverStudio != 0 || _hoverAutoRotate;
     }
 
     private int FindRowAt(Vector2 position)

@@ -28,7 +28,7 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// выбор с действием <see cref="StationNpcAction.Close"/> и выбор без следующего узла).
 /// </para>
 /// </remarks>
-public partial class StationDialoguePanel : Control
+public partial class StationDialoguePanel : Control, IUiHandTarget
 {
     private const float PanelX = 18f;
     private const float PanelY = 208f;
@@ -821,6 +821,18 @@ public partial class StationDialoguePanel : Control
         {
             Close();
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_isOpen || !Visible || !IsTextFullyRevealed || !TryGetVisibleChoiceCount(out _))
+        {
+            return false;
+        }
+
+        // Кликабельны только варианты ответа; «продолжить» по пустому месту — стрелка.
+        return HitTestChoice(PointerGestureTracker.ToLocal(this, localPosition)) >= 0;
     }
 
     private static Key ResolveKey(InputEventKey keyEvent)

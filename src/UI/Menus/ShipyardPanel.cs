@@ -40,7 +40,7 @@ namespace DarkSpace.UI.Menus;
 /// LB/RB, правый стик). Открытие/закрытие идёт через <see cref="UiPortalTransition"/>.
 /// </para>
 /// </remarks>
-public partial class ShipyardPanel : Control
+public partial class ShipyardPanel : Control, IUiHandTarget
 {
     /// <summary>Вкладка панели верфи.</summary>
     public enum ShipyardTab
@@ -2206,6 +2206,20 @@ public partial class ShipyardPanel : Control
             _hoverRow = row;
             QueueRedraw();
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        UpdateHover(localPosition);
+
+        // Вкладки, строки каталога/гаража, «Закрыть» и 3D-превью (его можно вращать мышью).
+        return _hoverClose || _hoverTab >= 0 || _hoverRow >= 0 || GetPreviewFrameRect().HasPoint(localPosition);
     }
 
     private int FindRowAt(Vector2 position)

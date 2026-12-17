@@ -35,7 +35,7 @@ namespace DarkSpace.UI.Guide;
 /// закрыть путеводитель.
 /// </para>
 /// </remarks>
-public partial class GuidePanel : Control
+public partial class GuidePanel : Control, IUiHandTarget
 {
     private enum GuideMode
     {
@@ -741,6 +741,24 @@ public partial class GuidePanel : Control
             _promptHover = hover;
             QueueRedraw();
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        if (_mode == GuideMode.Article)
+        {
+            // В статье кликабельна только кнопка предзаказа у тизера; текст и прокрутка — нет.
+            return _currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
+                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(localPosition);
+        }
+
+        return TryHitSection(localPosition, out _) || TryHitEntry(localPosition, out _);
     }
 
     private bool TryHitSection(Vector2 position, out int index)

@@ -4,6 +4,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Menus;
+using DarkSpace.UI.Widgets;
 using Godot;
 using GodotInput = Godot.Input;
 
@@ -122,6 +123,9 @@ public partial class Controls : Node
         _headless = string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase)
             || OS.HasFeature("headless");
         _asciiFallback = !_headless && !GamepadLayouts.FallbackFontSupportsPsGlyphs();
+
+        // Единая политика курсора: «рука» на всех кнопках/кликабельных элементах, стрелка на disabled.
+        UiCursor.Install(this);
         InputBindings.RegisterAll(_settings);
         GodotInput.JoyConnectionChanged += OnJoyConnectionChanged;
         UpdateHintDevice(raiseEvent: false);

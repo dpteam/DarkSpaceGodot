@@ -33,7 +33,7 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// (<see cref="_Input"/>) и помечает его обработанным.
 /// </para>
 /// </remarks>
-public partial class StationMissionBoardPanel : Control
+public partial class StationMissionBoardPanel : Control, IUiHandTarget
 {
     private const float PanelX = 18f;
     private const float PanelY = 10f;
@@ -1048,6 +1048,18 @@ public partial class StationMissionBoardPanel : Control
         // (раньше требовался повторный клик по уже выбранной карточке).
         Select(hit);
         Confirm();
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_isOpen || !Visible)
+        {
+            return false;
+        }
+
+        // Карточка контракта — единственный кликабельный элемент доски; шапка и футер — стрелка.
+        return HitTestCard(PointerGestureTracker.ToLocal(this, localPosition)) >= 0;
     }
 
     private int HitTestCard(Vector2 position)

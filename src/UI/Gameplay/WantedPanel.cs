@@ -29,7 +29,7 @@ namespace DarkSpace.UI.Gameplay;
 /// <c>Esc/B</c> — закрыть (или отменить подтверждение). Мышь работает наведением и кликом.
 /// </para>
 /// </remarks>
-public partial class WantedPanel : Control
+public partial class WantedPanel : Control, IUiHandTarget
 {
     private const float PanelMarginX = 20f;
     private const float PanelMarginY = 14f;
@@ -864,6 +864,23 @@ public partial class WantedPanel : Control
     {
         Rect2 yes = GetConfirmYesRect();
         return new Rect2(yes.Position.X + yes.Size.X + 12f, yes.Position.Y, yes.Size.X, yes.Size.Y);
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!IsOpen || !Visible)
+        {
+            return false;
+        }
+
+        if (_confirming)
+        {
+            return GetConfirmYesRect().Grow(4f).HasPoint(localPosition)
+                || GetConfirmNoRect().Grow(4f).HasPoint(localPosition);
+        }
+
+        return HitTestRow(localPosition) >= 0;
     }
 
     private int HitTestRow(Vector2 position)

@@ -8,6 +8,10 @@ Android-порта: единая чистая модель хит-зон/про�
 `SettingsPanel*`, `MainMenu*`, `MenuCosmosView`, `PlayerEditor*`, `StationHubView*`,
 `SystemFlightView*`, `SurfaceWorldView`, сеть и ядро симуляции не изменялись.
 
+**Форма указателя:** с 2026-12-17 «рука» на кнопках и кликабельных строках выдаётся
+централизованно — см. [`docs/ui-cursor.md`](ui-cursor.md) (`CursorPolicy`, `UiCursorRouter`,
+`IUiHandTarget`). Этот документ про хит-зоны и жесты, тот — про форму курсора.
+
 ---
 
 ## 1. Что было найдено и исправлено

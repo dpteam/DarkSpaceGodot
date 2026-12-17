@@ -80,7 +80,7 @@ public enum PauseLeaveKind
 /// их при закрытии, поэтому полётный ввод остаётся заблокированным и в подпанелях.
 /// </para>
 /// </remarks>
-public partial class PauseMenuPanel : Control
+public partial class PauseMenuPanel : Control, IUiHandTarget
 {
     private const string SettingsPanelScene = "res://src/UI/Menus/SettingsPanel.tscn";
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
@@ -949,6 +949,24 @@ public partial class PauseMenuPanel : Control
         }
 
         return -1;
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible || SubpanelOpen || _confirmPending || _slots is { IsOpen: true })
+        {
+            return false;
+        }
+
+        if (_confirming)
+        {
+            // В подтверждении интерактивны только две кнопки, остальное — текст.
+            return GetConfirmRect(true).Grow(4f).HasPoint(localPosition)
+                || GetConfirmRect(false).Grow(4f).HasPoint(localPosition);
+        }
+
+        return HitTestItem(localPosition) >= 0;
     }
 
     private void MoveSelection(int delta)

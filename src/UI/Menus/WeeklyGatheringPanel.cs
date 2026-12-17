@@ -21,7 +21,7 @@ namespace DarkSpace.UI.Menus;
 /// геймпада (назад) маршрутизирует хост — <c>MainMenu</c>; мышь (клик по кнопке «Закрыть» или
 /// правый клик) обрабатывается в <c>_GuiInput</c> и поднимает <see cref="CloseRequested"/>.
 /// </remarks>
-public partial class WeeklyGatheringPanel : Control
+public partial class WeeklyGatheringPanel : Control, IUiHandTarget
 {
     /// <summary>Пользователь запросил закрыть панель (кнопка мышью, правый клик).</summary>
     [Signal]
@@ -196,6 +196,18 @@ public partial class WeeklyGatheringPanel : Control
         return touch
             ? rect.ExpandToTouch().HasPoint(position)
             : rect.Grow(4f).HasPoint(position);
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        // В «Сходке» кликабельна только кнопка закрытия, остальное — текст приглашения.
+        return IsOnCloseButton(localPosition, touch: false);
     }
 
     /// <inheritdoc />
