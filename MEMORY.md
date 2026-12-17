@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **4076 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
+- Последняя локальная проверка: **4112 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.2.2**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,14 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### TTS в игре Phase 1 — 2026-12-17
+
+- **`248e7e2`:** `TtsService` (системный TTS Godot RU/EN/LT/PL + процедурный `SpeechSynth` → `AudioStreamWav`
+  на шине `Voice` + инопланетный режим через `AlienTtsSpeech`), `TtsAnnouncementQueue` (Critical/Important/Flavor,
+  кулдауны 2/6/20 с, дедуп, «только важное», отсечение в посадке/перегрузке), `SubtitleOverlay` (2 строки RU +
+  alien-оригинал, скрытие в паузе/модалках/фото/интерьере), вкладка «ГОЛОС» в настройках (режим/язык/голос/
+  громкость/rate/pitch/субтитры), фолбэк на процедурный голос; `docs/tts-integration.md`; 33 теста (96 кейсов).
 
 #### Взаимодействие с NPC Phase 0 — 2026-12-17
 
