@@ -31,7 +31,7 @@ DarkSpaceGodot/
 ├── docs/                   # исследования, планы, спецификации, скриншоты; индекс — docs/README.md
 ├── servers/                # DarkSpace.Servers — мастер + relay (.NET 8)
 ├── tests/
-│   ├── UnitTests/          # 5680 unit-теста (xUnit)
+│   ├── UnitTests/          # 5763 unit-теста (xUnit)
 │   └── IntegrationTests/   # 44 интеграционных теста
 └── tools/                  # open-editor.cmd, run-game.cmd, build-and-test.cmd, run-servers.cmd
 ```
