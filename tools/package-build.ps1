@@ -29,6 +29,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
@@ -93,15 +94,26 @@ function Ensure-ExportTemplates([string]$godotVersion) {
 
     Write-Step "Downloading Godot $godotVersion .NET export templates (~1 GB, once)..."
     $temp = Join-Path $env:TEMP "darkspace-templates"
+    if (Test-Path $temp) { Remove-Item $temp -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $temp | Out-Null
-    $tpz = Join-Path $temp "templates.tpz"
     $zip = Join-Path $temp "templates.zip"
-    $url = "https://github.com/godotengine/godot/releases/download/$godotVersion-stable/Godot_v$godotVersion-stable_mono_export_templates.tpz"
-    Invoke-WebRequest -Uri $url -OutFile $tpz
-    Copy-Item $tpz $zip -Force
+    $url = "https://github.com/godotengine/godot/releases/download/${godotVersion}-stable/Godot_v${godotVersion}-stable_mono_export_templates.tpz"
+    $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($curl) {
+        & $curl.Source -L --fail --retry 3 -o $zip $url
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { Fail "Failed to download export templates from $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $zip
+    }
     $extract = Join-Path $temp "extract"
-    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-    Expand-Archive -Path $zip -DestinationPath $extract -Force
+    New-Item -ItemType Directory -Force -Path $extract | Out-Null
+    $tar = Get-Command "tar.exe" -ErrorAction SilentlyContinue
+    if ($tar) {
+        & $tar.Source -xf $zip -C $extract
+        if ($LASTEXITCODE -ne 0) { Fail "Failed to extract export templates." }
+    } else {
+        Expand-Archive -Path $zip -DestinationPath $extract -Force
+    }
     New-Item -ItemType Directory -Force -Path $templateDir | Out-Null
     Copy-Item -Path (Join-Path $extract "templates/*") -Destination $templateDir -Recurse -Force
     Remove-Item $temp -Recurse -Force
