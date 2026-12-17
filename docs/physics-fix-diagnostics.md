@@ -158,8 +158,8 @@ Vector3 eye = (up * EyeOffset) + (basis.X * jitter.X) + (basis.Y * jitter.Y);
 
 Запуск (пример):
 ```
-Godot_v4.7.2-stable_mono_win64_console.exe --headless --path . --fixed-fps 60 res://zz_diagf_probe.tscn
-Godot_v4.7.2-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . res://zz_diagf_probe.tscn   # реальный RDP
+Godot_v4.7.1-stable_mono_win64_console.exe --headless --path . --fixed-fps 60 res://zz_diagf_probe.tscn
+Godot_v4.7.1-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . res://zz_diagf_probe.tscn   # реальный RDP
 ```
 Сценарии: `maneuver` (6 с: 0.5–2.0 Shift; 2.0–3.5 W; 4.0–4.5 D; 5.0 импульс мыши dx=20), `cruise` (24 с: 0.3–2.2 W — разворот ~180°; 2.4–14.4 Shift; 14.6 X; 15.0+ Shift, суперкруиз с ~14.7 с). Метрики: типа `ticks[i] = floor((acc+delta)/FixedDelta)` по логу `delta`; шаг ориентации (угол между `forward` кадров, °); шаг относительной позиции тел (SU); «дрожь» = проекция `origin − 0.002·up` на `basis.X/basis.Y`; доля кадров с нулевым изменением позы.
 

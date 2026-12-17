@@ -183,7 +183,7 @@ PTP данные:           u32 size | payload[size]
 
 ## 7. Оценка вариантов ENet для Dark Space
 
-Условия Dark Space: Godot 4.7.2 .NET (C# 12, `net8.0`), Core без Godot, в `src/Core/Network`
+Условия Dark Space: Godot 4.7.1 .NET (C# 12, `net8.0`), Core без Godot, в `src/Core/Network`
 уже есть `IMessageTransport`, `NetworkMessage`, `GameClient/GameServer`, `LoopbackTransport`;
 план (`docs/friendslop-plan.md`) — `ENetMultiplayerPeer` + `SceneMultiplayer.SendBytes()` /
 `PeerPacket`, адаптер `MultiplayerPeer ↔ IMessageTransport`.
@@ -285,7 +285,7 @@ PTP данные:           u32 size | payload[size]
 
 1. **Interop Godot ENet ↔ C#-порт AdHoc не проверялся.** AdHoc тестировал порт против самого
    себя и C-ENet из PPSSPP. До начала стройки релея — smoke-тест Godot-клиента против
-   `EnetHost` (и наоборот). Следить за версией ENet в Godot 4.7.2 и параметрами handshake.
+   `EnetHost` (и наоборот). Следить за версией ENet в Godot 4.7.1 и параметрами handshake.
 2. **IPv4-only и отсутствие IPv6** в C#-порте; при DNS с AAAA-записью клиент может уйти в
    недоступный IPv6. Держать A-only или дописать dual-stack.
 3. **Безопасность.** ENet не шифрует и не аутентифицирует; порт AdHoc не имеет rate-limit и

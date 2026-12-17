@@ -88,7 +88,7 @@ if (planet is not null)
 
 После перехода полёта на `ProceduralPlanetView` дублирование `CreatePlanetMaterial` в `SystemFlightView` можно убрать: карта шейдеров и параметры уже собраны в `ProceduralPlanetView.CreateSurfaceMaterial`. Ограничение: helper рассчитан на сферу с `Scale = R` в начале координат узла (`normalize(object_pos)`), т.е. не на неоднородно масштабированный эллипсоид.
 
-## 5. Производительность (Godot 4.7.2, Compatibility → ANGLE, RTX 2060 SUPER, окно 1280×960)
+## 5. Производительность (Godot 4.7.1, Compatibility → ANGLE, RTX 2060 SUPER, окно 1280×960)
 
 | Прогон | Среднее время кадра (vsync off, 60 кадров) | Draw calls |
 |---|---|---|

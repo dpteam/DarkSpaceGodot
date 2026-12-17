@@ -2,7 +2,7 @@
 
 **Дата:** 2026-12-15
 **Статус:** research/design-only; sibling-проекты (`DPTDOOM2`, `DPTDOOM2D`, `AdHoc`) только читались, их файлы не менялись. Этот документ — единственный созданный файл.
-**Задача:** разобрать мультиплеерную архитектуру соседних проектов (мастер-сервер, relay, клиент-серверный неткод), оценить переиспользуемость и предложить конкретный blueprint для Dark Space (Godot 4.7.2 .NET / C# 12 / net8.0, listen-server + детерминированный `Core`, ENet/UDP, 2–4 друга, один общий корабль, Windows, без платных сервисов).
+**Задача:** разобрать мультиплеерную архитектуру соседних проектов (мастер-сервер, relay, клиент-серверный неткод), оценить переиспользуемость и предложить конкретный blueprint для Dark Space (Godot 4.7.1 .NET / C# 12 / net8.0, listen-server + детерминированный `Core`, ENet/UDP, 2–4 друга, один общий корабль, Windows, без платных сервисов).
 
 **Связанные документы Dark Space:** `docs/friendslop-runs-tech.md` (основной план ENet listen-server, `NetSnapshot`, каналы, фазы), `docs/friendslop-runs-catalog.md`, `docs/friendslop-runs-roles-loop.md`, `docs/simulation-replay.md`, `AGENT.md`, `MEMORY.md`.
 

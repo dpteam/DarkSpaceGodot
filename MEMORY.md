@@ -1037,7 +1037,7 @@ changelog ниже сохраняются как история и не счит
   с лором и четвёртой стеной. Кнопка «Путеводитель» в главном меню, клавиши `H`/`F1` в меню и полёте.
   В полёте при открытии модалок сбрасывается «залипшая» тяга и чинится закрытие по Esc
   (`_ignoreEscapeUntilRelease`). 18 тестовых методов `GuideCatalogTests`.
-- **Релизные сборки:** `.github/workflows/release.yml` экспортирует Windows x64 (Godot 4.7.2 .NET +
+- **Релизные сборки:** `.github/workflows/release.yml` экспортирует Windows x64 (Godot 4.7.1 .NET +
   export templates), пакует `DarkSpace-windows-x64.zip` и обновляет GitHub Release `nightly`
   (теги `v*` — версионированные релизы), плюс artifact `darkspace-windows-x64-<sha>`.
   Добавлены `export_presets.cfg`, `tools/RELEASE-README.txt`; `export_presets.cfg` больше не в `.gitignore`.
@@ -1203,7 +1203,7 @@ changelog ниже сохраняются как история и не счит
   ручной запуск и таймауты. C#-артефакт не является самостоятельным экспортом игры.
 - Учтён фактический путь игровой DLL в Godot SDK и предварительная C#-сборка на новом runner.
 - Локально: Release build — 0 ошибок/предупреждений; 237 unit + 13 integration тестов пройдены.
-  Godot 4.7.2 .NET headless smoke главного меню — без ошибок (Windows, compatibility).
+  Godot 4.7.1 .NET headless smoke главного меню — без ошибок (Windows, compatibility).
   Linux job и загрузку artifacts подтвердит только запуск в GitHub Actions.
 
 #### Добавлено
@@ -1216,7 +1216,7 @@ changelog ниже сохраняются как история и не счит
 - Инициализирован Git-репозиторий.
 
 - **2026-10-09** — **Этап 1 (Фундамент)** выполнен:
-  - Настроен проект Godot 4.7.2 (.NET) со сборкой C# (`project.godot`, `DarkSpace.csproj`, `icon.svg`).
+  - Настроен проект Godot 4.7.1 (.NET) со сборкой C# (`project.godot`, `DarkSpace.csproj`, `icon.svg`).
   - Выделено чистое ядро в отдельную библиотеку **`DarkSpace.Core`** (`net8.0`, без зависимости от Godot).
   - Базовые структуры данных: `GalaxyData`, `StarSystemData`, `PlanetData`, `ShipData`, перечисления (`Enums.cs`).
   - Детерминированный PRNG `DeterministicRandom` (SplitMix64) и утилита смешивания сидов `SeedHelper` (FNV-1a + SplitMix64).
@@ -1333,8 +1333,8 @@ changelog ниже сохраняются как история и не счит
   - Тесты: **215 unit** и **13 интеграционных** — без изменений (логика та же), но проверены сцены и рендер (первое лицо, пыль, сканер).
 
 #### Изменено
-- **2026-10-09** — Скачана и подключена официальная сборка **Godot 4.7.2 (.NET/Mono)** (`__Tools/Godot_v4.7.2-stable_mono_win64`). Стандартная Steam-сборка 4.7.2 не поддерживает C# и не используется для разработки.
-- **2026-10-09** — `GodotSharp` 4.7.2 нацелен на **net8.0**, поэтому требование ТЗ (.NET 8) соблюдено. Локально установлен .NET SDK 9.0.311 (собирает `net8.0` при наличии рантайма / roll-forward).
+- **2026-10-09** — Скачана и подключена официальная сборка **Godot 4.7.1 (.NET/Mono)** (`__Tools/Godot_v4.7.1-stable_mono_win64`). Стандартная Steam-сборка 4.7.1 не поддерживает C# и не используется для разработки.
+- **2026-10-09** — `GodotSharp` 4.7.1 нацелен на **net8.0**, поэтому требование ТЗ (.NET 8) соблюдено. Локально установлен .NET SDK 9.0.311 (собирает `net8.0` при наличии рантайма / roll-forward).
 
 #### Удалено
 - _(пока пусто)_
@@ -1357,7 +1357,7 @@ changelog ниже сохраняются как история и не счит
 
 ### ENV-001 — Краш Forward+ (Vulkan) под RDP
 
-**Симптом:** Godot 4.7.2 (.NET) падает при запуске редактора/игры с дефолтным рендером
+**Симптом:** Godot 4.7.1 (.NET) падает при запуске редактора/игры с дефолтным рендером
 Forward+ (Vulkan). В журнале Windows — `Application Error`, faulting module `nvcuda64.dll`
 (драйвер NVIDIA), код `0xc0000005` (access violation). Остаются crash-дампы в
 `%LOCALAPPDATA%\CrashDumps`.

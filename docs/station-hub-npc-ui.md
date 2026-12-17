@@ -333,7 +333,7 @@ void OnBoardingRequested()
 | Проверка | Результат |
 |---|---|
 | `dotnet build DarkSpace.sln -v q` | **0 предупреждений / 0 ошибок** (после того как параллельные агенты стабилизировали `src/Core` и `tests`; в процессе работы сборка решения временно падала из-за чужих незавершённых правок `src/Core/Simulation/WorldSimulation.AutoNav.cs`, `src/Core/Network/GameServer.cs`, `tests/UnitTests/zz_fsB_ProbeTests.cs` и временной папки `zz_audioA_core/` в корне — к моим файлам отношения не имеет). |
-| Автономная сборка `src/UI/Gameplay/Hub/*.cs` + `RunUiFormat.cs` против `GodotSharp 4.7.2` и `DarkSpace.Core.dll` | 0 предупреждений / 0 ошибок. |
+| Автономная сборка `src/UI/Gameplay/Hub/*.cs` + `RunUiFormat.cs` против `GodotSharp 4.7.1` и `DarkSpace.Core.dll` | 0 предупреждений / 0 ошибок. |
 | Консольная проверка `StationNpcCatalog.Validate()` (сиды `0, 1, 42, 0xDEADBEEFCAFE` × `Desert/GasGiant/Oceanic`, `systemIndex=1, runIndex=2`) | 0 ошибок на всех 12 комбинациях; 7 NPC; 4–6 узлов; все ветки достижимы, выход есть из каждого узла. |
 | Детерминизм (тот же сид дважды) | Имена, узлы, слухи и портреты совпадают; разные сиды дают разные имена/слухи (`У Архитектора отпуск…` vs `«Каскадёр» садится сам…`). |
 | Алиасы `Find("traveler") → passenger`, `Find("confessor") → preacher`, `Find(null) → null` | Подтверждено. |

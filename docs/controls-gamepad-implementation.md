@@ -236,7 +236,7 @@ PS-подсказки на позиционный ASCII-fallback `[A] [B] [X] [Y
   `InputBindingTableTests`, `ContextResolverTests`, `FlightInputMathTests`, `HoldTrackerTests`,
   `PaletteModelTests`, `ControlsSettingsTests`, `PromptFormatterTests`; обновлён `GuideCatalogTests` — 136/136).
 - `dotnet test tests/IntegrationTests/IntegrationTests.csproj` — **15/15**.
-- Headless smoke (`Godot_v4.7.2-stable_mono_win64 --headless --quit-after 90..120`):
+- Headless smoke (`Godot_v4.7.1-stable_mono_win64 --headless --quit-after 90..120`):
   `MainMenu.tscn`, `SystemFlightView.tscn`, `StationHubView.tscn` — без ошибок/исключений.
 - Временный harness (`ZzInpHarness`, синтетика через `Input.ParseInputEvent` + `InputEventKey/Button/Motion`,
   удалён после проверки; пользовательский `settings.json` восстановлен из резервной копии):

@@ -105,7 +105,7 @@
 | `StarSystemView` (`src/Gameplay/Universe/StarSystemView.cs:135-196`) | Сферы звёзд/планет, орбиты, маркеры | `SphereMesh`, `StandardMaterial3D` | В основном потоке не участвует (заменён оверлеем `SystemMapOverlay`) |
 | `MainMenu` / `StarSystemView.tscn` | Фон меню — `planet_background.gdshader` (2D) | `ShaderMaterial` | Эталон процедурной планеты |
 | `Ps1Overlay` (`src/UI/Overlays/Ps1Overlay.cs`) | Постобработка: `pixel_size = 2` (эффективно 320×240), `color_levels = 14`, дизеринг, скан-линии, виньетка | `canvas_item` + `hint_screen_texture` | Весь 3D-мир (включая будущую жизнь) проходит через пикселизацию ×2 |
-| `ArrayMesh` / `SurfaceTool` / `MultiMesh` (кроме пыли) | — | **в `src/` отсутствуют** | Кастомная генерация мешей в рантайме — с чистого листа; API Godot 4.7.2 штатный для Compatibility |
+| `ArrayMesh` / `SurfaceTool` / `MultiMesh` (кроме пыли) | — | **в `src/` отсутствуют** | Кастомная генерация мешей в рантайме — с чистого листа; API Godot 4.7.1 штатный для Compatibility |
 | Внешние 3D-модели/текстуры | — | **отсутствуют** (`assets/` — только шейдеры, шрифт Archi16, `icon.svg`) | `AGENT.md` §4.1: никаких хардкодных ассетов; всё процедурное |
 
 ### 1.3. Шейдер-only прототипы «жизни» и сцен (не интегрированы)

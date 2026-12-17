@@ -625,7 +625,7 @@ public sealed record PlanetTerrainParams(
   необходимости — плавное «всплытие»/geomorphing по `lodBlend` в вершинном шейдере (позже, если поппинг
   будет заметен).
 
-### 4.3. Бюджеты и реальность под Godot 4.7.2 Compatibility / ANGLE / RDP
+### 4.3. Бюджеты и реальность под Godot 4.7.1 Compatibility / ANGLE / RDP
 
 - **Бюджет кадра:** 60 FPS @ 640×480, gl_compatibility (RDP): без compute-шейдеров, без тяжёлых
   фрагментных шумов на весь экран; шейдер чанка — простой unshaded/lambert с vertex color + 1–2

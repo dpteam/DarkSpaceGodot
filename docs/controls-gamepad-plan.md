@@ -276,7 +276,7 @@ foreach (InputAction action in Enum.GetValues<InputAction>())
 - регистрация в `_EnterTree` autoload'а происходит до `_Ready` основной сцены, т.е. к моменту первого ввода действия уже есть.
 
 **Встроенные `ui_*`:** не дублируем и не ломаем (на них висят `Control`-фокус `MainMenu`/`SettingsPanel`). В `ControlsAutoload` при старте:
-- проверяем, что встроенные `ui_up/down/left/right/accept/cancel` существуют, и (при необходимости, проверив на 4.7.2) досыпаем в них D-pad/левый стик/A/B; понижаем deadzone стика у `ui_*` до 0.25 (`InputMap.ActionSetDeadzone("ui_up", 0.25f)` и т.д.);
+- проверяем, что встроенные `ui_up/down/left/right/accept/cancel` существуют, и (при необходимости, проверив на 4.7.1) досыпаем в них D-pad/левый стик/A/B; понижаем deadzone стика у `ui_*` до 0.25 (`InputMap.ActionSetDeadzone("ui_up", 0.25f)` и т.д.);
 - синхронизируем наши `ui_confirm`/`ui_back` с теми же физическими событиями, что `ui_accept`/`ui_cancel`, чтобы `Control`-экраны и саморисованные панели вели себя одинаково.
 
 **Формат `Binding` (Core):**
@@ -372,14 +372,14 @@ public static class Controls  // доступ к autoload'у
 
 ## 3. Поддержка геймпада
 
-### 3.1. Модель ввода Godot 4.7.2 (.NET)
+### 3.1. Модель ввода Godot 4.7.1 (.NET)
 
 - **Действия и события.** `InputMap.AddAction`, `InputMap.ActionAddEvent`, `InputMap.ActionSetDeadzone`; `Input.IsActionPressed/Pressed/JustPressed`, `Input.GetVector`, `Input.GetAxis`, `Input.GetJoyAxis(device, JoyAxis)`. Для полёта/станции используем действия (не сырые оси), чтобы переназначение и подсказки работали автоматически; `Input.GetJoyAxis` — только для отладки/калибровки.
 - **Кнопки (`JoyButton`, C#):** `A=0`, `B=1`, `X=2`, `Y=3`, `Back=4`, `Guide=5`, `Start=6`, `LeftStick=7`, `RightStick=8`, `LeftShoulder=9`, `RightShoulder=10`, `DpadUp=11`, `DpadDown=12`, `DpadLeft=13`, `DpadRight=14`.
 - **Оси (`JoyAxis`, C#):** `LeftX=0`, `LeftY=1`, `RightX=2`, `RightY=3`, `TriggerLeft=4`, `TriggerRight=5`.
 - **Триггеры.** В Godot 4 значение `TriggerLeft/TriggerRight` зависит от платформы/драйвера (обычно 0…1, встречается −1…1). В `Binding` триггер — ось с `Direction=+1` и `AxisDeadzone=0.25`; адаптер приводит значение к `max(0, v)` (после проверки на целевом билде) и не использует «магические» пороги — только константы `BindingTable.TriggerDeadzone`, `TriggerReleasedEpsilon`.
 - **Стики.** `InputEventJoypadMotion` с `Axis` и `AxisValue`; действие-ось задаётся двумя событиями (`Direction=+1` и `−1` с `AxisValue=±1`). Для векторного движения — `Input.GetVector("move_left","move_right","move_forward","move_back")` (круглая мёртвая зона внутри Godot) либо ручное смешивание в `FlightInputMath` для полёта.
-- **Встроенные `ui_*`.** В Godot 4 включают `Enter/KP Enter/Space/A` и `Esc/B`, D-pad и левый стик; на 4.7.2 проверить фактический состав (`InputMap.ActionGetEvents("ui_up")`) и при необходимости досыпать; deadzone понизить до 0.25.
+- **Встроенные `ui_*`.** В Godot 4 включают `Enter/KP Enter/Space/A` и `Esc/B`, D-pad и левый стик; на 4.7.1 проверить фактический состав (`InputMap.ActionGetEvents("ui_up")`) и при необходимости досыпать; deadzone понизить до 0.25.
 - **SDL-маппинг.** Godot 4 использует встроенную базу SDL `gamecontrollerdb`; отдельных проектных настроек маппинга нет. Для стандартных Xbox/XInput, DualShock 4/DualSense, Nintendo Pro раскладка определяется автоматически; для экзотики — либо `SDL_GAMECONTROLLERCONFIG` в окружении (вне игры), либо будущий экран калибровки (Phase 4), либо `InputEventJoypadButton`-fallback. В план не закладываем зависимость от Steam Input.
 - **Headless/CI.** В headless физического пада нет: `Input.GetConnectedJoypads()` пуст, но `Input.ParseInputEvent(new InputEventJoypadButton { … })` и `InputEventJoypadMotion { … }` обновляют состояние действий. Нюанс: обновляет ли `ParseInputEvent` именно `Input.GetJoyAxis`/`GetVector` без устройства — проверить маленьким headless-пробником в начале Phase 2; если нет — `InputRouter` для синтетики отслеживает оси из событий `_Input` (и это всё равно полезно для будущей калибровки). В `Control`-экранах для синтетики использовать `ui_accept`/`ui_cancel`-события.
 

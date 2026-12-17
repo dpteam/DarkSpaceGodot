@@ -3,7 +3,7 @@
 **Дата:** 2026-12-15
 **Статус:** brainstorm / design-only. Код, тесты, конфиги, существующие документы и README/MEMORY/ROADMAP не изменялись; создан только этот файл.
 **Фокус:** войсчат, текстово-социальный UX, сообщество и мета-удержание, «социальное» в одиночной игре. Каталоги активностей и бедствий/сюжета ведутся параллельными агентами и здесь не дублируются; праздники упоминаются только на уровне социального слоя (без описания секретных сюрпризов).
-**Опора:** `AGENT.md`, `ROADMAP.md`, `README.md`, `docs/friendslop-plan.md`, `docs/friendslop-runs-roles-loop.md`, `docs/friendslop-runs-tech.md`, `docs/multiplayer-design.md`, `docs/multiplayer-core-net.md`, `docs/multiplayer-servers.md`, `docs/multiplayer-ui-integration.md`, `docs/audio-architecture.md`, `docs/audio-implementation.md`, `docs/controls-gamepad-implementation.md`, `docs/gameplay-audit.md`, `docs/ref-holidays-dpt-social.md`, `docs/inventory-survival-plan.md`, `src/Core/Network/Net/**` (read-only), `GodotSharp.xml` 4.7.2 (read-only).
+**Опора:** `AGENT.md`, `ROADMAP.md`, `README.md`, `docs/friendslop-plan.md`, `docs/friendslop-runs-roles-loop.md`, `docs/friendslop-runs-tech.md`, `docs/multiplayer-design.md`, `docs/multiplayer-core-net.md`, `docs/multiplayer-servers.md`, `docs/multiplayer-ui-integration.md`, `docs/audio-architecture.md`, `docs/audio-implementation.md`, `docs/controls-gamepad-implementation.md`, `docs/gameplay-audit.md`, `docs/ref-holidays-dpt-social.md`, `docs/inventory-survival-plan.md`, `src/Core/Network/Net/**` (read-only), `GodotSharp.xml` 4.7.1 (read-only).
 
 ---
 
@@ -46,9 +46,9 @@
 | **V3. Opus + VOX/proximity** | Opus 16–24 кбит/с, VAD с калибровкой для локального/станционного канала, proximity на станции/поверхности (когда появятся аватары/хаб), радио-эффекты, ducking | M/L | после V2 и появления общего хаба | Opus не хуже μ-law по задержке/CPU в замерах; VOX не срабатывает на шум; proximity имеет смысл в игре |
 | **V4. Steam/EOS Voice** | Нативный голос платформы, друзья/инвайты, zero-config NAT | L | вместе с Steam/EOS | Голос работает без собственного UDP-релея; наш протокол не переписан |
 
-### 1.3. Захват микрофона в Godot 4.7.2 .NET: что реально есть
+### 1.3. Захват микрофона в Godot 4.7.1 .NET: что реально есть
 
-Проверено по `GodotSharp.xml` 4.7.2 (read-only):
+Проверено по `GodotSharp.xml` 4.7.1 (read-only):
 
 - **`AudioStreamMicrophone`** — используется в `AudioStreamPlayer`; играет микрофон в реальном времени; документация прямо говорит применять совместно с `AudioEffectCapture`. **Обязательно** `ProjectSettings.audio/driver/enable_input = true`; иначе ввода не будет. Сейчас секции `[audio]` в `project.godot` нет — при реализации войса это отдельное осознанное изменение конфига (и потенциальный запрос разрешения Windows на микрофон).
 - **`AudioEffectCapture`** — кольцевой буфер; `GetBuffer(frames)` возвращает `Vector2[]` (стерео, float32 PCM −1..1), `GetFramesAvailable()`, `GetBufferLengthFrames()`, `GetDiscardedFrames()`, `ClearBuffer()`; `BufferLength` 0.01–10 с. При захвате с микрофона формат — **стерео 32-bit float**, частота — частота микшера (обычно 44 100 или 48 000 Гц; проверять `AudioServer.GetMixRate()` / `GetInputMixRate()`).
@@ -212,7 +212,7 @@ AudioStreamMicrophone (шина MicCapture, не слышна в Master)
 | **V-06** | **Индикаторы говорящего** | Кольцо/полоска/иконка микрофона у ника, бейдж канала, «вы в эфире» у PTT, значки mute/deafen, звук входа в канал | S | `CrewOverlay` 640×480; данные presence по TCP; не перекрывать чат/панели |
 | **V-07** | **Процедурный радио-фильтр и beeps** | HPF ~300 Гц + LPF ~3,4 кГц + мягкий клип, squelch, «roger beep», «приём»; голос звучит как рация PS1, а не как телефон | S/M | Шина `Voice`/эффекты `AudioDirector`; beeps — процедурные `AudioStreamWav`; без внешних файлов |
 | **V-08** | **Шина `Voice`, ducking и приоритет** | Новая шина/группа `Voice`; при речи экипажа `Flight/Space/Biome/Menu` тихо проседают на 3–6 дБ; `UI` и `Voice` не дакаются; `EMERGENCY` может дакать сильнее | S/M | `AudioTypes`/`AudioMixMath`/`AudioDirector`/`GameSettings`/`SettingsPanel`; старые настройки совместимы; golden не затронут |
-| **V-09** | **Тест микрофона и выбор устройства** | Список устройств ввода, индикатор уровня, калибровка порога, кнопка «прослушать себя», выбор устройства вывода | S/M | `AudioServer.GetInputDeviceList/SetInputDevice` (проверить API 4.7.2 при реализации); только при `enable_input` |
+| **V-09** | **Тест микрофона и выбор устройства** | Список устройств ввода, индикатор уровня, калибровка порога, кнопка «прослушать себя», выбор устройства вывода | S/M | `AudioServer.GetInputDeviceList/SetInputDevice` (проверить API 4.7.1 при реализации); только при `enable_input` |
 | **V-10** | **Локальный blocklist и «мьют навсегда»** | Личный список заблокированных: не слышать, не видеть пинги/быстрый чат; отдельно «мьют на сессию» | S | `user://social.json`; UI в оверлее/лобби; не синхронизируется с сервером |
 | **V-11** | **Opt-in микрофон и защита от «горячего» микрофона** | Голос выключен по умолчанию; явный индикатор; PTT сбрасывается при потере фокуса/открытии меню/чата; никакой записи | S | В `VoiceSession`/`Controls`; тест на focus-out и `FlightModal` |
 | **V-12** | **Реконнект голоса** | При обрыве UDP/relay — «Радио переподключается…», fade, backoff 1/2/4 с, PTT заблокирован до готовности; при выходе из комнаты — полный стоп | M | V-01/V-02; `NetSession` сейчас без reconnect игры — голос не должен переживать закрытую комнату |

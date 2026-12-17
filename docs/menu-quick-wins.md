@@ -66,7 +66,7 @@
 - `dotnet build DarkSpace.sln -v q` — 0 предупреждений, 0 ошибок.
 - `dotnet test tests/UnitTests/UnitTests.csproj` — **1405/1405**.
 - `dotnet test tests/IntegrationTests/IntegrationTests.csproj` — **31/31**.
-- Headless smoke (Godot 4.7.2 mono console, `--headless --path <worktree> --quit-after 120`) — exit 0,
+- Headless smoke (Godot 4.7.1 mono console, `--headless --path <worktree> --quit-after 120`) — exit 0,
   `MainMenu` загружено, `AudioDirector`/`MenuCosmosView` без ошибок.
 - Оконный прогон (Compatibility/ANGLE → D3D11, `--fixed-fps 30`, 640×480 логических) временным
   `zz_menu_probe*` проверял: версия в углу, кнопку «Что нового», открытие/закрытие панели с возвратом

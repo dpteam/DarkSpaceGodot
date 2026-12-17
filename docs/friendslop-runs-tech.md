@@ -11,7 +11,7 @@
 ## 0. TL;DR — ключевое архитектурное решение
 
 1. **Listen-server (хост = сервер + игрок), без lockstep и без выделенного сервера в MVP.** Один из друзей запускает игру, его процесс владеет авторитарной симуляцией (`RunSimulation` поверх существующего `WorldSimulation`), локальный игрок ходит в неё через in-process loopback, остальные 1–3 клиента подключаются по сети, шлют команды и рендерят снапшоты. Хост ушёл — рейс окончен (без host migration).
-2. **Транспорт — `ENetMultiplayerPeer` + `SceneMultiplayer.SendBytes()` / сигнал `PeerPacket`** (сырые пакеты в собственном бинарном конверте), а не `@rpc`/`MultiplayerSpawner`/`MultiplayerSynchronizer`. В Godot 4.7.2 .NET классы `ENetMultiplayerPeer`, `ENetConnection`, `ENetPacketPeer`, `SceneMultiplayer.SendBytes`, `PeerPacket` и `Upnp` присутствуют (проверено по `GodotSharp.xml` 4.7.2), новых NuGet-зависимостей не нужно. ENet — только UDP; для друзей: прямой IP:port, LAN-broadcast, invite-код и UPnP best-effort; relay/Steam/EOS — позже.
+2. **Транспорт — `ENetMultiplayerPeer` + `SceneMultiplayer.SendBytes()` / сигнал `PeerPacket`** (сырые пакеты в собственном бинарном конверте), а не `@rpc`/`MultiplayerSpawner`/`MultiplayerSynchronizer`. В Godot 4.7.1 .NET классы `ENetMultiplayerPeer`, `ENetConnection`, `ENetPacketPeer`, `SceneMultiplayer.SendBytes`, `PeerPacket` и `Upnp` присутствуют (проверено по `GodotSharp.xml` 4.7.1), новых NuGet-зависимостей не нужно. ENet — только UDP; для друзей: прямой IP:port, LAN-broadcast, invite-код и UPnP best-effort; relay/Steam/EOS — позже.
 3. **Только авторитарные снапшоты, без rollback/lockstep.** Симуляция идёт на хосте фиксированными тиками 60 Гц. Снапшоты — 20 Гц (каждый 3-й тик), надёжная доставка важных событий, `UnreliableOrdered` для снапшотов; клиенты буферизуют 2–3 снапшота (100–150 мс) и интерполируют рендер. Для пилота (штурвал) при желании — позже ограниченное предсказание только своего корабля с реконсиляцией по снапшоту; в MVP можно начать без него и замерить ощущения.
 4. **Сеть — отдельный слой поверх детерминированного ядра, а не переделка `WorldSimulation`.** Новый `RunSimulation` (в `src/Core/Sessions/`) композиционно владеет существующим `WorldSimulation`, ростером/колобками (`CrewState`), состоянием рейса (`RunState`) и директором событий (`RunDirector`). `SimulationSnapshot`, `SnapshotDigest` и golden v5 (`darkspace-snapshot-v5`, hash `413e1644…`) в Phase 0–1 не трогаются. Сетевой снапшот — отдельный компактный DTO (`NetSnapshot`) с бинарным кодеком.
 5. **Один общий корабль — MVP; несколько кораблей — потом и без переписывания ядра сейчас.** В протоколе резервируется `ShipId = 0`/байт на будущее, но флот/мультикорабль не строится, пока не доказана первая петля. Валидация станций — по близости колобка к зоне станции в `CrewState` (канон `friendslop-plan.md`), а не по скрытой таблице ролей; занятость станции — один активный оператор на станцию.
@@ -58,7 +58,7 @@
 | `src/UI/Overlays/WarpOverlay.cs` | Autoload `/root/WarpOverlay`, слой 90, `BeginAbsorb`/`SwapSceneAndRelease`/`Release`, `IsOpaque`/`IsTransitioning`, `ProcessMode = Always` | Подходит для синхронизации загрузки, но в headless нужно не ждать анимацию; сейчас нет сетевых хуков/событий |
 | `src/Network/{Client,Server,Shared}/README.md` | Только README-заглушки | Реального ENet-кода нет; фактический сетевой код лежит в `src/Core/Network` |
 | `project.godot` | Main scene `MainMenu.tscn`; autoload `Ps1Overlay`, `WarpOverlay`; 640×480; Forward+ в конфиге | Нет сетевых настроек/порта/аудиошин; под RDP запускается с `--rendering-method gl_compatibility` (`tools/run-game.cmd`) |
-| `DarkSpace.csproj` / `src/Core/DarkSpace.Core.csproj` | Godot.NET.Sdk 4.7.2, net8.0, C# 12, Newtonsoft.Json 13.0.3 в Core | Core не зависит от Godot; ENet-адаптер обязан жить в основной сборке (Godot-слой), а транспорт-независимая логика — в Core |
+| `DarkSpace.csproj` / `src/Core/DarkSpace.Core.csproj` | Godot.NET.Sdk 4.7.1, net8.0, C# 12, Newtonsoft.Json 13.0.3 в Core | Core не зависит от Godot; ENet-адаптер обязан жить в основной сборке (Godot-слой), а транспорт-независимая логика — в Core |
 
 ### 1.3. Что сломается при 2–4 игроках и/или нескольких кораблях
 
@@ -123,7 +123,7 @@
 
 | Слой | Решение | Почему |
 |---|---|---|
-| Транспорт | `ENetMultiplayerPeer` (UDP) + `SceneMultiplayer.SendBytes()` / `PeerPacket` | Встроено в Godot 4.7.2, ноль внешних зависимостей, работает в .NET и headless; есть каналы и `Reliable`/`Unreliable`/`UnreliableOrdered`, сигналы подключения/отключения, статистика peer |
+| Транспорт | `ENetMultiplayerPeer` (UDP) + `SceneMultiplayer.SendBytes()` / `PeerPacket` | Встроено в Godot 4.7.1, ноль внешних зависимостей, работает в .NET и headless; есть каналы и `Reliable`/`Unreliable`/`UnreliableOrdered`, сигналы подключения/отключения, статистика peer |
 | Конверт | Свой бинарный `WirePacket` (magic, version, opcode, flags, sequence, slot, serverTick, ack, payload) | Контроль над совместимостью, ack, tick, размерами; не зависим от RPC/сцен |
 | Снапшоты | Отдельный бинарный `NetSnapshotCodec`, `UnreliableOrdered` на отдельном канале; keyframe — надёжно/по запросу | 20 Гц, маленькие пакеты, потери не блокируют команды |
 | Команды/лобби/чат | `Reliable`-канал, один упорядоченный поток команд на игрока | Просто и без гонок между `Dock` и `Move`; объём команд мал |
@@ -132,7 +132,7 @@
 | WebSocket | `WebSocketMultiplayerPeer` | TCP + head-of-line blocking; не для снапшотов; браузеры не целевая платформа. Не сейчас |
 | Steam/EOS | GodotSteam/`SteamMultiplayerPeer` или EOSG | Единственный способ настоящего zero-config для CGNAT/симметричного NAT, но тянет SDK/аккаунты/сборку; отложить |
 
-Проверено по `GodotSharp.xml` 4.7.2: `ENetMultiplayerPeer.CreateServer(int port, int maxClients, int maxChannels, int inBandwidth, int outBandwidth)`, `CreateClient(string address, int port, int channelCount, int inBandwidth, int outBandwidth, int localPort)`, `SetBindIP`, `GetPeer`, `Host`; `SceneMultiplayer.SendBytes(byte[]/ReadOnlySpan<byte>, int id, TransferModeEnum, int channel)`, сигнал `PeerPacket`; `MultiplayerPeer.TransferModeEnum` (`Unreliable`, `UnreliableOrdered`, `Reliable`), `PeerConnected`/`PeerDisconnected`, `DisconnectPeer`; `Upnp` (`Discover`, `AddPortMapping`, `DeletePortMapping`, `GetGateway`). ENet использует **только UDP** — пробрасывать/открывать нужно UDP-порт, не TCP.
+Проверено по `GodotSharp.xml` 4.7.1: `ENetMultiplayerPeer.CreateServer(int port, int maxClients, int maxChannels, int inBandwidth, int outBandwidth)`, `CreateClient(string address, int port, int channelCount, int inBandwidth, int outBandwidth, int localPort)`, `SetBindIP`, `GetPeer`, `Host`; `SceneMultiplayer.SendBytes(byte[]/ReadOnlySpan<byte>, int id, TransferModeEnum, int channel)`, сигнал `PeerPacket`; `MultiplayerPeer.TransferModeEnum` (`Unreliable`, `UnreliableOrdered`, `Reliable`), `PeerConnected`/`PeerDisconnected`, `DisconnectPeer`; `Upnp` (`Discover`, `AddPortMapping`, `DeletePortMapping`, `GetGateway`). ENet использует **только UDP** — пробрасывать/открывать нужно UDP-порт, не TCP.
 
 #### Каналы и QoS
 
@@ -560,7 +560,7 @@ public sealed record RunNetState(
 
 ### 4.2. Headless и ENet
 
-- В Godot 4.7.2 `--headless` отключает окно/рендер (DisplayServer headless) и включает Dummy-аудио; **нативный сетевой стек (ENet) при этом доступен** — это обычный UDP-сокет, не зависящий от рендера. В проекте уже есть опыт headless-smoke (`--headless --path . --quit-after 120`, запуск сцены напрямую). В `GodotSharp.xml` 4.7.2 классы ENet/SceneMultiplayer/Upnp присутствуют, так что концептуально и по API препятствий нет; **эмпирически в этом заходе не проверялось** (код не менялся) — первый шаг Phase 1: запустить headless-хост и headless-клиент, убедиться, что `CreateServer`/`CreateClient`/`SendBytes`/`PeerPacket` работают и лог без ошибок.
+- В Godot 4.7.1 `--headless` отключает окно/рендер (DisplayServer headless) и включает Dummy-аудио; **нативный сетевой стек (ENet) при этом доступен** — это обычный UDP-сокет, не зависящий от рендера. В проекте уже есть опыт headless-smoke (`--headless --path . --quit-after 120`, запуск сцены напрямую). В `GodotSharp.xml` 4.7.1 классы ENet/SceneMultiplayer/Upnp присутствуют, так что концептуально и по API препятствий нет; **эмпирически в этом заходе не проверялось** (код не менялся) — первый шаг Phase 1: запустить headless-хост и headless-клиент, убедиться, что `CreateServer`/`CreateClient`/`SendBytes`/`PeerPacket` работают и лог без ошибок.
 - В headless-хосте `RunSession`/`RunServer` не должен ждать `WarpOverlay`/кадровых анимаций; `SceneLoaded`/`SceneRelease` отправляются сразу после загрузки сцены/готовности; `AudioDirector`/`Ps1Overlay`/`WarpOverlay` должны быть no-op или не блокировать.
 - Важно: ENet-адаптер живёт в основной сборке (Godot-слой) и не может быть протестирован xUnit-ом без движка. Поэтому в Core — транспорт-независимые `RunServer/RunClient` + `VirtualNetwork`, а ENet проверяется отдельным Godot headless-смоуком.
 
@@ -722,11 +722,11 @@ public sealed record RunNetState(
 
 ## 9. Приложение: проверенные факты и ориентиры
 
-- **Godot 4.7.2 .NET (по `GodotSharp.xml`):** есть `ENetMultiplayerPeer` (`CreateServer`, `CreateClient`, `SetBindIP`, `GetPeer`, `Host`), `ENetConnection` (`CreateHost`, `ConnectToHost`, `Service`, `Flush`), `ENetPacketPeer`, `SceneMultiplayer.SendBytes(byte[]/ReadOnlySpan<byte>, id, TransferMode, channel)`, сигнал `SceneMultiplayer.PeerPacket`, `MultiplayerPeer.TransferModeEnum` (`Unreliable`, `UnreliableOrdered`, `Reliable`), `PeerConnected`/`PeerDisconnected`/`DisconnectPeer`, `Upnp` (`Discover`, `AddPortMapping`, `DeletePortMapping`). Новых пакетов не требуется.
+- **Godot 4.7.1 .NET (по `GodotSharp.xml`):** есть `ENetMultiplayerPeer` (`CreateServer`, `CreateClient`, `SetBindIP`, `GetPeer`, `Host`), `ENetConnection` (`CreateHost`, `ConnectToHost`, `Service`, `Flush`), `ENetPacketPeer`, `SceneMultiplayer.SendBytes(byte[]/ReadOnlySpan<byte>, id, TransferMode, channel)`, сигнал `SceneMultiplayer.PeerPacket`, `MultiplayerPeer.TransferModeEnum` (`Unreliable`, `UnreliableOrdered`, `Reliable`), `PeerConnected`/`PeerDisconnected`/`DisconnectPeer`, `Upnp` (`Discover`, `AddPortMapping`, `DeletePortMapping`). Новых пакетов не требуется.
 - **ENet — только UDP** (подтверждено описанием класса в GodotSharp.xml); проброс/фаервол — UDP.
 - **Headless:** `--headless` = DisplayServer headless + Dummy audio; сеть на OS-сокетах не зависит от рендера; в проекте уже используется headless-smoke; ENet в headless нужно подтвердить первым тестом Phase 1.
 - **Текущие замеры:** `SimulationSnapshot` JSON = 3 980 Б payload / 4 501 Б `NetworkMessage`; команды JSON 44–93 Б; 60 Гц полный JSON = ~270 КБ/с на клиента / ~810 КБ/с на 3 удалённых; 20 Гц JSON = ~90 КБ/с на клиента / ~270 КБ/с на троих.
 - **Тесты/золото:** 588 unit + 13 integration (актуальный отчёт `physics-v2-implementation.md`; в `MEMORY.md` — устаревшие 500); golden v5 `413e1644d1e697bd0806968b04cbaa3daf16f7644daac5b4ede5d49c3a23471d`.
-- **Окружение:** `DarkSpace.csproj` = `Godot.NET.Sdk/4.7.2`, net8.0, C# 12, Newtonsoft.Json 13.0.3 в Core; `project.godot` autoload `Ps1Overlay` и `WarpOverlay`; main scene `MainMenu.tscn`; RDP-обход — `tools/run-game.cmd` с `--rendering-method gl_compatibility`.
+- **Окружение:** `DarkSpace.csproj` = `Godot.NET.Sdk/4.7.1`, net8.0, C# 12, Newtonsoft.Json 13.0.3 в Core; `project.godot` autoload `Ps1Overlay` и `WarpOverlay`; main scene `MainMenu.tscn`; RDP-обход — `tools/run-game.cmd` с `--rendering-method gl_compatibility`.
 
 *Документ подготовлен по результатам read-only аудита исходников, документации и `GodotSharp.xml` на 2026-12-14. Существующие файлы не изменялись.*

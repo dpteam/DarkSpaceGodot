@@ -8,7 +8,7 @@ description: Develop, debug, and validate Dark Space Godot .NET scenes, cockpit 
 Paths below are relative to the repository root, not this skill directory.
 
 1. Read `AGENT.md`, the current-state section of `MEMORY.md`, and the relevant priority in `ROADMAP.md`.
-2. Use **Godot 4.7.2 stable .NET**, C# 12, and net8.0. Do not upgrade the engine or SDK implicitly.
+2. Use **Godot 4.7.1 stable .NET**, C# 12, and net8.0. Do not upgrade the engine or SDK implicitly.
 3. Work on **main only**, as requested by DartPower. Do not create feature branches or worktrees.
    Inspect status first, preserve user changes, and use small Conventional Commits.
 4. Keep simulation, generation, economy, and physics in engine-free `src/Core`.

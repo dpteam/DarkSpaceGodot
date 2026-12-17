@@ -1,4 +1,4 @@
-# Поглощение текущего кадра порталом: исследование механизмов (Godot 4.7.2, Compatibility / ANGLE)
+# Поглощение текущего кадра порталом: исследование механизмов (Godot 4.7.1, Compatibility / ANGLE)
 
 > Цель: переходы вида «текущий кадр (3D + HUD / меню) затягивается в синий фрактальный портал → портал
 > полностью перекрывает экран → плавно раскрывается новый кадр» (ESC, New Game / Continue, загрузка и т.п.).
@@ -7,7 +7,7 @@
 
 ## 0. Условия стенда и краткий вывод
 
-Стенд: Windows/RDP, Godot 4.7.2 mono console, `--rendering-method gl_compatibility`, ANGLE → D3D11
+Стенд: Windows/RDP, Godot 4.7.1 mono console, `--rendering-method gl_compatibility`, ANGLE → D3D11
 (RTX 2060 SUPER), autoload `Ps1Overlay` активен. В интерактивном запуске окно 1280×960 зажимается RDP-рабочим
 столом до 1280×900, поэтому при `stretch=canvas_items`, `aspect=keep` реальный рендер идёт в **1200×900 (4:3)**,
 логический `visible_rect` = **640×480** (масштаб 1.875). `--write-movie` пишет кадры 1280×960, но это апскейл
@@ -433,7 +433,7 @@ filter_linear, repeat_disable`), `progress` (0..1, уже есть), `absorb`/`c
 ## 7. Блокеры и границы исследования
 
 - Блокеров для реализации нет: все нужные механизмы (`hint_screen_texture` на layer 90 без BackBufferCopy,
-  persistent-оверлей на root/autoload, PS1 сверху) проверены в реальном запуске Godot 4.7.2 Compatibility/ANGLE.
+  persistent-оверлей на root/autoload, PS1 сверху) проверены в реальном запуске Godot 4.7.1 Compatibility/ANGLE.
 - Не проверялось напрямую: добавление `WarpOverlay` в `[autoload]` (запрещена правка `project.godot`;
   эквивалент — `persist=root`/`reparent`, т.к. autoload тоже ребёнок `root`), C#-реализация контроллера
   (сборка не запускалась), финальный шейдер морфинга (параллельная задача), `SubViewport`.

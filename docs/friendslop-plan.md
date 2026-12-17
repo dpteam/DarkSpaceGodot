@@ -81,7 +81,7 @@ permission-таблиц и даёт «не добежал» как источн�
 
 | Слой | Выбор | Альтернатива позже |
 |---|---|---|
-| Транспорт | `ENetMultiplayerPeer` + `SceneMultiplayer.SendBytes()` / `PeerPacket`; адаптер `MultiplayerPeer ↔ IMessageTransport` | Steam: `SteamMultiplayerPeer` (GodotSteam 4.24, MIT, сборка под 4.7.2); кросс-стор: EOSG 3.0.0 (MIT) |
+| Транспорт | `ENetMultiplayerPeer` + `SceneMultiplayer.SendBytes()` / `PeerPacket`; адаптер `MultiplayerPeer ↔ IMessageTransport` | Steam: `SteamMultiplayerPeer` (GodotSteam 4.24, MIT, сборка под 4.7.1); кросс-стор: EOSG 3.0.0 (MIT) |
 | Протокол | Свой конверт: `protocolVersion`, `kind`, `tick`, `ack`; JSON payload; `Hello`/`Welcome` | бинарный формат/дельты позже |
 | Снапшоты | 10–20 Гц, `UnreliableOrdered`, один `CaptureSnapshot` + одна сериализация на рассылку | вынести рынок/чат из ежетиковой рассылки |
 | Команды | Движение/поворот — `UnreliableOrdered`; покупки/прыжок/чат — `Reliable`; лимит частоты | — |
@@ -107,7 +107,7 @@ copyright-заголовков.
 | [YuriiBishchuk/godot-procedural-synth](https://github.com/YuriiBishchuk/godot-procedural-synth) | MIT | C# DSP без зависимостей (проверить тестами — молодой репозиторий) |
 | [remijean/godot-3d-planet-generator](https://github.com/remijean/godot-3d-planet-generator) | MIT | шейдерные планеты/атмосферы |
 | [Rogotch/PlanetConstructor](https://github.com/Rogotch/PlanetConstructor) | CC0 | пиксельные планеты (слои Deep-Fold) |
-| [ninetailsrabbit/pixel-space-background-generator](https://github.com/ninetailsrabbit/pixel-space-background-generator) | MIT | seeded 2D-фон меню (4.7.2) |
+| [ninetailsrabbit/pixel-space-background-generator](https://github.com/ninetailsrabbit/pixel-space-background-generator) | MIT | seeded 2D-фон меню (4.7.1) |
 | [Maaack/Godot-Input-Remapping](https://github.com/Maaack/Godot-Input-Remapping) | MIT | ремап ввода |
 | [GodotSteam](https://codeberg.org/godotsteam/godotsteam) | MIT | Steam-лобби, P2P, Voice (позже) |
 | [3ddelano/epic-online-services-godot](https://github.com/3ddelano/epic-online-services-godot) | MIT | EOS-лобби/P2P/голос (позже, если без портов до Steam) |

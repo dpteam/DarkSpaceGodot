@@ -54,7 +54,7 @@
 6. **Что честно невозможно/не нужно в MVP:** полностью бесшовный полёт от 9000 SU до 2 м на
    поверхности одним перспективным рядом; планетарный стриминг quadtree-чанков; свободный полёт над
    всей планетой; выход на ноги и колобки; разрушаемый рельеф; объёмный туман/облака. Это Phase C (L).
-   В Godot 4.7.2 Compatibility (RDP-обход) всё из Phase A реализуемо на существующих приёмах проекта:
+   В Godot 4.7.1 Compatibility (RDP-обход) всё из Phase A реализуемо на существующих приёмах проекта:
    spatial/canvas_item шейдеры, `ArrayMesh` в рантайме, `hint_screen_texture` (уже используется
    `Ps1Overlay`), без compute-шейдеров.
 
@@ -1215,7 +1215,7 @@ smoothstep(0.67, 0.72, P))`.
   RDP/ANGLE и слабых GPU: `crater_quality = 1` (2 октавы) и/или `relief_normal = 0` (без градиента,
   остаётся одна высота). `crater_quality = 3–4` — для крупных планов/скриншотов, не для массового
   полёта.
-- Шейдер проверен в Godot 4.7.2 .NET (`gl_compatibility`, ANGLE/D3D11): компилируется без ошибок и
+- Шейдер проверен в Godot 4.7.1 .NET (`gl_compatibility`, ANGLE/D3D11): компилируется без ошибок и
   рендерит сферу; см. §9.6.
 
 ### 9.3. Как встроить в классификацию планет и `SystemFlightView`
@@ -1290,7 +1290,7 @@ smoothstep(0.67, 0.72, P))`.
 
 ### 9.6. Проверка компиляции и кадра
 
-Проверено локально в **Godot 4.7.2 stable .NET** (`Godot_v4.7.2-stable_mono_win64_console.exe`,
+Проверено локально в **Godot 4.7.1 stable .NET** (`Godot_v4.7.1-stable_mono_win64_console.exe`,
 `--rendering-method gl_compatibility` — OpenGL→ANGLE→D3D11, как в `tools/README.md`):
 
 - временная сцена `_tmp_barren_probe.tscn` + скрипт `_tmp_barren_probe.gd` (удалены после проверки):
@@ -1520,7 +1520,7 @@ material.SetShaderParameter("auto_animate", true);                // или prog
 
 ### 10.7. Проверка компиляции, кадры и наблюдаемое поведение
 
-Проверено локально в **Godot 4.7.2 stable .NET** (`Godot_v4.7.2-stable_mono_win64_console.exe`,
+Проверено локально в **Godot 4.7.1 stable .NET** (`Godot_v4.7.1-stable_mono_win64_console.exe`,
 `--rendering-method gl_compatibility`, OpenGL→ANGLE→D3D11) временной сценой `_tmp_ice_probe.tscn` +
 скриптом (удалены после проверки; окно 1200×900, `resolution` = фактический размер viewport-текстуры):
 
@@ -1670,7 +1670,7 @@ raymarch «improved Barren planet surface / alien desert landscape»). По не
 
 ### 11.5. Проверка
 
-Проверено локально в **Godot 4.7.2 stable .NET**, `--rendering-method gl_compatibility`
+Проверено локально в **Godot 4.7.1 stable .NET**, `--rendering-method gl_compatibility`
 (OpenGL→ANGLE→D3D11), временная сцена `zz_bt_probe.tscn` + `zz_bt_probe.gd` (удалены; окно 1200×900,
 `resolution` = фактический размер viewport-текстуры, `seed = 3`, `quality = 2`):
 - лог: `ZZ_BT shader loaded` (13415 симв.), кадры `zz_bt_t00.png`, `zz_bt_t06.png`, `zz_bt_t12.png`,
@@ -1748,7 +1748,7 @@ raymarch «improved Barren planet surface / alien desert landscape»). По не
 
 ### 12.3. Проверка
 
-Godot 4.7.2 .NET, `--rendering-method gl_compatibility` (ANGLE→D3D11), временная сцена
+Godot 4.7.1 .NET, `--rendering-method gl_compatibility` (ANGLE→D3D11), временная сцена
 `zz_coast_probe.tscn/.gd` (удалена; окно 1200×900, `resolution` = размер viewport-текстуры,
 `seed = 3`, `quality = 2`): `ZZ_COAST shader loaded`, `ZZ_COAST_OK`, **exit code 0**, ошибок
 GDShader нет. Кадры при `time_override = 0, 4, 8` и `quality = 1`: на переднем плане — волнистая
@@ -1836,7 +1836,7 @@ lakes, clouds» (multi-pass: сцена + motion blur репроекцией). �
   попадании в воду нормаль воды (4×2 2D-шума). Это в разы дешевле 80 шагов рельефа + 512 шагов
   объёма леса + 64 шага облаков + 32 тапа motion blur референса. Для RDP: `quality = 1` (24 шага,
   4 среза), `SubViewport 320×240`, при необходимости `tree_height`/`cloud_amount` меньше.
-- **Проверка:** Godot 4.7.2 .NET, `--rendering-method gl_compatibility` (ANGLE→D3D11), временная
+- **Проверка:** Godot 4.7.1 .NET, `--rendering-method gl_compatibility` (ANGLE→D3D11), временная
   сцена `zz_forest_probe.tscn/.gd` (удалена; окно 1200×900, `resolution` = размер viewport-текстуры,
   `seed = 3`, `quality = 2`): `ZZ_FOREST shader loaded`, `ZZ_FOREST_OK`, **exit code 0**, ошибок
   GDShader нет. Кадры `time_override = 0, 14, 28, 42` и `quality = 1`: холмистый рельеф с

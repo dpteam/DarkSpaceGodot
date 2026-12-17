@@ -151,11 +151,11 @@ HUD-полоса (`SurfaceHudOverlay.DrawHazard`, `SurfaceHudFormatter`):
 - `dotnet test tests/UnitTests/UnitTests.csproj` — 3050/3050 (включая 7 новых `SurfaceHazardTests`
   и golden `SimulationReplayTests` с `7dcd9848…`).
 - `dotnet test tests/IntegrationTests/IntegrationTests.csproj` — 42/42.
-- Headless smoke (Godot 4.7.2 mono, `--headless`):
+- Headless smoke (Godot 4.7.1 mono, `--headless`):
   - `MainMenu.tscn --quit-after 150` — exit 0, «Главное меню загружено»;
   - `SystemFlightView.tscn --quit-after 300` — exit 0, полёт запущен, без утечек ObjectDB;
   - LowSpec (`DARKSPACE_LOW_SPEC=1`, preset `IlyaAnbernic`, LowSpec=True) — exit 0.
-- Визуальный прогон (Godot 4.7.2 mono, `--rendering-method gl_compatibility`, ANGLE, 640×480):
+- Визуальный прогон (Godot 4.7.1 mono, `--rendering-method gl_compatibility`, ANGLE, 640×480):
   временная QA-сцена рисовала `SurfaceHudOverlay` с реальными `SurfaceLayout`/`EnvironmentProfile`/
   `SurfaceHazardModel` и сохраняла PNG в `%TEMP%\opencode\qa-hazard`. Проверенные кадры и строки:
   - `volcanic-lava`: `ОЖОГ +1200°C · ЛАВА 0 м · дозиметра нет` / `УРОН: ожог 16.0/с · жара 0.9/с ·

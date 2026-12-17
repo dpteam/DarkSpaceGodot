@@ -1,10 +1,10 @@
-# Исследование контура «Рендеринг» космоса (SpaceEngine-like): Godot 4.7.2, Compatibility / ANGLE
+# Исследование контура «Рендеринг» космоса (SpaceEngine-like): Godot 4.7.1, Compatibility / ANGLE
 
 > **Статус:** исследование и дизайн; продакшн-код, существующие шейдеры, сцены и тесты не изменялись.
 > Временный зонд `zz_cosren_ring.*` (шейдер + GDScript-сцена) и его PNG-кадры удалены после снятия замеров.
 > Единственный добавленный файл — этот документ.
 >
-> **Стенд замеров:** Windows / RDP, Godot 4.7.2 stable .NET, `--rendering-method gl_compatibility`,
+> **Стенд замеров:** Windows / RDP, Godot 4.7.1 stable .NET, `--rendering-method gl_compatibility`,
 > ANGLE → Direct3D 11 (OpenGL ES 3.0, ANGLE 2.1.1), адаптер `ANGLE (NVIDIA GeForce RTX 2060 SUPER ... D3D11)`,
 > `--disable-vsync`, autoload `Ps1Overlay` активен, физический кадр подтверждён `get_image()`: 640×480 и 320×240.
 
@@ -46,10 +46,10 @@
 
 ## 1. Аудит текущего состояния
 
-### 1.1. Ограничения Compatibility (Godot 4.7.2), важные для контура
+### 1.1. Ограничения Compatibility (Godot 4.7.1), важные для контура
 
 Официальная таблица «Overview of renderers» (docs.godotengine.org, раздел Feature comparison) + наша проверка
-в рантайме 4.7.2 (`gl_compatibility`, ANGLE):
+в рантайме 4.7.1 (`gl_compatibility`, ANGLE):
 
 | Возможность | Compatibility | Следствие для космоса |
 |---|---|---|
@@ -64,7 +64,7 @@
 | Glow, tonemap, custom fullscreen quad | **Да** | Пост-эффекты возможны |
 | Производные `dFdx/dFdy/fwidth` | **Да** (GLES 3.0) | Доступны во fragment, но для нормалей рельефа это компромисс (см. §4.5) |
 
-Проверка 4.7.2 в рантайме (временный зонд, вывод):
+Проверка 4.7.1 в рантайме (временный зонд, вывод):
 
 ```text
 adapter=ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 SUPER ..., Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.9186)
@@ -607,14 +607,14 @@ public static PlanetRingData Generate(PlanetData planet)
 
 ---
 
-## 4. Terrain LOD / квадродерево в Godot 4.7.2 Compatibility
+## 4. Terrain LOD / квадродерево в Godot 4.7.1 Compatibility
 
 ### 4.1. Compute / RenderingDevice: подтверждение
 
 - Официальная таблица рендереров (docs.godotengine.org, «Overview of renderers» → Feature comparison):
   **Compute shaders: Compatibility ❌ Not supported; RenderingDevice access: ❌ Not supported**
   (Forward+/Mobile — да, с оговорками по производительности), Volumetric Fog ❌, TAA ❌.
-- Наш рантайм-тест 4.7.2 (`gl_compatibility`, ANGLE): `RenderingServer.get_rendering_device() == null` → `true`.
+- Наш рантайм-тест 4.7.1 (`gl_compatibility`, ANGLE): `RenderingServer.get_rendering_device() == null` → `true`.
 - Следствие: **никаких compute-шейдеров и `RenderingDevice`-буферов в Compatibility**. Генерация рельефа —
   CPU (C#) + `ArrayMesh`/`MultiMesh`, GPU-дисплейсмент — только в `vertex()` spatial-шейдера, микродетали — в
   `fragment()`.
@@ -1007,7 +1007,7 @@ headless + unit-тесты. Критерий: ≤ 60k треугольников
 - `docs/portal-transition-feasibility.md` — `canvas_items`/физический рендер 1200×900, `hint_screen_texture`
   без BackBufferCopy, ViewportTexture feedback loop, замеры пустой сцены/портала.
 - `docs/landing-plan.md`, `assets/shaders/README.md`, шапки шейдеров (бюджеты, замеры, источники формул).
-- Рантайм-проверка 4.7.2 (временный зонд `zz_cosren_ring`, удалён): `RenderingServer.get_rendering_device() == null`,
+- Рантайм-проверка 4.7.1 (временный зонд `zz_cosren_ring`, удалён): `RenderingServer.get_rendering_device() == null`,
   ANGLE/D3D11 RTX 2060 SUPER, компиляция и стоимость ray-marched колец на 640×480 и 320×240 (таблицы §2.5).
 - `src/Gameplay/Ship/SystemFlightView.cs`, `src/Core/Systems/Orbital/SystemScale.cs`, `src/Core/Data/PlanetData.cs`,
   `src/UI/Overlays/Ps1Overlay.cs`, `src/UI/Overlays/WarpOverlay.cs`.

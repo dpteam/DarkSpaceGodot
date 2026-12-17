@@ -1,10 +1,10 @@
-# Dark Space — архитектура процедурного аудиодвижка (Godot 4.7.2 .NET)
+# Dark Space — архитектура процедурного аудиодвижка (Godot 4.7.1 .NET)
 
 **Дата:** 2026-12-14
 **Статус:** design-only. Создан только этот файл; исходники, тесты, шейдеры, конфиги и существующие документы не менялись; `dotnet build/test` и Godot не запускались.
 **Роль документа:** движок, API, шины, производительность, autoload `AudioDirector`, верификация, поэтапный план. Рецепты синтеза и уровни — `docs/audio-soundscape.md`; привязка к игровым событиям — `docs/audio-integration.md` (параллельные документы). Реализованные HRTF-спатиализация и физика вакуума/среды описаны в `docs/audio-hrtf.md` (`src/Core/Audio/HrtfSpatializer.cs`, `AcousticEnvironment.cs`).
 **Опора:** `AGENT.md` (запрет внешних ассетов и `System.Random`, MVC, запрет блокирующих вызовов), `project.godot`, `src/UI/Overlays/WarpOverlay.cs`, `src/UI/Overlays/Ps1Overlay.cs`, `src/UI/Menus/MainMenu.cs`, `src/UI/Menus/SettingsPanel.cs`, `src/Gameplay/Ship/SystemFlightView.cs`, `DarkSpace.csproj`, `tests/UnitTests/UnitTests.csproj`, `MEMORY.md`, `docs/gameplay-audit.md`, `docs/audio-soundscape.md`.
-**Проверка API:** имена и сигнатуры C# сверены по `GodotSharp.xml`/`GodotSharp.dll` из установленного `Godot_v4.7.2-stable_mono_win64` (Release, классы `Godot.*`, см. приложение А), поведение — по документации Godot 4.x (AudioStreamGenerator, AudioStreamWAV, ProjectSettings, Movie Maker). Версия документации на сайте — 4.8/stable; отличия 4.7.2, влияющие на план, отмечены.
+**Проверка API:** имена и сигнатуры C# сверены по `GodotSharp.xml`/`GodotSharp.dll` из установленного `Godot_v4.7.1-stable_mono_win64` (Release, классы `Godot.*`, см. приложение А), поведение — по документации Godot 4.x (AudioStreamGenerator, AudioStreamWAV, ProjectSettings, Movie Maker). Версия документации на сайте — 4.8/stable; отличия 4.7.1, влияющие на план, отмечены.
 
 ---
 
@@ -15,7 +15,7 @@
 3. **Рекомендуемая архитектура — гибрид:**
    - **чистое ядро DSP в `src/Core/Audio/`** (`DarkSpace.Core.Audio`, без Godot): детерминированный синтез PCM по сиду (`DeterministicRandom`/`SeedHelper`), огибающие, фильтры, шум, реверб, склейка лупов, кодирование в 16-bit LE. Это единственный слой, который видят xUnit-тесты (`tests/UnitTests` ссылается только на `DarkSpace.Core`);
    - **пре-бейк в `AudioStreamWav`** (класс C# — `AudioStreamWav`, не `AudioStreamWAV`) для UI, одноразовых SFX, **всего портала** и коротких лупов: играются через `AudioStreamPlayer` с `PitchScale`/`VolumeDb`/`Bus`, микшируются аудиопотоком движка (≈0 % CPU в кадре, не боятся хитчей главного потока и смены сцены под порталом);
-   - **`AudioStreamGenerator` — точечно**, только для длинных непрерывно-модулируемых слоёв, где рецепт требует бесконечной эволюции: дроун меню и, в S3, «живые» слои двигателя/космической сонификации. Один генератор на слой, заполнение из `_Process` через `PushBuffer(ReadOnlySpan<Vector2>)` (перегрузка есть в 4.7.2), буфер 0.25–0.35 с, предвыделенные массивы, ноль аллокаций в кадре.
+   - **`AudioStreamGenerator` — точечно**, только для длинных непрерывно-модулируемых слоёв, где рецепт требует бесконечной эволюции: дроун меню и, в S3, «живые» слои двигателя/космической сонификации. Один генератор на слой, заполнение из `_Process` через `PushBuffer(ReadOnlySpan<Vector2>)` (перегрузка есть в 4.7.1), буфер 0.25–0.35 с, предвыделенные массивы, ноль аллокаций в кадре.
 4. **Почему не всё на генераторе:** генератор заполняется из главного потока; при фризе главного потока дольше `buffer_length` (загрузка сцены на пике портала, RDP-хитч) — треск/пропуск (`GetSkips()`). Портал и UI обязаны звучать даже при 300-мс столле → только пре-бейк. Кроме того, длинные лупы каталога (48 с + 64 с + 20 с stereo 44.1 кГц ≈ 23 МБ PCM и 0.8–2.6 с CPU на синтез) блокировали бы старт меню.
 5. **Шины** (в коде, в `AudioDirector._Ready`, без `.tres`): `Master` (+ `AudioEffectHardLimiter`, потолок −1 dB) ← `Menu`, `UI`, `Portal`, `Flight`, `Space`, `Biome`, `Fauna`, `Combat` (имена согласованы с `docs/audio-soundscape.md`). `UI` никогда не дакается; портал дакает эмбиент на −12 дБ; пользовательские ползунки (Master / Музыка / Эмбиент / Эффекты / Интерфейс) маппятся на группы шин.
 6. **`AudioDirector`** — новый autoload `/root/AudioDirector` (в `project.godot` после `WarpOverlay`, `ProcessMode = Always`): владеет шинами, банком `AudioStreamWav`, пулом одноразовых плееров, (опционально) генераторами, настройками; API `SetState`, `PlayUi`, `PlaySfx`, `NotifyTransition*`, `SetEngineLoop`, `SetBusVolume`, `Muted`, `Duck`. Сцена может отсутствовать; все методы нулл-безопасны; в headless-smoke синтез пропускается, но при `OS.HasFeature("movie")` звук работает (иначе `--write-movie` будет немым).
@@ -42,7 +42,7 @@
 | `SettingsPanel` | `PanelContainer`, `360×250`, переключатели `SpinToggle`, `StarsToggle`, `Ps1Toggle`, `FullscreenToggle`, кнопки `RerollButton`, `CloseButton`; состояние в полях `_spinEnabled/_starsEnabled`; **ничего не сохраняет**; `DisplayServer.GetName() == "headless"` уже используется как проверка | S5: строки громкости/ mute; звук `ui_panel_open/close`, `ui_click/back` на `Toggled`/`Pressed` |
 | `SystemFlightView` | `_Ready`: `_warp = GetNode<WarpOverlay>("/root/WarpOverlay")`, `StartLocalHost()` (поиск системы со станцией, `StarSystemModel.Create`), `BuildScene()`, `BuildStardust()`; `_Process`: `HandleCommands`, фикс-шаг 1/60, `SimulationSnapshot? s = _client.Latest`, `UpdatePlanets/UpdateCamera/UpdateStardust/UpdateHud`; Esc → `_warp.ChangeSceneAbsorb("res://src/UI/Menus/MainMenu.tscn", ...)`; поля `_thrustLevel`, `_shakeTime`, состояние в снимке: `Supercruise`, `DockedStation`, `DockedBodyIndex`, `TargetBodyIndex`, скорость; суперкруиз `Key.X` → `SetSupercruiseCommand` | сцена — только адаптер: раз в кадр (или по изменению) пушить в `AudioDirector.SetEngineLoop(thrust01, speed01, supercruise)` и `SetState(Flight/Docked/Planet, ...)`; сама сцена при выходе исчезает, звук ведёт autoload |
 | Прочие сцены | `UniverseOverview`, `StarSystemView` тоже используют `WarpOverlay` (см. `MEMORY.md`, changelog 2026-12-14) | звук перехода автоматически покрывает и их |
-| Проекты | `DarkSpace.csproj`: `Godot.NET.Sdk/4.7.2`, `Compile Remove="src/Core/**/*.cs"`, ссылка на `src/Core/DarkSpace.Core.csproj` (`net8.0`, Newtonsoft.Json). `tests/UnitTests` ссылается **только** на `DarkSpace.Core` | DSP обязан жить в `src/Core/Audio/`, иначе unit-тесты его не увидят; Godot-обёртки — в `src/Audio/` (основная сборка) |
+| Проекты | `DarkSpace.csproj`: `Godot.NET.Sdk/4.7.1`, `Compile Remove="src/Core/**/*.cs"`, ссылка на `src/Core/DarkSpace.Core.csproj` (`net8.0`, Newtonsoft.Json). `tests/UnitTests` ссылается **только** на `DarkSpace.Core` | DSP обязан жить в `src/Core/Audio/`, иначе unit-тесты его не увидят; Godot-обёртки — в `src/Audio/` (основная сборка) |
 | Логи | `DarkSpace.Core.Utils.Logging.Log` (`Info/Warning/Error/Debug`), `GodotLogSink` | в аудиокоде только `Log.*`, без `GD.Print`/`Console.WriteLine` |
 
 ### 1.2. Настройки звука и персистентность
@@ -59,19 +59,19 @@
 
 ---
 
-## 2. API Godot 4.7.2 .NET: проверенные факты
+## 2. API Godot 4.7.1 .NET: проверенные факты
 
-Все имена ниже подтверждены метаданными `GodotSharp` 4.7.2 (Release): члены `T:/P:/M:/F:Godot.*`. Там, где документация сайта (4.8) могла разойтись с 4.7.2, приоритет у метаданных.
+Все имена ниже подтверждены метаданными `GodotSharp` 4.7.1 (Release): члены `T:/P:/M:/F:Godot.*`. Там, где документация сайта (4.8) могла разойтись с 4.7.1, приоритет у метаданных.
 
 ### 2.1. Сводная таблица классов
 
-| Класс C# | Ключевые члены (4.7.2) | Назначение в проекте |
+| Класс C# | Ключевые члены (4.7.1) | Назначение в проекте |
 |---|---|---|
 | `AudioStreamGenerator` : `AudioStream` | `BufferLength` (float, с; по умолч. `0.5`), `MixRate` (float, по умолч. `44100`), `MixRateMode` (enum `AudioStreamGenerator.AudioStreamGeneratorMixRate`: `Output=0`, `Input=1`, `Custom=2` (по умолч.), `Max=3`) | real-time синтез длинных модулируемых слоёв |
-| `AudioStreamGeneratorPlayback` : `AudioStreamPlayback` | `PushFrame(Vector2)`, `PushBuffer(Vector2[])`, **`PushBuffer(ReadOnlySpan<Vector2>)`** (новый overload 4.7.2), `CanPushBuffer(int)`, `GetFramesAvailable()` → int, `GetSkips()` → int, `ClearBuffer()` | заполнение генератора из `_Process` |
+| `AudioStreamGeneratorPlayback` : `AudioStreamPlayback` | `PushFrame(Vector2)`, `PushBuffer(Vector2[])`, **`PushBuffer(ReadOnlySpan<Vector2>)`** (новый overload 4.7.1), `CanPushBuffer(int)`, `GetFramesAvailable()` → int, `GetSkips()` → int, `ClearBuffer()` | заполнение генератора из `_Process` |
 | `AudioStreamWav` : `AudioStream` | `Data` (`byte[]`), `Format` (enum `AudioStreamWav.FormatEnum`: `Format8Bits=0`, `Format16Bits=1`, `ImaAdpcm=2`, `Qoa=3`), `MixRate` (int), `Stereo` (bool), `LoopMode` (`LoopModeEnum`: `Disabled=0`, `Forward=1`, `Pingpong=2`, `Backward=3`), `LoopBegin`, `LoopEnd` (int, сэмплы), `Tags`; `LoadFromBuffer/LoadFromFile`, `SaveToWav(string)` | пре-бейк лупов и one-shot'ов в памяти |
-| `AudioStreamSample` | **отсутствует** в 4.7.2 (объединён с `AudioStreamWav`) | не использовать; в старых заметках (`gameplay-audit.md`) имя `AudioStreamWav` — уже актуальное |
-| `AudioStreamPlayer` : `Node` | `Stream`, `Bus` (StringName), `VolumeDb` (float, dB), `VolumeLinear` (float, 4.7.2), `PitchScale` (float, 1.0 = норм.), `MaxPolyphony` (int), `Autoplay`, `Playing`, `StreamPaused`, `MixTarget` (`MixTargetEnum.Stereo/Center/Surround`), `PlaybackType` (`AudioServer.PlaybackType.Default/Sample/Stream`), `Play(float fromPosition = 0)`, `Stop()`, `Seek(float)`, `GetPlaybackPosition()`, `GetStreamPlayback()`, `HasStreamPlayback()` | все пре-бейк звуки и генераторы |
+| `AudioStreamSample` | **отсутствует** в 4.7.1 (объединён с `AudioStreamWav`) | не использовать; в старых заметках (`gameplay-audit.md`) имя `AudioStreamWav` — уже актуальное |
+| `AudioStreamPlayer` : `Node` | `Stream`, `Bus` (StringName), `VolumeDb` (float, dB), `VolumeLinear` (float, 4.7.1), `PitchScale` (float, 1.0 = норм.), `MaxPolyphony` (int), `Autoplay`, `Playing`, `StreamPaused`, `MixTarget` (`MixTargetEnum.Stereo/Center/Surround`), `PlaybackType` (`AudioServer.PlaybackType.Default/Sample/Stream`), `Play(float fromPosition = 0)`, `Stop()`, `Seek(float)`, `GetPlaybackPosition()`, `GetStreamPlayback()`, `HasStreamPlayback()` | все пре-бейк звуки и генераторы |
 | `AudioStreamPlayer2D/3D` | те же + аттенюация/панорама/доплер; `AudioListener3D`/`2D` (`MakeCurrent`) | в обозримых этапах не нужны: мир — одна кабина, события «бортовые»; 3D-позиционирование отложить |
 | `AudioServer` (статический) | `GetBusIndex(StringName)`, `BusCount`, `AddBus(int atPosition)`, `SetBusName(int, string)`, `SetBusSend(int, StringName)`, `SetBusVolumeDb(int, float)`, `SetBusVolumeLinear(int, float)`, `SetBusMute(int, bool)`, `SetBusSolo`, `SetBusBypassEffects`, `AddBusEffect(int, AudioEffect, int atPosition)`, `GetBusEffectCount`, `SetBusEffectEnabled`, `GetBusPeakVolumeLeftDb/RightDb(int bus, int channel)`, `GetMixRate()`, `GetDriverName()`, `GetOutputLatency()`, `GetTimeSinceLastMix()`, `GetTimeToNextMix()`, `Lock()/Unlock()`, `SetBusLayout(AudioBusLayout)`, `GenerateBusLayout()`, `PlaybackSpeedScale`, `GetSpeakerMode()`, сигналы `BusLayoutChanged`, `BusRenamed` | создание шин, громкость, диагностика |
 | `AudioEffectHardLimiter` | `CeilingDb`, `PreGainDb`, `Release` | лимитер на `Master` (рекомендован документацией) |
@@ -107,11 +107,11 @@ int framesAvailable = _playback.GetFramesAvailable();
 for (int i = 0; i < framesAvailable; i++) _playback.PushFrame(Vector2.One * ...); // медленно!
 ```
 
-Что важно для нас (по документации класса и метаданным 4.7.2):
+Что важно для нас (по документации класса и метаданным 4.7.1):
 
 1. **`MixRateMode`.** По умолчанию `Custom` — используется `MixRate`. Генератор **не ресемплит** вход: чтобы не промахнуться с тоном/скоростью, ставим `MixRateMode = AudioStreamGenerator.AudioStreamGeneratorMixRate.Output` и синтезируем ровно в `AudioServer.GetMixRate()` (обычно 44100 при дефолтном `audio/driver/mix_rate`, но устройство может отдать 48000). Частоту берём один раз при старте слоя.
 2. **`BufferLength`** — длина кольцевого буфера в секундах (дефолт 0.5 с). Меньше — меньше задержка, но выше риск треска. Компромисс для нас: **0.25–0.35 с** (11025–15435 кадров при 44.1 кГц), при 60 fps это 15–21 кадр запаса.
-3. **Заполнение — пачками.** `PushFrame(Vector2)` в цикле — нативный вызов на каждый кадр (медленно). В 4.7.2 есть `PushBuffer(ReadOnlySpan<Vector2>)` — используем предвыделенный `Vector2[] _mix` и `_playback.PushBuffer(_mix.AsSpan(0, n))` (ноль аллокаций; `Vector2.x` = левый канал, `Vector2.y` = правый, значения −1..1). Перед push можно проверять `CanPushBuffer(n)`.
+3. **Заполнение — пачками.** `PushFrame(Vector2)` в цикле — нативный вызов на каждый кадр (медленно). В 4.7.1 есть `PushBuffer(ReadOnlySpan<Vector2>)` — используем предвыделенный `Vector2[] _mix` и `_playback.PushBuffer(_mix.AsSpan(0, n))` (ноль аллокаций; `Vector2.x` = левый канал, `Vector2.y` = правый, значения −1..1). Перед push можно проверять `CanPushBuffer(n)`.
 4. **`GetFramesAvailable()`** — сколько кадров можно долить без переполнения. В установившемся режиме при 60 fps это ≈ 735 кадров за кадр (44.1 кГц / 60). После хитча главного потока доступно до `BufferLength × MixRate` кадров — **буфер для доливки должен вмещать весь кольцевой буфер** (например, `Vector2[16384]`), иначе после хитча буфер навсегда останется неполным.
 5. **`GetSkips()`** — счётчик пропусков из-за опустошения буфера (сбрасывается при старте playback). Это наш детектор underrun: опрашивать не чаще 1 раза в секунду, при росте — `Log.Warning` (с rate-limit) и, при необходимости, увеличить `BufferLength`.
 6. **Заполнение идёт из главного потока** (`_Process`), не из аудиопотока: это штатный, потокобезопасный со стороны движка паттерн (кольцевой буфер защищён внутри). `AudioServer.Lock()/Unlock()` для этого не нужны и вредны.
@@ -159,7 +159,7 @@ public static AudioStreamWav ToStream(PcmClip clip)
 
 ### 2.5. Громкость: dB vs linear, `pitch_scale`, `MaxPolyphony`
 
-- `AudioStreamPlayer.VolumeDb` — в децибелах, `VolumeLinear` (4.7.2) — линейно (`DbToLinear(VolumeDb)`), `AudioServer.SetBusVolumeDb/SetBusVolumeLinear` — аналогично.
+- `AudioStreamPlayer.VolumeDb` — в децибелах, `VolumeLinear` (4.7.1) — линейно (`DbToLinear(VolumeDb)`), `AudioServer.SetBusVolumeDb/SetBusVolumeLinear` — аналогично.
 - `Mathf.LinearToDb(0)` даёт −∞ (или очень большое отрицательное число): **всегда** ограничивать снизу: `db = linear <= 0.0001f ? -80f : Mathf.Max(Mathf.LinearToDb(linear), -80f)` и/или ставить `SetBusMute(idx, true)` при нуле. Ползунок 0..100 % → `linear = slider / 100f` (квадратичная кривая `linear^2` для субъективно ровной громкости — допустимо, но тогда документировать).
 - `PitchScale`: 1.0 — норма; для лупов двигателя/«tape»-модуляции 0.6–1.6; для UI-джиттера ±2–4 % (`0.96–1.04` — это ±70 центов, для UI по каталогу ±20–40 центов → `2^(cents/1200)`); большие значения (2–4) дают «чиптюн»-сдвиг и укорачивают one-shot.
 - `MaxPolyphony`: «максимум одновременно звучащих копий на этом узле; вызов `Play()` сверх лимита обрезает самую старую». Для лупов = 1 (перезапуск обрезает старую), для пуловых плееров = 1–2, для UI-серии hover можно 2–3 (или отдельный пул).
@@ -863,7 +863,7 @@ ffmpeg -hide_banner -y -i "%TEMP%\zz_auda_transition.avi" -vn -lavfi showspectru
 | Низкая задержка UI «плывёт» | генератор/большой буфер | UI только WAV-пул; `output_latency` по умолчанию 15 мс не трогать |
 | Звук в headless ломает smoke/логи | создание плееров/шин без устройства | guard `ComputeAudioEnabled()`; no-op API |
 | Немой `--write-movie` | guard отключил звук в movie | `OS.HasFeature("movie")` — первый приоритет; проверка `ffprobe`/`astats` |
-| Расхождение документации (4.8) и 4.7.2 | сайт документации опережает версию | сверять имена по `GodotSharp.xml` установленного 4.7.2; пример — `PushBuffer(ReadOnlySpan<Vector2>)` есть, `PlaybackType.Sample` только web |
+| Расхождение документации (4.8) и 4.7.1 | сайт документации опережает версию | сверять имена по `GodotSharp.xml` установленного 4.7.1; пример — `PushBuffer(ReadOnlySpan<Vector2>)` есть, `PlaybackType.Sample` только web |
 | `LinearToDb(0)` = −∞ | математика dB | floor −80 дБ + `SetBusMute`; тест `AudioMixMathTests` |
 | Случайные расхождения golden PCM | ULP-разница `MathF` между платформами | допусковые инварианты везде + байтовый golden только на фиксированном рантайме |
 | Утечка состояния между запусками/сценами | статические поля, забытые подписки | состояние в экземпляре `AudioDirector`; `_ExitTree` чистит; банк — только в экземпляре |
@@ -892,11 +892,11 @@ ffmpeg -hide_banner -y -i "%TEMP%\zz_auda_transition.avi" -vn -lavfi showspectru
 
 ### 10.1. Источники
 
-- `GodotSharp.xml` / `GodotSharp.dll` 4.7.2 (Release) из `E:\_DPT_Projects_E\__Tools\Godot_v4.7.2-stable_mono_win64\...\GodotSharp\Api\Release\` — имена классов/членов/сигнатур C# (приложение А).
+- `GodotSharp.xml` / `GodotSharp.dll` 4.7.1 (Release) из `E:\_DPT_Projects_E\__Tools\Godot_v4.7.1-stable_mono_win64\...\GodotSharp\Api\Release\` — имена классов/членов/сигнатур C# (приложение А).
 - Godot Docs (stable): [AudioStreamGenerator](https://docs.godotengine.org/en/stable/classes/class_audiostreamgenerator.html), [AudioStreamWAV](https://docs.godotengine.org/en/stable/classes/class_audiostreamwav.html), [ProjectSettings](https://docs.godotengine.org/en/stable/classes/class_projectsettings.html) (дефолты `audio/*`), [Creating movies](https://docs.godotengine.org/en/stable/tutorials/animation/creating_movies.html) (AVI/OGV/PNG+WAV, Mix Rate/FPS, `movie` feature tag).
 - Документы проекта: `AGENT.md`, `MEMORY.md` (ADR, changelog 2026-12-14, заметка об `AudioStreamGenerator` для меню), `docs/gameplay-audit.md` (спринт «Звук, сейв, онбординг, полировка», строка «Звук отсутствует полностью»), `docs/portal-transition-feasibility.md`, `docs/audio-soundscape.md` (рецепты, уровни, шины, портальные стемы).
 
-### 10.2. Приложение А. Проверенные сигнатуры 4.7.2 (выдержка)
+### 10.2. Приложение А. Проверенные сигнатуры 4.7.1 (выдержка)
 
 ```
 AudioStreamGenerator: BufferLength, MixRate, MixRateMode :

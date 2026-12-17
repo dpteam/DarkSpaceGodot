@@ -257,7 +257,7 @@ q=1..4; в каждом `map()` — `P(z)` (2 cos), коридор, 2 слоя M
 tan + length) и накопление света) **+ 3 тапа `screen_tex`** + `atan`, 3 `pow`, `exp`, `sin/cos`
 (воронка, хроматика, ореол, маска). При `absorb = 0` — 1 тап `screen_tex` без марша.
 
-Замеры на стенде (Godot 4.7.2, `gl_compatibility`, ANGLE → D3D11, NVIDIA RTX 2060 SUPER, окно
+Замеры на стенде (Godot 4.7.1, `gl_compatibility`, ANGLE → D3D11, NVIDIA RTX 2060 SUPER, окно
 1280×960, с реальным `Ps1Overlay`):
 
 - Запись 30-кадрового AVI (Movie Maker, 30 fps) при `absorb=0`, `absorb=1` q=1/2/4 и

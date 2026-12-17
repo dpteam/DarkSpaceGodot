@@ -35,10 +35,10 @@
 `_diag_shaders.gd/.tscn` (изолированный тест `planet_surface`, `planet_atmosphere`,
 `star_surface` с креном камеры вокруг оси взгляда).
 
-Запуск Godot 4.7.2 mono console:
+Запуск Godot 4.7.1 mono console:
 
 ```
-Godot_v4.7.2-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . \
+Godot_v4.7.1-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . \
   res://_diag_flight.tscn --write-movie "<temp>/diag_frames/frame.png" \
   --fixed-fps 30 --quit-after 190
 ```

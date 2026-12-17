@@ -87,7 +87,7 @@
 | Звёзды (2 сетки), звёздная пыль, сгустки | 3–5 хэшей | ~3–5 |
 | **Всего** | | **≈ 131–133** (старый шейдер: 42–44) |
 
-Замеры (Godot 4.7.2 mono, `--rendering-method gl_compatibility` = ANGLE, RDP; временная сцена с
+Замеры (Godot 4.7.1 mono, `--rendering-method gl_compatibility` = ANGLE, RDP; временная сцена с
 тем же `Environment`, что в `SystemFlightView`: `Sky` `Realtime`, `RadianceSize = 256`, Filmic;
 240 кадров после 30 прогрева, VSync выключен; время кадра целиком, включая обновление
 радиационной карты 256):
@@ -108,7 +108,7 @@ FOV 75°, 6 ориентаций yaw/pitch: `(0,0)`, `(55,18)`, `(-60,-22)`, `(1
 `(180,24)`), запуск:
 
 ```
-Godot_v4.7.2-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . \
+Godot_v4.7.1-stable_mono_win64_console.exe --rendering-method gl_compatibility --path . \
   res://zz_neb.tscn --write-movie zz_neb.avi --fixed-fps 30 --quit-after 72
 ```
 

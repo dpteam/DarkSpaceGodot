@@ -69,7 +69,7 @@
 | [YuriiBishchuk/godot-procedural-synth](https://github.com/YuriiBishchuk/godot-procedural-synth) | MIT | C# DSP без зависимостей (молодой, проверить тестами) |
 | [remijean/godot-3d-planet-generator](https://github.com/remijean/godot-3d-planet-generator) | MIT | шейдерные планеты/атмосферы |
 | [Rogotch/PlanetConstructor](https://github.com/Rogotch/PlanetConstructor) | CC0 | пиксельные планеты (слои Deep-Fold) |
-| [ninetailsrabbit/pixel-space-background-generator](https://github.com/ninetailsrabbit/pixel-space-background-generator) | MIT | seeded 2D-фон меню (4.7.2) |
+| [ninetailsrabbit/pixel-space-background-generator](https://github.com/ninetailsrabbit/pixel-space-background-generator) | MIT | seeded 2D-фон меню (4.7.1) |
 | [Maaack/Godot-Input-Remapping](https://github.com/Maaack/Godot-Input-Remapping) | MIT | ремап ввода |
 | [GodotSteam](https://codeberg.org/godotsteam/godotsteam) | MIT | Steam-лобби, P2P, Voice |
 | [3ddelano/epic-online-services-godot](https://github.com/3ddelano/epic-online-services-godot) | MIT | EOS-лобби/P2P/голос |
