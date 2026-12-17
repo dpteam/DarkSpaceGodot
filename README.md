@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="4317 unit + 44 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="4435 unit + 44 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 4317 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
+| **Проверки** | 4435 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
 | **Версия** | 0.2.2 (`v0.2.2`) |
 | **Статус** | активная разработка; ветка одна — `main` |
 
@@ -185,7 +185,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 4317 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 4435 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -498,6 +498,7 @@ flowchart LR
 | [`docs/law-npc-phase0.md`](docs/law-npc-phase0.md) | Phase 0 | уровни розыска 0–6, сброс/тюрьма, отношения рас/авторитет, характеры/политика NPC, JSON |
 | [`docs/shipyard-wallet.md`](docs/shipyard-wallet.md) | Phase 2 | общий кошелёк верфи с кредитами игры, гараж/активный корабль в сейв-слотах, отказы/баланс в панели |
 | [`docs/shipyard-ui.md`](docs/shipyard-ui.md) | Phase 1 | верфь/гараж: 3D-панель, покупка процедурных кораблей, сборка/ремонт/продажа, терминал в хабе |
+| [`docs/galactic-wonders-phase0.md`](docs/galactic-wonders-phase0.md) | Phase 0 | редкие объекты: двойные MM/GG/OO/MG/MO/GO, протопланетный диск, центр галактики, червоточины; 21 категория планет Spore-стиля |
 | [`docs/secret-systems-phase0.md`](docs/secret-systems-phase0.md) | Phase 0 | секретные «Солнечная система» и «Рай» Архитектора: каталог тел/лута/наград, условия входа/одноразовость, адреса/слухи |
 | [`docs/cheat-commands-phase0.md`](docs/cheat-commands-phase0.md) | Phase 0 | 43 Spore-подобные команды (адаптированы): парсер/алиасы/типы/диапазоны, роли/подтверждения/аудит, без выполнения |
 | [`docs/sectant-empire-phase0.md`](docs/sectant-empire-phase0.md) | Phase 0 | Сектанты (Гроксы): эскалация/−70/−100, уничтожение/союз, пираты-остатки, 15 значков и ранги до «Высшего существа», артефакты/радар, пряность |
