@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using DarkSpace.Core.CharacterCreation;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
@@ -34,6 +35,17 @@ public sealed class GameSession
 
     /// <summary>Есть ли загруженный прогресс (для «Продолжить» и восстановления гаража).</summary>
     public bool HasProgress => _progress is not null;
+
+    /// <summary>
+    /// Настройки создания персонажа для новой игры (<see langword="null"/> у «Продолжить» и сети).
+    /// </summary>
+    public NewGameSetup? Setup { get; }
+
+    /// <summary>
+    /// План старта новой игры: профессия, режим/песочница, ник и бонусы. Для загруженных
+    /// сохранений и сетевых сессий равен <see langword="null"/>.
+    /// </summary>
+    public NewGameStartPlan? StartPlan { get; }
 
     /// <summary>
     /// Гараж верфи из загруженного сохранения (<c>SaveGame.Shipyard</c>) или <see langword="null"/>
@@ -81,7 +93,7 @@ public sealed class GameSession
     {
         ArgumentNullException.ThrowIfNull(expedition);
 
-        SaveGame save = _progress ?? SaveGame.CreateNew("Пилот без имени", WorldSeed);
+        SaveGame save = _progress ?? SaveGame.CreateNew(Setup?.Nickname ?? "Пилот без имени", WorldSeed);
         save.Expedition = expedition;
         save.Player.Credits = credits;
         save.Player.Health = expedition.Inventory.Survival?.Health ?? save.Player.Health;
@@ -151,14 +163,20 @@ public sealed class GameSession
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="saveDirectory">Каталог сохранений (в слое движка — путь к <c>user://saves</c>).</param>
     /// <param name="maxBackups">Максимальное число хранимых бэкапов на слот.</param>
+    /// <param name="setup">Настройки создания персонажа для новой игры (необязательно).</param>
+    /// <param name="startPlan">План старта новой игры (необязательно, обычно вместе с <paramref name="setup"/>).</param>
     public GameSession(
         ulong worldSeed,
         string saveDirectory,
-        int maxBackups = SaveBackupManager.DefaultMaxBackups)
+        int maxBackups = SaveBackupManager.DefaultMaxBackups,
+        NewGameSetup? setup = null,
+        NewGameStartPlan? startPlan = null)
     {
         WorldSeed = worldSeed;
         SaveManager = new SaveManager(saveDirectory, maxBackups);
         Slots = new SaveSlotCatalog(SaveManager);
+        Setup = setup;
+        StartPlan = startPlan;
     }
 
     /// <summary>Генерирует галактику по её индексу.</summary>
