@@ -1,0 +1,1631 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using DarkSpace.Core.Input;
+using DarkSpace.Core.Station;
+using DarkSpace.Core.StationGen;
+using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.UI;
+using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
+using Godot;
+
+namespace DarkSpace.UI.Gameplay.Hub;
+
+/// <summary>
+/// PS1-панель карты мега-станции (640×480): палубы, комнаты, коридоры, лифты, службы, слухи,
+/// тайны/«???», маршрут от игрока к выбранной комнате и фильтр по службам.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Панель автономна: все данные приходят из <see cref="MegaStationPlan"/> и <see cref="MegaStationState"/>
+/// через <see cref="Open"/>. Рисование полностью процедурное (<see cref="_Draw"/>), без внешних ассетов.
+/// В закрытом состоянии может перехватывать клавишу <c>M</c> (<see cref="HandleShortcut"/>), если заданы
+/// <see cref="ShortcutPlan"/> и <see cref="CanOpenShortcut"/>; контроллер хаба подписывается на
+/// <see cref="Opened"/>/<see cref="Closed"/>, чтобы заблокировать ввод 3D-хаба и мышь.
+/// </para>
+/// <para>
+/// Управление: <c>W/A/S/D</c> или стрелки — выбор комнаты; <c>Q/E</c>, <c>Tab/Shift+Tab</c>,
+/// <c>PgUp/PgDn</c>, <c>LB/RB</c>, колесо мыши или клик по вкладке палубы — смена палубы;
+/// <c>F</c> или клик по кнопке фильтра — фильтр служб; <c>Enter/A</c> — перейти к комнате игрока;
+/// <c>Esc/B/ПКМ/долгий тап</c> — закрыть; <c>ЛКМ/тап</c> — выбрать комнату/палубу.
+/// </para>
+/// </remarks>
+public partial class StationMegaMapPanel : Control, IUiHandTarget
+{
+    private const float PanelX = 8f;
+    private const float PanelY = 6f;
+    private const float PanelW = 624f;
+    private const float PanelH = 468f;
+    private const float MapX = 16f;
+    private const float MapY = 72f;
+    private const float MapW = 404f;
+    private const float MapH = 340f;
+    private const float InfoX = 428f;
+    private const float InfoY = 72f;
+    private const float InfoW = 196f;
+    private const float InfoH = 340f;
+    private const float LegendY = 415f;
+    private const float TabsY = 48f;
+    private const float TabsH = 20f;
+    private const int TitleFont = 12;
+    private const int HeaderFont = 9;
+    private const int RoomCodeFont = 7;
+    private const int InfoTitleFont = 10;
+    private const int InfoFont = 8;
+    private const int SmallFont = 8;
+
+    private static readonly Color MapBg = new(0.015f, 0.025f, 0.04f, 0.94f);
+    private static readonly Color RoomBg = new(0.05f, 0.065f, 0.09f, 0.92f);
+    private static readonly Color UnknownBg = new(0.035f, 0.04f, 0.055f, 0.9f);
+    private static readonly Color Orange = new(1.0f, 0.62f, 0.28f);
+    private static readonly Color RouteEdge = new(1.0f, 0.56f, 0.2f, 0.95f);
+    private static readonly Color CorridorColor = new(0.35f, 0.75f, 0.9f, 0.42f);
+    private static readonly Color Violet = new(0.72f, 0.52f, 1.0f);
+
+    private MegaStationPlan? _plan;
+    private MegaStationState? _state;
+    private Action? _onClosed;
+    private bool _isOpen;
+    private int _selectedDeckIndex;
+    private int _selectedRoomId = -1;
+    private int _playerRoomId = -1;
+    private int _hoverRoomId = -1;
+    private int _hoverDeckIndex = -1;
+    private StationServiceKind? _filter;
+    private string _statusLine = string.Empty;
+    private ulong _openedFrame;
+    private readonly List<int> _route = new();
+    private readonly HashSet<int> _routeRooms = new();
+    private readonly List<(int RoomA, int RoomB)> _routeEdges = new();
+    private readonly PointerGestureTracker _touch = new();
+
+    /// <summary>Панель открыта (отображается и перехватывает ввод).</summary>
+    public bool IsOpen => _isOpen;
+
+    /// <summary>Текущий план станции или <see langword="null"/>.</summary>
+    public MegaStationPlan? Plan => _plan;
+
+    /// <summary>Состояние исследования, привязанное к открытой станции.</summary>
+    public MegaStationState? State => _state;
+
+    /// <summary>Индекс выбранной палубы.</summary>
+    public int SelectedDeckIndex => _selectedDeckIndex;
+
+    /// <summary>Идентификатор выбранной комнаты или -1.</summary>
+    public int SelectedRoomId => _selectedRoomId;
+
+    /// <summary>Идентификатор комнаты, в которой находится игрок («вы здесь»).</summary>
+    public int PlayerRoomId => _playerRoomId;
+
+    /// <summary>Активный фильтр служб или <see langword="null"/> (все комнаты).</summary>
+    public StationServiceKind? FilterService => _filter;
+
+    /// <summary>Маршрут от комнаты игрока до выбранной комнаты (идентификаторы комнат).</summary>
+    public IReadOnlyList<int> RouteRoomIds => _route;
+
+    /// <summary>Строка статуса/подсказки под картой.</summary>
+    public string StatusLine => _statusLine;
+
+    /// <summary>План, открываемый по клавише-шорткату <c>M</c>.</summary>
+    public MegaStationPlan? ShortcutPlan { get; set; }
+
+    /// <summary>Состояние исследования для шортката <c>M</c> (если <see langword="null"/> — создаётся заново).</summary>
+    public MegaStationState? ShortcutState { get; set; }
+
+    /// <summary>Разрешить открытие панели клавишей <c>M</c> из закрытого состояния.</summary>
+    public bool HandleShortcut { get; set; }
+
+    /// <summary>Дополнительное условие открытия по шорткату (например, хаб в игре и ввод не заблокирован).</summary>
+    public Func<bool>? CanOpenShortcut { get; set; }
+
+    /// <summary>Поставщик текущей комнаты игрока (индекс комнаты мега-плана) для шортката.</summary>
+    public Func<int>? PlayerRoomProvider { get; set; }
+
+    /// <summary>Панель открыта (для интегратора: заблокировать ввод хаба и показать мышь).</summary>
+    public event Action? Opened;
+
+    /// <summary>Панель закрыта (для интегратора: вернуть ввод хабу).</summary>
+    public event Action? Closed;
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        Visible = _isOpen;
+        SetProcess(true);
+    }
+
+    /// <summary>
+    /// Открывает карту станции.
+    /// </summary>
+    /// <param name="plan">План мега-станции.</param>
+    /// <param name="state">Состояние исследования; <see langword="null"/> — новое <see cref="MegaStationState.Create"/>.</param>
+    /// <param name="playerRoomId">Текущая комната игрока или -1 (тогда вход/док).</param>
+    /// <param name="onClosed">Необязательный колбэк закрытия (вызывается после <see cref="Closed"/>).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="plan"/> равен <see langword="null"/>.</exception>
+    public void Open(MegaStationPlan plan, MegaStationState? state = null, int playerRoomId = -1, Action? onClosed = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        _plan = plan;
+        _state = state ?? MegaStationState.Create(plan);
+        _onClosed = onClosed;
+        _playerRoomId = playerRoomId >= 0 && playerRoomId < plan.Rooms.Count ? playerRoomId : plan.EntryRoomId;
+        _state.DiscoverRoom(_playerRoomId);
+        _state.MarkRoomVisited(_playerRoomId);
+        _filter = null;
+        _statusLine = string.Empty;
+        _selectedDeckIndex = plan.Rooms[_playerRoomId].DeckIndex;
+        if (!IsDeckRevealed(_selectedDeckIndex))
+        {
+            _selectedDeckIndex = 0;
+        }
+
+        _selectedRoomId = plan.Rooms[_playerRoomId].DeckIndex == _selectedDeckIndex
+            ? _playerRoomId
+            : PickDefaultRoomOnDeck(_selectedDeckIndex);
+        _hoverRoomId = -1;
+        _hoverDeckIndex = -1;
+        _openedFrame = Engine.GetProcessFrames();
+        _isOpen = true;
+        Visible = true;
+        _touch.Reset();
+        RebuildRoute();
+        QueueRedraw();
+        Opened?.Invoke();
+    }
+
+    /// <summary>Закрывает карту и поднимает <see cref="Closed"/> (повторный вызов безопасен).</summary>
+    public void Close()
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        _isOpen = false;
+        Visible = false;
+        _statusLine = string.Empty;
+        _onClosed?.Invoke();
+        Closed?.Invoke();
+    }
+
+    /// <summary>Выбирает палубу по индексу (если она раскрыта).</summary>
+    /// <param name="deckIndex">Индекс палубы.</param>
+    /// <returns><see langword="true"/>, если палуба выбрана.</returns>
+    public bool SelectDeck(int deckIndex)
+    {
+        if (_plan is null || deckIndex < 0 || deckIndex >= _plan.Decks.Count || !IsDeckRevealed(deckIndex))
+        {
+            return false;
+        }
+
+        _selectedDeckIndex = deckIndex;
+        _selectedRoomId = PickDefaultRoomOnDeck(deckIndex);
+        _hoverRoomId = -1;
+        _statusLine = string.Empty;
+        RebuildRoute();
+        QueueRedraw();
+        return true;
+    }
+
+    /// <summary>Переключает палубу на следующую/предыдущую среди раскрытых.</summary>
+    /// <param name="delta">+1 — следующая, -1 — предыдущая.</param>
+    public void ChangeDeck(int delta)
+    {
+        if (_plan is null)
+        {
+            return;
+        }
+
+        List<int> revealed = GetRevealedDeckIndexes();
+        if (revealed.Count <= 1)
+        {
+            return;
+        }
+
+        int position = revealed.IndexOf(_selectedDeckIndex);
+        if (position < 0)
+        {
+            position = 0;
+        }
+
+        int next = ((position + delta) % revealed.Count + revealed.Count) % revealed.Count;
+        SelectDeck(revealed[next]);
+    }
+
+    /// <summary>Выбирает комнату по идентификатору (скрытые нераскрытые комнаты недоступны).</summary>
+    /// <param name="roomId">Идентификатор комнаты.</param>
+    /// <returns><see langword="true"/>, если комната выбрана.</returns>
+    public bool SelectRoom(int roomId)
+    {
+        if (_plan is null || roomId < 0 || roomId >= _plan.Rooms.Count)
+        {
+            return false;
+        }
+
+        StationRoom room = _plan.Rooms[roomId];
+        if (!IsRoomSelectable(room) || !IsDeckRevealed(room.DeckIndex))
+        {
+            return false;
+        }
+
+        _selectedDeckIndex = room.DeckIndex;
+        _selectedRoomId = roomId;
+        _statusLine = string.Empty;
+        RebuildRoute();
+        QueueRedraw();
+        return true;
+    }
+
+    /// <summary>Перемещает выбор на ближайшую комнату палубы в заданном направлении.</summary>
+    /// <param name="dx">Направление по X (-1/0/+1).</param>
+    /// <param name="dy">Направление по Y (-1/0/+1).</param>
+    public void MoveSelection(int dx, int dy)
+    {
+        if (_plan is null || (dx == 0 && dy == 0))
+        {
+            return;
+        }
+
+        StationDeck? deck = _plan.FindDeck(_selectedDeckIndex);
+        if (deck is null)
+        {
+            return;
+        }
+
+        StationRoom? current = _plan.FindRoom(_selectedRoomId);
+        int currentX = current?.CenterX ?? 0;
+        int currentY = current?.CenterY ?? 0;
+        int bestId = -1;
+        double bestScore = double.MaxValue;
+        for (int i = 0; i < deck.RoomIds.Count; i++)
+        {
+            StationRoom candidate = _plan.Rooms[deck.RoomIds[i]];
+            if (candidate.Id == _selectedRoomId || !IsRoomSelectable(candidate) || !MatchesFilter(candidate))
+            {
+                continue;
+            }
+
+            int vx = candidate.CenterX - currentX;
+            int vy = candidate.CenterY - currentY;
+            int along = (vx * dx) + (vy * dy);
+            if (along <= 0)
+            {
+                continue;
+            }
+
+            int side = Math.Abs((vx * dy) - (vy * dx));
+            double score = along + (side * 2.5);
+            if (score < bestScore || (Math.Abs(score - bestScore) < 0.0001 && candidate.Id < bestId))
+            {
+                bestScore = score;
+                bestId = candidate.Id;
+            }
+        }
+
+        if (bestId >= 0)
+        {
+            _selectedRoomId = bestId;
+            _statusLine = string.Empty;
+            RebuildRoute();
+            QueueRedraw();
+        }
+    }
+
+    /// <summary>Переходит к комнате игрока («вы здесь»).</summary>
+    public void SelectPlayerRoom()
+    {
+        if (_plan is null)
+        {
+            return;
+        }
+
+        SelectRoom(_playerRoomId);
+    }
+
+    /// <summary>Циклически переключает фильтр служб: все → службы станции по порядку → все.</summary>
+    public void CycleFilter()
+    {
+        if (_plan is null)
+        {
+            return;
+        }
+
+        List<StationServiceKind?> options = GetFilterOptions();
+        int index = 0;
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (options[i] == _filter)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        _filter = options[(index + 1) % options.Count];
+        if (_filter.HasValue)
+        {
+            int count = 0;
+            for (int i = 0; i < _plan.Rooms.Count; i++)
+            {
+                StationRoom room = _plan.Rooms[i];
+                if (!room.IsSecret && room.Service == _filter.Value)
+                {
+                    count++;
+                }
+            }
+
+            _statusLine = $"ФИЛЬТР: {ServiceTitle(_filter.Value)} · комнат: {count}";
+            StationRoom? selected = _plan.FindRoom(_selectedRoomId);
+            if (selected is null || !MatchesFilter(selected))
+            {
+                JumpToMatchingRoom();
+            }
+        }
+        else
+        {
+            _statusLine = "ФИЛЬТР СНЯТ · показаны все комнаты";
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>Обрабатывает клавишу, как если бы её нажал игрок (для хоста и синтетических тестов).</summary>
+    /// <param name="key">Клавиша Godot.</param>
+    public void HandleKey(Key key)
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        switch (key)
+        {
+            case Key.Escape:
+                Close();
+                return;
+            case Key.Up:
+            case Key.W:
+                MoveSelection(0, -1);
+                return;
+            case Key.Down:
+            case Key.S:
+                MoveSelection(0, 1);
+                return;
+            case Key.Left:
+            case Key.A:
+                MoveSelection(-1, 0);
+                return;
+            case Key.Right:
+            case Key.D:
+                MoveSelection(1, 0);
+                return;
+            case Key.Q:
+            case Key.Pageup:
+                ChangeDeck(-1);
+                return;
+            case Key.E:
+            case Key.Pagedown:
+            case Key.Tab:
+                ChangeDeck(1);
+                return;
+            case Key.F:
+                CycleFilter();
+                return;
+            case Key.Enter:
+            case Key.KpEnter:
+            case Key.Space:
+                SelectPlayerRoom();
+                return;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition) => _isOpen;
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (!_isOpen)
+        {
+            _touch.Reset();
+            return;
+        }
+
+        if (Engine.GetProcessFrames() == _openedFrame)
+        {
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiBack))
+        {
+            Close();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.UiTabNext) || Controls.RepeatPressed(InputAction.UiPageDown))
+        {
+            ChangeDeck(1);
+        }
+        else if (Controls.PressedOnce(InputAction.UiTabPrev) || Controls.RepeatPressed(InputAction.UiPageUp))
+        {
+            ChangeDeck(-1);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiLeft))
+        {
+            MoveSelection(-1, 0);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiRight))
+        {
+            MoveSelection(1, 0);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiUp))
+        {
+            MoveSelection(0, -1);
+        }
+        else if (Controls.RepeatPressed(InputAction.UiDown))
+        {
+            MoveSelection(0, 1);
+        }
+        else if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
+        {
+            SelectPlayerRoom();
+        }
+
+        if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
+        {
+            Close();
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_isOpen)
+        {
+            if (HandleShortcut && ShortcutPlan is not null && @event is InputEventKey shortcutKey
+                && shortcutKey.Pressed && !shortcutKey.Echo
+                && (shortcutKey.Keycode == Key.M || shortcutKey.PhysicalKeycode == Key.M)
+                && (CanOpenShortcut is null || CanOpenShortcut()))
+            {
+                Open(ShortcutPlan, ShortcutState, PlayerRoomProvider?.Invoke() ?? -1);
+                GetViewport()?.SetInputAsHandled();
+            }
+
+            return;
+        }
+
+        if (Engine.GetProcessFrames() == _openedFrame)
+        {
+            ConsumeInput();
+            return;
+        }
+
+        if (@event is InputEventScreenTouch or InputEventScreenDrag)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, GetTouchPosition(@event));
+            PointerGestureEvent? gesture = _touch.ProcessTouch(@event, local, PointerGestureTracker.NowMs);
+            if (gesture is { } value)
+            {
+                if (value.Kind == PointerGestureKind.Tap)
+                {
+                    HandleClick(new Vector2(value.X, value.Y));
+                }
+                else if (value.Kind == PointerGestureKind.LongPress)
+                {
+                    Close();
+                }
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (PointerGestureTracker.IsEmulatedMouse(@event))
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion motion)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, motion.Position);
+            UpdateHover(local);
+            ConsumeInput();
+            return;
+        }
+
+        if (@event is InputEventMouseButton { Pressed: true } button)
+        {
+            Vector2 local = PointerGestureTracker.ToLocal(this, button.Position);
+            if (button.ButtonIndex == MouseButton.Left)
+            {
+                HandleClick(local);
+            }
+            else if (button.ButtonIndex == MouseButton.Right)
+            {
+                Close();
+            }
+            else if (button.ButtonIndex == MouseButton.WheelUp)
+            {
+                ChangeDeck(-1);
+            }
+            else if (button.ButtonIndex == MouseButton.WheelDown)
+            {
+                ChangeDeck(1);
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (@event is InputEventKey { Pressed: true } key && !key.Echo)
+        {
+            Key code = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
+            if (code != Key.Escape)
+            {
+                // Esc закрывается в _Process через Controls.PressedOnce(UiBack): так хаб успевает
+                // обработать кадр ещё заблокированным и не получает Esc как паузу/выход.
+                HandleKey(code);
+            }
+
+            ConsumeInput();
+            return;
+        }
+
+        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion)
+        {
+            ConsumeInput();
+        }
+    }
+
+    private static Vector2 GetTouchPosition(InputEvent @event) => @event switch
+    {
+        InputEventScreenTouch touch => touch.Position,
+        InputEventScreenDrag drag => drag.Position,
+        _ => Vector2.Zero,
+    };
+
+    private void ConsumeInput() => GetViewport()?.SetInputAsHandled();
+
+    private void HandleClick(Vector2 local)
+    {
+        if (FilterButtonRect().HasPoint(local))
+        {
+            CycleFilter();
+            return;
+        }
+
+        List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            if (tabs[i].Rect.HasPoint(local))
+            {
+                SelectDeck(tabs[i].DeckIndex);
+                return;
+            }
+        }
+
+        if (_plan is null)
+        {
+            return;
+        }
+
+        StationDeck? deck = _plan.FindDeck(_selectedDeckIndex);
+        if (deck is null || !new Rect2(MapX, MapY, MapW, MapH).HasPoint(local))
+        {
+            return;
+        }
+
+        Vector2 design = local;
+        float scale = MapScale(deck);
+        Vector2 origin = MapOrigin(deck);
+        for (int i = 0; i < deck.RoomIds.Count; i++)
+        {
+            StationRoom room = _plan.Rooms[deck.RoomIds[i]];
+            if (!IsRoomSelectable(room))
+            {
+                continue;
+            }
+
+            Rect2 rect = RoomRect(room, origin, scale);
+            if (rect.HasPoint(design))
+            {
+                SelectRoom(room.Id);
+                return;
+            }
+        }
+    }
+
+    private void UpdateHover(Vector2 local)
+    {
+        int newHoverRoom = -1;
+        int newHoverDeck = -1;
+        List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            if (tabs[i].Rect.HasPoint(local))
+            {
+                newHoverDeck = tabs[i].DeckIndex;
+                break;
+            }
+        }
+
+        if (newHoverDeck < 0 && _plan is not null && new Rect2(MapX, MapY, MapW, MapH).HasPoint(local))
+        {
+            StationDeck? deck = _plan.FindDeck(_selectedDeckIndex);
+            if (deck is not null)
+            {
+                Vector2 origin = MapOrigin(deck);
+                float scale = MapScale(deck);
+                for (int i = 0; i < deck.RoomIds.Count; i++)
+                {
+                    StationRoom room = _plan.Rooms[deck.RoomIds[i]];
+                    if (IsRoomSelectable(room) && RoomRect(room, origin, scale).HasPoint(local))
+                    {
+                        newHoverRoom = room.Id;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (newHoverRoom != _hoverRoomId || newHoverDeck != _hoverDeckIndex)
+        {
+            _hoverRoomId = newHoverRoom;
+            _hoverDeckIndex = newHoverDeck;
+            QueueRedraw();
+        }
+    }
+
+    // ------------------------------------------------------------------ Состояние/выбор
+
+    private bool IsDeckRevealed(int deckIndex)
+    {
+        if (_plan is null || deckIndex < 0 || deckIndex >= _plan.Decks.Count)
+        {
+            return false;
+        }
+
+        StationDeck deck = _plan.Decks[deckIndex];
+        if (!deck.IsSecret)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _plan.Secrets.Count; i++)
+        {
+            StationSecret secret = _plan.Secrets[i];
+            if (secret.DeckIndex == deckIndex && _state is not null && _state.IsSecretDiscovered(secret.Id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private List<int> GetRevealedDeckIndexes()
+    {
+        var result = new List<int>();
+        if (_plan is null)
+        {
+            return result;
+        }
+
+        for (int d = 0; d < _plan.Decks.Count; d++)
+        {
+            if (IsDeckRevealed(d))
+            {
+                result.Add(d);
+            }
+        }
+
+        return result;
+    }
+
+    private StationSecret? FindHiddenRoomSecret(StationRoom room)
+    {
+        if (_plan is null || !room.IsSecret)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < _plan.Secrets.Count; i++)
+        {
+            StationSecret secret = _plan.Secrets[i];
+            if (secret.IsHiddenRoom && secret.RoomId == room.Id)
+            {
+                return secret;
+            }
+        }
+
+        return null;
+    }
+
+    private bool IsRoomSelectable(StationRoom room)
+    {
+        if (!room.IsSecret)
+        {
+            return true;
+        }
+
+        StationSecret? secret = FindHiddenRoomSecret(room);
+        if (secret is not null)
+        {
+            return _state?.IsSecretDiscovered(secret.Id) == true;
+        }
+
+        return _plan is not null && _plan.Decks[room.DeckIndex].IsSecret && IsDeckRevealed(room.DeckIndex);
+    }
+
+    private bool IsRoomKnownForMap(StationRoom room)
+    {
+        if (_plan is null || _state is null)
+        {
+            return false;
+        }
+
+        if (room.IsSecret)
+        {
+            return IsRoomSelectable(room) && (_state.IsRoomKnown(room.Id) || IsDeckRevealed(room.DeckIndex));
+        }
+
+        if (_state.IsRoomKnown(room.Id))
+        {
+            return true;
+        }
+
+        return _plan.Decks[room.DeckIndex].IsSecret && IsDeckRevealed(room.DeckIndex);
+    }
+
+    private bool MatchesFilter(StationRoom room)
+    {
+        if (!_filter.HasValue)
+        {
+            return true;
+        }
+
+        return room.Service == _filter.Value || (room.Services is not null && room.Services.Contains(_filter.Value));
+    }
+
+    private int PickDefaultRoomOnDeck(int deckIndex)
+    {
+        if (_plan is null)
+        {
+            return -1;
+        }
+
+        StationDeck? deck = _plan.FindDeck(deckIndex);
+        if (deck is null || deck.RoomIds.Count == 0)
+        {
+            return -1;
+        }
+
+        if (_plan.Rooms[_playerRoomId].DeckIndex == deckIndex && IsRoomSelectable(_plan.Rooms[_playerRoomId]))
+        {
+            return _playerRoomId;
+        }
+
+        int fallback = -1;
+        for (int i = 0; i < deck.RoomIds.Count; i++)
+        {
+            StationRoom room = _plan.Rooms[deck.RoomIds[i]];
+            if (!IsRoomSelectable(room))
+            {
+                continue;
+            }
+
+            fallback = fallback < 0 ? room.Id : fallback;
+            if (IsRoomKnownForMap(room) && MatchesFilter(room))
+            {
+                return room.Id;
+            }
+        }
+
+        return fallback;
+    }
+
+    private void JumpToMatchingRoom()
+    {
+        if (_plan is null)
+        {
+            return;
+        }
+
+        StationDeck? deck = _plan.FindDeck(_selectedDeckIndex);
+        if (deck is not null)
+        {
+            for (int i = 0; i < deck.RoomIds.Count; i++)
+            {
+                StationRoom room = _plan.Rooms[deck.RoomIds[i]];
+                if (!room.IsSecret && MatchesFilter(room))
+                {
+                    _selectedRoomId = room.Id;
+                    RebuildRoute();
+                    return;
+                }
+            }
+        }
+
+        for (int i = 0; i < _plan.Rooms.Count; i++)
+        {
+            StationRoom room = _plan.Rooms[i];
+            if (!room.IsSecret && MatchesFilter(room))
+            {
+                _selectedDeckIndex = room.DeckIndex;
+                _selectedRoomId = room.Id;
+                RebuildRoute();
+                return;
+            }
+        }
+    }
+
+    private List<StationServiceKind?> GetFilterOptions()
+    {
+        var options = new List<StationServiceKind?> { null };
+        if (_plan is null)
+        {
+            return options;
+        }
+
+        var present = new HashSet<StationServiceKind>();
+        for (int i = 0; i < _plan.Rooms.Count; i++)
+        {
+            StationRoom room = _plan.Rooms[i];
+            if (!room.IsSecret && room.Service.HasValue)
+            {
+                present.Add(room.Service.Value);
+            }
+        }
+
+        foreach (StationServiceKind service in Enum.GetValues(typeof(StationServiceKind)))
+        {
+            if (present.Contains(service))
+            {
+                options.Add(service);
+            }
+        }
+
+        return options;
+    }
+
+    private void RebuildRoute()
+    {
+        _route.Clear();
+        _routeRooms.Clear();
+        _routeEdges.Clear();
+        if (_plan is null || _selectedRoomId < 0 || _selectedRoomId >= _plan.Rooms.Count)
+        {
+            return;
+        }
+
+        if (_selectedRoomId == _playerRoomId)
+        {
+            _route.Add(_selectedRoomId);
+            _routeRooms.Add(_selectedRoomId);
+            return;
+        }
+
+        StationRoom selected = _plan.Rooms[_selectedRoomId];
+        List<int> route = _plan.ComputeRoute(_playerRoomId, _selectedRoomId, allowSecrets: false);
+        if (route.Count == 0 && selected.IsSecret && IsRoomSelectable(selected))
+        {
+            route = _plan.ComputeRoute(_playerRoomId, _selectedRoomId, allowSecrets: true);
+        }
+
+        _route.AddRange(route);
+        for (int i = 0; i < route.Count; i++)
+        {
+            _routeRooms.Add(route[i]);
+            if (i + 1 < route.Count)
+            {
+                _routeEdges.Add((route[i], route[i + 1]));
+            }
+        }
+    }
+
+    private bool IsRouteEdge(int a, int b)
+    {
+        for (int i = 0; i < _routeEdges.Count; i++)
+        {
+            if ((_routeEdges[i].RoomA == a && _routeEdges[i].RoomB == b)
+                || (_routeEdges[i].RoomA == b && _routeEdges[i].RoomB == a))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // ------------------------------------------------------------------ Геометрия карты
+
+    private static float MapScale(StationDeck deck)
+    {
+        float sx = (MapW - 20f) / Math.Max(1, deck.GridWidth);
+        float sy = (MapH - 20f) / Math.Max(1, deck.GridDepth);
+        return Math.Max(0.5f, Math.Min(sx, sy));
+    }
+
+    private static Vector2 MapOrigin(StationDeck deck)
+    {
+        float scale = MapScale(deck);
+        float usedW = deck.GridWidth * scale;
+        float usedH = deck.GridDepth * scale;
+        return new Vector2(
+            MapX + ((MapW - usedW) * 0.5f),
+            MapY + ((MapH - usedH) * 0.5f));
+    }
+
+    private static Rect2 RoomRect(StationRoom room, Vector2 origin, float scale)
+    {
+        var pos = new Vector2(origin.X + (room.X * scale), origin.Y + (room.Y * scale));
+        var size = new Vector2(Math.Max(4f, (room.Width * scale) - 1f), Math.Max(4f, (room.Depth * scale) - 1f));
+        return new Rect2(pos, size);
+    }
+
+    private static Rect2 FilterButtonRect() => new(488f, LegendY - 1f, 140f, 20f);
+
+    private List<(int DeckIndex, Rect2 Rect)> GetDeckTabRects()
+    {
+        var result = new List<(int DeckIndex, Rect2 Rect)>();
+        List<int> revealed = GetRevealedDeckIndexes();
+        if (revealed.Count == 0)
+        {
+            return result;
+        }
+
+        const float startX = 16f;
+        const float totalWidth = 608f;
+        const float gap = 2f;
+        float width = Math.Min(66f, (totalWidth - (gap * (revealed.Count - 1))) / revealed.Count);
+        for (int i = 0; i < revealed.Count; i++)
+        {
+            result.Add((revealed[i], new Rect2(startX + (i * (width + gap)), TabsY, width, TabsH)));
+        }
+
+        return result;
+    }
+
+    // ------------------------------------------------------------------ Рисование
+
+    /// <inheritdoc />
+    public override void _Draw()
+    {
+        if (!_isOpen || _plan is null || _state is null)
+        {
+            return;
+        }
+
+        Font? font = ThemeDB.FallbackFont;
+        if (font is null)
+        {
+            return;
+        }
+
+        DrawRect(new Rect2(Vector2.Zero, new Vector2(640f, 480f)), StationHubUiTheme.Backdrop);
+        var panel = new Rect2(PanelX, PanelY, PanelW, PanelH);
+        DrawRect(panel, StationHubUiTheme.PanelBg);
+        DrawRect(panel, StationHubUiTheme.Green, false, 2f);
+        DrawRect(new Rect2(panel.Position + new Vector2(3f, 3f), panel.Size - new Vector2(6f, 6f)), StationHubUiTheme.DimBorder, false, 1f);
+
+        DrawHeader(font);
+        DrawTabs(font);
+        DrawMap(font);
+        DrawInfoPanel(font);
+        DrawLegend(font);
+        DrawFooter(font);
+    }
+
+    private void DrawHeader(Font font)
+    {
+        string title = StationHubUiTheme.FitSingleLine(
+            font,
+            $"КАРТА СТАНЦИИ · {_plan!.Name.ToUpperInvariant()}",
+            PanelW - 180f,
+            TitleFont);
+        DrawString(font, new Vector2(PanelX + 9f, PanelY + 20f), title, HorizontalAlignment.Left, -1f, TitleFont, StationHubUiTheme.Green);
+        string closeHint = "M / Esc — закрыть";
+        float closeWidth = font.GetStringSize(closeHint, HorizontalAlignment.Left, -1f, HeaderFont).X;
+        DrawString(
+            font,
+            new Vector2(PanelX + PanelW - 9f - closeWidth, PanelY + 19f),
+            closeHint,
+            HorizontalAlignment.Left,
+            -1f,
+            HeaderFont,
+            StationHubUiTheme.TextDim);
+
+        int secretRooms = _plan.SecretRoomCount;
+        string info = $"{_plan.StationTypeName} · {TierTitle(_plan.Tier)} · палуб {_plan.Decks.Count} · комнат {_plan.Rooms.Count} (скрытых {secretRooms}) · тайн {_plan.Secrets.Count} · {_plan.ReligionName}";
+        info = StationHubUiTheme.FitSingleLine(font, info, PanelW - 22f, HeaderFont);
+        DrawString(font, new Vector2(PanelX + 9f, PanelY + 35f), info, HorizontalAlignment.Left, -1f, HeaderFont, StationHubUiTheme.Cyan);
+    }
+
+    private void DrawTabs(Font font)
+    {
+        List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            int deckIndex = tabs[i].DeckIndex;
+            Rect2 rect = tabs[i].Rect;
+            StationDeck deck = _plan!.Decks[deckIndex];
+            bool selected = deckIndex == _selectedDeckIndex;
+            bool hovered = deckIndex == _hoverDeckIndex;
+            Color fill = selected ? StationHubUiTheme.WithAlpha(StationHubUiTheme.Highlight, 0.9f) : StationHubUiTheme.CardBg;
+            Color border = selected ? StationHubUiTheme.Green : hovered ? StationHubUiTheme.Cyan : StationHubUiTheme.DimBorder;
+            DrawRect(rect, fill);
+            DrawRect(rect, border, false, selected ? 2f : 1f);
+            string label = deck.IsSecret ? "? " + deck.Code : deck.Code;
+            DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + 14f), label, HorizontalAlignment.Center, rect.Size.X, 9, selected ? StationHubUiTheme.Green : StationHubUiTheme.TextMain);
+        }
+
+        StationDeck? current = _plan!.FindDeck(_selectedDeckIndex);
+        if (current is not null)
+        {
+            string deckName = current.IsSecret ? "Скрытая палуба «???»" : current.Name;
+            string deckLine = $"{current.Code} · {deckName}";
+            float available = 606f - (tabs.Count * 60f);
+            if (available > 80f)
+            {
+                deckLine = StationHubUiTheme.FitSingleLine(font, deckLine, 170f, HeaderFont);
+                DrawString(font, new Vector2(PanelX + PanelW - 10f - 168f, PanelY + 61f), deckLine, HorizontalAlignment.Right, 168f, HeaderFont, StationHubUiTheme.TextDim);
+            }
+        }
+    }
+
+    private void DrawMap(Font font)
+    {
+        StationDeck? deck = _plan!.FindDeck(_selectedDeckIndex);
+        var mapRect = new Rect2(MapX, MapY, MapW, MapH);
+        DrawRect(mapRect, MapBg);
+        DrawRect(mapRect, StationHubUiTheme.DimBorder, false, 1f);
+        if (deck is null)
+        {
+            return;
+        }
+
+        float scale = MapScale(deck);
+        Vector2 origin = MapOrigin(deck);
+
+        // Сетка палубы (лёгкие линии каждые 10 ячеек).
+        for (int gx = 0; gx <= deck.GridWidth; gx += 10)
+        {
+            float x = origin.X + (gx * scale);
+            DrawLine(new Vector2(x, origin.Y), new Vector2(x, origin.Y + (deck.GridDepth * scale)), new Color(1f, 1f, 1f, 0.04f), 1f);
+        }
+
+        for (int gy = 0; gy <= deck.GridDepth; gy += 10)
+        {
+            float y = origin.Y + (gy * scale);
+            DrawLine(new Vector2(origin.X, y), new Vector2(origin.X + (deck.GridWidth * scale), y), new Color(1f, 1f, 1f, 0.04f), 1f);
+        }
+
+        // Связи на палубе.
+        for (int i = 0; i < _plan.Connections.Count; i++)
+        {
+            StationConnection c = _plan.Connections[i];
+            if (c.IsVertical || c.DeckA != _selectedDeckIndex || c.DeckB != _selectedDeckIndex)
+            {
+                continue;
+            }
+
+            StationRoom a = _plan.Rooms[c.RoomAId];
+            StationRoom b = _plan.Rooms[c.RoomBId];
+            bool selectableA = IsRoomSelectable(a);
+            bool selectableB = IsRoomSelectable(b);
+            if (!selectableA || !selectableB)
+            {
+                continue;
+            }
+
+            Vector2 pa = RoomRect(a, origin, scale).GetCenter();
+            Vector2 pb = RoomRect(b, origin, scale).GetCenter();
+            bool onRoute = IsRouteEdge(c.RoomAId, c.RoomBId);
+            Color color;
+            float width;
+            if (onRoute)
+            {
+                color = RouteEdge;
+                width = 2.4f;
+            }
+            else if (c.IsSecret)
+            {
+                color = new Color(Violet.R, Violet.G, Violet.B, 0.7f);
+                width = 1.4f;
+            }
+            else
+            {
+                color = c.IsLoop ? StationHubUiTheme.WithAlpha(StationHubUiTheme.Cyan, 0.55f) : CorridorColor;
+                width = c.IsLoop ? 1.4f : 1f;
+            }
+
+            DrawLine(pa, pb, color, width);
+        }
+
+        // Комнаты.
+        for (int i = 0; i < deck.RoomIds.Count; i++)
+        {
+            StationRoom room = _plan.Rooms[deck.RoomIds[i]];
+            Rect2 rect = RoomRect(room, origin, scale);
+            bool selectable = IsRoomSelectable(room);
+            bool known = IsRoomKnownForMap(room);
+            bool selected = room.Id == _selectedRoomId;
+            bool player = room.Id == _playerRoomId;
+            bool hovered = room.Id == _hoverRoomId;
+
+            if (!selectable || !known)
+            {
+                DrawRect(rect, UnknownBg);
+                Color unknownBorder = selected ? StationHubUiTheme.Green : hovered ? StationHubUiTheme.Cyan : StationHubUiTheme.DimBorder;
+                DrawRect(rect, unknownBorder, false, selected ? 2f : 1f);
+                if (rect.Size.X >= 16f && rect.Size.Y >= 12f)
+                {
+                    DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + (rect.Size.Y * 0.5f) + 3f), "???", HorizontalAlignment.Center, rect.Size.X, SmallFont, StationHubUiTheme.WithAlpha(StationHubUiTheme.TextDim, 0.75f));
+                }
+
+                if (player)
+                {
+                    DrawCircle(rect.Position + new Vector2(4f, 4f), 2.4f, StationHubUiTheme.Yellow);
+                }
+
+                continue;
+            }
+
+            Color serviceColor = RoomColor(room);
+            bool matchesFilter = MatchesFilter(room);
+            bool onRoute = _routeRooms.Contains(room.Id);
+            float fillAlpha = matchesFilter ? 0.26f : 0.09f;
+            DrawRect(rect, new Color(serviceColor.R, serviceColor.G, serviceColor.B, fillAlpha));
+
+            Color border;
+            float borderWidth;
+            if (player)
+            {
+                border = StationHubUiTheme.Yellow;
+                borderWidth = 2.6f;
+            }
+            else if (selected)
+            {
+                border = StationHubUiTheme.Green;
+                borderWidth = 2.4f;
+            }
+            else if (onRoute)
+            {
+                border = Orange;
+                borderWidth = 1.8f;
+            }
+            else if (room.IsSecret)
+            {
+                border = Violet;
+                borderWidth = 1.4f;
+            }
+            else
+            {
+                border = StationHubUiTheme.WithAlpha(serviceColor, matchesFilter ? 0.9f : 0.35f);
+                borderWidth = 1f;
+            }
+
+            DrawRect(rect, border, false, borderWidth);
+            if (hovered && !selected)
+            {
+                DrawRect(rect, StationHubUiTheme.WithAlpha(StationHubUiTheme.Cyan, 0.55f), false, 1f);
+            }
+
+            if (rect.Size.X >= 20f && rect.Size.Y >= 14f)
+            {
+                Color textColor = matchesFilter ? StationHubUiTheme.TextMain : StationHubUiTheme.WithAlpha(StationHubUiTheme.TextDim, 0.55f);
+                DrawString(font, new Vector2(rect.Position.X + 2f, rect.Position.Y + 8f), room.Code, HorizontalAlignment.Left, rect.Size.X - 3f, RoomCodeFont, StationHubUiTheme.WithAlpha(textColor, 0.8f));
+                string glyph = IconGlyph(room.IconKey);
+                int glyphSize = rect.Size.Y >= 28f ? 10 : 8;
+                DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + (rect.Size.Y * 0.62f)), glyph, HorizontalAlignment.Center, rect.Size.X, glyphSize, StationHubUiTheme.WithAlpha(StationHubUiTheme.TextMain, matchesFilter ? 0.95f : 0.4f));
+            }
+
+            if (player)
+            {
+                DrawCircle(rect.Position + new Vector2(4f, 4f), 2.6f, StationHubUiTheme.Yellow);
+                if (rect.Size.X >= 34f && rect.Size.Y >= 22f)
+                {
+                    DrawString(font, new Vector2(rect.Position.X + 2f, rect.Position.Y + rect.Size.Y - 2f), "ВЫ", HorizontalAlignment.Left, rect.Size.X - 3f, 7, StationHubUiTheme.Yellow);
+                }
+            }
+
+            // Маркер лифта/вертикальной связи.
+            bool hasVertical = false;
+            for (int c = 0; c < _plan.Connections.Count; c++)
+            {
+                StationConnection conn = _plan.Connections[c];
+                if (!conn.IsSecret && conn.IsVertical && (conn.RoomAId == room.Id || conn.RoomBId == room.Id))
+                {
+                    hasVertical = true;
+                    break;
+                }
+            }
+
+            if (hasVertical && rect.Size.X >= 26f)
+            {
+                DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y - 2f), "ЛФ", HorizontalAlignment.Right, rect.Size.X - 2f, 7, StationHubUiTheme.Cyan);
+            }
+        }
+    }
+
+    private void DrawInfoPanel(Font font)
+    {
+        var infoRect = new Rect2(InfoX, InfoY, InfoW, InfoH);
+        DrawRect(infoRect, StationHubUiTheme.InsetBg);
+        DrawRect(infoRect, StationHubUiTheme.DimBorder, false, 1f);
+        if (_plan is null || _state is null)
+        {
+            return;
+        }
+
+        float x = InfoX + 8f;
+        float width = InfoW - 16f;
+        float y = InfoY + 14f;
+        StationRoom? room = _plan.FindRoom(_selectedRoomId);
+        if (room is null)
+        {
+            DrawString(font, new Vector2(x, y), "Комната не выбрана", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextDim);
+            return;
+        }
+
+        bool selectable = IsRoomSelectable(room);
+        bool known = IsRoomKnownForMap(room);
+        if (!selectable || !known)
+        {
+            DrawString(font, new Vector2(x, y), "??? · НЕИЗВЕСТНАЯ КОМНАТА", HorizontalAlignment.Left, width, InfoTitleFont, StationHubUiTheme.TextDim);
+            y += 16f;
+            string text = room.IsSecret
+                ? "Здесь что-то скрыто. Слушайте слухи, осматривайте стены и вентиляцию."
+                : "Комната ещё не исследована. Загляните в неё или расспросите местных.";
+            text = StationHubUiTheme.FitMultiline(font, text, width, InfoFont, 4, out _);
+            DrawMultilineString(font, new Vector2(x, y), text, HorizontalAlignment.Left, width, InfoFont, 4, StationHubUiTheme.TextDim);
+            return;
+        }
+
+        string title = StationHubUiTheme.FitMultiline(font, room.Name, width, InfoTitleFont, 2, out _);
+        DrawMultilineString(font, new Vector2(x, y), title, HorizontalAlignment.Left, width, InfoTitleFont, 2, room.IsSecret ? Violet : StationHubUiTheme.Green);
+        y += 28f;
+
+        StationDeck? deck = _plan.FindDeck(room.DeckIndex);
+        string badge = room.IsSecret ? " · ТАЙНА" : string.Empty;
+        string codeLine = $"{room.Code} · палуба {deck?.Code ?? "?"}{badge}";
+        DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, codeLine, width, SmallFont), HorizontalAlignment.Left, width, SmallFont, room.IsSecret ? Violet : StationHubUiTheme.Cyan);
+        y += 13f;
+
+        string services = room.Service.HasValue ? ServiceTitle(room.Service.Value) : "нет службы";
+        DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, "СЛУЖБА: " + services, width, InfoFont), HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.Yellow);
+        y += 12f;
+
+        string description = StationHubUiTheme.FitMultiline(font, room.Description, width, InfoFont, 3, out _);
+        DrawMultilineString(font, new Vector2(x, y), description, HorizontalAlignment.Left, width, InfoFont, 3, StationHubUiTheme.TextMain);
+        y += 43f;
+
+        string slots = BuildSlotsLine(room);
+        if (slots.Length > 0)
+        {
+            string slotText = StationHubUiTheme.FitMultiline(font, "ТОЧКИ: " + slots, width, InfoFont, 2, out _);
+            DrawMultilineString(font, new Vector2(x, y), slotText, HorizontalAlignment.Left, width, InfoFont, 2, StationHubUiTheme.TextDim);
+            y += 30f;
+        }
+
+        y = DrawSecretsAndRumors(font, room, x, y, width);
+        y = Math.Min(y, InfoY + InfoH - 38f);
+
+        if (room.Id == _playerRoomId)
+        {
+            DrawString(font, new Vector2(x, y), "ВЫ ЗДЕСЬ", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.Yellow);
+            y += 12f;
+        }
+        else if (_route.Count > 0)
+        {
+            int transitions = _route.Count - 1;
+            var decksOnRoute = new HashSet<int>();
+            for (int i = 0; i < _route.Count; i++)
+            {
+                decksOnRoute.Add(_plan.Rooms[_route[i]].DeckIndex);
+            }
+
+            string routeLine = $"МАРШРУТ: {transitions} переходов · палуб {decksOnRoute.Count}";
+            DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, routeLine, width, InfoFont), HorizontalAlignment.Left, width, InfoFont, Orange);
+        }
+        else
+        {
+            DrawString(font, new Vector2(x, y), "Маршрут не найден", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextDim);
+        }
+    }
+
+    private string BuildSlotsLine(StationRoom room)
+    {
+        var builder = new System.Text.StringBuilder();
+        for (int i = 0; i < room.Slots.Count && i < 4; i++)
+        {
+            if (builder.Length > 0)
+            {
+                builder.Append(" · ");
+            }
+
+            builder.Append(room.Slots[i].Label);
+        }
+
+        return builder.ToString();
+    }
+
+    private float DrawSecretsAndRumors(Font font, StationRoom room, float x, float y, float width)
+    {
+        if (_plan is null || _state is null)
+        {
+            return y;
+        }
+
+        // Тайны, связанные с комнатой.
+        for (int i = 0; i < _plan.Secrets.Count; i++)
+        {
+            StationSecret secret = _plan.Secrets[i];
+            if (secret.RoomId != room.Id && secret.EntryRoomId != room.Id)
+            {
+                continue;
+            }
+
+            if (_state.IsSecretDiscovered(secret.Id))
+            {
+                string secretLine = StationHubUiTheme.FitSingleLine(
+                    font,
+                    $"ТАЙНА: {secret.Name} · {secret.RewardLabel}",
+                    width,
+                    InfoFont);
+                DrawString(font, new Vector2(x, y), secretLine, HorizontalAlignment.Left, width, InfoFont, Violet);
+                y += 11f;
+                string hint = StationHubUiTheme.FitMultiline(font, secret.Hint, width, InfoFont, 2, out _);
+                DrawMultilineString(font, new Vector2(x, y), hint, HorizontalAlignment.Left, width, InfoFont, 2, StationHubUiTheme.TextDim);
+                y += 24f;
+            }
+            else if (_state.IsRumorHeard(secret.Id))
+            {
+                string rumorText = StationHubUiTheme.FitMultiline(font, "СЛУХ: " + secret.RumorText, width, InfoFont, 2, out _);
+                DrawMultilineString(font, new Vector2(x, y), rumorText, HorizontalAlignment.Left, width, InfoFont, 2, StationHubUiTheme.Yellow);
+                y += 24f;
+            }
+        }
+
+        // Слухи, привязанные к комнате (бар/конкорс/кубрик).
+        int shown = 0;
+        for (int i = 0; i < _plan.Rumors.Count && shown < 2; i++)
+        {
+            StationRumor rumor = _plan.Rumors[i];
+            if (rumor.RoomId != room.Id || rumor.SecretId < 0)
+            {
+                continue;
+            }
+
+            if (_state.IsSecretDiscovered(rumor.SecretId))
+            {
+                continue;
+            }
+
+            string line = StationHubUiTheme.FitMultiline(font, "СЛУХ: " + rumor.Text, width, InfoFont, 2, out _);
+            if (y + 26f > InfoY + InfoH - 40f)
+            {
+                break;
+            }
+
+            DrawMultilineString(font, new Vector2(x, y), line, HorizontalAlignment.Left, width, InfoFont, 2, StationHubUiTheme.Yellow);
+            y += 24f;
+            shown++;
+        }
+
+        return y;
+    }
+
+    private void DrawLegend(Font font)
+    {
+        float x = MapX;
+        float y = LegendY + 10f;
+        DrawLegendItem(font, ref x, y, "ВЫ", StationHubUiTheme.Yellow);
+        DrawLegendItem(font, ref x, y, "маршрут", Orange);
+        DrawLegendItem(font, ref x, y, "служба", StationHubUiTheme.Cyan);
+        DrawLegendItem(font, ref x, y, "???", StationHubUiTheme.TextDim);
+        DrawLegendItem(font, ref x, y, "тайна", Violet);
+
+        Rect2 filterRect = FilterButtonRect();
+        DrawRect(filterRect, StationHubUiTheme.CardBg);
+        DrawRect(filterRect, _filter.HasValue ? StationHubUiTheme.Green : StationHubUiTheme.DimBorder, false, 1f);
+        string label = _filter.HasValue ? $"ФИЛЬТР: {ServiceShort(_filter.Value)} [F]" : "ФИЛЬТР: ВСЕ [F]";
+        label = StationHubUiTheme.FitSingleLine(font, label, filterRect.Size.X - 8f, HeaderFont);
+        DrawString(font, new Vector2(filterRect.Position.X + 4f, filterRect.Position.Y + 13f), label, HorizontalAlignment.Left, filterRect.Size.X - 8f, HeaderFont, _filter.HasValue ? StationHubUiTheme.Green : StationHubUiTheme.TextMain);
+    }
+
+    private void DrawLegendItem(Font font, ref float x, float y, string text, Color color)
+    {
+        DrawRect(new Rect2(x, y - 8f, 8f, 8f), color);
+        DrawString(font, new Vector2(x + 11f, y), text, HorizontalAlignment.Left, -1f, SmallFont, StationHubUiTheme.TextMain);
+        x += 11f + font.GetStringSize(text, HorizontalAlignment.Left, -1f, SmallFont).X + 10f;
+    }
+
+    private void DrawFooter(Font font)
+    {
+        string firstLine = _statusLine.Length > 0
+            ? _statusLine
+            : "WASD/стрелки — выбор · Q/E, Tab, LB/RB, колесо — палуба · F — фильтр · ЛКМ/тап — выбрать · Esc/B — закрыть";
+        firstLine = StationHubUiTheme.FitSingleLine(font, firstLine, PanelW - 20f, SmallFont);
+        DrawString(font, new Vector2(PanelX + 10f, PanelY + 438f), firstLine, HorizontalAlignment.Left, PanelW - 20f, SmallFont, _statusLine.Length > 0 ? StationHubUiTheme.Yellow : StationHubUiTheme.TextDim);
+        string second = "Enter/A — к комнате игрока · ПКМ/долгий тап — закрыть · маршрут строится по графу коридоров и лифтов";
+        if (_plan is not null)
+        {
+            second += $" · сид 0x{_plan.StationSeed:X16}";
+        }
+
+        second = StationHubUiTheme.FitSingleLine(font, second, PanelW - 20f, SmallFont);
+        DrawString(font, new Vector2(PanelX + 10f, PanelY + 452f), second, HorizontalAlignment.Left, PanelW - 20f, SmallFont, StationHubUiTheme.TextDim);
+    }
+
+    // ------------------------------------------------------------------ Палитра/подписи
+
+    private static Color RoomColor(StationRoom room)
+    {
+        if (room.IsSecret)
+        {
+            return Violet;
+        }
+
+        return room.Service switch
+        {
+            StationServiceKind.Dock => StationHubUiTheme.Orange,
+            StationServiceKind.Market => new Color(1.0f, 0.52f, 0.86f),
+            StationServiceKind.Contracts => StationHubUiTheme.Cyan,
+            StationServiceKind.Food => new Color(1.0f, 0.78f, 0.36f),
+            StationServiceKind.Shipyard => new Color(1.0f, 0.7f, 0.42f),
+            StationServiceKind.Refuel => new Color(1.0f, 0.6f, 0.3f),
+            StationServiceKind.Medical => new Color(0.68f, 0.95f, 1.0f),
+            StationServiceKind.SaveNetwork => new Color(0.5f, 0.92f, 1.0f),
+            StationServiceKind.InfoNpc => new Color(0.9f, 0.92f, 1.0f),
+            StationServiceKind.Evacuation => new Color(0.55f, 0.78f, 1.0f),
+            StationServiceKind.Chapel => StationHubUiTheme.Violet,
+            StationServiceKind.Lodging => new Color(0.55f, 0.7f, 0.92f),
+            StationServiceKind.Arcade => new Color(1.0f, 0.45f, 0.85f),
+            StationServiceKind.Karaoke => new Color(1.0f, 0.55f, 0.8f),
+            StationServiceKind.Hydroponics => new Color(0.62f, 1.0f, 0.62f),
+            StationServiceKind.Observatory => new Color(0.7f, 0.8f, 1.0f),
+            StationServiceKind.Engineering => new Color(1.0f, 0.86f, 0.45f),
+            StationServiceKind.Reactor => new Color(1.0f, 0.42f, 0.35f),
+            StationServiceKind.Cargo => new Color(0.86f, 0.7f, 0.45f),
+            StationServiceKind.Security => new Color(0.72f, 0.82f, 1.0f),
+            StationServiceKind.Armory => new Color(0.82f, 0.86f, 0.95f),
+            StationServiceKind.Administration => new Color(0.8f, 0.86f, 1.0f),
+            StationServiceKind.Garage => new Color(0.95f, 0.78f, 0.45f),
+            StationServiceKind.Smuggling => new Color(0.74f, 0.55f, 1.0f),
+            StationServiceKind.Quarantine => new Color(0.6f, 1.0f, 0.55f),
+            StationServiceKind.Research => new Color(0.6f, 0.9f, 0.95f),
+            StationServiceKind.BountyBoard => new Color(0.9f, 0.75f, 0.5f),
+            StationServiceKind.Storage => new Color(0.8f, 0.72f, 0.55f),
+            StationServiceKind.ShipMarket => new Color(1.0f, 0.86f, 0.55f),
+            _ => room.Kind switch
+            {
+                MegaRoomKind.TransitHub => StationHubUiTheme.Cyan,
+                MegaRoomKind.Concourse => new Color(0.85f, 0.9f, 1.0f),
+                MegaRoomKind.Atrium => new Color(0.75f, 0.85f, 1.0f),
+                MegaRoomKind.MaintenanceTunnel or MegaRoomKind.VentChamber => new Color(0.5f, 0.72f, 0.82f),
+                _ => StationHubUiTheme.TextDim,
+            },
+        };
+    }
+
+    private static string IconGlyph(string? iconKey) => iconKey switch
+    {
+        "dock" => "ДК",
+        "market" => "РН",
+        "contracts" => "КТ",
+        "food" => "БР",
+        "shipyard" => "ВФ",
+        "refuel" => "ТП",
+        "medical" => "МД",
+        "save" => "СВ",
+        "info" => "ИН",
+        "evacuation" => "ЭВ",
+        "chapel" => "ХР",
+        "lodging" => "ЖЛ",
+        "arcade" => "АР",
+        "karaoke" => "КР",
+        "hydroponics" => "ГД",
+        "observatory" => "ОБ",
+        "engineering" => "ИН",
+        "reactor" => "РК",
+        "cargo" => "ГР",
+        "security" => "ОХ",
+        "admin" => "АД",
+        "garage" => "ГР",
+        "smuggling" => "КН",
+        "quarantine" => "КН",
+        "research" => "НЛ",
+        "bounty" => "РЗ",
+        "storage" => "СК",
+        "ship_market" => "КР",
+        "transit" => "ЛФ",
+        "concourse" => "ЗЛ",
+        "luxury" => "ЛК",
+        "archive" => "АР",
+        "museum" => "МЗ",
+        "industrial" => "ПР",
+        "technical" => "ТХ",
+        "secret" => "??",
+        _ => "·",
+    };
+
+    private static string ServiceTitle(StationServiceKind service) => service switch
+    {
+        StationServiceKind.Dock => "Док / причал",
+        StationServiceKind.Market => "Рынок и торговля",
+        StationServiceKind.Contracts => "Контракты и клерк",
+        StationServiceKind.Food => "Бар / еда",
+        StationServiceKind.Shipyard => "Верфь и ремонт",
+        StationServiceKind.Refuel => "Заправка топливом",
+        StationServiceKind.Medical => "Медблок / аптека",
+        StationServiceKind.SaveNetwork => "Связь и сохранение",
+        StationServiceKind.InfoNpc => "Информация и NPC",
+        StationServiceKind.Evacuation => "Эвакуация",
+        StationServiceKind.Chapel => "Храм",
+        StationServiceKind.Lodging => "Жильё",
+        StationServiceKind.Arcade => "Аркада",
+        StationServiceKind.Karaoke => "Караоке",
+        StationServiceKind.Hydroponics => "Гидропоника",
+        StationServiceKind.Observatory => "Обсерватория",
+        StationServiceKind.Engineering => "Инженерия",
+        StationServiceKind.Reactor => "Реактор",
+        StationServiceKind.Cargo => "Грузовой трюм",
+        StationServiceKind.Security => "Охрана",
+        StationServiceKind.Armory => "Арсенал",
+        StationServiceKind.Administration => "Администрация",
+        StationServiceKind.Garage => "Гараж",
+        StationServiceKind.Smuggling => "Контрабанда",
+        StationServiceKind.Quarantine => "Карантин",
+        StationServiceKind.Research => "Наука",
+        StationServiceKind.BountyBoard => "Розыск и награды",
+        StationServiceKind.Storage => "Склад",
+        StationServiceKind.ShipMarket => "Корабельный рынок",
+        _ => service.ToString(),
+    };
+
+    private static string ServiceShort(StationServiceKind service) => service switch
+    {
+        StationServiceKind.Dock => "ДОК",
+        StationServiceKind.Market => "РЫНОК",
+        StationServiceKind.Contracts => "КОНТРАКТЫ",
+        StationServiceKind.Food => "ЕДА",
+        StationServiceKind.Shipyard => "ВЕРФЬ",
+        StationServiceKind.Refuel => "ТОПЛИВО",
+        StationServiceKind.Medical => "МЕДИЦИНА",
+        StationServiceKind.SaveNetwork => "СВЯЗЬ",
+        StationServiceKind.InfoNpc => "ИНФО",
+        StationServiceKind.Evacuation => "ЭВАКУАЦИЯ",
+        StationServiceKind.Chapel => "ХРАМ",
+        StationServiceKind.Lodging => "ЖИЛЬЁ",
+        StationServiceKind.Arcade => "АРКАДА",
+        StationServiceKind.Karaoke => "КАРАОКЕ",
+        StationServiceKind.Hydroponics => "САДЫ",
+        StationServiceKind.Observatory => "ОБСЕРВ.",
+        StationServiceKind.Engineering => "ИНЖЕНЕРИЯ",
+        StationServiceKind.Reactor => "РЕАКТОР",
+        StationServiceKind.Cargo => "ГРУЗ",
+        StationServiceKind.Security => "ОХРАНА",
+        StationServiceKind.Armory => "АРСЕНАЛ",
+        StationServiceKind.Administration => "АДМИН",
+        StationServiceKind.Garage => "ГАРАЖ",
+        StationServiceKind.Smuggling => "КОНТРАБАНДА",
+        StationServiceKind.Quarantine => "КАРАНТИН",
+        StationServiceKind.Research => "НАУКА",
+        StationServiceKind.BountyBoard => "РОЗЫСК",
+        StationServiceKind.Storage => "СКЛАД",
+        StationServiceKind.ShipMarket => "КОРАБЛИ",
+        _ => service.ToString(),
+    };
+
+    private static string TierTitle(MegaStationTier tier) => tier switch
+    {
+        MegaStationTier.Outpost => "аванпост",
+        MegaStationTier.Standard => "стандартная",
+        MegaStationTier.Grand => "крупная",
+        _ => "мегаструктура",
+    };
+}
