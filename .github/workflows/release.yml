@@ -107,13 +107,19 @@ jobs:
           Compress-Archive -Path 'build/servers/*' -DestinationPath 'artifacts/DarkSpace-servers-win-x64.zip' -Force
           Get-Item 'artifacts/DarkSpace-client-windows-x64.zip', 'artifacts/DarkSpace-servers-win-x64.zip' | Select-Object Name, Length
 
-      - name: Upload workflow artifact
+      - name: Upload workflow artifact (client)
         uses: actions/upload-artifact@v4
         with:
           name: darkspace-client-windows-x64-${{ github.sha }}
-          path: |
-            artifacts/DarkSpace-client-windows-x64.zip
-            artifacts/DarkSpace-servers-win-x64.zip
+          path: artifacts/DarkSpace-client-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload workflow artifact (servers)
+        uses: actions/upload-artifact@v4
+        with:
+          name: darkspace-servers-win-x64-${{ github.sha }}
+          path: artifacts/DarkSpace-servers-win-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -177,6 +183,30 @@ jobs:
           }
           gh release upload $tag artifacts/DarkSpace-client-windows-x64.zip artifacts/DarkSpace-servers-win-x64.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
+
+          # A release must contain only the current client/server archives; drop legacy or stale DarkSpace-*.zip assets
+          # (for example the old combined DarkSpace-windows-x64.zip that used to live in nightly).
+          $expectedAssets = @('DarkSpace-client-windows-x64.zip', 'DarkSpace-servers-win-x64.zip')
+          $assetNames = @(gh release view $tag --json assets --jq '.assets[].name')
+          foreach ($assetName in $assetNames) {
+            $name = "$assetName".Trim()
+            if ($name -and ($expectedAssets -notcontains $name) -and ($name -like 'DarkSpace-*.zip')) {
+              gh release delete-asset $tag $name --yes
+              if ($LASTEXITCODE -ne 0) { throw "gh release delete-asset failed for $name" }
+              Write-Host "Removed stale asset: $name"
+            }
+          }
+
+          # The rolling nightly tag must point at the commit that was just built, not at an old nightly.
+          if ($tag -eq 'nightly') {
+            gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/nightly" -f "sha=$env:GITHUB_SHA" -F "force=true" *> $null
+            if ($LASTEXITCODE -ne 0) {
+              gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f 'ref=refs/tags/nightly' -f "sha=$env:GITHUB_SHA" *> $null
+              if ($LASTEXITCODE -ne 0) { throw "failed to update nightly tag" }
+            }
+            Write-Host "Moved nightly tag to $env:GITHUB_SHA"
+          }
+
           Write-Host "Published $tag as $(if ($isPrerelease) { 'prerelease' } else { 'release' })"
           Write-Host "Client:  https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/DarkSpace-client-windows-x64.zip"
           Write-Host "Servers: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/DarkSpace-servers-win-x64.zip"

@@ -13,6 +13,7 @@ data_*/
 # Godot export builds
 build/
 dist/
+artifacts/
 *.pck
 *.zip
 

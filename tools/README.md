@@ -11,6 +11,7 @@
 | `open-editor.cmd` | Открывает редактор Godot **с compatibility-рендером** (обход RDP-краша). |
 | `run-game.cmd` | Запускает игру с compatibility-рендером. |
 | `build-and-test.cmd` | `dotnet build` + unit- и интеграционные тесты (headless). |
+| `build-artifacts.cmd` | Локальная сборка релизных Windows-архивов клиента и серверов в `artifacts\` (через `package-build.ps1`; папка в `.gitignore`). |
 
 ## Игровые сцены
 

@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-4993%20unit%20%2B%2044%20integration-brightgreen" alt="4993 unit + 44 integration"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-5142%20unit%20%2B%2044%20integration-brightgreen" alt="5142 unit + 44 integration"></a>
 </p>
 
 <p align="center">
@@ -110,6 +110,7 @@ dotnet build DarkSpace.sln
 tools\run-game.cmd          :: запуск игры (compatibility-рендер — обход RDP-крашей)
 tools\open-editor.cmd       :: редактор Godot
 tools\build-and-test.cmd    :: сборка + unit- и integration-тесты
+tools\build-artifacts.cmd    :: локальные релизные архивы клиента и серверов в artifacts\ (в .gitignore)
 ```
 
 Можно и напрямую: `godot --path .` для запуска, `godot --path . -e` для редактора, `dotnet test tests/UnitTests/UnitTests.csproj` и `dotnet test tests/IntegrationTests/IntegrationTests.csproj` для тестов. Целевой рендер — Forward+; `gl_compatibility` нужен только как обход проблем RDP/Vulkan. Подробности — [`docs/development.md`](docs/development.md) и [`tools/README.md`](tools/README.md).

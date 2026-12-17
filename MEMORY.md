@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **4993 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5142 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,37 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Локальные артефакты и исправление pre-release — 2026-12-17
+
+- `tools/package-build.ps1` + `tools/build-artifacts.cmd` — локальная сборка тех же Windows-архивов, что делает
+  `Release Build`: тесты (Debug, чтобы не трогать Release-вывод серверов), C# Release + Godot export, `dotnet publish`
+  серверов win-x64 self-contained, `--selftest`, упаковка `artifacts/DarkSpace-client-windows-x64.zip` и
+  `artifacts/DarkSpace-servers-win-x64.zip`, версионированные копии, `SHA256SUMS.txt`, `build-info.txt`;
+  `-SkipTests/-SkipClient/-SkipServers/-NoVersionedCopies/-DownloadTemplates`. `artifacts/` в `.gitignore`.
+- `.github/workflows/release.yml`: артефакты Actions разделены на `darkspace-client-windows-x64-<sha>` и
+  `darkspace-servers-win-x64-<sha>` (раньше оба zip лежали в одном «клиентском» артефакте); при публикации релиза
+  удаляются устаревшие `DarkSpace-*.zip` (например старый общий `DarkSpace-windows-x64.zip` в `nightly`); тег
+  `nightly` переносится на собранный коммит (`PATCH git/refs/tags/nightly`), чтобы архив и исходники совпадали.
+- Ретроактивно помечены pre-release: `v0.2.1-alpha`, `v0.2.1-alpha2`; у `nightly` удалён устаревший ассет
+  `DarkSpace-windows-x64.zip`.
+
+#### Флора, гипердеревья, гигантская фауна и оазисы Phase 0 — 2026-12-17
+
+- **`58c41ad`:** `src/Core/Biosphere/**` — 17 видов растений/лесов (патчи Grove/Clearing/Trail/ForestEdge/Island/
+  Corridor, тропы/подлесок, стриминг+LOD-бюджеты LowSpec/Medium/High), `HyperEarthClassifier` (масса/радиус/
+  гравитация), гипердеревья (ярусы/платформы/пещеры/ресурсы/симбиоз) и 9 видов гигантской фауны в духе динозавров
+  (стада/миграции/агрессия/добыча), оазисы на дюнах (`Natural`/`Domed`, лимиты 4/3/1, зависимость от атмосферы/
+  экстремальности), `BiosphereState` JSON schema 1; 72 теста; `docs/flora-oases-phase0.md`.
+
+#### Подарки племенам и ответные дары Phase 0 — 2026-12-17
+
+- **`a2b13cf`:** `src/Core/Gifting/**` — 12 категорий даров, уместность/ценность/качество, 6 стилей реакции
+  (племя/город/мегаполис/купол/летающий город/колония), культуры/религии/биомы, `Accepted/Delighted/Awkward/
+  Refused/Offended`, журнал/щедрость/бюджет, накопление ответных даров и выдача при визите
+  (`ToShip/AtEntrance/InHands`), кулдауны/забывание, генератор редких ожерелий/фруктов/поделок/тотемов/рецептов,
+  `GiftSaveState` JSON schema 1; 77 тестов; `docs/tribal-gifts-phase0.md`.
+
 
 #### Микро-взаимодействия: дизайн-документ — 2026-12-17
 

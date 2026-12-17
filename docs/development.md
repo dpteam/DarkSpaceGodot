@@ -51,6 +51,7 @@ godot --path .
 | `tools\run-game.cmd` | Запускает игру с `--rendering-method gl_compatibility`. |
 | `tools\open-editor.cmd` | Открывает редактор с compatibility-рендером. |
 | `tools\build-and-test.cmd` | `dotnet build DarkSpace.sln` + unit- и integration-тесты (headless-friendly). |
+| `tools\build-artifacts.cmd` | Локальная сборка релизных Windows-архивов (клиент + серверы) в `artifacts\` — зеркало `Release Build`, папка в `.gitignore`. |
 | `tools\run-servers.cmd` | Собирает при необходимости и запускает серверы (`--mode all`). |
 
 Любые дополнительные аргументы пробрасываются в Godot: `tools\run-game.cmd --headless --quit-after 120`.
@@ -64,7 +65,7 @@ dotnet test tests/UnitTests/UnitTests.csproj
 dotnet test tests/IntegrationTests/IntegrationTests.csproj
 ```
 
-Текущий срез: **4993 unit + 44 integration** тестов (xUnit), сборка без предупреждений; golden-регрессия `darkspace-snapshot-v9` (`7dcd9848…`, см. [`simulation-replay.md`](simulation-replay.md)). Перед коммитом также полезно прогнать `git diff --check`.
+Текущий срез: **5142 unit + 44 integration** тестов (xUnit), сборка без предупреждений; golden-регрессия `darkspace-snapshot-v9` (`7dcd9848…`, см. [`simulation-replay.md`](simulation-replay.md)). Перед коммитом также полезно прогнать `git diff --check`.
 
 ## Серверы для мультиплеера
 
@@ -98,7 +99,7 @@ tools\run-servers.cmd --public-host play.example.com --verbose
 | Workflow | Когда запускается | Что делает |
 |---|---|---|
 | [`CI`](../.github/workflows/ci.yml) | push и pull request в `main`, вручную | Release-сборка solution, unit- и integration-тесты с TRX-отчётами, replay-регрессия на Windows, Godot 4.7.1 .NET headless import и smoke главной сцены; артефакты `darkspace-build-<sha>`, `test-reports-<sha>`, `replay-windows-<sha>`, `godot-logs-<sha>` (хранятся 14 дней) |
-| [`Release Build`](../.github/workflows/release.yml) | push в `main`, теги `v*`, вручную | Экспорт Windows x64 через Godot 4.7.1 .NET и export templates, упаковка `DarkSpace-client-windows-x64.zip` + `DarkSpace-servers-win-x64.zip`, обновление **pre-release** `nightly` (или релиза тега) с прямыми ссылками на ассеты, стабильные артефакты для nightly.link (`DarkSpace-client-windows-x64`, `DarkSpace-servers-win-x64`) и артефакт `darkspace-client-windows-x64-<sha>` |
+| [`Release Build`](../.github/workflows/release.yml) | push в `main`, теги `v*`, вручную | Экспорт Windows x64 через Godot 4.7.1 .NET и export templates, упаковка `DarkSpace-client-windows-x64.zip` + `DarkSpace-servers-win-x64.zip`, обновление **pre-release** `nightly` (или релиза тега) с прямыми ссылками на ассеты, удаление устаревших `DarkSpace-*.zip` из релиза и перенос тега `nightly` на собранный коммит, раздельные артефакты `darkspace-client-windows-x64-<sha>` / `darkspace-servers-win-x64-<sha>`, стабильные артефакты для nightly.link (`DarkSpace-client-windows-x64`, `DarkSpace-servers-win-x64`) |
 
 Артефакты доступны во вкладке **Actions → нужный workflow run → Artifacts**. `darkspace-build-<sha>` содержит сборки C# и метаданные; готовый к запуску EXE — в релизе `nightly` (архив `client`) или в артефакте `darkspace-client-windows-x64-<sha>`; серверы — `DarkSpace-servers-win-x64.zip` / `darkspace-servers-win-x64-<sha>`.
 
@@ -106,7 +107,8 @@ tools\run-servers.cmd --public-host play.example.com --verbose
 
 - Версия хранится в едином источнике [`../src/Core/Versioning/GameVersion.cs`](../src/Core/Versioning/GameVersion.cs) и синхронизируется с `project.godot` и «Что нового».
 - Схема — SemVer 2.0.0; релизные теги — `vX.Y.Z`, предрелизы — `-alpha.N`/`-beta.N`/`-rc.N`.
-- Каждый push в `main` обновляет pre-release `nightly`; теги `v*` создают отдельный релиз.
+- Каждый push в `main` обновляет pre-release `nightly` (тег `nightly` переезжает на новый коммит, лишние старые ассеты удаляются); теги `v*` создают отдельный релиз, а `-alpha`/`-beta`/`-rc` помечаются как pre-release.
+- Локальная сборка тех же архивов без GitHub Actions: `tools\build-artifacts.cmd` (или `powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-build.ps1`); результат — `artifacts\DarkSpace-client-windows-x64.zip`, `artifacts\DarkSpace-servers-win-x64.zip`, версионированные копии, `SHA256SUMS.txt`, `build-info.txt`. Папка `artifacts/` в `.gitignore`. При отсутствии export templates добавьте `-DownloadTemplates`.
 - Снимок (`darkspace-snapshot-v9`), сейв (`v2`) и сетевой протокол версионируются независимо.
 - Полная политика и чек-лист релиза — [`versioning.md`](versioning.md).
 

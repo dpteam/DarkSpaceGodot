@@ -1,0 +1,234 @@
+# Dark Space — local artifact builder (Windows x64).
+#
+# Mirrors .github/workflows/release.yml but runs locally:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-build.ps1
+# or simply:
+#   tools\build-artifacts.cmd
+#
+# Outputs (artifacts/ is git-ignored):
+#   artifacts/DarkSpace-client-windows-x64.zip
+#   artifacts/DarkSpace-servers-win-x64.zip
+#   artifacts/DarkSpace-client-windows-x64-<version>.zip   (unless -NoVersionedCopies)
+#   artifacts/DarkSpace-servers-win-x64-<version>.zip
+#   artifacts/SHA256SUMS.txt, artifacts/build-info.txt
+#
+# Does NOT touch the default Release server build output (so a running
+# play.dartpower.xyz master/relay is not disturbed): servers are built with
+# dotnet publish -r win-x64 into build/servers.
+
+param(
+    [string]$Version = "",
+    [string]$Configuration = "Release",
+    [string]$Output = "artifacts",
+    [string]$Godot = "",
+    [switch]$SkipClient,
+    [switch]$SkipServers,
+    [switch]$SkipTests,
+    [switch]$DownloadTemplates,
+    [switch]$NoVersionedCopies
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+
+function Write-Step([string]$message) {
+    Write-Host ""
+    Write-Host "[build-artifacts] $message" -ForegroundColor Cyan
+}
+
+function Fail([string]$message) {
+    Write-Host "[build-artifacts] ERROR: $message" -ForegroundColor Red
+    throw $message
+}
+
+function Resolve-Version {
+    if ($Version) { return $Version }
+    $gv = Join-Path $root "src/Core/Versioning/GameVersion.cs"
+    if (Test-Path $gv) {
+        $match = [regex]::Match((Get-Content $gv -Raw -Encoding UTF8), 'const\s+string\s+Version\s*=\s*"([^"]+)"')
+        if ($match.Success) { return $match.Groups[1].Value }
+    }
+    $project = Join-Path $root "project.godot"
+    if (Test-Path $project) {
+        $match = [regex]::Match((Get-Content $project -Raw -Encoding UTF8), 'config/version="([^"]+)"')
+        if ($match.Success) { return $match.Groups[1].Value }
+    }
+    return "dev"
+}
+
+function Resolve-Godot {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($Godot) { $candidates.Add($Godot) }
+    if ($env:DARKSPACE_GODOT) { $candidates.Add($env:DARKSPACE_GODOT) }
+    $pathFile = Join-Path $root "tools/godot-path.txt"
+    if (Test-Path $pathFile) {
+        $line = (Get-Content $pathFile -Encoding UTF8 | Where-Object { $_.Trim() } | Select-Object -First 1)
+        if ($line) { $candidates.Add($line.Trim().Trim('"')) }
+    }
+    $localGodot = Join-Path $root ".local/Godot_v4.7.1-stable_mono_win64/Godot_v4.7.1-stable_mono_win64.exe"
+    $candidates.Add($localGodot)
+    $toolsGodot = "E:\_DPT_Projects_E\__Tools\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64_console.exe"
+    $candidates.Add($toolsGodot)
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) {
+            $console = $candidate -replace '(?i)\.exe$', '_console.exe'
+            if ((-not $candidate.ToLowerInvariant().EndsWith('_console.exe')) -and (Test-Path $console)) { return $console }
+            return $candidate
+        }
+    }
+    $command = Get-Command "godot*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { return $command.Source }
+    return $null
+}
+
+function Ensure-ExportTemplates([string]$godotVersion) {
+    $templateDir = Join-Path $env:APPDATA "Godot/export_templates/$godotVersion.stable.mono"
+    $hasWindows = (Test-Path $templateDir) -and ((Get-ChildItem $templateDir -Filter "windows_release*.exe" -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)
+    if ($hasWindows) { return $templateDir }
+
+    if (-not $DownloadTemplates) {
+        Fail "Godot .NET export templates not found in '$templateDir'. Install them (Editor -> Manage Export Templates) or re-run with -DownloadTemplates."
+    }
+
+    Write-Step "Downloading Godot $godotVersion .NET export templates (~1 GB, once)..."
+    $temp = Join-Path $env:TEMP "darkspace-templates"
+    New-Item -ItemType Directory -Force -Path $temp | Out-Null
+    $tpz = Join-Path $temp "templates.tpz"
+    $zip = Join-Path $temp "templates.zip"
+    $url = "https://github.com/godotengine/godot/releases/download/$godotVersion-stable/Godot_v$godotVersion-stable_mono_export_templates.tpz"
+    Invoke-WebRequest -Uri $url -OutFile $tpz
+    Copy-Item $tpz $zip -Force
+    $extract = Join-Path $temp "extract"
+    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+    Expand-Archive -Path $zip -DestinationPath $extract -Force
+    New-Item -ItemType Directory -Force -Path $templateDir | Out-Null
+    Copy-Item -Path (Join-Path $extract "templates/*") -Destination $templateDir -Recurse -Force
+    Remove-Item $temp -Recurse -Force
+    return $templateDir
+}
+
+try {
+    $version = Resolve-Version
+    $commit = "unknown"
+    try { $commit = (git rev-parse --short HEAD).Trim() } catch { }
+    $fullCommit = "unknown"
+    try { $fullCommit = (git rev-parse HEAD).Trim() } catch { }
+    $artifacts = Join-Path $root $Output
+    New-Item -ItemType Directory -Force -Path $artifacts | Out-Null
+    $buildDir = Join-Path $root "build"
+
+    Write-Host "[build-artifacts] Dark Space $version ($commit), configuration=$Configuration"
+
+    if (-not $SkipTests) {
+        Write-Step "Tests (Debug, does not touch Release server output)"
+        dotnet test tests/UnitTests/UnitTests.csproj -c Debug -v q --nologo
+        if ($LASTEXITCODE -ne 0) { Fail "Unit tests failed." }
+        dotnet test tests/IntegrationTests/IntegrationTests.csproj -c Debug -v q --nologo
+        if ($LASTEXITCODE -ne 0) { Fail "Integration tests failed." }
+    }
+
+    $clientZip = Join-Path $artifacts "DarkSpace-client-windows-x64.zip"
+    $serversZip = Join-Path $artifacts "DarkSpace-servers-win-x64.zip"
+    $builtClient = $false
+    $builtServers = $false
+
+    if (-not $SkipClient) {
+        Write-Step "Building C# client ($Configuration)"
+        dotnet build DarkSpace.csproj -c $Configuration --nologo
+        if ($LASTEXITCODE -ne 0) { Fail "Client build failed." }
+
+        $godotExe = Resolve-Godot
+        if (-not $godotExe) { Fail "Godot .NET executable not found. Pass -Godot <path>, set DARKSPACE_GODOT or create tools/godot-path.txt." }
+        Write-Host "[build-artifacts] Godot: $godotExe"
+        $templates = Ensure-ExportTemplates "4.7.1"
+        Write-Host "[build-artifacts] Export templates: $templates"
+
+        $windowsDir = Join-Path $buildDir "windows"
+        if (Test-Path $windowsDir) { Remove-Item $windowsDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $windowsDir | Out-Null
+
+        Write-Step "Godot import"
+        & $godotExe --headless --path $root --import --quit
+        if ($LASTEXITCODE -ne 0) { Fail "Godot import failed with exit code $LASTEXITCODE" }
+
+        Write-Step "Godot export Windows Desktop"
+        & $godotExe --headless --path $root --export-release "Windows Desktop" "build/windows/DarkSpace.exe"
+        if ($LASTEXITCODE -ne 0) { Fail "Godot export failed with exit code $LASTEXITCODE" }
+        if (-not (Test-Path (Join-Path $windowsDir "DarkSpace.exe"))) { Fail "Export produced no DarkSpace.exe" }
+        Copy-Item (Join-Path $root "tools/RELEASE-README.txt") (Join-Path $windowsDir "README.txt") -Force
+
+        Write-Step "Packaging client zip"
+        if (Test-Path $clientZip) { Remove-Item $clientZip -Force }
+        Compress-Archive -Path (Join-Path $windowsDir "*") -DestinationPath $clientZip -Force
+        $builtClient = $true
+    }
+
+    if (-not $SkipServers) {
+        Write-Step "Publishing servers win-x64 self-contained"
+        $serversDir = Join-Path $buildDir "servers"
+        if (Test-Path $serversDir) { Remove-Item $serversDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $serversDir | Out-Null
+        dotnet publish servers/DarkSpace.Servers/DarkSpace.Servers.csproj -c $Configuration -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false `
+            -o $serversDir --nologo
+        if ($LASTEXITCODE -ne 0) { Fail "Server publish failed." }
+        if (-not (Test-Path (Join-Path $serversDir "DarkSpace.Servers.exe"))) { Fail "Publish produced no DarkSpace.Servers.exe" }
+        Copy-Item (Join-Path $root "servers/README.md") (Join-Path $serversDir "README.md") -Force
+
+        Write-Step "Servers selftest"
+        & (Join-Path $serversDir "DarkSpace.Servers.exe") --selftest
+        if ($LASTEXITCODE -ne 0) { Fail "Servers selftest failed with exit code $LASTEXITCODE" }
+
+        Write-Step "Packaging servers zip"
+        if (Test-Path $serversZip) { Remove-Item $serversZip -Force }
+        Compress-Archive -Path (Join-Path $serversDir "*") -DestinationPath $serversZip -Force
+        $builtServers = $true
+    }
+
+    $produced = @()
+    if ($builtClient) { $produced += $clientZip }
+    if ($builtServers) { $produced += $serversZip }
+
+    if (-not $NoVersionedCopies) {
+        if ($builtClient) {
+            $versionedClient = Join-Path $artifacts "DarkSpace-client-windows-x64-$version.zip"
+            Copy-Item $clientZip $versionedClient -Force
+            $produced += $versionedClient
+        }
+        if ($builtServers) {
+            $versionedServers = Join-Path $artifacts "DarkSpace-servers-win-x64-$version.zip"
+            Copy-Item $serversZip $versionedServers -Force
+            $produced += $versionedServers
+        }
+    }
+
+    $hashLines = @()
+    foreach ($file in $produced) {
+        $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+        $hashLines += "$hash  $(Split-Path -Leaf $file)"
+        $size = [Math]::Round((Get-Item $file).Length / 1MB, 2)
+        Write-Host ("  {0}  ({1} MB)" -f (Split-Path -Leaf $file), $size)
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines((Join-Path $artifacts "SHA256SUMS.txt"), $hashLines, $utf8NoBom)
+
+    $info = @(
+        "Dark Space local artifacts",
+        "Version: $version",
+        "Commit: $fullCommit ($commit)",
+        "Configuration: $Configuration",
+        "Built (UTC): $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))",
+        "Client zip: $(if ($builtClient) { 'DarkSpace-client-windows-x64.zip' } else { 'skipped' })",
+        "Servers zip: $(if ($builtServers) { 'DarkSpace-servers-win-x64.zip' } else { 'skipped' })",
+        "Godot: $(if ($SkipClient) { 'skipped' } else { 'exported' })"
+    )
+    [System.IO.File]::WriteAllLines((Join-Path $artifacts "build-info.txt"), $info, $utf8NoBom)
+
+    Write-Step "Done. Artifacts in $artifacts"
+    Write-Host "  Client:  $clientZip"
+    Write-Host "  Servers: $serversZip"
+}
+finally {
+    Pop-Location
+}
