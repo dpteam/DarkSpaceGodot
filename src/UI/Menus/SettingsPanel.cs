@@ -153,6 +153,8 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _subtitlesToggle = null!;
     private HSlider _subtitleSizeSlider = null!;
     private Label _subtitleSizeValue = null!;
+    private Button _advancedTtsButton = null!;
+    private TtsAdvancedPanel _ttsAdvanced = null!;
     private readonly List<(string Id, string Label)> _voiceOptions = new();
 
     /// <summary>Состояние переключателя «Вращение планеты» (без эмиссии сигнала).</summary>
@@ -309,6 +311,7 @@ public partial class SettingsPanel : PanelContainer
         _subtitlesToggle = GetNode<CheckButton>($"{voice}/SubtitleRow/SubtitlesToggle");
         _subtitleSizeSlider = GetNode<HSlider>($"{voice}/SubtitleRow/SubtitleSizeSlider");
         _subtitleSizeValue = GetNode<Label>($"{voice}/SubtitleRow/SubtitleSizeValue");
+        _advancedTtsButton = GetNode<Button>($"{voice}/AdvancedTtsButton");
 
         _volumeRows.Add(new VolumeRow(AudioGroup.Master, _masterSlider, GetNode<Label>($"{sound}/MasterRow/MasterValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Music, GetNode<HSlider>($"{sound}/MusicRow/MusicSlider"), GetNode<Label>($"{sound}/MusicRow/MusicValue")));
@@ -345,6 +348,7 @@ public partial class SettingsPanel : PanelContainer
         SetupFullscreenRow();
         SetupPageFocusables();
         SetupFocusNavigation();
+        SetupAdvancedTtsPanel();
         SettingsStore.EnsureLoaded();
         SyncFromSettings();
         SyncControlsFromSettings();
@@ -440,6 +444,15 @@ public partial class SettingsPanel : PanelContainer
         _pageFocusables[4].Add(_voicePitchSlider);
         _pageFocusables[4].Add(_subtitlesToggle);
         _pageFocusables[4].Add(_subtitleSizeSlider);
+        _pageFocusables[4].Add(_advancedTtsButton);
+    }
+
+    private void SetupAdvancedTtsPanel()
+    {
+        _ttsAdvanced = new TtsAdvancedPanel { Name = "TtsAdvancedPanel", Visible = false };
+        AddChild(_ttsAdvanced);
+        _ttsAdvanced.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _ttsAdvanced.CloseRequested += OnAdvancedTtsCloseRequested;
     }
 
     /// <summary>
@@ -527,6 +540,7 @@ public partial class SettingsPanel : PanelContainer
     /// <remarks>Появление панели происходит на пике короткого портального перехода.</remarks>
     public void Open()
     {
+        _ttsAdvanced?.CloseImmediate();
         SyncFromSettings();
         SyncControlsFromSettings();
         SyncWorldFromSettings();
@@ -551,6 +565,11 @@ public partial class SettingsPanel : PanelContainer
     /// <remarks>Скрытие происходит на пике короткого портального перехода; фокус снимается тогда же.</remarks>
     public void Close()
     {
+        if (_ttsAdvanced is { IsOpen: true })
+        {
+            _ttsAdvanced.CloseImmediate();
+        }
+
         if (!_open)
         {
             if (Visible)
@@ -580,7 +599,7 @@ public partial class SettingsPanel : PanelContainer
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_open || !Visible || _syncing)
+        if (!_open || !Visible || _syncing || _ttsAdvanced is { IsOpen: true })
         {
             return;
         }
@@ -605,7 +624,7 @@ public partial class SettingsPanel : PanelContainer
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!_open || !Visible || !@event.IsActionPressed("ui_cancel"))
+        if (!_open || !Visible || _ttsAdvanced is { IsOpen: true } || !@event.IsActionPressed("ui_cancel"))
         {
             return;
         }
@@ -800,6 +819,27 @@ public partial class SettingsPanel : PanelContainer
         _voicePitchSlider.ValueChanged += OnVoicePitchChanged;
         _subtitlesToggle.Toggled += OnSubtitlesToggled;
         _subtitleSizeSlider.ValueChanged += OnSubtitleSizeChanged;
+        _advancedTtsButton.Pressed += OnAdvancedTtsPressed;
+    }
+
+    private void OnAdvancedTtsPressed()
+    {
+        if (_ttsAdvanced is null || _ttsAdvanced.IsOpen)
+        {
+            return;
+        }
+
+        UiPortalTransition.ReleaseFocusInside(this);
+        _ttsAdvanced.Open();
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnAdvancedTtsCloseRequested()
+    {
+        _ttsAdvanced.Close();
+        SettingsStore.SaveNowIfDirty();
+        SyncVoiceFromSettings();
+        _advancedTtsButton.CallDeferred(Control.MethodName.GrabFocus);
     }
 
     private void OnTabPressed(int index)
@@ -1180,7 +1220,7 @@ public partial class SettingsPanel : PanelContainer
         AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
     }
 
-    private static void ApplyTtsChange()
+    internal static void ApplyTtsChange()
     {
         SettingsStore.Current.Tts.Normalize();
         SettingsStore.MarkDirty();

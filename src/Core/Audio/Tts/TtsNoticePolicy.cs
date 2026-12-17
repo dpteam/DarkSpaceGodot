@@ -34,6 +34,64 @@ public static class TtsNoticePolicy
         };
     }
 
+    /// <summary>
+    /// Категория события для расширенных настроек озвучки. Коды розыска (<c>wanted-*</c>)
+    /// относятся к <see cref="TtsCategory.Wanted"/>, критические коды и <see cref="NoticeKind.Danger"/> —
+    /// к <see cref="TtsCategory.FlightCritical"/>, предупреждения/успех и коды контрактов/заправки/
+    /// взлёта — к <see cref="TtsCategory.FlightImportant"/>, остальные Info — к флейвору.
+    /// Префиксы зарезервированных категорий (<c>horror-</c>/<c>fear-</c>, <c>diary-</c>/<c>media-</c>/<c>news-</c>,
+    /// <c>npc-</c>/<c>dialogue-</c>) уже сейчас маршрутизируются в свои категории.
+    /// </summary>
+    /// <param name="kind">Тип уведомления.</param>
+    /// <param name="code">Машиночитаемый код (может быть пустым).</param>
+    public static TtsCategory CategoryFor(NoticeKind kind, string? code)
+    {
+        string normalized = string.IsNullOrWhiteSpace(code) ? string.Empty : code.Trim();
+        if (normalized.StartsWith("wanted-", StringComparison.Ordinal))
+        {
+            return TtsCategory.Wanted;
+        }
+
+        if (normalized.StartsWith("horror-", StringComparison.Ordinal)
+            || normalized.StartsWith("fear-", StringComparison.Ordinal))
+        {
+            return TtsCategory.HorrorFear;
+        }
+
+        if (normalized.StartsWith("diary-", StringComparison.Ordinal)
+            || normalized.StartsWith("media-", StringComparison.Ordinal)
+            || normalized.StartsWith("news-", StringComparison.Ordinal))
+        {
+            return TtsCategory.DiaryMedia;
+        }
+
+        if (normalized.StartsWith("npc-", StringComparison.Ordinal)
+            || normalized.StartsWith("dialogue-", StringComparison.Ordinal))
+        {
+            return TtsCategory.NpcDialogue;
+        }
+
+        if (IsCriticalCode(normalized) || kind == NoticeKind.Danger)
+        {
+            return TtsCategory.FlightCritical;
+        }
+
+        if (kind is NoticeKind.Warning or NoticeKind.Success)
+        {
+            return TtsCategory.FlightImportant;
+        }
+
+        if (normalized.StartsWith("mission-", StringComparison.Ordinal)
+            || normalized.StartsWith("refuel", StringComparison.Ordinal)
+            || normalized.StartsWith("takeoff-", StringComparison.Ordinal)
+            || normalized.StartsWith("station-dock", StringComparison.Ordinal))
+        {
+            return TtsCategory.FlightImportant;
+        }
+
+        return TtsCategory.FlightFlavor;
+    }
+
     /// <summary>Критичный ли код события (топливо, розыск, разрушение, предупреждения о времени).</summary>
     /// <param name="code">Код события.</param>
     public static bool IsCriticalCode(string? code)

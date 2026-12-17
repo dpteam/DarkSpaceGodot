@@ -17,7 +17,9 @@
 - **События полёта** `src/Gameplay/Ship/SystemFlightView.Tts.cs` (partial): уведомления симуляции,
   стыковка/отстыковка, посадка/взлёт, смена системы, достижения, ведение, сохранение/загрузка, розыск.
 - **Настройки** `src/Core/Audio/TtsSettings.cs` + аддитивная секция `tts` в `GameSettings`;
-  вкладка **«ГОЛОС»** в `SettingsPanel` (5-я вкладка, клавиатура/мышь/геймпад — общая навигация панели).
+  вкладка **«ГОЛОС»** в `SettingsPanel` (5-я вкладка, клавиатура/мышь/геймпад — общая навигация панели)
+  и модальная PS1-панель **«РАСШИРЕННЫЕ НАСТРОЙКИ TTS»** (`TtsAdvancedPanel`): категории событий,
+  вкл/выкл каждой категории, тип голоса и переопределение голоса/пресета (см. §4.1).
 - **Чистое ядро очереди** `src/Core/Audio/Tts/TtsAnnouncementQueue.cs`, `TtsNoticePolicy.cs`,
   `TtsVoiceSelection.cs`, `TtsSubtitleFormatter.cs`.
 - **Мост к языку** `src/Core/Language/AlienTtsSpeech.cs`: романизация, `AlienVoiceProfile.Speak`
@@ -27,7 +29,10 @@
 
 | Файл | Роль |
 |---|---|
-| `src/Core/Audio/TtsSettings.cs` | модель настроек TTS (режим, язык, голос, громкость, rate/pitch, субтитры) |
+| `src/Core/Audio/TtsSettings.cs` | модель настроек TTS (режим, язык, голос, громкость, rate/pitch, субтитры, категории) |
+| `src/Core/Audio/TtsCategory.cs` | `TtsCategory`, `TtsVoiceMode`, `TtsCategorySettings`, `TtsCategoryCatalog` (категории, русские названия/дефолты, ключи JSON) |
+| `src/Core/Audio/Tts/TtsCategoryResolver.cs` | разрешение категории: вкл/выкл, эффективный режим, голос/пресет, фолбэк |
+| `src/UI/Menus/TtsAdvancedPanel.cs` | модальная панель расширенных настроек TTS (640×480, PS1-стиль, мышь/клавиатура/геймпад) |
 | `src/Core/Audio/Tts/TtsAnnouncementQueue.cs` | приоритеты, дедуп, кулдауны, перегрузка, лимит очереди |
 | `src/Core/Audio/Tts/TtsNoticePolicy.cs` | маппинг уведомлений в приоритет/ключ, санитайзер, фиксированные фразы |
 | `src/Core/Audio/Tts/TtsVoiceSelection.cs` | выбор системного голоса по языку с фолбэком |
@@ -107,29 +112,107 @@
   "subtitleSize": 0,
   "importantOnly": true,
   "announceGuidance": true,
-  "showAlienOriginal": true
+  "showAlienOriginal": true,
+  "categories": {
+    "flightCritical": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "flightImportant": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "flightFlavor": { "enabled": false, "voiceMode": 0, "voiceId": "" },
+    "guidance": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "achievements": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "saves": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "wanted": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "horrorFear": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "diaryMedia": { "enabled": true, "voiceMode": 0, "voiceId": "" },
+    "npcDialogue": { "enabled": true, "voiceMode": 0, "voiceId": "" }
+  }
 }
 ```
 
 | Поле | Диапазон/значения | Смысл |
 |---|---|---|
 | `enabled` | bool | выключает озвучку и субтитры очереди |
-| `mode` | 0 System / 1 Procedural / 2 Alien | режим синтеза |
+| `mode` | 0 System / 1 Procedural / 2 Alien | глобальный режим синтеза |
 | `language` | 0 RU / 1 EN / 2 LT / 3 PL / 4 Alien | язык/голос |
-| `voiceId` | строка ≤ 64 | пресет или id системного голоса |
+| `voiceId` | строка ≤ 64 | глобальный пресет или id системного голоса |
 | `volume` | 0..1 | громкость шины Voice / системного голоса |
 | `rate` | 0.5..2 | скорость речи |
 | `pitch` | 0.5..2 | высота системного голоса |
-| `subtitlesEnabled` | bool | показывать субтитры |
+| `subtitlesEnabled` | bool | показывать субтитры (для включённых категорий) |
 | `subtitleSize` | 0 Normal / 1 Large | 11 px / 13 px в сетке 640×480 |
-| `importantOnly` | bool | не озвучивать флейвор (Info) |
+| `importantOnly` | bool | совместимый алиас: `true` ⇔ `categories.flightFlavor.enabled == false` |
 | `announceGuidance` | bool | подсказки «куда лететь» |
 | `showAlienOriginal` | bool | вторая строка инопланетного оригинала |
+| `categories.<key>` | объект | настройки категории: `enabled`, `voiceMode`, `voiceId` |
 
-`Normalize()` чинит NaN/∞, клампы, неизвестные enum-значения и пустой `voiceId`.
+`Normalize()` чинит NaN/∞, клампы, неизвестные enum-значения, пустой глобальный `voiceId`,
+неизвестные/дублирующиеся ключи категорий и восстанавливает недостающие категории по умолчанию.
 Вкладка **«ГОЛОС»**: озвучка, «только важное», режим, язык, голос, громкость, скорость, высота,
-субтитры и размер. Изменения сразу пишутся в `SettingsStore` (дебаунс 0,35 с) и подхватываются
-сервисом в полёте раз в 0,25 с.
+субтитры и размер, а также кнопка **«РАСШИРЕННЫЕ НАСТРОЙКИ TTS»**. Изменения сразу пишутся в
+`SettingsStore` (дебаунс 0,35 с) и подхватываются сервисом в полёте раз в 0,25 с.
+
+### 4.1. Расширенные настройки: категории и голоса
+
+Чистое ядро: `TtsCategory` (`src/Core/Audio/TtsCategory.cs`), `TtsCategorySettings`,
+`TtsCategoryCatalog` и `TtsCategoryResolver` (`src/Core/Audio/Tts/TtsCategoryResolver.cs`).
+Категории (порядок строк панели и ключи JSON):
+
+| Категория | Ключ JSON | По умолчанию | Что озвучивает |
+|---|---|---|---|
+| `FlightCritical` | `flightCritical` | вкл | топливо/время, разрушение, опасность, отказы автопилота/«Каскадёра»/взлёта; `NoticeKind.Danger` |
+| `FlightImportant` | `flightImportant` | вкл | стыковка/отстыковка, посадка/взлёт, смена системы, контракты, заправка, предупреждения/успех |
+| `FlightFlavor` | `flightFlavor` | **выкл** | остальные `Info`/флейвор; синхронизировано с `importantOnly` |
+| `Guidance` | `guidance` | вкл | шаги ведения «куда лететь» |
+| `Achievements` | `achievements` | вкл | разблокировка достижений |
+| `Saves` | `saves` | вкл | быстрое сохранение/загрузка, слоты, ошибки записи/чтения |
+| `Wanted` | `wanted` | вкл | розыск (`wanted-*`, `DrainWantedNotices`) |
+| `HorrorFear` | `horrorFear` | вкл | зарезервировано: префиксы `horror-`/`fear-` |
+| `DiaryMedia` | `diaryMedia` | вкл | зарезервировано: префиксы `diary-`/`media-`/`news-` |
+| `NpcDialogue` | `npcDialogue` | вкл | зарезервировано: префиксы `npc-`/`dialogue-` |
+
+Поля категории:
+
+- `enabled` — озвучивать ли категорию. Выключенная категория не принимается в очередь
+  (`TtsService.Announce` и `TtsAnnouncementQueue.SetCategoryEnabled`), не звучит и **не показывает
+  субтитр** (включая флейвор), даже если глобальный `subtitlesEnabled == true`.
+- `voiceMode` — `0 Auto` (глобальный `mode`), `1 System`, `2 Procedural`, `3 Alien`; неизвестное
+  значение нормализуется в `Auto`.
+- `voiceId` — пусто = глобальный `voiceId`; иначе trim и ≤ 64 символов. Для `Procedural` —
+  пресет из `VoicePresetCatalog` (без учёта регистра) или детерминированный процедурный голос
+  по сиду мира от id; для `System` — предпочитаемый id системного голоса (если его нет —
+  обычный фолбэк выбора по языку); для `Alien` игнорируется (голос всегда от расы мира).
+
+Совместимость с прежним поведением:
+
+- дефолты: `importantOnly: true`, `FlightFlavor.Enabled == false`, остальные категории включены;
+- `ImportantOnly` — вычисляемый алиас `!Categories["flightFlavor"].Enabled`: старый JSON без
+  `categories` с `importantOnly: false` включает флейвор, а тумблер «Только важное» на вкладке
+  «ГОЛОС» и переключатель флейвора в расширенной панели синхронизированы в обе стороны;
+- секция `categories` сериализуется последней (после `importantOnly`), поэтому в файле,
+  созданном игрой, категории имеют приоритет над устаревшим `importantOnly`;
+- неизвестные ключи категорий отбрасываются, дубликаты (варианты регистра) сводятся к
+  каноническому ключу, `categories: null` и `null`-записи заменяются дефолтами;
+- громкость, `rate`/`pitch`, приоритеты, дедуп/кулдауны, перебивание, перегрузка, подавление
+  модалками и субтитры для включённых категорий не изменились;
+- смена любой категории в полёте (опрос раз в 0,25 с) останавливает текущую фразу и очищает
+  очередь, как при смене глобального голоса/режима; изменение громкости/субтитров очередь не трогает.
+
+Фолбэки: `Auto` → глобальный `mode`; `System` без системных голосов или с ошибкой `TtsSpeak` →
+процедурный синтез с эффективным процедурным профилем категории (`FallbackCount++`); `Alien` при
+сбое языка/романизации → процедурный фолбэк; выбор системного голоса — прежний
+`TtsVoiceSelector.Select` (preferred → тот же язык → любой доступный).
+
+UI: кнопка **«РАСШИРЕННЫЕ НАСТРОЙКИ TTS»** внизу вкладки «ГОЛОС» открывает модальную панель
+`TtsAdvancedPanel` (640×480, PS1-палитра, `IUiHandTarget`, портальный показ/закрытие, звуки
+`AudioDirector.PlayUi`). Строки — 10 категорий, колонки «Озвучка», «Тип голоса», «Голос»;
+снизу — описание выбранной категории и эффективный маршрут. Управление:
+
+- `↑/↓` или `W/S` — выбор категории (колесо мыши тоже двигает выбор);
+- `←/→` или `A/D` — выбор поля (озвучка / тип голоса / голос);
+- `Enter`/`Space`/`A` — переключить значение поля (Вкл↔Выкл, Авто→Системный→Процедурный→
+  Инопланетный→Авто, голос: Авто → пресеты процедурные / голоса ОС / «Голос расы» для Alien);
+- клик/тап по значению — выбрать поле и переключить; `Esc`/`B`/ПКМ/кнопка «ЗАКРЫТЬ»/долгий тап — назад;
+- при закрытии фокус возвращается на кнопку открытия, вкладка «ГОЛОС» пересинхронизируется;
+  изменения сразу применяются к `SettingsStore.Current.Tts`, `MarkDirty()` и сохраняются.
 
 ---
 
@@ -151,16 +234,16 @@
 
 ### 5.1. Что озвучивается
 
-| Событие | Источник | Приоритет |
-|---|---|---|
-| Топливо, розыск, разрушение, отказы автопилота/посадки | `SimulationNotice` + `TtsNoticePolicy` | Critical |
-| Docking/undocking, посадка/взлёт, смена системы | переходы снимка | Important |
-| Принятие/завершение контракта, заправка, успех | `SimulationNotice` | Important |
-| Достижение | `Achievements.Unlocked` (новое событие) | Important |
-| Ведение «куда лететь» | `GuidanceState.StepTitle` (кулдаун 12 с) | Important |
-| Быстрое сохранение/загрузка | `SystemFlightView.Saves` | Important |
-| Розыск: скан/уровень | `DrainWantedNotices` | Important/Critical |
-| Остальные Info/флейвор | `SimulationNotice` | Flavor (по умолчанию выключен) |
+| Событие | Источник | Приоритет | Категория |
+|---|---|---|---|
+| Топливо, разрушение, отказы автопилота/посадки, опасность | `SimulationNotice` + `TtsNoticePolicy` | Critical | `FlightCritical` |
+| Стыковка/отстыковка, посадка/взлёт, смена системы | переходы снимка | Important | `FlightImportant` |
+| Принятие/завершение контракта, заправка, успех | `SimulationNotice` | Important | `FlightImportant` |
+| Достижение | `Achievements.Unlocked` (новое событие) | Important | `Achievements` |
+| Ведение «куда лететь» | `GuidanceState.StepTitle` (кулдаун 12 с) | Important | `Guidance` |
+| Быстрое сохранение/загрузка | `SystemFlightView.Saves` | Important (ошибка — Critical) | `Saves` |
+| Розыск: скан/уровень | `DrainWantedNotices`, `wanted-*` | Important/Critical | `Wanted` |
+| Остальные Info/флейвор | `SimulationNotice` | Flavor (по умолчанию выключен) | `FlightFlavor` |
 
 ---
 
@@ -201,6 +284,21 @@
 - инопланетный режим: детерминизм, различие фраз, пустой текст, диапазоны профиля;
 - процедурный синтез: одинаковый seed → побайтно одинаковый буфер.
 
+`tests/UnitTests/TtsAdvancedSettingsTests.cs` (44 кейса):
+
+- каталог: порядок/уникальность ключей/названий, дефолты (флейвор выключен, остальные включены),
+  разбор ключей JSON (camelCase/имя enum/номер), безопасный фолбэк для неизвестного enum;
+- JSON/настройки: старый JSON без `categories` с `importantOnly` true/false, приоритет
+  `categories` над устаревшим `importantOnly`, round-trip всех переопределений, отбрасывание
+  неизвестных/дублирующихся ключей, `categories: null`, `null`-записи, неизвестный `voiceMode`,
+  обрезка/лимит `voiceId`, `Normalize` идемпотентен, глубокий `Clone`, `ValueEquals`;
+- резолвер: `IsEnabled`, `Auto`→глобальный режим, переопределения System/Procedural/Alien,
+  приоритет `voiceId` категории над глобальным, пресет/детерминированный процедурный профиль,
+  `CategoriesEqual`;
+- очередь/политика: фильтр выключенных категорий, повторное включение/сброс, сохранение
+  категории в `TtsAnnouncement`, совместимость `ImportantOnly`, маппинг кодов/типов уведомлений
+  в `FlightCritical`/`FlightImportant`/`FlightFlavor`/`Wanted` и зарезервированные категории.
+
 Проверка:
 
 ```powershell
@@ -216,11 +314,15 @@ Godot-слой проверяется headless smoke (см. §9), т.к. unit-п
 ## 9. Проверки
 
 - **Сборка:** `dotnet build DarkSpace.sln` — 0 предупреждений, 0 ошибок.
-- **Тесты:** unit 3855/3855, integration 44/44.
+- **Тесты:** unit — все зелёные (включая 44 новых кейса расширенных настроек TTS), integration 44/44;
+  сборка Godot 4.7.1 .NET — 0 предупреждений / 0 ошибок.
 - **Headless smoke** (Godot 4.7.1 mono console, `--headless --path <worktree> --quit-after …`):
   `MainMenu.tscn` — exit 0; `SystemFlightView.tscn` — exit 0, в логе `TTS: озвучка [procedural]:
   «Цель …»`; `StationHubView.tscn` — exit 0 (leak-предупреждения dummy-рендера — преэкзистующие);
-  `SettingsPanel.tscn` — exit 0, вкладка «Голос» синхронизируется без исключений.
+  `SettingsPanel.tscn` — exit 0, вкладка «Голос» синхронизируется без исключений; временный
+  smoke-сценарий открыл «Расширенные настройки TTS» с вкладки «ГОЛОС», прошёл навигацию
+  ↓/→/Enter (смена типа голоса категории) и закрыл панель по Esc с сохранением `categories`
+  в `settings.json`.
 - **Визуальный прогон** (640×480, окно, Compatibility/ANGLE): вкладка «ГОЛОС» — все строки влезают,
   фокус/значения читаемы; полёт — субтитр «Критическое предупреждение: целостность корпуса нарушена»
   в нижней левой части, не перекрывает чат/ленту/приборную панель; после паузы/модалки скрывается.

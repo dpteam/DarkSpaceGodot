@@ -21,11 +21,16 @@ public enum TtsPriority
 /// <param name="Text">Русский текст для синтеза и субтитра.</param>
 /// <param name="Priority">Приоритет очереди.</param>
 /// <param name="AlienText">Необязательный инопланетный оригинал для второй строки субтитра.</param>
+/// <param name="Category">
+/// Категория события для расширенных настроек TTS; по умолчанию — важные события полёта
+/// (совместимость с прежними вызовами без категории).
+/// </param>
 public sealed record TtsAnnouncement(
     string Key,
     string Text,
     TtsPriority Priority,
-    string? AlienText = null);
+    string? AlienText = null,
+    TtsCategory Category = TtsCategory.FlightImportant);
 
 /// <summary>
 /// Политика очереди озвучки: дедупликация по ключу, кулдауны, приоритеты, лимит длины,
@@ -56,6 +61,7 @@ public sealed class TtsAnnouncementQueue
 
     private readonly List<TtsAnnouncement> _items = new();
     private readonly Dictionary<string, double> _lastPlayed = new(StringComparer.Ordinal);
+    private readonly bool[] _categoryEnabled = CreateAllEnabledCategories();
     private readonly int _capacity;
 
     /// <summary>Создаёт очередь с заданным лимитом.</summary>
@@ -71,6 +77,40 @@ public sealed class TtsAnnouncementQueue
     /// <summary>Перегрузка (посадка, бой, критический режим): флейвор отбрасывается, важное — по лимиту.</summary>
     public bool Overloaded { get; set; }
 
+    /// <summary>
+    /// Включает или выключает категорию TTS для очереди. Выключенная категория не принимается
+    /// в очередь (<see cref="TryEnqueue"/> возвращает <see langword="false"/> и увеличивает
+    /// <see cref="RejectedCount"/>). По умолчанию все категории включены.
+    /// </summary>
+    /// <param name="category">Категория события.</param>
+    /// <param name="enabled">Озвучивать ли категорию.</param>
+    public void SetCategoryEnabled(TtsCategory category, bool enabled)
+    {
+        int index = (int)category;
+        if (index >= 0 && index < _categoryEnabled.Length)
+        {
+            _categoryEnabled[index] = enabled;
+        }
+    }
+
+    /// <summary>Включена ли категория в фильтре очереди.</summary>
+    /// <param name="category">Категория события.</param>
+    /// <returns><see langword="true"/>, если категория разрешена (неизвестное значение тоже разрешено).</returns>
+    public bool IsCategoryEnabled(TtsCategory category)
+    {
+        int index = (int)category;
+        return index < 0 || index >= _categoryEnabled.Length || _categoryEnabled[index];
+    }
+
+    /// <summary>Сбрасывает фильтр категорий: все категории включены.</summary>
+    public void ResetCategoryFilter()
+    {
+        for (int i = 0; i < _categoryEnabled.Length; i++)
+        {
+            _categoryEnabled[i] = true;
+        }
+    }
+
     /// <summary>Сколько фраз ждёт в очереди.</summary>
     public int Count => _items.Count;
 
@@ -81,9 +121,9 @@ public sealed class TtsAnnouncementQueue
     public int RejectedCount { get; private set; }
 
     /// <summary>
-    /// Пытается поставить фразу в очередь. Флейвор отбрасывается при
-    /// <see cref="ImportantOnly"/> или <see cref="Overloaded"/>; повтор по тому же ключу —
-    /// не раньше кулдауна приоритета. При переполнении вытесняется самая старая фраза
+    /// Пытается поставить фразу в очередь. Выключенная категория и флейвор при
+    /// <see cref="ImportantOnly"/> или <see cref="Overloaded"/> отбрасываются; повтор по тому же
+    /// ключу — не раньше кулдауна приоритета. При переполнении вытесняется самая старая фраза
     /// более низкого приоритета, иначе новая отклоняется.
     /// </summary>
     /// <param name="announcement">Фраза; пустой текст отклоняется.</param>
@@ -94,6 +134,12 @@ public sealed class TtsAnnouncementQueue
     {
         ArgumentNullException.ThrowIfNull(announcement);
         if (string.IsNullOrWhiteSpace(announcement.Text) || !double.IsFinite(now))
+        {
+            RejectedCount++;
+            return false;
+        }
+
+        if (!IsCategoryEnabled(announcement.Category))
         {
             RejectedCount++;
             return false;
@@ -125,10 +171,26 @@ public sealed class TtsAnnouncementQueue
             _items.RemoveAt(victim);
         }
 
-        InsertByPriority(new TtsAnnouncement(key, announcement.Text, announcement.Priority, announcement.AlienText));
+        InsertByPriority(new TtsAnnouncement(
+            key,
+            announcement.Text,
+            announcement.Priority,
+            announcement.AlienText,
+            announcement.Category));
         AcceptedCount++;
         PruneCooldowns(now);
         return true;
+    }
+
+    private static bool[] CreateAllEnabledCategories()
+    {
+        var enabled = new bool[TtsCategoryCatalog.MaxCategoryCount];
+        for (int i = 0; i < enabled.Length; i++)
+        {
+            enabled[i] = true;
+        }
+
+        return enabled;
     }
 
     /// <summary>Достаёт самую приоритетную фразу (FIFO внутри приоритета).</summary>
