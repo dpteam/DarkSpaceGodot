@@ -1,3 +1,4 @@
+using DarkSpace.Core.CharacterCreation;
 using DarkSpace.Core.Companion;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
@@ -32,6 +33,12 @@ public static partial class GameContext
 
     /// <summary>Текущая игровая сессия или <see langword="null"/>, если игра ещё не начата.</summary>
     public static GameSession? Session { get; private set; }
+
+    /// <summary>
+    /// План старта последней новой игры (профессия, режим/песочница, ник, бонусы) или
+    /// <see langword="null"/> для «Продолжить», сети и сессии по умолчанию.
+    /// </summary>
+    public static NewGameStartPlan? CurrentStartPlan { get; private set; }
 
     /// <summary>Каталог сохранений (в слое движка — путь к <c>user://saves</c>).</summary>
     public static string SaveDirectory { get; set; } = string.Empty;
@@ -168,18 +175,47 @@ public static partial class GameContext
     }
 
     /// <summary>
-    /// Создаёт новую сессию с заданным мировым сидом.
+    /// Создаёт новую сессию с заданным мировым сидом без выбора профессии/режима
+    /// (внутренние вызовы, сеть, «Продолжить»).
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <returns>Созданная сессия.</returns>
-    public static GameSession StartNew(ulong worldSeed)
+    public static GameSession StartNew(ulong worldSeed) => StartNewWithSetup(worldSeed, setup: null);
+
+    /// <summary>
+    /// Создаёт новую сессию с заданным мировым сидом и выбором экрана создания персонажа:
+    /// профессия, режим (дефолт/креатив-песочница), ник и бонусы применяются через
+    /// <see cref="CharacterCreationService.BuildStartPlan"/>.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="setup">Настройки новой игры; <see langword="null"/> — обычная сессия без плана.</param>
+    /// <returns>Созданная сессия.</returns>
+    public static GameSession StartNewWithSetup(ulong worldSeed, NewGameSetup? setup)
     {
         EnsureSaveDirectory();
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
         FanCompanion = new FanCompanionState();
-        Session = new GameSession(worldSeed, SaveDirectory);
-        Log.Info("GameContext", $"Новая сессия. Мировой сид: 0x{worldSeed:X16}.");
+        NewGameStartPlan? plan = setup is null ? null : CharacterCreationService.BuildStartPlan(setup, worldSeed);
+        CurrentStartPlan = plan;
+        Session = new GameSession(worldSeed, SaveDirectory, SaveBackupManager.DefaultMaxBackups, plan?.Setup, plan);
+        if (plan is null)
+        {
+            Log.Info("GameContext", $"Новая сессия. Мировой сид: 0x{worldSeed:X16}.");
+        }
+        else
+        {
+            Log.Info(
+                "GameContext",
+                $"Новая сессия. Мировой сид: 0x{worldSeed:X16}. Игрок «{plan.PlayerName}», профессия {plan.Setup.ProfessionInfo.DisplayName}, режим {plan.Setup.ModeInfo.Title}, сложность {plan.Setup.DifficultyInfo.Title} (в планах).");
+            if (plan.IsSandbox)
+            {
+                Log.Info(
+                    "GameContext",
+                    $"Песочница включена: сессия {plan.Sandbox.SessionId}, слоты {plan.SaveSlotPrefix}*, достижения не учитываются.");
+            }
+        }
+
         return Session;
     }
 
@@ -205,6 +241,7 @@ public static partial class GameContext
     public static void Reset()
     {
         Session = null;
+        CurrentStartPlan = null;
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
         FanCompanion = new FanCompanionState();
