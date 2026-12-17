@@ -51,7 +51,7 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
     private const float PreviewGap = 8f;
     private const float FooterHeight = 28f;
     private const float ConfirmHeight = 150f;
-    private const float ConfirmHoldSeconds = 5f;
+    private const float ConfirmHoldSeconds = (float)DangerCooldown.StandardDurationSeconds;
 
     private const int TitleFontSize = 16;
     private const int SubtitleFontSize = 9;
@@ -722,8 +722,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
             }
 
             return KeyboardHints
-                ? "Удерживайте Enter/Space на «да» 5 с · Esc — нет"
-                : "Удерживайте A на «да» 5 с · B — нет";
+                ? "Удерживайте Enter/Space на «да» 3 с · Esc — нет"
+                : "Удерживайте A на «да» 3 с · B — нет";
         }
 
         if (_busy)

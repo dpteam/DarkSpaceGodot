@@ -5,7 +5,7 @@ namespace DarkSpace.Core.UI;
 /// <summary>
 /// Анимированное удержание опасной кнопки («загрузка» внутри кнопки): игрок должен
 /// зажать кнопку и непрерывно удерживать её <see cref="DefaultDurationSeconds"/> секунд
-/// (12 с, в диапазоне 10–15 с). Прогресс копится только пока кнопка удерживается;
+/// (10 с, в диапазоне 10–15 с). Прогресс копится только пока кнопка удерживается;
 /// отпускание или <see cref="Cancel"/> мгновенно сбрасывает прогресс. По завершении
 /// удержания ровно один раз возвращается <see langword="true"/>.
 /// Не зависит от FPS и внешних часов — только от переданных delta и флага удержания.
@@ -13,10 +13,10 @@ namespace DarkSpace.Core.UI;
 public sealed class DangerCooldown
 {
     /// <summary>Длительность удержания для самых опасных действий (сброс всех ачивок, удаление сохранения), с.</summary>
-    public const double DestructiveDurationSeconds = 12.0;
+    public const double DestructiveDurationSeconds = 10.0;
 
     /// <summary>Длительность удержания для менее опасных подтверждений (выход в меню, перезапись сохранения), с.</summary>
-    public const double StandardDurationSeconds = 5.0;
+    public const double StandardDurationSeconds = 3.0;
 
     /// <summary>Длительность удержания по умолчанию для самых опасных подтверждений, с.</summary>
     public const double DefaultDurationSeconds = DestructiveDurationSeconds;

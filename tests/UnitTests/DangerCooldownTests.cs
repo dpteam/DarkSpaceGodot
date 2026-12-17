@@ -17,8 +17,8 @@ public class DangerCooldownTests
     [Fact]
     public void HoldTiers_SeparateDestructiveAndStandardDurations()
     {
-        Assert.Equal(12.0, DangerCooldown.DestructiveDurationSeconds);
-        Assert.Equal(5.0, DangerCooldown.StandardDurationSeconds);
+        Assert.Equal(10.0, DangerCooldown.DestructiveDurationSeconds);
+        Assert.Equal(3.0, DangerCooldown.StandardDurationSeconds);
         Assert.Equal(DangerCooldown.DestructiveDurationSeconds, DangerCooldown.DefaultDurationSeconds);
         Assert.True(DangerCooldown.DestructiveDurationSeconds > DangerCooldown.StandardDurationSeconds);
 

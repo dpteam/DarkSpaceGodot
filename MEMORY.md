@@ -101,6 +101,16 @@ changelog ниже сохраняются как история и не счит
   `HubPopulationCompanion`; 83 новых теста (`Population*`); `docs/npc-races-population-phase1.md`.
   3D-спавн в хабе/сеть/рантайм-Markov/TTS/экономика — следующие фазы; golden/снимок не затронуты.
 
+#### Опасные кнопки: удержание 10 с / 3 с — 2026-12-18
+
+- `DangerCooldown`: `DestructiveDurationSeconds = 10.0` (сброс всех ачивок, будущее удаление
+  сохранения), `StandardDurationSeconds = 3.0` (менее опасные подтверждения);
+  `DefaultDurationSeconds = DestructiveDurationSeconds`.
+- `AchievementPanel`, `PauseMenuPanel` и `SaveSlotsPanel` берут длительность из констант
+  `DangerCooldown`; подсказки и тексты обновлены на **10 с** и **3 с**. Отпускание/`Esc`/«нет»
+  по-прежнему мгновенно отменяют. `DangerCooldownTests` и `docs/danger-button-cooldown.md`
+  обновлены; golden/снимок не затронуты.
+
 #### Градация удержания опасных кнопок: 12 с / 5 с — 2026-12-17
 
 - `DangerCooldown`: `DestructiveDurationSeconds = 12.0` (сброс **всех** ачивок, будущее удаление

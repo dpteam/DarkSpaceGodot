@@ -21,7 +21,7 @@ namespace DarkSpace.UI.Gameplay;
 /// Панель только отображает и переключает косметику через <see cref="Achievements"/>: открытие
 /// достижений происходит из игровых событий, а здесь можно надеть/снять открытый титул или рамку.
 /// Секретные достижения до разблокировки показываются как «???» (название, описание, условие и награда
-/// скрыты). Сброс прогресса — удержание <c>R</c> или кнопки «СБРОС» 12 секунд с анимированной
+/// скрыты). Сброс прогресса — удержание <c>R</c> или кнопки «СБРОС» 10 секунд с анимированной
 /// загрузкой внутри кнопки; отпускание/<c>Esc</c>/закрытие панели отменяют сброс.
 /// </para>
 /// <para>
@@ -47,7 +47,7 @@ public partial class AchievementPanel : Control, IUiHandTarget
     private const int RowGlyphFontSize = 18;
     private const int FooterFontSize = 8;
 
-    private const float ResetHoldSeconds = 12f;
+    private const float ResetHoldSeconds = (float)DangerCooldown.DestructiveDurationSeconds;
 
     private static readonly Color Backdrop = new(0f, 0f, 0f, 0.72f);
     private static readonly Color PanelBg = new(0.012f, 0.017f, 0.032f, 0.97f);
