@@ -590,8 +590,10 @@ public partial class OnboardingOverlay : Control
         }
         else
         {
-            bool showDetail = Hint is not null && Hint.Body.Length > 0 && Profile.Detail != HintDetailLevel.Minimal;
-            bool showTip = showDetail && AssistProfiles.CardTip(Profile).Length > 0 && !UsesSafeZone();
+            bool showDetail = Hint is not null && Hint.Body.Length > 0 && Profile is not null
+                && Profile.Detail != HintDetailLevel.Minimal;
+            bool showTip = showDetail && Profile is not null
+                && AssistProfiles.CardTip(Profile).Length > 0 && !UsesSafeZone();
             Rect2 card = ResolveCompactRect(showDetail, showTip);
             float x = card.Position.X;
             float y = card.Position.Y;

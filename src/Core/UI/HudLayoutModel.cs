@@ -203,7 +203,7 @@ public static class HudLayoutZones
     public static HudRect StationOnboarding { get; } = new(8f, 56f, 280f, 82f);
 
     /// <summary>Информационная карточка статуса/цели хаба справа.</summary>
-    public static HudRect StationInfo { get; } = new(340f, 56f, 290f, 80f);
+    public static HudRect StationInfo { get; } = new(340f, 56f, 290f, 112f);
 
     /// <summary>Короткий баннер-тост хаба по центру.</summary>
     public static HudRect StationBanner { get; } = new(100f, 296f, 440f, 18f);

@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5939 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **6557 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,63 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Багфиксы карты/станции/HUD/онбординга + волна ROADMAP Phase 1 — 2026-12-18
+
+- **`1b2b501` — опасные кнопки 10 с / 3 с:** `DangerCooldown.DestructiveDurationSeconds = 10.0`,
+  `StandardDurationSeconds = 3.0`; `AchievementPanel`, `PauseMenuPanel`, `SaveSlotsPanel` берут
+  длительность из констант, подсказки/тесты/`docs/danger-button-cooldown.md` обновлены.
+- **`f19f4a6` — «ЛЕТЕТЬ СЮДА» и Creative:** `src/Core/Navigation/NavigationContextRules.cs`
+  (реальный Creative-флаг из `NewGameStartPlan`, локальные/целевые системы); проводка
+  `TravelRequested`/`VisitedPlacesRequested` после создания `UniverseMapPanel` (раньше подписка
+  терялась из-за порядка `_Ready`/`BuildScene`); локальные цели ставят `SetTargetCommand`/
+  `SetAutoNavigateCommand`; Creative-переход между системами переключает
+  `GameServer`/`RoomHost.SetCurrentSystem` и пересобирает `SystemFlightView` **на месте** без смены
+  сцен (`SystemFlightView.SystemTravel.cs`: очистка/пересборка модели, визуала, света, seamless-рига,
+  диковинок, HUD/якорей; клиент следует за сменой системы хоста); `NavigationContextTests` (9);
+  обычный межсистемный маршрут — пошаговое ведение без фейкового телепорта.
+- **`90a7708` — большая стартовая станция:** `StationMegaIntegration` детерминированно выбирает
+  `Grand`/`Megastructure` для стартовой/текущей станции; кэш ключуется по overrides запроса;
+  `StationHubInfoOverlay` показывает имя/тир/население/палубы/комнаты/службы/тайны/якоря и
+  «КАРТА СТАНЦИИ (M)»; `StationMegaMapPanel` открывается по `M`/`MapToggle`, закрывается
+  `M`/`Esc`/`B`/ПКМ и блокируется в launch/modal/Dispose; `StationMegaIntegration.ConfigFor(LowSpec)`
+  урезает бюджеты; 3D-хаб остаётся legacy-оверлеем (техдолг Phase 2); `docs/mega-stations-phase1.5.md`,
+  `MegaStationTests` (90).
+- **`c9763c2` — видимый онбординг:** `HubOnboardingCompanion` подключён в `StationHubController`
+  для предрейсового и докового хаба (слой 19), «Новичок» по умолчанию в `OnboardingState`,
+  `F3`/`C`/`1–3`/`0`, легенда и подсказка профиля в карточке, короткие подсказки станции,
+  «Новичок» реально включает бег-переключатель на поверхности (`MovementAssistRules`),
+  `NextStepAdvisor` сводит шаг к одной основной клавише; `docs/usability-phase1.md`.
+- **`bd5c999` — консолидация HUD:** `src/Core/UI/HudLayoutModel.cs` (`HudLayoutZones`: полёт,
+  поверхность, хаб; 640×480, letterbox, clamp, приоритет одного главного промпта
+  `Guidance > Navigation > Help`, подавление модалками/чатом); оверлеи (`ShipHud`, `RunHud`,
+  `GuidanceOverlay`, `NavigationMarkerOverlay`, `OnboardingOverlay`, `SubtitleOverlay`,
+  `CrewOverlay`, `AchievementToastOverlay`, `CuriosityFlightOverlay`, `PingMarkersOverlay`,
+  `FlightSystemsOverlay`, `SurfaceHudOverlay`, `HubHudOverlay`, `StationHubHud`,
+  `StationHubInfoOverlay` (зона `StationInfo` расширена до 112 px под мега-профиль),
+  `StationLifeOverlay`) разведены по зонам; `docs/hud-layout-consolidation.md`,
+  `HudLayoutModelTests`.
+- **ROADMAP Phase 1 (новые детерминированные ядра + автономные PS1-панели 640×480, golden не
+  затронут, бесшовный мир — только оверлеи/данные без смены сцен; подключение к хабу/меню — дальше):**
+  `src/Core/Naming/**` + `StructureNamesPanel` (13 видов, 6 шаблонов, реестр/JSON);
+  `src/Core/Accessibility/**` + `AccessibilityPanel` (палитры дальтонизма/контраст, масштаб
+  текста, субтитры, shake/flash, JSON); `src/Core/Localization/**` + `LocalizationPreviewPanel`
+  (RU/EN/LT/PL, плюрализация, форматирование, глифы, fit 640×480, pseudo/диагностика, JSON);
+  `src/Core/Ranks/**` + `RankBadgesPanel` (27×5+4 знака, ранги 1–10, 41 титул, `RankService`, JSON);
+  `src/Core/Language/**` + `AlienLanguagePanel` (фразбук 34/словарь 52, переводчик ClassI–V/Artifact,
+  изучение слов, векторные глифы/направления, голос, JSON); `src/Core/Diary/**` + `DiaryPanel` +
+  `docs/diary-phase1.md` (заметки/теги/поиск/фильтры/группировки, автособытия, 6 тонов, экспорт,
+  миграции); `src/Core/Cheats/SecretCodes/**` + `SecretCodeOverlay` (10 кодов, детектор
+  последовательностей/удержаний/комбо, аудит, флаг без ачивок, JSON); `src/Core/Systems/MultiStar/**`
+  + `MultiStarSystemPanel` (2–5 светил, иерархии/барицентры/периоды, зоны S/P/обитаемая,
+  затмения, устойчивость, мультисвет, JSON); `src/Core/Labs/**` + `LabMinigamePanel` (ускоритель,
+  спектрометр, титрование, телескоп-астрометрия, сессии/реплей/JSON/`LabService`);
+  `src/Core/Economy/Currencies/**` + `CurrencyExchangePanel` (базовые/локальные валюты,
+  детерминированные курсы/спред/пошлины/инфляция/история, кошелёк с hash-chain журналом,
+  атомарные обмен/перевод/выдача, `ArchicoinLedger` с майнингом/эмиссией/халвингом/комиссиями/
+  стейком и replay-проверкой, JSON schema 1+миграция).
+- **Проверки:** сборка 0/0; **6557 unit + 44 integration**; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не изменился; `docs/README.md`/`ROADMAP.md` обновлены.
 
 #### Квесты, активности и личные поручения NPC Phase 1 — 2026-12-18
 
