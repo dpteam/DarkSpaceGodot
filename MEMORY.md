@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5437 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5527 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,27 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Аттракторы: инвертированные галактики −1…−256 — 2026-12-17
+
+- **`46d871b`:** `src/Core/Attractors/**` — `AttractorIndex` (знаковая модель `1…256 ↔ −1…−256`,
+  `-37`/`attractor:-37`/`аттрактор:-37`), `AttractorGenerator`/`AttractorLayer` (256 инвертированных
+  галактик: имена/лор, 8 типов гиперскоплений, опасность 1–10, 2–5 аномалий, сектора A-01…P-16,
+  палитра/анти-спираль/воронка/разлом; `AppearsAsNormalGalaxy=false`), `AttractorAnomalyCatalog`
+  (14 типов аномалий-данных с эффектами/риском/наградами/лутом/твистами), `ArchitectProgress`/
+  `ArchitectGate`/`AttractorRouteEstimator` (уровни Архитектора, допуск по глубине/стоимость/отказы,
+  оценка риска), `AttractorSpeedrunRules` (рекорды только за хардкорные заходы), `AttractorCreativePolicy`
+  (детерминированный креатив-хаос `SaveSafe`), `AttractorSaveState` JSON schema 1, `AttractorCardBuilder`,
+  `AttractorSeamless`/`AttractorStreamingSetup`/`AttractorSeamlessBudget` (256 якорей `AnchorKind.Exotic`
+  в `WorldAnchorGraph`, LOD/стриминг/бюджеты Default/LowSpec, без сцен/загрузок).
+- Rewards: `AchievementDefinition.IsOptional`/`CountsTowardPlatinum` (аддитивно), `AttractorAchievementCatalog`
+  (8 необязательных ачивок Аттракторов), `PlatinumCompletion` — платина «Архитектор — получить все
+  основные ачивки» требует все не-optional ачивки и **не требует** ачивки Аттракторов.
+- Карта: 14-я строка слоя «аттракторы» в `UniverseMapPanel`/`MapUxFilters` (`G` — слой, `V` — креатив,
+  поиск по `-1…-256`/имени/типу/аномалии, инвертированный визуал/туман/глитч, карточка с допуском/
+  отказом/риском/предупреждениями, блокировка входа без допуска); 90 новых тестов
+  (`Attractors*`); `docs/attractors-phase1.md`; golden/снимок не затронуты. Следующие фазы: реальная
+  физика/переходы/сеть/вывод необязательных ачивок в UI.
 
 #### Опасные кнопки: удержание 12 секунд вместо автокулдауна — 2026-12-17
 
