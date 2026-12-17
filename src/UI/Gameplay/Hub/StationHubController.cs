@@ -11,6 +11,7 @@ using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Station.Mega;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Utils;
@@ -77,6 +78,9 @@ public sealed class StationHubController
     private readonly KaraokePanel _karaoke;
     private readonly ShipyardPanel _shipyard;
     private readonly SaveSlotsPanel _saveSlots;
+    private readonly StationMegaMapPanel _megaMap;
+    private readonly MegaStationPlan _megaPlan;
+    private readonly MegaStationState _megaState;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
@@ -220,6 +224,23 @@ public sealed class StationHubController
         _saveSlots.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _saveSlots.SlotActivated += OnSaveSlotActivated;
         _saveSlots.CloseRequested += OnSavePanelCloseRequested;
+
+        // Карта мега-станции по сиду локации: генерируется один раз на сессию хаба и открывается клавишей M.
+        _megaPlan = MegaStationPlanCache.GetOrGenerate(_worldSeed, 0, _systemIndex, 0);
+        _megaState = MegaStationState.Create(_megaPlan);
+        _megaMap = new StationMegaMapPanel
+        {
+            Name = "HubMegaMap",
+            ShortcutPlan = _megaPlan,
+            ShortcutState = _megaState,
+            HandleShortcut = true,
+            PlayerRoomProvider = ResolveMegaPlayerRoom,
+            CanOpenShortcut = () => _hub.IsPlaying && !_hub.IsInputBlocked && !_hub.IsLaunching,
+        };
+        _uiLayer.AddChild(_megaMap);
+        _megaMap.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _megaMap.Opened += OnMegaMapOpened;
+        _megaMap.Closed += OnMegaMapClosed;
 
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
@@ -521,10 +542,61 @@ public sealed class StationHubController
         _shipyard.Closed -= OnShipyardClosed;
         _saveSlots.SlotActivated -= OnSaveSlotActivated;
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
+        _megaMap.Opened -= OnMegaMapOpened;
+        _megaMap.Closed -= OnMegaMapClosed;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();
         }
+    }
+
+    // ------------------------------------------------------------------ Карта мега-станции
+
+    private void OnMegaMapOpened()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnMegaMapClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private int ResolveMegaPlayerRoom()
+    {
+        string hubRoomId = _hub.CurrentRoomId;
+        for (int i = 0; i < _megaPlan.Rooms.Count; i++)
+        {
+            StationRoom room = _megaPlan.Rooms[i];
+            if (!room.IsSecret && room.IsHubAnchor && string.Equals(room.HubRoomId, hubRoomId, StringComparison.Ordinal))
+            {
+                return room.Id;
+            }
+        }
+
+        return _megaPlan.EntryRoomId;
     }
 
     // ------------------------------------------------------------------ События хаба E1
