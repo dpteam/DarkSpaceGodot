@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Audio;
 using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.Landing;
 using DarkSpace.Core.Rewards;
@@ -159,7 +160,8 @@ public partial class SystemFlightView
             AnnounceTts(
                 TtsNoticePolicy.KeyFor(notice),
                 notice.Text,
-                TtsNoticePolicy.PriorityFor(notice.Kind, notice.Code));
+                TtsNoticePolicy.PriorityFor(notice.Kind, notice.Code),
+                TtsNoticePolicy.CategoryFor(notice.Kind, notice.Code));
         }
     }
 
@@ -172,7 +174,8 @@ public partial class SystemFlightView
             AnnounceTts(
                 snapshot.DockedStation ? "dock-complete" : "undock",
                 snapshot.DockedStation ? TtsPhrases.Docked : TtsPhrases.Undocked,
-                TtsPriority.Important);
+                TtsPriority.Important,
+                TtsCategory.FlightImportant);
             _ttsPrevDocked = snapshot.DockedStation;
         }
 
@@ -181,19 +184,19 @@ public partial class SystemFlightView
         {
             if (phase == LandingPhase.Descent)
             {
-                AnnounceTts("landing-start", TtsPhrases.LandingStarted, TtsPriority.Important);
+                AnnounceTts("landing-start", TtsPhrases.LandingStarted, TtsPriority.Important, TtsCategory.FlightImportant);
             }
             else if (phase == LandingPhase.Landed && _ttsPrevLandingPhase == LandingPhase.Descent)
             {
-                AnnounceTts("landing-complete", TtsPhrases.Landed, TtsPriority.Important);
+                AnnounceTts("landing-complete", TtsPhrases.Landed, TtsPriority.Important, TtsCategory.FlightImportant);
             }
             else if (phase == LandingPhase.Takeoff)
             {
-                AnnounceTts("takeoff-start", TtsPhrases.TakeoffStarted, TtsPriority.Important);
+                AnnounceTts("takeoff-start", TtsPhrases.TakeoffStarted, TtsPriority.Important, TtsCategory.FlightImportant);
             }
             else if (phase == LandingPhase.None && _ttsPrevLandingPhase == LandingPhase.Takeoff)
             {
-                AnnounceTts("takeoff-complete", TtsPhrases.TakeoffComplete, TtsPriority.Important);
+                AnnounceTts("takeoff-complete", TtsPhrases.TakeoffComplete, TtsPriority.Important, TtsCategory.FlightImportant);
             }
 
             _ttsPrevLandingPhase = phase;
@@ -202,7 +205,7 @@ public partial class SystemFlightView
         if (_ttsPrevSystemIndex >= 0 && snapshot.SystemIndex != _ttsPrevSystemIndex)
         {
             string name = string.IsNullOrWhiteSpace(snapshot.SystemName) ? "система" : snapshot.SystemName;
-            AnnounceTts("system-enter", $"Вход в систему {name}.", TtsPriority.Important);
+            AnnounceTts("system-enter", $"Вход в систему {name}.", TtsPriority.Important, TtsCategory.FlightImportant);
         }
 
         _ttsPrevSystemIndex = snapshot.SystemIndex;
@@ -231,22 +234,28 @@ public partial class SystemFlightView
 
         _ttsLastGuidance = step;
         _ttsGuidanceCooldown = TtsGuidanceCooldownSeconds;
-        AnnounceTts("guidance", TtsPhrases.Step(step), TtsPriority.Important);
+        AnnounceTts("guidance", TtsPhrases.Step(step), TtsPriority.Important, TtsCategory.Guidance);
     }
 
     /// <summary>Ставит готовую фразу в очередь озвучки.</summary>
     /// <param name="key">Ключ дедупликации.</param>
     /// <param name="text">Русский текст.</param>
     /// <param name="priority">Приоритет.</param>
+    /// <param name="category">Категория TTS для расширенных настроек.</param>
     /// <param name="alienText">Инопланетный оригинал (необязательно).</param>
-    private void AnnounceTts(string key, string? text, TtsPriority priority, string? alienText = null)
+    private void AnnounceTts(
+        string key,
+        string? text,
+        TtsPriority priority,
+        TtsCategory category,
+        string? alienText = null)
     {
         if (_tts is null || string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
-        _tts.Announce(new TtsAnnouncement(key, text, priority, alienText));
+        _tts.Announce(new TtsAnnouncement(key, text, priority, alienText, category));
     }
 
     private void OnTtsAchievementUnlocked(AchievementDefinition definition)
@@ -259,6 +268,7 @@ public partial class SystemFlightView
         AnnounceTts(
             "achievement:" + definition.Id,
             TtsPhrases.Achievement(definition.Title),
-            TtsPriority.Important);
+            TtsPriority.Important,
+            TtsCategory.Achievements);
     }
 }

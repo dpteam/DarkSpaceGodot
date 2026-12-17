@@ -126,7 +126,8 @@ public partial class SystemFlightView
             AnnounceTts(
                 "wanted",
                 notice.Text,
-                kind == NoticeKind.Danger ? TtsPriority.Critical : TtsPriority.Important);
+                kind == NoticeKind.Danger ? TtsPriority.Critical : TtsPriority.Important,
+                TtsCategory.Wanted);
         }
 
         if (last.Length > 0)

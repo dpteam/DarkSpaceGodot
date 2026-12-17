@@ -45,11 +45,11 @@ public partial class TtsService : Node
 
     private readonly List<TtsSystemVoice> _systemVoices = new();
     private readonly TtsAnnouncementQueue _queue = new();
+    private readonly Dictionary<string, VoiceProfile> _profiles = new(StringComparer.Ordinal);
 
     private TtsSettings _settings = new();
     private SubtitleOverlay? _subtitles;
     private AudioStreamPlayer? _player;
-    private VoiceProfile _profile = VoicePresetCatalog.Neutral;
     private AlienLanguage? _alienLanguage;
     private AlienVoiceProfile? _alienVoice;
     private TtsAnnouncement? _current;
@@ -61,7 +61,6 @@ public partial class TtsService : Node
     private long _activeUtterance;
     private bool _systemVoicesLoaded;
     private bool _systemCallbacksReady;
-    private bool _profileReady;
     private bool _audioAvailable;
     private bool _headless;
     private bool _suppressed;
@@ -129,6 +128,13 @@ public partial class TtsService : Node
     {
         ArgumentNullException.ThrowIfNull(settings);
         _subtitles = subtitles;
+        if (_worldSeed != worldSeed)
+        {
+            _profiles.Clear();
+            _alienLanguage = null;
+            _alienVoice = null;
+        }
+
         _worldSeed = worldSeed;
         ApplySettings(settings);
     }
@@ -145,8 +151,7 @@ public partial class TtsService : Node
         _worldSeed = worldSeed;
         _alienLanguage = null;
         _alienVoice = null;
-        _profileReady = false;
-        _profile = ResolveProceduralProfile();
+        _profiles.Clear();
     }
 
     /// <summary>Перечитывает секцию TTS из настроек (после закрытия панели настроек).</summary>
@@ -159,20 +164,22 @@ public partial class TtsService : Node
         bool voiceChanged = next.Mode != _settings.Mode
             || next.Language != _settings.Language
             || !string.Equals(next.VoiceId, _settings.VoiceId, StringComparison.Ordinal);
+        bool categoriesChanged = !TtsCategoryResolver.CategoriesEqual(next, _settings);
         _settings = next;
         _queue.ImportantOnly = next.ImportantOnly;
-        if (!_profileReady || voiceChanged)
+        for (int i = 0; i < TtsCategoryCatalog.Count; i++)
         {
-            _profile = ResolveProceduralProfile();
-            _profileReady = true;
+            TtsCategory category = TtsCategoryCatalog.All[i].Category;
+            _queue.SetCategoryEnabled(category, TtsCategoryResolver.IsEnabled(next, category));
         }
 
-        if (voiceChanged)
+        if (voiceChanged || categoriesChanged)
         {
             StopCurrent();
             _queue.Clear();
             _alienLanguage = null;
             _alienVoice = null;
+            _profiles.Clear();
         }
 
         ApplyBusVolume(settings);
@@ -189,6 +196,12 @@ public partial class TtsService : Node
     public void Announce(TtsAnnouncement? announcement)
     {
         if (announcement is null || !_settings.Enabled || _suppressed)
+        {
+            return;
+        }
+
+        // Выключенная категория не попадает ни в очередь, ни в звук, ни в субтитры.
+        if (!TtsCategoryResolver.IsEnabled(_settings, announcement.Category))
         {
             return;
         }
@@ -275,27 +288,29 @@ public partial class TtsService : Node
         SpokenCount++;
         double seconds;
         string? alienLine = null;
-        if (_settings.Mode == TtsMode.Alien
+        TtsVoiceRoute route = TtsCategoryResolver.Resolve(_settings, announcement.Category);
+        TtsMode mode = route.Mode;
+        if (mode == TtsMode.Alien
             && TryStartAlien(announcement, out double alienSeconds, out string? alienOriginal))
         {
             LastMode = "alien";
             seconds = alienSeconds;
             alienLine = _settings.ShowAlienOriginal ? alienOriginal : null;
         }
-        else if (_settings.Mode == TtsMode.System && TryStartSystem(announcement, out double systemSeconds))
+        else if (mode == TtsMode.System && TryStartSystem(announcement, route.VoiceId, out double systemSeconds))
         {
             LastMode = "system";
             seconds = systemSeconds;
         }
         else
         {
-            if (_settings.Mode == TtsMode.System)
+            if (mode == TtsMode.System)
             {
                 FallbackCount++;
             }
 
             LastMode = "procedural";
-            seconds = StartProcedural(announcement);
+            seconds = StartProcedural(announcement, ResolveProceduralProfile(route.VoiceId));
         }
 
         _currentLeft = Math.Max(0.35, seconds);
@@ -305,7 +320,7 @@ public partial class TtsService : Node
             $"озвучка [{LastMode}]: «{announcement.Text}» ({seconds:0.0} с, очередь {_queue.Count}).");
     }
 
-    private bool TryStartSystem(TtsAnnouncement announcement, out double seconds)
+    private bool TryStartSystem(TtsAnnouncement announcement, string preferredVoiceId, out double seconds)
     {
         seconds = EstimateSeconds(announcement.Text);
         _currentUsesSystem = false;
@@ -317,7 +332,7 @@ public partial class TtsService : Node
         string? voiceId = TtsVoiceSelector.Select(
             _systemVoices,
             _settings.Language,
-            _settings.VoiceId,
+            preferredVoiceId,
             out TtsVoiceMatch match);
         if (string.IsNullOrEmpty(voiceId))
         {
@@ -368,13 +383,13 @@ public partial class TtsService : Node
         }
     }
 
-    private double StartProcedural(TtsAnnouncement announcement)
+    private double StartProcedural(TtsAnnouncement announcement, VoiceProfile profile)
     {
         _currentUsesSystem = false;
         try
         {
             ulong seed = SeedHelper.Derive(TtsSeeds.Prosody(_worldSeed), announcement.Key);
-            SpeechResult result = SpeechSynth.Render(SpeechRequest.FromText(announcement.Text, _profile, seed));
+            SpeechResult result = SpeechSynth.Render(SpeechRequest.FromText(announcement.Text, profile, seed));
             ProceduralCount++;
             if (_audioAvailable && _player is not null)
             {
@@ -469,6 +484,11 @@ public partial class TtsService : Node
             return;
         }
 
+        if (!TtsCategoryResolver.IsEnabled(_settings, announcement.Category))
+        {
+            return;
+        }
+
         int chars = _settings.SubtitleSize == TtsSubtitleSize.Large ? MaxSubtitleCharsLarge : MaxSubtitleChars;
         TtsSubtitle subtitle = TtsSubtitleFormatter.Format(announcement.Text, chars, TtsSubtitleFormatter.DefaultMaxLines);
         _subtitles.Show(subtitle, (float)Math.Max(0.6, seconds), _settings.SubtitleSize, alienLine);
@@ -520,17 +540,24 @@ public partial class TtsService : Node
         _subtitles?.Clear();
     }
 
-    private VoiceProfile ResolveProceduralProfile()
+    private VoiceProfile ResolveProceduralProfile(string voiceId)
     {
-        VoiceProfile? preset = VoicePresetCatalog.Find(_settings.VoiceId);
-        if (preset is not null)
+        string id = string.IsNullOrWhiteSpace(voiceId) ? _settings.VoiceId : voiceId.Trim();
+        if (string.IsNullOrWhiteSpace(id))
         {
-            return preset;
+            id = "ship_ai";
         }
 
-        return VoicePresetCatalog.CreateProcedural(
-            SeedHelper.Derive(_worldSeed, "tts.voice." + _settings.VoiceId),
-            _settings.VoiceId);
+        if (_profiles.TryGetValue(id, out VoiceProfile? cached))
+        {
+            return cached;
+        }
+
+        VoiceProfile? preset = VoicePresetCatalog.Find(id);
+        VoiceProfile profile = preset
+            ?? VoicePresetCatalog.CreateProcedural(SeedHelper.Derive(_worldSeed, "tts.voice." + id), id);
+        _profiles[id] = profile;
+        return profile;
     }
 
     private bool LoadSystemVoices()

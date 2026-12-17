@@ -273,7 +273,7 @@ public partial class SystemFlightView
 
         GameSession session = GameContext.GetOrCreate();
         SaveGame save = BuildProgressSave(snapshot, "быстрое сохранение (F5)");
-        AnnounceTts("save-quick", TtsPhrases.Saving, TtsPriority.Important);
+        AnnounceTts("save-quick", TtsPhrases.Saving, TtsPriority.Important, TtsCategory.Saves);
         _expeditionWrite = WriteQuickSaveAsync(_expeditionWrite, session, save);
     }
 
@@ -353,7 +353,7 @@ public partial class SystemFlightView
 
         _loadRequested = true;
         session.PendingLoadSlot = slot;
-        AnnounceTts("load-slot", TtsPhrases.Loading, TtsPriority.Important);
+        AnnounceTts("load-slot", TtsPhrases.Loading, TtsPriority.Important, TtsCategory.Saves);
         Log.Info("SystemFlightView", $"Загрузка слота {slot} из паузы/по F9.");
         if (_pauseMenu is not null)
         {
@@ -497,7 +497,7 @@ public partial class SystemFlightView
             _pauseMenu.UpdateSlots(slots);
             _pauseMenu.SetSlotNote($"СОХРАНЕНО: {meta.DisplayName}");
             AudioDirector.PlayUi(UiCue.Confirm);
-            AnnounceTts("save-slot-done", TtsPhrases.Saved, TtsPriority.Important);
+            AnnounceTts("save-slot-done", TtsPhrases.Saved, TtsPriority.Important, TtsCategory.Saves);
             Log.Info("SystemFlightView", $"Сохранено в слот {slot} ({meta.SystemName}).");
         }
         catch (Exception ex)
@@ -505,7 +505,7 @@ public partial class SystemFlightView
             Log.Warning("SystemFlightView", $"Ошибка записи слота {slot}: {ex.Message}");
             _pauseMenu.SetSlotNote("НЕ УДАЛОСЬ СОХРАНИТЬ: ПРОВЕРЬТЕ МЕСТО НА ДИСКЕ");
             AudioDirector.PlayUi(UiCue.Denied);
-            AnnounceTts("save-slot-failed", TtsPhrases.SaveFailed, TtsPriority.Critical);
+            AnnounceTts("save-slot-failed", TtsPhrases.SaveFailed, TtsPriority.Critical, TtsCategory.Saves);
         }
         finally
         {
@@ -614,7 +614,7 @@ public partial class SystemFlightView
             {
                 AudioDirector.PlayUi(UiCue.Confirm);
                 ShowMessage($"БЫСТРОЕ СОХРАНЕНИЕ · {meta.DisplayName}");
-                AnnounceTts("save-quick-done", TtsPhrases.Saved, TtsPriority.Important);
+                AnnounceTts("save-quick-done", TtsPhrases.Saved, TtsPriority.Important, TtsCategory.Saves);
             }
         }
         catch (Exception ex)
@@ -625,7 +625,7 @@ public partial class SystemFlightView
             {
                 AudioDirector.PlayUi(UiCue.Denied);
                 ShowMessage("НЕ УДАЛОСЬ СОХРАНИТЬ: ПРОВЕРЬТЕ МЕСТО НА ДИСКЕ");
-                AnnounceTts("save-quick-failed", TtsPhrases.SaveFailed, TtsPriority.Critical);
+                AnnounceTts("save-quick-failed", TtsPhrases.SaveFailed, TtsPriority.Critical, TtsCategory.Saves);
             }
         }
     }
