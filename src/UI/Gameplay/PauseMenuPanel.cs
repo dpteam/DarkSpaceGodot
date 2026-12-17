@@ -117,7 +117,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private const float ConfirmButtonHeight = 26f;
     private const float ConfirmButtonGap = 16f;
     private const float ConfirmButtonBottomInset = 14f;
-    private const float ConfirmHoldSeconds = 12f;
+    private const float ConfirmHoldSeconds = 5f;
 
     private const int TitleFontSize = 20;
     private const int SubtitleFontSize = 10;
@@ -867,8 +867,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             }
 
             return KeyboardHints
-                ? "Удерживайте Enter/Space на «да» 12 с · Esc — нет"
-                : "Удерживайте A на «да» 12 с · B — нет";
+                ? "Удерживайте Enter/Space на «да» 5 с · Esc — нет"
+                : "Удерживайте A на «да» 5 с · B — нет";
         }
 
         return KeyboardHints
@@ -1362,8 +1362,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset + (ConfirmLineStep * 2f)),
             _mode == PauseMenuMode.Single
-                ? "Необратимо. Удерживайте «да» 12 с."
-                : "Удерживайте «да» 12 с; остальные получат уведомление.",
+                ? "Необратимо. Удерживайте «да» 5 с."
+                : "Удерживайте «да» 5 с; остальные получат уведомление.",
             HorizontalAlignment.Center,
             box.Size.X - 20f,
             DescriptionFontSize,

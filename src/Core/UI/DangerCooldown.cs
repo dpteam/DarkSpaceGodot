@@ -12,8 +12,14 @@ namespace DarkSpace.Core.UI;
 /// </summary>
 public sealed class DangerCooldown
 {
-    /// <summary>Длительность удержания по умолчанию для опасных подтверждений, с.</summary>
-    public const double DefaultDurationSeconds = 12.0;
+    /// <summary>Длительность удержания для самых опасных действий (сброс всех ачивок, удаление сохранения), с.</summary>
+    public const double DestructiveDurationSeconds = 12.0;
+
+    /// <summary>Длительность удержания для менее опасных подтверждений (выход в меню, перезапись сохранения), с.</summary>
+    public const double StandardDurationSeconds = 5.0;
+
+    /// <summary>Длительность удержания по умолчанию для самых опасных подтверждений, с.</summary>
+    public const double DefaultDurationSeconds = DestructiveDurationSeconds;
 
     private double _duration;
     private double _elapsed;
