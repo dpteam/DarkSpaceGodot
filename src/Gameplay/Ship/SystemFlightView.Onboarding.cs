@@ -39,6 +39,7 @@ public partial class SystemFlightView
     private double _lastOnboardingShownAt = -1.0;
     private bool _onboardingExpanded;
     private bool _onboardingSprintUsed;
+    private bool _onboardingSprintLatched;
 
     /// <summary>Создаёт оверлей онбординга первым ребёнком HUD-слоя (под штампами и модалками).</summary>
     private void SetupOnboardingUi()
@@ -155,6 +156,7 @@ public partial class SystemFlightView
             _onboardingStage = stage;
             _onboardingStageEnteredAt = _onboardingClock;
             _onboardingSprintUsed = false;
+            _onboardingSprintLatched = false;
             _onboardingDirector.Clear();
         }
 
@@ -554,7 +556,8 @@ public partial class SystemFlightView
     /// <returns><see langword="true"/>, если событие обработано онбордингом.</returns>
     private bool HandleOnboardingRawEvent(InputEvent @event)
     {
-        if (!_onboardingExpanded || _onboardingOverlay is not { Active: true }
+        if (_onboardingOverlay is not { Active: true }
+            || !Controls.AppFocused
             || @event is not InputEventKey { Pressed: true, Echo: false } key
             || Controls.Current != InputContext.Flight)
         {
@@ -562,6 +565,21 @@ public partial class SystemFlightView
         }
 
         Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
+
+        // F3 — быстрое переключение профиля помощи по кругу (Новичок → Стандарт → Ветеран)
+        // без открытия панели: эффект профиля виден сразу по карточке и подсказкам.
+        if (code == Key.F3)
+        {
+            SelectOnboardingProfile(AssistProfiles.Cycle(OnboardingStore.Current.Profile, 1));
+            GetViewport()?.SetInputAsHandled();
+            return true;
+        }
+
+        if (!_onboardingExpanded)
+        {
+            return false;
+        }
+
         switch (code)
         {
             case Key.Key1:

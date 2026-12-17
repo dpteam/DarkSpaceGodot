@@ -517,13 +517,15 @@ public static class PromptFormatter
     /// <summary>Подсказка свободной прогулки по станции.</summary>
     public static string StationHint(InputDeviceKind device, bool asciiOnly = false)
     {
+        // Короткая строка для HUD: только главные клавиши; полный список — в путеводителе (H/F1)
+        // и в краткой помощи по F2 (там же эмоции V и профиль помощи).
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [H] — путеводитель · [V] — эмоции · [Esc] — пауза";
+            return "WASD — идти · [Shift] — бег · [E] — действие · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
         }
 
         return Format(
-            "{move_forward} идти · {look_right} смотреть · {interact} взаимодействовать/прыжок · {sprint} бег · {map} карта станции · {guide} путеводитель · {pause} пауза",
+            "{move_forward} идти · {interact} действие · {map} карта станции · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
     }

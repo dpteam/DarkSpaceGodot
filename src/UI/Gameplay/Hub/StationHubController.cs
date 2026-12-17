@@ -53,6 +53,12 @@ public sealed class StationHubController
     /// <summary>Видимая подсказка открытия процедурной карты станции в карточке хаба.</summary>
     public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
 
+    /// <summary>Слой CanvasLayer карточки «Что дальше?»: выше HUD хаба (10), ниже модалок контроллера (20).</summary>
+    public const int OnboardingCanvasLayer = 19;
+
+    /// <summary>Порог «топлива мало» для подсказки «Что дальше?» в хабе (20 % бака).</summary>
+    private const double OnboardingLowFuelThreshold = 10.0;
+
     private static readonly double FuelBarCapacity = ShipPhysicsProfile.Default.FuelMass;
 
     private readonly StationHubView _hub;
@@ -91,6 +97,7 @@ public sealed class StationHubController
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
+    private HubOnboardingCompanion? _onboarding;
 
     private int _arcadeGameIndex;
     private ulong _arcadeSeed;
@@ -286,6 +293,12 @@ public sealed class StationHubController
         _karaoke.Closed += OnKaraokeClosed;
         _shipyard.Closed += OnShipyardClosed;
 
+        // Карточка «Что дальше?» в хабе: подключается к самому хабу и живёт на слое ниже модалок,
+        // чтобы новый игрок сразу видел один следующий шаг с клавишей взаимодействия.
+        _onboarding = new HubOnboardingCompanion { Name = "HubOnboarding" };
+        hub.AddChild(_onboarding);
+        _onboarding.Attach(hub, OnboardingCanvasLayer);
+
         Refresh(force: true);
         ApplyLivingStationToHub();
         Log.Info(
@@ -451,6 +464,15 @@ public sealed class StationHubController
         bool hasActiveMission = snapshot?.Mission is not null;
         bool hasOffers = snapshot is not null ? snapshot.MissionOffers.Count > 0 : _model is not null;
         _hub.SetGuidanceContext(_dockedMode, hasActiveMission, _pendingOffer is not null, hasOffers);
+        bool lowFuel = snapshot is not null && snapshot.Fuel < OnboardingLowFuelThreshold;
+        bool hasCargoToSell = snapshot is not null && HasPositiveTradeCargo(snapshot.TradeCargo);
+        _onboarding?.Configure(
+            hasActiveMission: hasActiveMission,
+            hasPendingOffer: _pendingOffer is not null,
+            hasOffers: hasOffers,
+            lowFuel: lowFuel,
+            hasCargoToSell: hasCargoToSell,
+            shipyardAvailable: false);
         string contractText = string.Empty;
         Color contractColor = RunUiFormat.Green;
 
@@ -480,6 +502,24 @@ public sealed class StationHubController
         {
             UpdateBuffetFromSnapshot(snapshot);
         }
+    }
+
+    private static bool HasPositiveTradeCargo(IReadOnlyDictionary<int, int>? cargo)
+    {
+        if (cargo is null)
+        {
+            return false;
+        }
+
+        foreach (KeyValuePair<int, int> item in cargo)
+        {
+            if (item.Value > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void UpdateBuffetFromSnapshot(SimulationSnapshot snapshot)
@@ -630,6 +670,13 @@ public sealed class StationHubController
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
         _megaMap.Opened -= OnMegaMapOpened;
         _megaMap.Closed -= OnMegaMapClosed;
+        if (_onboarding != null && GodotObject.IsInstanceValid(_onboarding))
+        {
+            _onboarding.Detach();
+            _onboarding.QueueFree();
+        }
+
+        _onboarding = null;
         if (GodotObject.IsInstanceValid(_uiLayer))
         {
             _uiLayer.QueueFree();

@@ -89,24 +89,25 @@ HintPresentation? shown = director.Evaluate(candidates, state, profile, nowSecon
   - одноразовые/повторяемые советы: «Как лететь» (`Shift`/`Ctrl`), «Автопилот» (`N`), «Станция в зоне доводки» (`G`), «Можно садиться» (`F`), «Мало топлива» (повтор с кулдауном 45 с × профиль), «Сохранение» в доке (`F5/F9`, слоты в паузе), «Бег на поверхности» (`Shift`/`LB`) — с учётом профиля и «не показывать снова».
 - Минимальные правки `SystemFlightView.cs`: вызовы `SetupOnboardingUi`, `SyncOnboardingFrame`, обновление после guidance/поверхности, `HandleOnboardingRawEvent` в `_UnhandledInput`, защита `ApplyTickInput` от вращения/тяги, пока открыта панель помощи; в `SystemFlightView.Surface.cs` одна строка — прогулка не двигается, пока открыта панель помощи (`_onboardingExpanded` в `blocked`). `SystemFlightView.Tts.cs`, `StationHubView.cs`, `MainMenu*`, `SettingsPanel*`, `UniverseMap*`, `src/Core/Simulation/**` не изменялись.
 
-### 3.3. Хаб станции: standalone-компонент (`src/Gameplay/Station/HubOnboardingCompanion.cs`)
+### 3.3. Хаб станции: `HubOnboardingCompanion` подключён (`src/UI/Gameplay/Hub/StationHubController.cs`)
 
-Готов к подключению без правки `StationHubView.cs`:
+Компонент подключается в `StationHubController` (работает и в предрейсовом хабе из `MainMenu`, и в доковом хабе поверх полёта):
 
 ```csharp
-var onboarding = new HubOnboardingCompanion { Name = "HubOnboarding" };
-hub.AddChild(onboarding);
-onboarding.Attach(hub, layer: 21);
-onboarding.Configure(
+_onboarding = new HubOnboardingCompanion { Name = "HubOnboarding" };
+hub.AddChild(_onboarding);
+_onboarding.Attach(hub, OnboardingCanvasLayer); // 19: выше HUD хаба (10), ниже модалок контроллера (20)
+_onboarding.Configure(
     hasActiveMission: hasActiveMission,
-    hasPendingOffer: pendingOffer != null,
+    hasPendingOffer: _pendingOffer is not null,
     hasOffers: hasOffers,
-    lowFuel: lowFuel,
-    hasCargoToSell: hasCargo,
-    shipyardAvailable: shipyardAvailable);
+    lowFuel: snapshot is not null && snapshot.Fuel < OnboardingLowFuelThreshold,
+    hasCargoToSell: snapshot is not null && HasPositiveTradeCargo(snapshot.TradeCargo),
+    shipyardAvailable: false);
 ```
 
-Компонент читает `IsPlaying/IsInputBlocked/IsLaunching/CurrentInteractable`, показывает карточку «Идите к шлюзу / Возьмите контракт / Заправьтесь / …» по `NextStepAdvisor`, сохраняет изменения в тот же `user://onboarding.json`, поднимает свой `CanvasLayer` (по умолчанию 21). Когда появится интеграция в `MainMenu`/`StationHubController`, достаточно добавить этот блок и передавать контекст контракта/топлива из контроллера.
+Компонент читает `IsPlaying/IsInputBlocked/IsLaunching/EmoteWheelOpen/CurrentInteractable` и `Controls.Current == StationRoam`: карточка «Что дальше?» в левой области (x=8, y=148) скрывается в модалках, паузе, путеводителе, колесе эмоций и сцене старта; `NextStepAdvisor` при приближении к целевому терминалу/шлюзу/клерку меняет шаг на одно основное действие с клавишей взаимодействия («[E] — открыть доску контрактов»). Карточка обновляется с контрактом/топливом/грузом, сворачивается (`C` в панели), скрывается навсегда (`×`) и переключает профиль по `F3` (и `1/2/3` в развёрнутой панели); изменения пишутся в `user://onboarding.json`.
+Профиль по умолчанию для нового состояния — `Новичок` (подробная карточка с дополнительной строкой-пояснением, переключаемый бег на поверхности, чаще советы). `F3` циклически меняет `Новичок → Стандарт → Ветеран` в хабе и полёте; легенда `F2 — помощь · F3 — профиль` видна в заголовке компактной карточки. `GameplayHintDirector` обновляет текст активной подсказки при смене контента с тем же id; `OnboardingOverlay` не рисует карточку, если режиссёр вернул `null` (скрытая/отключённая подсказка).
 
 ### 3.4. Хранилище и настройки помощи
 
@@ -135,7 +136,7 @@ onboarding.Configure(
 - **Шум HUD:** карточка компактная и скрывается в модалках/паузе/чате; профиль «Ветеран» отключает короткие советы, `0` в панели помощи выключает подсказки полностью, «×» скрывает конкретный совет навсегда. Карточка может перекрывать часть 3D-обзора слева в середине экрана (x 8…284, y 150…212) — это осознанный компромисс для 640×480; позиция вынесена в свойства `PanelX/PanelY`.
 - **Геймпад:** отдельной свободной кнопки для `F2` в полёте нет, поэтому на паде карточка показывается автоматически, а развёрнутая панель/профиль доступны после открытия с клавиатуры или клика/тапа; полный список клавиш всегда доступен по `Y/View` (путеводитель). Внутри открытой панели работают `D-pad ←/→/↓`.
 - **Мышь в захваченном режиме:** клики по оверлею в полёте/хабе недоступны, пока указатель захвачен; тач-события и свободный указатель работают.
-- **Хаб:** `HubOnboardingCompanion` готов, но не подключён в `MainMenu`/`StationHubController` (их ведут другие агенты); пока в хабе остаётся существующее ведение `GuidanceOverlay`.
+- **Хаб:** `HubOnboardingCompanion` подключён в `StationHubController`; «режим СДВГ» (`GuidanceOverlay` с маркером и нижней строкой) остаётся отдельным по настройке `AdhdMode`. Контекст верфи в `Configure` пока `false` (нет сигнала «на верфи есть предложение»), чтобы пустая доска вела к клерку; после появления такого сигнала его нужно передать в `shipyardAvailable`.
 - **MainMenu:** шаг меню и помощь готовы в ядре/оверлее, но сам экран меню не менялся по условиям параллельной работы.
 - **LowSpec:** оверлей рисует только несколько прямоугольников и строк шрифтом, без шейдеров/ассетов/аллокаций в горячем цикле; на LowSpec влияния нет.
 - **Golden/симуляция:** не затронуты; `OnboardingState`/`AssistProfile` — клиентское представление. `AdhdMode`/`GuidanceModel` не менялись, оба оверлея могут работать одновременно (карточка выше по y, строка шага на y=310).
@@ -145,7 +146,7 @@ onboarding.Configure(
 
 ## 6. Что осталось на Phase 2
 
-1. Подключить `HubOnboardingCompanion` в `MainMenu`/`StationHubController` и передавать реальный контекст контракта/топлива/груза/верфи; при желании объединить с `GuidanceOverlay` (не дублировать нижнюю строку шага).
+1. ~~Подключить `HubOnboardingCompanion` в `MainMenu`/`StationHubController`~~ — сделано в ветке `zz/usability-visible`; осталось передавать реальный сигнал верфи в `shipyardAvailable` и при желании объединить с `GuidanceOverlay` (не дублировать нижнюю строку шага).
 2. Добавить `NextStepCard`-подсказку в главное меню (после стабилизации `MainMenu`) и в `PauseMenuPanel` (короткая строка «Сохраниться: F5 / слоты»).
 3. Настройки помощи в `SettingsPanel` (вкладка «УПРАВЛЕНИЕ» или «ВИД») — сейчас профиль/вкл-выкл живут в `user://onboarding.json` и переключаются в оверлее.
 4. Применить `MovementAssistRules.AutoCenterCamera` в хабе/интерьере/поверхности по выделенной кнопке (чистая функция готова; нужна свободная кнопка/осевая привязка в каждом контексте).

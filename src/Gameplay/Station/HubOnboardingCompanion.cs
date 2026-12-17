@@ -19,25 +19,23 @@ namespace DarkSpace.Gameplay.Station;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Использование интегратором (MainMenu / StationHubController):
-/// <code>
-/// var onboarding = new HubOnboardingCompanion { Name = "HubOnboarding" };
-/// hub.AddChild(onboarding);
-/// onboarding.Attach(hub, layer: 21);
-/// onboarding.Configure(hasActiveMission: ..., hasPendingOffer: ..., hasOffers: ..., lowFuel: ...);
-/// </code>
+/// Подключается из <c>StationHubController</c> (и для предрейсового хаба из <c>MainMenu</c>, и для
+/// докового хаба поверх полёта) и получает контекст контракта/топлива/груза через <see cref="Configure"/>.
 /// </para>
 /// <para>
 /// Компонент только читает публичные свойства хаба (<c>IsPlaying</c>, <c>IsInputBlocked</c>,
-/// <c>IsLaunching</c>, <c>CurrentInteractable</c>) и состояние из <c>OnboardingStore</c>
-/// (тот же <c>user://onboarding.json</c>, что и у полёта). Ввод хаба не меняется: F2 открывает
-/// панель помощи, клики/тапы обрабатывает сам оверлей, пока указатель доступен.
+/// <c>IsLaunching</c>, <c>EmoteWheelOpen</c>, <c>CurrentInteractable</c>) и состояние из
+/// <c>OnboardingStore</c> (тот же <c>user://onboarding.json</c>, что и у полёта). Ввод хаба не меняется:
+/// F2 открывает панель помощи, F3 переключает профиль помощи, клики/тапы обрабатывает сам оверлей,
+/// пока указатель доступен. Карточка скрывается в модалках, паузе, путеводителе и сцене старта.
 /// </para>
 /// </remarks>
 public partial class HubOnboardingCompanion : Node
 {
     private const float DefaultPanelX = 8.0f;
-    private const float DefaultPanelY = 72.0f;
+    // Левая середина экрана: ниже верхней строки/плашки цели справа (y 32..121) и выше
+    // тоста/промпта/нижней строки ведения (y 296..469), читаемо на 640×480.
+    private const float DefaultPanelY = 148.0f;
 
     private readonly GameplayHintDirector _director = new();
     private readonly List<GameplayHint> _candidates = new();
@@ -72,8 +70,8 @@ public partial class HubOnboardingCompanion : Node
 
     /// <summary>Подключает компонент к хабу и создаёт слой с оверлеем.</summary>
     /// <param name="hub">3D-хаб станции.</param>
-    /// <param name="layer">Номер CanvasLayer (по умолчанию 21 — выше HUD хаба, ниже модалок).</param>
-    public void Attach(StationHubView hub, int layer = 21)
+    /// <param name="layer">Номер CanvasLayer (по умолчанию 19 — выше HUD хаба (10), ниже модалок контроллера (20)).</param>
+    public void Attach(StationHubView hub, int layer = 19)
     {
         ArgumentNullException.ThrowIfNull(hub);
         if (ReferenceEquals(_hub, hub) && _overlay is not null)
@@ -157,7 +155,10 @@ public partial class HubOnboardingCompanion : Node
             return;
         }
 
-        if (!_hub.IsPlaying || !_hub.IsInsideTree() || _hub.IsInputBlocked || _hub.IsLaunching)
+        // Модалки контроллера ставят IsInputBlocked, путеводитель/пауза меняют контекст ввода,
+        // колесо эмоций и сцена старта прячут карточку, чтобы не перекрывать чужой оверлей.
+        if (!_hub.IsPlaying || !_hub.IsInsideTree() || _hub.IsInputBlocked || _hub.IsLaunching
+            || _hub.EmoteWheelOpen || Controls.Current != InputContext.StationRoam)
         {
             _expanded = false;
             _overlay.HideOverlay();
@@ -201,7 +202,7 @@ public partial class HubOnboardingCompanion : Node
                 Body = step.Detail,
                 ActionHint = step.ActionHint,
                 Priority = step.Priority,
-                Dismissible = false,
+                Dismissible = true,
                 GuideArticleId = step.GuideArticleId,
             });
         }
@@ -227,35 +228,78 @@ public partial class HubOnboardingCompanion : Node
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_expanded || _overlay is not { Active: true } || _hub is null || !_hub.IsPlaying || _hub.IsInputBlocked
-            || @event is not InputEventKey { Pressed: true, Echo: false } key)
+        if (_overlay is not { Active: true } || _hub is null || !_hub.IsPlaying || _hub.IsInputBlocked || _hub.IsLaunching
+            || _hub.EmoteWheelOpen || !Controls.AppFocused || Controls.Current != InputContext.StationRoam)
         {
             return;
         }
 
-        Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
-        switch (code)
+        if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
-            case Key.Key1:
-                SelectProfile(AssistProfileKind.Beginner);
-                break;
-            case Key.Key2:
-                SelectProfile(AssistProfileKind.Standard);
-                break;
-            case Key.Key3:
-                SelectProfile(AssistProfileKind.Veteran);
-                break;
-            case Key.Key0:
-                ToggleHints();
-                break;
-            case Key.C:
-                ToggleCollapsed();
-                break;
-            default:
+            Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
+            if (code == Key.F3)
+            {
+                CycleProfile();
+                GetViewport()?.SetInputAsHandled();
                 return;
+            }
+
+            if (!_expanded)
+            {
+                return;
+            }
+
+            switch (code)
+            {
+                case Key.Key1:
+                    SelectProfile(AssistProfileKind.Beginner);
+                    break;
+                case Key.Key2:
+                    SelectProfile(AssistProfileKind.Standard);
+                    break;
+                case Key.Key3:
+                    SelectProfile(AssistProfileKind.Veteran);
+                    break;
+                case Key.Key0:
+                    ToggleHints();
+                    break;
+                case Key.C:
+                    ToggleCollapsed();
+                    break;
+                default:
+                    return;
+            }
+
+            GetViewport()?.SetInputAsHandled();
+            return;
         }
 
-        GetViewport()?.SetInputAsHandled();
+        // Геймпад в развёрнутой панели: D-pad ←/→ — профиль, ↓ — подсказки (как в полёте).
+        if (_expanded && @event is InputEventJoypadButton { Pressed: true } button)
+        {
+            switch (button.ButtonIndex)
+            {
+                case JoyButton.DpadLeft:
+                    CycleProfile(-1);
+                    break;
+                case JoyButton.DpadRight:
+                    CycleProfile(1);
+                    break;
+                case JoyButton.DpadDown:
+                    ToggleHints();
+                    break;
+                default:
+                    return;
+            }
+
+            GetViewport()?.SetInputAsHandled();
+        }
+    }
+
+    private void CycleProfile(int direction = 1)
+    {
+        OnboardingState state = OnboardingStore.Current;
+        SelectProfile(AssistProfiles.Cycle(state.Profile, direction));
     }
 
     /// <inheritdoc />

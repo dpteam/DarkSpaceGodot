@@ -46,8 +46,8 @@ public sealed class OnboardingState
     /// <summary>Версия схемы (всегда приводится к <see cref="CurrentSchemaVersion"/>).</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
-    /// <summary>Выбранный профиль помощи.</summary>
-    public AssistProfileKind Profile { get; set; } = AssistProfileKind.Standard;
+    /// <summary>Выбранный профиль помощи (по умолчанию «Новичок» — первое знакомство с игрой).</summary>
+    public AssistProfileKind Profile { get; set; } = AssistProfileKind.Beginner;
 
     /// <summary>Включены ли подсказки и карточка «Что дальше?».</summary>
     public bool HintsEnabled { get; set; } = true;
@@ -249,11 +249,11 @@ public sealed class OnboardingState
         HintLastShownAt = new Dictionary<string, double>(StringComparer.Ordinal);
     }
 
-    /// <summary>Полный сброс к значениям по умолчанию (профиль «Стандарт», подсказки включены).</summary>
+    /// <summary>Полный сброс к значениям по умолчанию (профиль «Новичок», подсказки включены).</summary>
     public void ResetToDefaults()
     {
         SchemaVersion = CurrentSchemaVersion;
-        Profile = AssistProfileKind.Standard;
+        Profile = AssistProfileKind.Beginner;
         HintsEnabled = true;
         CardCollapsed = false;
         ResetProgress();
