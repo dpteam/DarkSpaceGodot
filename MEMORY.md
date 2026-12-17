@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5398 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5434 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,21 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Карта мироздания UX Phase 1 — 2026-12-17
+
+- **`7e89ff9`:** `src/Core/MapUx/**` — `MapUxCamera`/`MapUxSmoothStep` (плавный зум/пан/поворот),
+  `MapUxLevels` (1–6 + крошки), `MapUxHistory`/`MapUxViewState`, `MapUxBackdrop`, `MapUxFilters`
+  (13 фильтров, маппинг в `UniverseMapLayer`), `MapUxSearch` (имя/id/тип), `MapUxBookmarks`/
+  `MapUxPreferences` (JSON schema v1, `user://universe_map_ux.json`), `MapUxRoutePlanner`
+  (до 8 точек, ETA/топливо/риск), `MapUxCardBuilder`, `MapUxLabels`/`MapUxMiniMap`/`MapUxCompass`,
+  `MapUxHotkeys`/`MapUxHints`/`MapUxText`.
+- UI `UniverseMapPanel` + `Render`: процедурный фон с туманностями/параллаксом/орбитами/анимированным
+  маршрутом/закладками/туманом `???`; мышь (drag/колесо/ПКМ/двойной клик), клавиатура (WASD, +/−,
+  1–6, Tab, Enter, R/Shift+R/C, F, Space, B/Shift+B, /, X, L, ?/H/F1, Esc/Backspace), геймпад
+  (D-pad/LS, LT/RT, LB/RB, RS, A/X/Y/B, R3/L3), тач; поиск, панель фильтров/слоёв, справка-
+  легенда, мини-обзор/компас, карточка объекта, маршрут; 36 тестов `MapUx*`; `docs/universe-map-ux-phase1.md`.
+  Golden/снимок не затронуты; Phase 2 — команда прыжка/снимок/сеть/pinch/LowSpec-профили.
 
 #### Тест голоса «ЗАБОЛТАЙ» / «ЗАТКНИСЬ» — 2026-12-17
 
