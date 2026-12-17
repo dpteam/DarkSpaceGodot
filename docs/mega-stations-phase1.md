@@ -4,9 +4,10 @@
 **Ветка:** `zz/stations-mega` (HEAD `2f0960a`)
 **Движок:** Godot **4.7.1** stable (.NET), C# 12, `net8.0`, PS1 640×480, детерминированное ядро `DarkSpace.Core`.
 **Статус:** Phase 1 реализована: чистое детерминированное ядро `src/Core/Station/Mega/**`
-(namespace `DarkSpace.Core.Station.Mega`), UI-карта станции `src/UI/Gameplay/Hub/StationMegaMapPanel.cs`,
-безопасная интеграция в `StationHubController` (клавиша `M` в хабе), 76 тест-кейсов
-`tests/UnitTests/MegaStationTests.cs` и этот документ.
+(namespace `DarkSpace.Core.Station.Mega`), бесшовная привязка `MegaStationSeamlessBinding`
+(якоря/LOD/цели/бюджеты для `DarkSpace.Core.Seamless`), UI-карта станции
+`src/UI/Gameplay/Hub/StationMegaMapPanel.cs`, безопасная интеграция в `StationHubController`
+(клавиша `M` в хабе), 82 тест-кейса `tests/UnitTests/MegaStationTests.cs` и этот документ.
 
 > Существующий `StationGen` (Phase 0), `StationHubView` (3D-хаб) и legacy-генераторы **не изменялись**.
 > `SettingsPanel*`, `Tts*`, `UniverseMap*`, `MainMenu*`, `docs/README.md`, `README.md`, `MEMORY.md`,
@@ -34,6 +35,10 @@
 - **Адаптер к текущему 3D-хабу:** привязка зон (`concourse`, `gate_hall`, `mission_office`, `bar`, `chapel`,
   `crew_quarters`) и слоты-якоря интерактивов (`boarding_gate`, `mission_terminal`, `npc:clerk`, `refuel_kiosk`, …).
 - **UI-карта станции:** полноэкранная PS1-панель 640×480, открывается в хабе клавишей `M`.
+- **Бесшовный мир (`AGENT.md` §3.2):** станция — реальный объект космоса (`AnchorKind.Station`),
+  палубы/комнаты/чанки/док — якоря `InteriorRoom` с метрами через `SeamlessUnits`, цели
+  `SeamlessStreamTarget` для `SeamlessStreamingPlanner` и бюджеты `SeamlessStreamingBudget`;
+  никаких новых сцен, загрузочных экранов и телепортов.
 
 ---
 
@@ -57,6 +62,7 @@
 | `MegaStationStreaming.cs` | `MegaStationStreamingBuilder` (internal) | BFS-ранжирование, чанки по палубам, LOD и бюджеты |
 | `MegaStationHubAdapter.cs` | `MegaHubMappingStatus`, `MegaHubRoomMapping`, `MegaHubAnchor`, `MegaStationHubPlan`, `MegaStationHubAdapter` | План адаптации к текущему 3D-хабу |
 | `MegaStationCache.cs` | `MegaStationPlanCache` | Потокобезопасный FIFO-кэш планов (по сиду и настройкам) |
+| `MegaStationSeamless.cs` | `MegaStationSeamlessRole`, `MegaStationSeamlessAnchor`, `MegaStationSeamlessLink`, `MegaStationSeamlessBinding` | Бесшовная привязка: якоря станции/палуб/комнат/чанков/дока, метры→а.е., цели LOD/стриминга, линки переходов, бюджеты `SeamlessStreamingBudget` |
 
 ### 2.2. UI и интеграция
 
@@ -409,6 +415,18 @@ MegaStationPlan cached = MegaStationPlanCache.GetOrGenerate(0x51A7UL, 0, 1, 0);
 // Адаптер к текущему хабу
 MegaStationHubPlan hubPlan = MegaStationHubAdapter.Build(plan);
 // hubPlan.CanOpenCurrentHub, CentralHubRoomId, Rooms (Mapped/Anchor/Secret), Anchors (HubInteractableId, IsKnownInCurrentHub)
+
+// Бесшовный мир: якоря, метры→а.е., цели стриминга, бюджеты
+MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+var graph = new WorldAnchorGraph();
+binding.RegisterAnchors(graph, parentAnchorId: null, stationLocalTransform: null);
+var planner = new SeamlessStreamingPlanner(graph);
+binding.RegisterStreamTargets(planner, includeExterior: true);
+SeamlessStreamingBudget budget = MegaStationSeamlessBinding.CreateBudget(StationQualityProfile.LowSpec);
+SeamlessFramePlan frame = planner.PlanFrame(cameraAnchorId, timeSeconds, budget);
+// binding.StationAnchorId / InteriorRootAnchorId / DockAnchorId / RoomAnchorId(id) / DeckAnchorId(d) / ChunkAnchorId(c)
+// binding.RoomAnchors, DeckAnchors, ChunkAnchors, Anchors, Links, ChunkTargets, CreateExteriorTarget()
+// binding.RoomLocalTransform(room), ChunkLocalTransform(c), ChunkRadiusAu(c), StationExteriorRadiusAu
 ```
 
 Исключения: `ArgumentNullException` (`request == null`, `plan == null`, `FromJson(null)`, `FromState(null)`),
@@ -465,6 +483,8 @@ null-списки / отрицательные id), `InvalidOperationException` 
 
 Открытие карты не меняет состояние мира/симуляции и не трогает `StationHubView`; при желании карту можно
 открыть программно (`panel.Open(plan, state, playerRoomId)`), повесив на `Opened/Closed` свою блокировку ввода.
+Подключение через `StationHubController` — временный legacy-оверлей (техдолг по `AGENT.md` §3.2, план
+вытеснения — §10.4): новых сцен, загрузочных экранов или телепортов оно не добавляет.
 
 ### 9.4. Проверка UI
 
@@ -477,7 +497,95 @@ null-списки / отрицательные id), `InvalidOperationException` 
 
 ---
 
-## 10. Адаптер к текущему 3D-хабу (`MegaStationHubAdapter`)
+## 10. Бесшовный мир (Seamless World): как станции живут в едином мире
+
+Согласно `AGENT.md` §3.2 («вся игра — один непрерывный мир»), мега-станция не является сценой,
+уровнем или загрузочным экраном. Её данные спроектированы как часть общего мира:
+
+### 10.1. Якоря и шкала
+
+`MegaStationSeamlessBinding.Create(plan)` (файл `MegaStationSeamless.cs`) детерминированно строит:
+
+| Якорь | `AnchorKind` | Роль (`MegaStationSeamlessRole`) | Родитель в `WorldAnchorGraph` | Локальные координаты |
+|---|---|---|---|---|
+| `StationAnchorId` | `Station` | `Station` | системный корень, планета, луна или звезда (передаётся в `RegisterAnchors`) | км/а.е. от родителя (задаёт вызывающий) |
+| `InteriorRootAnchorId` | `InteriorRoom` | `InteriorRoot` | `StationAnchorId` | ноль/пол главной палубы |
+| `DeckAnchorId(d)` | `InteriorRoom` | `Deck` | `StationAnchorId` | `(0, d * 4 м, 0)` |
+| `RoomAnchorId(id)` | `InteriorRoom` | `Room` | `StationAnchorId` | центр комнаты в метрах от центра станции |
+| `ChunkAnchorId(c)` | `InteriorRoom` | `Chunk` | `StationAnchorId` | центроид комнат чанка в метрах |
+| `DockAnchorId` | `InteriorRoom` | `Dock` | `StationAnchorId` | совпадает с комнатой входа/дока (док-порт) |
+
+- **Масштаб:** 1 ячейка плана = `CellSizeMeters = 2 м`, высота палубы `DeckHeightMeters = 4 м`;
+  оси: X — восток, Y — вверх, Z — юг (как в 3D-хабе). Локальный ноль станции — центр описанного
+  прямоугольника всех палуб на уровне пола главной палубы, поэтому координаты комнат малы и пригодны
+  для floating origin.
+- **Единицы:** локальные метры переводятся в а.е. через `SeamlessUnits.MetersToAu` и `WorldTransform.FromMeters`
+  (`double`), поэтому станция композируется с орбитальными якорями без потери точности; для прогулки
+  внутри станции совместимо с `SeamlessFloatingOrigin.InteriorCellSizeAu` (2 м).
+- **Идентификаторы:** `WorldAnchorId.FromStableKey("megastation:<stationSeed:x16>:<role>:<code>")` —
+  стабильны между запусками, хостом и клиентами, не зависят от культуры/платформы; `StableKey` сохраняется
+  в `MegaStationSeamlessAnchor` для сети и отладки.
+- **Совместимость с иерархией `docs/seamless-world-architecture.md`:** `StationAnchor` → `StationInteriorAnchor`
+  (у нас `InteriorRootAnchorId` + палубы/комнаты) → `RoomAnchor`/`DockPortAnchor`. В текущем
+  `WorldAnchorGraph` (`AnchorKind`) нет отдельных типов `StationInteriorAnchor`/`DockPortAnchor`, поэтому
+  они представлены как `InteriorRoom` под `Station`; при появлении отдельных типов маппинг меняется
+  в одном месте (`MegaStationSeamlessBinding`).
+- **Переходы без телепортов:** `Links` (по одному на `StationConnection`) связывают якоря комнат и
+  описывают двери, коридоры, лифты, грузовые подъёмники, лестницы и тайные проходы; вертикальные линки
+  соединяют палубы с разницей локальной высоты `Δd * 4 м`. Двери/лифты — непрерывные управляемые
+  состояния в общей сцене, а не загрузка новой сцены.
+
+### 10.2. Стриминг, LOD и пулы (LowSpec)
+
+- `ChunkTargets` — цели `SeamlessStreamTarget` для каждого `MegaStationStreamChunk`:
+  `LodClass = SeamlessLodClass.Interior`, якорь — `ChunkAnchorId(c)`, `RadiusAu` — радиус чанка
+  (метры→а.е., не меньше 4 м), `ChunkCount = числу комнат чанка`, `Triangles = max(64, EstimatedMeshUnits)`,
+  `MemoryBytes = 32 КиБ + 64 КиБ * комнат`, `Importance` — 1.0 у первого чанка, 0.9/0.65 у палуб 0–1,
+  0.35–0.45 у дальних/тайных.
+- `CreateExteriorTarget()` — внешний корпус станции: `LodClass = SeamlessLodClass.Station`, якорь
+  `StationAnchorId`, радиус `StationExteriorRadiusAu` (габарит всех палуб в метрах→а.е.).
+- `RegisterAnchors(graph, parentAnchorId, stationLocalTransform)` добавляет станцию и все её якоря
+  (идемпотентно), `RegisterStreamTargets(planner, includeExterior)` регистрирует цели в
+  `SeamlessStreamingPlanner` (например, вместе с планетами/кораблями/поверхностью в одном планировщике).
+- `CreateBudget(StationQualityProfile)` отображает профили станции в `SeamlessStreamingBudget`
+  (все значения уже проходят `Clamped()`):
+
+| Профиль | Objects/frame | Chunks/frame | Triangles/frame | Memory/frame | CachedObjects | CachedChunks | CachedTriangles | CachedMemory | Speed | LodDetailScale |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `LowSpec` | 2 | 8 | 4 000 | 2 МиБ | 2 | 8 | 64 000 | 32 МиБ | 0.5 | 0.5 |
+| `Balanced` | 4 | 18 | 16 000 | 8 МиБ | 5 | 18 |256 000 | 128 МиБ | 1.0 | 1.0 |
+| `High` | 8 | 40 | 64 000 | 16 МиБ | 10 | 40 | 1 024 000 | 512 МиБ | 1.5 | 1.5 |
+
+  `CachedChunks` соответствует `MegaStationStreamingPlan.ActiveRoomBudget`, `CachedObjects` —
+  `MaxLoadedChunks` (каждый чанк-цель расходует `ChunkCount = комнат` и один объект). Оценки треугольников
+  и памяти подобраны так, чтобы даже один чанк LowSpec гарантированно помещался в эффективный
+  per-frame бюджет (скорость 0.5) и очередь не голодала. `ToSeamlessQualityLevel` переводит профиль
+  станции в `SeamlessQualityLevel` (`LowSpec`/`Medium`/`High`) для общих настроек качества мира.
+- **Пулы/LOD представления:** `MegaStationSeamlessBinding` задаёт данные для пулов (комната/чанк — единица
+  резидентности); представление обязано переиспользовать узлы/меши по чанкам, а не строить все 30–260
+  комнат сразу. Детерминизм симуляции не зависит от LOD/кеша: план, якоря и линки — чистые функции сида.
+
+### 10.3. Детерминизм, сеть и сохранение
+
+- Хост/клиенты выводят одинаковые `MegaStationPlan` и `MegaStationSeamlessBinding` из
+  `(worldSeed, galaxyIndex, systemIndex, stationIndex)` (или `StationId`); по сети достаточно передавать
+  сид/индекс и изменения состояния (`MegaStationState`), а не мировые float-координаты.
+- `presence_v2`/сетевые сущности используют `WorldAnchorId` комнаты/станции + локальную позу в метрах;
+  floating origin у каждого клиента свой.
+- `MegaStationState` (schema 1) хранит только прогресс исследования (комнаты/тайны/награды) и не
+  дублирует геометрию/якоря.
+
+### 10.4. Временный legacy-оверлей и план вытеснения
+
+Текущий 3D-хаб `StationHubView` (отдельная сцена, скрытие полёта, `DockFade`) и подключение карты через
+`StationHubController` — **временный legacy-оверлей**, а не целевая архитектура (техдолг по `AGENT.md` §3.2,
+план вытеснения — в §11 и §13). Новых сцен-разделителей, загрузочных экранов, шторок или телепортов
+мега-станции не добавляют: UI-карта — обычный `Control`-оверлей поверх активного мира, а якоря/линки/цели
+готовы к переносу в постоянную сцену `SeamlessSystemView` (`StationAnchorView` + пулы комнат по чанкам).
+
+---
+
+## 11. Адаптер к текущему 3D-хабу (`MegaStationHubAdapter`)
 
 `MegaStationHubAdapter.Build(plan)` возвращает `MegaStationHubPlan`:
 - `CanOpenCurrentHub` — найдены обязательные зоны текущего хаба (`concourse`, `gate_hall`, `mission_office`, `bar`, `crew_quarters`);
@@ -513,9 +621,9 @@ null-списки / отрицательные id), `InvalidOperationException` 
 
 ---
 
-## 11. Тесты и проверка
+## 12. Тесты и проверка
 
-**Файл:** `tests/UnitTests/MegaStationTests.cs` — **76 тест-кейсов** (`dotnet test --filter FullyQualifiedName~MegaStationTests`):
+**Файл:** `tests/UnitTests/MegaStationTests.cs` — **82 тест-кейса** (`dotnet test --filter FullyQualifiedName~MegaStationTests`):
 
 - Каталог (6): 55 комнат/уникальные id/типы, веса/слоты/цвета, 10 обязательных служб, скрытые комнаты и якоря,
   9 профилей и допустимость требуемых комнат, темы/совместимость палуб.
@@ -540,25 +648,34 @@ null-списки / отрицательные id), `InvalidOperationException` 
 - Тексты/навигация/адаптер/запреты (9): имена/коды/цвета, разнообразие имён/религий/культур/фракций,
   указатели и лифтовые табло, слухи/новости, типовые комнаты-фишки, маршруты BFS и секретные связи,
   адаптер (зоны/якоря/секреты/детерминизм/null), исходники `src/Core/Station/Mega` без запрещённых API.
+- Бесшовный мир (6): детерминизм/уникальность якорей станции/дока/палуб/комнат/чанков и маппинг
+  комната→чанк; регистрация в `WorldAnchorGraph` (родитель-система и родитель-планета, составной
+  трансформ в а.е., идемпотентность, совместимость `CellSizeMeters` с `InteriorCellSizeAu`); линки
+  переходов и геометрия чанков/радиусов/внешней цели/LOD; клампы и масштабирование бюджетов
+  LowSpec/Balanced/High + `ToSeamlessQualityLevel`; прогон `SeamlessStreamingPlanner` на целях станции
+  в бюджете LowSpec (лимиты per-frame, кеш, генерация чанков); культуронезависимость ключей/якорей.
 
 **Итог проверки:**
 
 - `dotnet build DarkSpace.sln -v q` — **0 предупреждений, 0 ошибок**.
-- `dotnet test tests/UnitTests/UnitTests.csproj` — **5300/5300** пройдено (включая 76 MegaStation).
+- `dotnet test tests/UnitTests/UnitTests.csproj` — **5306/5306** пройдено (включая 82 MegaStation).
 - `dotnet test tests/IntegrationTests/IntegrationTests.csproj` — **44/44** пройдено.
 - Godot 4.7.1: headless- и оконный (`gl_compatibility`/ANGLE) прогон временного пробника панели прошёл без ошибок;
   временные файлы `zz_map_probe.*`, `zz_probe/` удалены.
 
 ---
 
-## 12. Что не входит в Phase 1 и следующие фазы
+## 13. Что не входит в Phase 1 и следующие фазы
 
-- **Нет замены текущего 3D-хаба:** `StationHubView` и его комнаты не изменялись; хаб остаётся фиксированным,
-  мега-план используется как данные для карты и адаптера.
-- **Нет 3D-геометрии/стриминга комнат мега-плана в Godot:** есть только план чанков/LOD/бюджетов; реальная
-  подгрузка комнат и лифтов между палубами — Phase 2.
+- **Нет замены текущего 3D-хаба:** `StationHubView` и его комнаты не изменялись; хаб остаётся временным
+  фиксированным legacy-оверлеем, мега-план используется как данные для карты и адаптера.
+- **Нет 3D-геометрии/стриминга комнат мега-плана в Godot:** есть план чанков/LOD/бюджетов и бесшовная
+  привязка (якоря/цели/линки/бюджеты), но представление `StationAnchorView`/пулы комнат в постоянной
+  сцене `SeamlessSystemView` и подгрузка чанков через `SeamlessStreamingPlanner` — Phase 2 (следующий шаг
+  после подключения `WorldRuntime`/`RenderOriginController`).
 - **Нет интеграции с `WorldSimulation`, `SimulationSnapshot`/`SnapshotDigest`, golden, `SaveGame`/миграциями и сетью:**
-  состояние мега-станции имеет собственную JSON-схему 1 и в сейв v2 пока не подключено.
+  состояние мега-станции имеет собственную JSON-схему 1 и в сейв v2 пока не подключено; якоря и
+  `StableKey` уже готовы для `presence_v2` и сетевой синхронизации без float-координат.
 - **Нет экономики/контента по комнатам:** рынки/контракты/буфет/верфь/медблок/аркада/караоке/храм уже имеют
   сервисы в игре; комнаты-якоря без оболочки (большинство типов вне текущих 6 зон хаба)
   описаны как `Anchor` и подключаются по мере появления визуальных оболочек. Слухи/новости/дневник/СМИ —
@@ -569,7 +686,7 @@ null-списки / отрицательные id), `InvalidOperationException` 
 
 ---
 
-## 13. Риски и ограничения
+## 14. Риски и ограничения
 
 | Риск | Митигация |
 |---|---|
@@ -580,3 +697,6 @@ null-списки / отрицательные id), `InvalidOperationException` 
 | Интеграция в `StationHubController` | Изменения точечные: создание панели, `M`, `Opened/Closed`, `Dispose`; `StationHubView` и остальные панели не тронуты; при желании интеграцию можно отключить, не меняя ядро |
 | Несовпадение текущего 3D-хаба и мега-плана | `MegaStationHubAdapter` явно разделяет `Mapped`/`Anchor`/`Secret`; `ResolveMegaPlayerRoom` безопасно откатывается на док, если зона не найдена |
 | Культурные/строковые различия | Все строки формируются через `CultureInfo.InvariantCulture`, сравнения ordinal; тест культуронезависимости и скан запрещённых API |
+| Бесшовный мир: несоответствие типов якорей (`StationInteriorAnchor`/`DockPortAnchor` в архитектуре vs `InteriorRoom` в текущем `WorldAnchorGraph`) | Маппинг изолирован в `MegaStationSeamlessBinding`; при появлении новых `AnchorKind` меняется только он; тесты проверяют иерархию и композицию трансформов |
+| Бесшовный мир: бюджеты/LOD представления ещё не подключены к `SeamlessStreamingPlanner` в рантайме | Цели/бюджеты/якоря уже проходят прогон планировщика в unit-тесте (LowSpec-лимиты), представление подключается в Phase 2 без переписывания ядра |
+| Бесшовный мир: `StationHubView` — legacy-оверлей с отдельной сценой | Не добавляем новых сцен/загрузочных экранов; карта — `Control`-оверлей; план вытеснения описан в §10.4/§13 |

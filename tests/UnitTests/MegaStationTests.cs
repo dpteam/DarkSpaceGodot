@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.PlanetsExtra;
+using DarkSpace.Core.Seamless;
 using DarkSpace.Core.StationGen;
 using DarkSpace.Core.Station.Mega;
 using Xunit;
@@ -1642,6 +1643,244 @@ public class MegaStationTests
                 Assert.Equal(room.Code, mapping.Code);
             }
         }
+    }
+
+    // ---------------- Бесшовный мир (Seamless World) ----------------
+
+    [Fact]
+    public void Seamless_BindingAnchorsAreDeterministicAndUnique()
+    {
+        MegaStationPlan plan = Generate(30, tier: MegaStationTier.Grand);
+        MegaStationSeamlessBinding a = MegaStationSeamlessBinding.Create(plan);
+        MegaStationSeamlessBinding b = MegaStationSeamlessBinding.Create(plan);
+        Assert.False(a.StationAnchorId.IsNone);
+        Assert.Equal(a.StationAnchorId, b.StationAnchorId);
+        Assert.Equal(a.InteriorRootAnchorId, b.InteriorRootAnchorId);
+        Assert.Equal(a.DockAnchorId, b.DockAnchorId);
+        Assert.NotEqual(a.StationAnchorId, a.InteriorRootAnchorId);
+        Assert.NotEqual(a.StationAnchorId, a.DockAnchorId);
+        Assert.Equal(plan.Rooms.Count, a.RoomAnchors.Count);
+        Assert.Equal(plan.Decks.Count, a.DeckAnchors.Count);
+        Assert.Equal(plan.Streaming.Chunks.Count, a.ChunkAnchors.Count);
+        Assert.Equal(2 + 1 + plan.Decks.Count + plan.Rooms.Count + plan.Streaming.Chunks.Count, a.Anchors.Count);
+        Assert.Equal(a.Anchors.Count, a.Anchors.Select(x => x.AnchorId).Distinct().Count());
+        Assert.Equal(plan.Connections.Count, a.Links.Count);
+        for (int i = 0; i < plan.Rooms.Count; i++)
+        {
+            Assert.Equal(a.RoomAnchorId(i), b.RoomAnchorId(i));
+            int chunk = a.ChunkIndexForRoom(i);
+            Assert.InRange(chunk, 0, plan.Streaming.Chunks.Count - 1);
+            Assert.Contains(i, plan.Streaming.Chunks[chunk].RoomIds);
+            Assert.Equal(a.ChunkAnchorId(chunk), b.ChunkAnchorId(chunk));
+        }
+
+        MegaStationPlan otherPlan = Generate(31, tier: MegaStationTier.Grand);
+        MegaStationSeamlessBinding other = MegaStationSeamlessBinding.Create(otherPlan);
+        Assert.NotEqual(a.StationAnchorId, other.StationAnchorId);
+        Assert.Throws<ArgumentNullException>(() => MegaStationSeamlessBinding.Create(null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.RoomAnchorId(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.DeckAnchorId(plan.Decks.Count));
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.ChunkAnchorId(plan.Streaming.Chunks.Count));
+    }
+
+    [Fact]
+    public void Seamless_RegisterInGraphBuildsStationHierarchyAndMeterTransforms()
+    {
+        MegaStationPlan plan = Generate(32, tier: MegaStationTier.Standard);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        var graph = new WorldAnchorGraph();
+        int added = binding.RegisterAnchors(graph);
+        Assert.Equal(binding.Anchors.Count, added);
+        Assert.Equal(added, graph.AnchorCount - 1);
+
+        WorldAnchorInfo stationInfo = graph.GetAnchor(binding.StationAnchorId);
+        Assert.Equal(AnchorKind.Station, stationInfo.Kind);
+        Assert.Equal(graph.SystemRootId, stationInfo.ParentId);
+
+        StationRoom entry = plan.Rooms[plan.EntryRoomId];
+        WorldAnchorInfo roomInfo = graph.GetAnchor(binding.RoomAnchorId(entry.Id));
+        Assert.Equal(AnchorKind.InteriorRoom, roomInfo.Kind);
+        Assert.Equal(binding.StationAnchorId, roomInfo.ParentId);
+        Assert.NotEqual(binding.DockAnchorId, binding.RoomAnchorId(entry.Id));
+        Assert.Equal(binding.RoomLocalTransform(entry).PositionAu, binding.RoomLocalTransform(entry.Id).PositionAu);
+        Assert.Equal(AnchorKind.InteriorRoom, graph.GetAnchor(binding.DeckAnchorId(2)).Kind);
+        Assert.Equal(MegaStationSeamlessRole.Deck, binding.DeckAnchors[2].Role);
+        double deckY = binding.DeckLocalTransform(plan.Decks[2]).PositionMeters.Y;
+        Assert.Equal(plan.Decks[2].Index * MegaStationSeamlessBinding.DeckHeightMeters, deckY, 9);
+
+        WorldTransform systemRoom = graph.ResolveSystemTransform(binding.RoomAnchorId(entry.Id), 0.0);
+        AssertClose(binding.RoomLocalTransform(entry).PositionAu.X, systemRoom.PositionAu.X);
+        AssertClose(binding.RoomLocalTransform(entry).PositionAu.Y, systemRoom.PositionAu.Y);
+        AssertClose(binding.RoomLocalTransform(entry).PositionAu.Z, systemRoom.PositionAu.Z);
+
+        Assert.Equal(0, binding.RegisterAnchors(graph));
+
+        // Станция как ребёнок планеты и с локальным трансформом в км.
+        var planetGraph = new WorldAnchorGraph();
+        WorldAnchorId planetId = WorldAnchorId.FromStableKey("test:planet:0");
+        planetGraph.AddAnchor(planetId, AnchorKind.Planet, planetGraph.SystemRootId, WorldTransform.FromKilometers(new Vector3D(1.0, 0.0, 0.0)));
+        WorldTransform stationLocal = WorldTransform.FromKilometers(new Vector3D(0.0, 0.01, 0.0));
+        int planetAdded = binding.RegisterAnchors(planetGraph, planetId, stationLocal);
+        Assert.Equal(binding.Anchors.Count, planetAdded);
+        WorldAnchorInfo stationUnderPlanet = planetGraph.GetAnchor(binding.StationAnchorId);
+        Assert.Equal(planetId, stationUnderPlanet.ParentId);
+        WorldTransform resolved = planetGraph.ResolveSystemTransform(binding.RoomAnchorId(entry.Id), 0.0);
+        AssertClose(SeamlessUnits.KilometersToAu(1.0) + binding.RoomLocalTransform(entry).PositionAu.X, resolved.PositionAu.X, 1e-17);
+        AssertClose(SeamlessUnits.KilometersToAu(0.01) + binding.RoomLocalTransform(entry).PositionAu.Y, resolved.PositionAu.Y, 1e-17);
+
+        Assert.Equal(SeamlessFloatingOrigin.InteriorCellSizeAu, SeamlessUnits.MetersToAu(MegaStationSeamlessBinding.CellSizeMeters));
+    }
+
+    [Fact]
+    public void Seamless_LinksMirrorConnectionsAndChunkGeometryIsConsistent()
+    {
+        MegaStationPlan plan = Generate(33, tier: MegaStationTier.Grand);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        Assert.Equal(plan.Connections.Count, binding.Links.Count);
+        for (int i = 0; i < plan.Connections.Count; i++)
+        {
+            StationConnection c = plan.Connections[i];
+            MegaStationSeamlessLink link = binding.Links[i];
+            Assert.Equal(c.Id, link.ConnectionId);
+            Assert.Equal(binding.RoomAnchorId(c.RoomAId), link.RoomAAnchorId);
+            Assert.Equal(binding.RoomAnchorId(c.RoomBId), link.RoomBAnchorId);
+            Assert.Equal(c.Kind, link.Kind);
+            Assert.Equal(c.IsVertical, link.IsVertical);
+            Assert.Equal(c.IsSecret, link.IsSecret);
+        }
+
+        for (int c = 0; c < plan.Streaming.Chunks.Count; c++)
+        {
+            MegaStationStreamChunk chunk = plan.Streaming.Chunks[c];
+            WorldTransform local = binding.ChunkLocalTransform(c);
+            Assert.True(local.IsFinite);
+            Assert.True(binding.ChunkRadiusAu(c) > 0.0);
+            Assert.True(double.IsFinite(binding.ChunkRadiusAu(c)));
+            double expectedDeckY = chunk.DeckIndex * MegaStationSeamlessBinding.DeckHeightMeters;
+            Assert.InRange(local.PositionMeters.Y, expectedDeckY - 0.0001, expectedDeckY + 0.0001);
+        }
+
+        for (int i = 0; i < binding.RoomAnchors.Count; i++)
+        {
+            MegaStationSeamlessAnchor anchor = binding.RoomAnchors[i];
+            Assert.Equal(AnchorKind.InteriorRoom, anchor.Kind);
+            Assert.Equal(MegaStationSeamlessRole.Room, anchor.Role);
+            Assert.Equal(SeamlessLodClass.Interior, anchor.LodClass);
+            Assert.True(anchor.RadiusAu > 0.0);
+            Assert.StartsWith("megastation:", anchor.StableKey, StringComparison.Ordinal);
+        }
+
+        for (int i = 0; i < binding.ChunkTargets.Count; i++)
+        {
+            SeamlessStreamTarget target = binding.ChunkTargets[i];
+            Assert.Equal(binding.ChunkAnchorId(i), target.AnchorId);
+            Assert.Equal(SeamlessLodClass.Interior, target.LodClass);
+            Assert.Equal(plan.Streaming.Chunks[i].RoomIds.Count, target.ChunkCount);
+            Assert.True(target.RadiusAu > 0.0);
+            Assert.InRange(target.Importance, 0.0, 1.0);
+            Assert.True(target.Triangles > 0);
+            Assert.True(target.MemoryBytes > 0);
+        }
+
+        SeamlessStreamTarget exterior = binding.CreateExteriorTarget();
+        Assert.Equal(binding.StationAnchorId, exterior.AnchorId);
+        Assert.Equal(SeamlessLodClass.Station, exterior.LodClass);
+        Assert.True(exterior.RadiusAu > 0.0 && double.IsFinite(exterior.RadiusAu));
+        SeamlessLodDecision nearDecision = SeamlessLodPolicy.Default.Evaluate(
+            SeamlessLodClass.Station,
+            SeamlessUnits.MetersToAu(500.0),
+            exterior.RadiusAu);
+        Assert.True(nearDecision.Visible);
+        Assert.True(nearDecision.Detail > 0.0);
+    }
+
+    [Fact]
+    public void Seamless_BudgetsAreClampedAndScaleWithQuality()
+    {
+        SeamlessStreamingBudget low = MegaStationSeamlessBinding.CreateBudget(StationQualityProfile.LowSpec);
+        SeamlessStreamingBudget balanced = MegaStationSeamlessBinding.CreateBudget(StationQualityProfile.Balanced);
+        SeamlessStreamingBudget high = MegaStationSeamlessBinding.CreateBudget(StationQualityProfile.High);
+        Assert.Equal(low, low.Clamped());
+        Assert.Equal(balanced, balanced.Clamped());
+        Assert.Equal(high, high.Clamped());
+        Assert.True(low.MaxObjectsPerFrame < balanced.MaxObjectsPerFrame);
+        Assert.True(balanced.MaxObjectsPerFrame < high.MaxObjectsPerFrame);
+        Assert.True(low.MaxCachedObjects < balanced.MaxCachedObjects);
+        Assert.True(balanced.MaxCachedObjects < high.MaxCachedObjects);
+        Assert.True(low.MaxCachedChunks < balanced.MaxCachedChunks);
+        Assert.True(low.MaxCachedMemoryBytes <= SeamlessStreamingBudget.MaxCachedMemoryBytesCap);
+        Assert.True(low.MaxMemoryBytesPerFrame <= SeamlessStreamingBudget.MaxMemoryBytesPerFrameCap);
+        Assert.True(low.LodDetailScale <= 1.0);
+        Assert.Equal(SeamlessQualityLevel.LowSpec, MegaStationSeamlessBinding.ToSeamlessQualityLevel(StationQualityProfile.LowSpec));
+        Assert.Equal(SeamlessQualityLevel.Medium, MegaStationSeamlessBinding.ToSeamlessQualityLevel(StationQualityProfile.Balanced));
+        Assert.Equal(SeamlessQualityLevel.High, MegaStationSeamlessBinding.ToSeamlessQualityLevel(StationQualityProfile.High));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MegaStationSeamlessBinding.CreateBudget((StationQualityProfile)99));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MegaStationSeamlessBinding.ToSeamlessQualityLevel((StationQualityProfile)99));
+    }
+
+    [Fact]
+    public void Seamless_StreamingPlannerDrainsChunkTargetsWithinLowSpecBudget()
+    {
+        var lowConfig = new MegaStationConfig { Quality = StationQualityProfile.LowSpec };
+        MegaStationPlan plan = Generate(34, tier: MegaStationTier.Standard, config: lowConfig);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        var graph = new WorldAnchorGraph();
+        binding.RegisterAnchors(graph);
+        WorldAnchorId cameraId = WorldAnchorId.FromStableKey("test:player:camera");
+        graph.AddAnchor(cameraId, AnchorKind.Player, binding.StationAnchorId, binding.RoomLocalTransform(plan.EntryRoomId));
+
+        var planner = new SeamlessStreamingPlanner(graph);
+        int registered = binding.RegisterStreamTargets(planner, includeExterior: true);
+        Assert.Equal(plan.Streaming.Chunks.Count + 1, registered);
+        SeamlessStreamingBudget budget = MegaStationSeamlessBinding.CreateBudget(StationQualityProfile.LowSpec);
+
+        bool generatedAny = false;
+        for (int frame = 0; frame < 24; frame++)
+        {
+            SeamlessFramePlan framePlan = planner.PlanFrame(cameraId, 10.0, budget);
+            Assert.InRange(framePlan.UsedObjects, 0, budget.MaxObjectsPerFrame);
+            Assert.InRange(framePlan.UsedChunks, 0, budget.MaxChunksPerFrame);
+            Assert.InRange(framePlan.UsedTriangles, 0, budget.MaxTrianglesPerFrame);
+            Assert.InRange(framePlan.UsedMemoryBytes, 0, budget.MaxMemoryBytesPerFrame);
+            Assert.True(planner.ResidentCount <= budget.MaxCachedObjects, $"Резидентов {planner.ResidentCount} > {budget.MaxCachedObjects}.");
+            Assert.True(planner.PendingCount >= 0);
+            if (framePlan.ToGenerate.Count > 0)
+            {
+                generatedAny = true;
+            }
+        }
+
+        Assert.True(generatedAny, "Планировщик не сгенерировал ни одного чанка станции.");
+        Assert.Contains(planner.ResidentEntries, e => e.AnchorId == binding.StationAnchorId
+            || binding.ChunkTargets.Any(t => t.AnchorId == e.AnchorId));
+        Assert.True(planner.CacheHits + planner.CacheMisses > 0);
+    }
+
+    [Fact]
+    public void Seamless_AnchorKeysAndBudgetsAreCultureIndependent()
+    {
+        CultureInfo original = CultureInfo.CurrentCulture;
+        try
+        {
+            MegaStationPlan plan = Generate(35, tier: MegaStationTier.Grand);
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+            MegaStationSeamlessBinding ru = MegaStationSeamlessBinding.Create(plan);
+            CultureInfo.CurrentCulture = new CultureInfo("en-US");
+            MegaStationSeamlessBinding en = MegaStationSeamlessBinding.Create(plan);
+            Assert.Equal(ru.StationAnchorId, en.StationAnchorId);
+            Assert.Equal(ru.Anchors.Select(a => a.StableKey), en.Anchors.Select(a => a.StableKey));
+            Assert.Equal(ru.Anchors.Select(a => a.AnchorId), en.Anchors.Select(a => a.AnchorId));
+            Assert.Equal(ru.ChunkTargets.Select(t => t.Triangles), en.ChunkTargets.Select(t => t.Triangles));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    private static void AssertClose(double expected, double actual, double tolerance = 1e-17)
+    {
+        Assert.InRange(actual, expected - tolerance, expected + tolerance);
     }
 
     // ---------------- Запрещённые API ----------------
