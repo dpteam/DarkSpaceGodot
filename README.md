@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="4920 unit + 44 integration tests"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-2794%20unit%20%2B%2033%20integration-brightgreen" alt="4993 unit + 44 integration tests"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Движок и язык** | Godot 4.7.1 stable .NET, C# 12, .NET 8 (`net8.0`), nullable и implicit usings включены |
 | **Визуал** | PS1: 640×480, nearest-фильтрация, дизеринг Байера 4×4, процедурные шейдеры без текстур |
 | **Ядро** | `DarkSpace.Core` без зависимости от Godot: SplitMix64, сиды, команды, снимки, replay |
-| **Проверки** | 4920 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
+| **Проверки** | 4993 unit + 44 integration тестов, сборка без предупреждений, golden-регрессия `darkspace-snapshot-v9` в CI |
 | **Версия** | 0.3.0 (`v0.3.0`), политика — [`docs/versioning.md`](docs/versioning.md) |
 | **Статус** | активная разработка; ветка одна — `main` |
 
@@ -185,7 +185,7 @@
 - **256 галактик** (спиральные, эллиптические, неправильные и др.), звёздные системы, планеты, корабли, расы, города, предметы, алхимия из 16 элементов, экономика и репутация — всё воспроизводимо по сиду.
 - **Физика прежде всего:** орбиты Кеплера, vis-viva, третий закон Кеплера, сохранение энергии и момента, ракетное уравнение Циолковского, Δv и скорость убегания проверяются тестами-инвариантами, а не скриншотами.
 - **Input replay и golden:** фиксированный тик 1/60, команды через `CommandCodec`, канонический SHA-256 `SnapshotDigest` (формат `darkspace-snapshot-v8`, 12 знаков после запятой под AU-масштаб; golden `e22b0449…`), golden-регрессия. Один и тот же golden проходит в CI на Linux и Windows.
-- **Тесты:** 4920 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
+- **Тесты:** 4993 unit + 44 integration (xUnit), сборка без предупреждений. В CI — Release-сборка solution, TRX-отчёты, отдельный replay-job на Windows, Godot headless import и smoke-запуск главной сцены.
 - **Авторитарный хост:** `GameServer` + `GameClient` поверх `LoopbackTransport`; UI шлёт команды, мир решает, а `SimulationSnapshot` — единственный источник данных для HUD и оверлеев.
 - **Ввод — отдельный слой:** чистое ядро `src/Core/Input/**` (действия, раскладки KB/Xbox/PS, контексты, формулы стиков, подсказки, настройки) + autoload `Controls` (`src/UI/Input/**`) — единый `InputMap` через `PhysicalKeycode` (русская раскладка работает), стек контекстов (Menu/Flight/FlightModal/GuideModal/Palette/Summary/StationRoam/StationModal/StationIntro/Intro/Transition), единственный владелец `Input.MouseMode`, определение устройства и глифы подсказок, вибрация, палитра команд. Ядро симуляции и golden ввод не затрагивает.
 - **Иконка EXE:** многоразмерный `icon.ico` (16–256), `application/modify_resources=true` и `application/icon` в `export_presets.cfg`, `config/windows_native_icon` в `project.godot`.
@@ -491,6 +491,7 @@ flowchart LR
 | [`docs/storm-clouds-orbital.md`](docs/storm-clouds-orbital.md) | Phase 1 | облака на сфере по химии атмосферы, циклоны, тени облаков, молнии на ночной стороне, тиры Low/Spec…Ultra |
 | [`docs/versioning.md`](docs/versioning.md) | процесс | SemVer 2.0, единый `GameVersion`, схемы снимка/сейва/протокола, чек-лист релиза |
 | [`docs/professions-cooking-phase0.md`](docs/professions-cooking-phase0.md) | Phase 0 | профессии (13), прогрессия/сброс, кукинг (шедевр/норма/срань), порча/консервы/рынок/достижения, пасхалка «DartPower» |
+| [`docs/romance-phase0.md`](docs/romance-phase0.md) | Phase 0 | романтика NPC/игроков: стадии/совместимость, действия/подарки/свидания/письма/квесты, ревность/разрыв, кооп-согласие и приватность |
 | [`docs/horror-races-phase0.md`](docs/horror-races-phase0.md) | Phase 0 | хоррор-расы (10), редкость/биомы/ночь, эскалация встреч, плен/побег/выкуп, страх, контрмеры/награды |
 | [`docs/flight-quality.md`](docs/flight-quality.md) | реализовано | пресеты качества в основном полёте: RenderScale/FPS/тени/звёзды/пыль/сферы/текстуры/маяки + горячее переключение |
 | [`docs/quality-consumers.md`](docs/quality-consumers.md) | реализовано | пресеты качества → рендер прототипа единой сцены (`QualityRenderPlan`, `SeamlessSystemView`) |
