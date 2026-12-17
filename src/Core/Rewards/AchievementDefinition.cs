@@ -16,6 +16,7 @@ namespace DarkSpace.Core.Rewards;
 /// <param name="Clauses">Условия достижения (выполняются все одновременно).</param>
 /// <param name="Reward">Косметическая награда за достижение.</param>
 /// <param name="Criterion">Краткий текст условия для UI.</param>
+/// <param name="IsOptional">Необязательное достижение (не учитывается в платиновой ачивке «Архитектор»).</param>
 public sealed record AchievementDefinition(
     string Id,
     string Title,
@@ -26,8 +27,12 @@ public sealed record AchievementDefinition(
     bool IsSecret,
     IReadOnlyList<AchievementClause> Clauses,
     AchievementReward Reward,
-    string Criterion)
+    string Criterion,
+    bool IsOptional = false)
 {
+    /// <summary>Учитывается ли достижение в платиновой ачивке «Архитектор».</summary>
+    public bool CountsTowardPlatinum => !IsOptional;
+
     /// <summary>
     /// Проверяет корректность структуры достижения (тексты, дубликаты условий, пороги).
     /// </summary>
