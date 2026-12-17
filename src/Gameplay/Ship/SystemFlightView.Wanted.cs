@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.Factions;
 using DarkSpace.Core.Law;
 using DarkSpace.Core.Simulation;
@@ -122,6 +123,10 @@ public partial class SystemFlightView
             };
             _runHud.PushLocalToast(kind, notice.Text);
             last = notice.Text;
+            AnnounceTts(
+                "wanted",
+                notice.Text,
+                kind == NoticeKind.Danger ? TtsPriority.Critical : TtsPriority.Important);
         }
 
         if (last.Length > 0)

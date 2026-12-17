@@ -53,6 +53,7 @@ public partial class SystemFlightView
         _interiorOverlay = null;
         _interiorPauseLayer = null;
         _interiorPauseMenu = null;
+        TeardownTts();
     }
 
     /// <summary>Создаёт отдельный CanvasLayer и PS1-оверлей интерьера (скрыт до входа в прогулку).</summary>

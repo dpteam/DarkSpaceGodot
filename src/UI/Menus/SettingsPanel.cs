@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.UI;
 using DarkSpace.Gameplay;
@@ -30,7 +31,7 @@ public partial class SettingsPanel : PanelContainer
     private const int SideMargin = 14;
     private const int VerticalMargin = 10;
     private const float SliderTestVolumeOffsetDb = -6f;
-    private const int TabCount = 4;
+    private const int TabCount = 5;
     private const float DiagnosticsStatusSeconds = 2.5f;
     private const int PresetCount = 4;
 
@@ -41,7 +42,7 @@ public partial class SettingsPanel : PanelContainer
     private static readonly Color TabActiveColor = new(0.49f, 0.99f, 0f);
     private static readonly Color TabInactiveColor = new(0.55f, 0.66f, 0.78f);
 
-    private static readonly string[] TabTitles = { "ЗВУК", "ВИД", "МИР", "УПРАВЛЕНИЕ" };
+    private static readonly string[] TabTitles = { "ЗВУК", "ВИД", "МИР", "УПРАВЛЕНИЕ", "ГОЛОС" };
     private static readonly string[] HintLayoutNames = { "Авто", "Клавиатура", "Xbox", "PlayStation" };
 
     /// <summary>Переключатель «Вращение планеты» изменён пользователем.</summary>
@@ -72,7 +73,7 @@ public partial class SettingsPanel : PanelContainer
     private readonly List<VolumeRow> _volumeRows = new();
     private readonly List<WorldSliderRow> _worldRows = new();
     private readonly List<HSlider> _allSliders = new();
-    private readonly List<Control>[] _pageFocusables = { new(), new(), new(), new() };
+    private readonly List<Control>[] _pageFocusables = { new(), new(), new(), new(), new() };
     private readonly Button[] _tabButtons = new Button[TabCount];
     private readonly Control[] _pages = new Control[TabCount];
     private readonly Button[] _presetButtons = new Button[PresetCount];
@@ -136,6 +137,24 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _showHintsToggle = null!;
     private Button _resetControlsButton = null!;
 
+    // Вкладка «Голос»
+    private CheckButton _voiceEnabledToggle = null!;
+    private CheckButton _importantOnlyToggle = null!;
+    private Button _voiceModeButton = null!;
+    private Button _voiceLangButton = null!;
+    private HSlider _voiceSlider = null!;
+    private Label _voiceValue = null!;
+    private HSlider _voiceVolumeSlider = null!;
+    private Label _voiceVolumeValue = null!;
+    private HSlider _voiceRateSlider = null!;
+    private Label _voiceRateValue = null!;
+    private HSlider _voicePitchSlider = null!;
+    private Label _voicePitchValue = null!;
+    private CheckButton _subtitlesToggle = null!;
+    private HSlider _subtitleSizeSlider = null!;
+    private Label _subtitleSizeValue = null!;
+    private readonly List<(string Id, string Label)> _voiceOptions = new();
+
     /// <summary>Состояние переключателя «Вращение планеты» (без эмиссии сигнала).</summary>
     public bool SpinEnabled
     {
@@ -190,10 +209,12 @@ public partial class SettingsPanel : PanelContainer
         _tabButtons[1] = GetNode<Button>($"{content}/Tabs/TabVideo");
         _tabButtons[2] = GetNode<Button>($"{content}/Tabs/TabWorld");
         _tabButtons[3] = GetNode<Button>($"{content}/Tabs/TabControls");
+        _tabButtons[4] = GetNode<Button>($"{content}/Tabs/TabVoice");
         _pages[0] = GetNode<Control>($"{pages}/SoundPage");
         _pages[1] = GetNode<Control>($"{pages}/VideoPage");
         _pages[2] = GetNode<Control>($"{pages}/WorldPage");
         _pages[3] = GetNode<Control>($"{pages}/ControlsPage");
+        _pages[4] = GetNode<Control>($"{pages}/VoicePage");
 
         const string sound = pages + "/SoundPage";
         _masterSlider = GetNode<HSlider>($"{sound}/MasterRow/MasterSlider");
@@ -272,6 +293,23 @@ public partial class SettingsPanel : PanelContainer
         _showHintsToggle = GetNode<CheckButton>($"{controls}/ShowHintsToggle");
         _resetControlsButton = GetNode<Button>($"{controls}/ResetControlsButton");
 
+        const string voice = pages + "/VoicePage";
+        _voiceEnabledToggle = GetNode<CheckButton>($"{voice}/VoiceTogglesRow/VoiceEnabledToggle");
+        _importantOnlyToggle = GetNode<CheckButton>($"{voice}/VoiceTogglesRow/ImportantOnlyToggle");
+        _voiceModeButton = GetNode<Button>($"{voice}/ModeRow/ModeButton");
+        _voiceLangButton = GetNode<Button>($"{voice}/LangRow/LangButton");
+        _voiceSlider = GetNode<HSlider>($"{voice}/VoiceRow/VoiceSlider");
+        _voiceValue = GetNode<Label>($"{voice}/VoiceRow/VoiceValue");
+        _voiceVolumeSlider = GetNode<HSlider>($"{voice}/VoiceVolumeRow/VoiceVolumeSlider");
+        _voiceVolumeValue = GetNode<Label>($"{voice}/VoiceVolumeRow/VoiceVolumeValue");
+        _voiceRateSlider = GetNode<HSlider>($"{voice}/VoiceRateRow/VoiceRateSlider");
+        _voiceRateValue = GetNode<Label>($"{voice}/VoiceRateRow/VoiceRateValue");
+        _voicePitchSlider = GetNode<HSlider>($"{voice}/VoicePitchRow/VoicePitchSlider");
+        _voicePitchValue = GetNode<Label>($"{voice}/VoicePitchRow/VoicePitchValue");
+        _subtitlesToggle = GetNode<CheckButton>($"{voice}/SubtitleRow/SubtitlesToggle");
+        _subtitleSizeSlider = GetNode<HSlider>($"{voice}/SubtitleRow/SubtitleSizeSlider");
+        _subtitleSizeValue = GetNode<Label>($"{voice}/SubtitleRow/SubtitleSizeValue");
+
         _volumeRows.Add(new VolumeRow(AudioGroup.Master, _masterSlider, GetNode<Label>($"{sound}/MasterRow/MasterValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Music, GetNode<HSlider>($"{sound}/MusicRow/MusicSlider"), GetNode<Label>($"{sound}/MusicRow/MusicValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Ambience, GetNode<HSlider>($"{sound}/AmbienceRow/AmbienceSlider"), GetNode<Label>($"{sound}/AmbienceRow/AmbienceValue")));
@@ -291,6 +329,11 @@ public partial class SettingsPanel : PanelContainer
         _allSliders.Add(_stickExpSlider);
         _allSliders.Add(_lookSensSlider);
         _allSliders.Add(_worldPresetSlider);
+        _allSliders.Add(_voiceSlider);
+        _allSliders.Add(_voiceVolumeSlider);
+        _allSliders.Add(_voiceRateSlider);
+        _allSliders.Add(_voicePitchSlider);
+        _allSliders.Add(_subtitleSizeSlider);
         foreach (WorldSliderRow row in _worldRows)
         {
             _allSliders.Add(row.Slider);
@@ -306,6 +349,7 @@ public partial class SettingsPanel : PanelContainer
         SyncFromSettings();
         SyncControlsFromSettings();
         SyncWorldFromSettings();
+        SyncVoiceFromSettings();
         SwitchTab(0, focus: false);
     }
 
@@ -385,6 +429,17 @@ public partial class SettingsPanel : PanelContainer
         _pageFocusables[3].Add(_holdExitToggle);
         _pageFocusables[3].Add(_showHintsToggle);
         _pageFocusables[3].Add(_resetControlsButton);
+
+        _pageFocusables[4].Add(_voiceEnabledToggle);
+        _pageFocusables[4].Add(_importantOnlyToggle);
+        _pageFocusables[4].Add(_voiceModeButton);
+        _pageFocusables[4].Add(_voiceLangButton);
+        _pageFocusables[4].Add(_voiceSlider);
+        _pageFocusables[4].Add(_voiceVolumeSlider);
+        _pageFocusables[4].Add(_voiceRateSlider);
+        _pageFocusables[4].Add(_voicePitchSlider);
+        _pageFocusables[4].Add(_subtitlesToggle);
+        _pageFocusables[4].Add(_subtitleSizeSlider);
     }
 
     /// <summary>
@@ -475,6 +530,7 @@ public partial class SettingsPanel : PanelContainer
         SyncFromSettings();
         SyncControlsFromSettings();
         SyncWorldFromSettings();
+        SyncVoiceFromSettings();
         SwitchTab(0, focus: false);
         _open = true;
         QueueRedraw();
@@ -733,6 +789,17 @@ public partial class SettingsPanel : PanelContainer
             WorldSliderRow captured = row;
             captured.Slider.ValueChanged += value => OnWorldSliderChanged(captured, value);
         }
+
+        _voiceEnabledToggle.Toggled += OnVoiceEnabledToggled;
+        _importantOnlyToggle.Toggled += OnImportantOnlyToggled;
+        _voiceModeButton.Pressed += OnVoiceModePressed;
+        _voiceLangButton.Pressed += OnVoiceLangPressed;
+        _voiceSlider.ValueChanged += OnVoiceSliderChanged;
+        _voiceVolumeSlider.ValueChanged += OnVoiceVolumeChanged;
+        _voiceRateSlider.ValueChanged += OnVoiceRateChanged;
+        _voicePitchSlider.ValueChanged += OnVoicePitchChanged;
+        _subtitlesToggle.Toggled += OnSubtitlesToggled;
+        _subtitleSizeSlider.ValueChanged += OnSubtitleSizeChanged;
     }
 
     private void OnTabPressed(int index)
@@ -869,6 +936,255 @@ public partial class SettingsPanel : PanelContainer
         {
             _syncing = false;
         }
+    }
+
+    /// <summary>Синхронизирует вкладку «Голос» с секцией TTS настроек.</summary>
+    private void SyncVoiceFromSettings()
+    {
+        SettingsStore.EnsureLoaded();
+        TtsSettings tts = SettingsStore.Current.Tts;
+        _syncing = true;
+        try
+        {
+            RefreshVoiceOptions(tts);
+            int index = FindVoiceIndex(tts.VoiceId);
+            if (index < 0 && _voiceOptions.Count > 0)
+            {
+                index = 0;
+                tts.VoiceId = _voiceOptions[0].Id;
+                SettingsStore.MarkDirty();
+            }
+
+            _voiceEnabledToggle.SetPressedNoSignal(tts.Enabled);
+            _importantOnlyToggle.SetPressedNoSignal(tts.ImportantOnly);
+            _voiceModeButton.Text = VoiceModeName(tts.Mode);
+            _voiceLangButton.Text = VoiceLanguageName(tts.Language);
+            _voiceSlider.MaxValue = Math.Max(0, _voiceOptions.Count - 1);
+            _voiceSlider.SetValueNoSignal(Math.Max(0, index));
+            _voiceValue.Text = index >= 0 ? _voiceOptions[index].Label : "—";
+            _voiceVolumeSlider.SetValueNoSignal(Math.Round(tts.Volume * 100f));
+            _voiceVolumeValue.Text = $"{Mathf.RoundToInt(tts.Volume * 100f)}%";
+            _voiceRateSlider.SetValueNoSignal(Math.Round(tts.Rate * 100f));
+            _voiceRateValue.Text = FormatMultiplier(tts.Rate);
+            _voicePitchSlider.SetValueNoSignal(Math.Round(tts.Pitch * 100f));
+            _voicePitchValue.Text = FormatMultiplier(tts.Pitch);
+            _subtitlesToggle.SetPressedNoSignal(tts.SubtitlesEnabled);
+            _subtitleSizeSlider.SetValueNoSignal((int)tts.SubtitleSize);
+            _subtitleSizeValue.Text = tts.SubtitleSize == TtsSubtitleSize.Large ? "Крупный" : "Обычный";
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void RefreshVoiceOptions(TtsSettings tts)
+    {
+        _voiceOptions.Clear();
+        if (tts.Mode == TtsMode.System)
+        {
+            try
+            {
+                foreach (Godot.Collections.Dictionary voice in DisplayServer.TtsGetVoices())
+                {
+                    string id = voice.TryGetValue("id", out Variant idValue) ? idValue.AsString() : string.Empty;
+                    string language = voice.TryGetValue("language", out Variant languageValue)
+                            ? languageValue.AsString()
+                            : string.Empty;
+                    string name = voice.TryGetValue("name", out Variant nameValue) ? nameValue.AsString() : string.Empty;
+                    if (id.Length > 0)
+                    {
+                        string label = name.Length > 0 ? name : id;
+                        _voiceOptions.Add((id, $"{label} · {language}"));
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // В headless и на части Linux системный TTS недоступен — остаются процедурные голоса.
+            }
+        }
+
+        if (_voiceOptions.Count > 0)
+        {
+            return;
+        }
+
+        foreach (VoiceProfile profile in VoicePresetCatalog.All)
+        {
+            _voiceOptions.Add((profile.Id, profile.Name));
+        }
+    }
+
+    private int FindVoiceIndex(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return -1;
+        }
+
+        for (int i = 0; i < _voiceOptions.Count; i++)
+        {
+            if (string.Equals(_voiceOptions[i].Id, id.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static string VoiceModeName(TtsMode mode) => mode switch
+    {
+        TtsMode.System => "Режим · Системный",
+        TtsMode.Alien => "Режим · Инопланетный",
+        _ => "Режим · Процедурный",
+    };
+
+    private static string VoiceLanguageName(TtsLanguage language) => language switch
+    {
+        TtsLanguage.English => "Язык · English",
+        TtsLanguage.Lithuanian => "Язык · Lietuvių",
+        TtsLanguage.Polish => "Язык · Polski",
+        TtsLanguage.Alien => "Язык · Инопланетный",
+        _ => "Язык · Русский",
+    };
+
+    private static string FormatMultiplier(float value)
+        => value.ToString("0.00", CultureInfo.InvariantCulture) + "×";
+
+    private void OnVoiceEnabledToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.Tts.Enabled = pressed;
+        ApplyTtsChange();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
+    private void OnImportantOnlyToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.Tts.ImportantOnly = pressed;
+        ApplyTtsChange();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
+    private void OnVoiceModePressed()
+    {
+        TtsSettings tts = SettingsStore.Current.Tts;
+        tts.Mode = (TtsMode)(((int)tts.Mode + 1) % 3);
+        ApplyTtsChange();
+        SyncVoiceFromSettings();
+        AudioDirector.PlayUi(UiCue.Click);
+    }
+
+    private void OnVoiceLangPressed()
+    {
+        TtsSettings tts = SettingsStore.Current.Tts;
+        int count = 5;
+        tts.Language = (TtsLanguage)(((int)tts.Language + 1) % count);
+        ApplyTtsChange();
+        SyncVoiceFromSettings();
+        AudioDirector.PlayUi(UiCue.Click);
+    }
+
+    private void OnVoiceSliderChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        int index = Math.Clamp((int)Math.Round(value), 0, Math.Max(0, _voiceOptions.Count - 1));
+        if (index < _voiceOptions.Count)
+        {
+            SettingsStore.Current.Tts.VoiceId = _voiceOptions[index].Id;
+            _voiceValue.Text = _voiceOptions[index].Label;
+            ApplyTtsChange();
+        }
+
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnVoiceVolumeChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        float percent = Math.Clamp((float)value, 0f, 100f);
+        SettingsStore.Current.Tts.Volume = percent / 100f;
+        _voiceVolumeValue.Text = $"{Mathf.RoundToInt(percent)}%";
+        ApplyTtsChange();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnVoiceRateChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.Tts.Rate = Math.Clamp((float)value, 50f, 200f) / 100f;
+        _voiceRateValue.Text = FormatMultiplier(SettingsStore.Current.Tts.Rate);
+        ApplyTtsChange();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnVoicePitchChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.Tts.Pitch = Math.Clamp((float)value, 50f, 200f) / 100f;
+        _voicePitchValue.Text = FormatMultiplier(SettingsStore.Current.Tts.Pitch);
+        ApplyTtsChange();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private void OnSubtitlesToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        SettingsStore.Current.Tts.SubtitlesEnabled = pressed;
+        ApplyTtsChange();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
+    private void OnSubtitleSizeChanged(double value)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        var size = (TtsSubtitleSize)Math.Clamp((int)Math.Round(value), 0, 1);
+        SettingsStore.Current.Tts.SubtitleSize = size;
+        _subtitleSizeValue.Text = size == TtsSubtitleSize.Large ? "Крупный" : "Обычный";
+        ApplyTtsChange();
+        AudioDirector.PlayUi(UiCue.Slider, SliderTestVolumeOffsetDb);
+    }
+
+    private static void ApplyTtsChange()
+    {
+        SettingsStore.Current.Tts.Normalize();
+        SettingsStore.MarkDirty();
+        Controls.NotifySettingsChanged();
     }
 
     /// <summary>

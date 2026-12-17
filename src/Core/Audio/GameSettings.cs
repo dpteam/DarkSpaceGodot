@@ -74,6 +74,13 @@ public sealed class GameSettings
     /// </summary>
     public WorldQualitySettings WorldQuality { get; set; } = new();
 
+    /// <summary>
+    /// Озвучка бортового компьютера и субтитры: режим (системный/процедурный/инопланетный),
+    /// язык, голос, громкость, скорость/высота, «только важное». Старый <c>settings.json</c>
+    /// без секции получает дефолты (озвучка включена, процедурный режим).
+    /// </summary>
+    public TtsSettings Tts { get; set; } = new();
+
     /// <summary>Возвращает копию настроек.</summary>
     public GameSettings Clone() => new()
     {
@@ -91,6 +98,7 @@ public sealed class GameSettings
         AdhdMode = AdhdMode,
         Controls = Controls?.Clone() ?? new ControlsSettings(),
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
+        Tts = Tts?.Clone() ?? new TtsSettings(),
     };
 
     /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
@@ -105,6 +113,8 @@ public sealed class GameSettings
         Controls.Normalize();
         WorldQuality ??= new WorldQualitySettings();
         WorldQuality.Normalize();
+        Tts ??= new TtsSettings();
+        Tts.Normalize();
     }
 
     /// <summary>Громкость указанной группы (0..1).</summary>

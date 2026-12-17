@@ -88,6 +88,7 @@ public partial class SystemFlightView
         SettingsStore.EnsureLoaded();
         FlightGuidanceInput input = BuildFlightGuidanceInput(present, latest, SettingsStore.Current.AdhdMode);
         GuidanceState state = FlightGuidance.Evaluate(input);
+        AnnounceGuidanceStep(state);
         GuidanceMarker? marker = null;
         if (state.Visible && state.DestinationKind != GuidanceDestinationKind.None)
         {
