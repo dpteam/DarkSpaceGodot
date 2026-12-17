@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5224 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5268 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,20 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Расширенные настройки TTS — 2026-12-17
+
+- **`adc2c1c`:** `TtsCategory` (10 категорий: FlightCritical/FlightImportant/FlightFlavor/Guidance/Achievements/
+  Saves/Wanted/HorrorFear/DiaryMedia/NpcDialogue), `TtsVoiceMode` (Auto/System/Procedural/Alien),
+  `TtsCategorySettings` (`Enabled`, `VoiceMode`, `VoiceId`), `TtsCategoryCatalog`, `TtsCategoryResolver`;
+  `TtsSettings.Categories` (JSON `categories`, обратная совместимость, `ImportantOnly` как алиас флейвора),
+  `Normalize`/`Clone`/`ValueEquals`; категория в `TtsAnnouncement`, фильтрация в `TtsAnnouncementQueue`,
+  маппинг в `TtsNoticePolicy`, выбор эффективного режима/голоса и фолбэки в `TtsService` (выключенная
+  категория не звучит и не показывает субтитр); 44 новых теста (`TtsAdvancedSettingsTests`).
+- UI: кнопка «РАСШИРЕННЫЕ НАСТРОЙКИ TTS» на вкладке «ГОЛОС» и модальная PS1-панель `TtsAdvancedPanel`
+  (10 строк, колонки «Озвучка / Тип голоса / Голос», описание/эффективный маршрут, клавиатура/мышь/пад/тач,
+  сохранение в `settings.json`); headless smoke меню/настроек/полёта — exit 0; `docs/tts-integration.md`
+  обновлён; golden/снимок не затронуты.
 
 #### Анимированный кулдаун опасных кнопок — 2026-12-17
 
