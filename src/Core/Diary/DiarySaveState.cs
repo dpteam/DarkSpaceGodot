@@ -109,6 +109,12 @@ public sealed class DiaryEntryData
     /// <summary>Закрепление.</summary>
     public bool IsPinned { get; set; }
 
+    /// <summary>Цветовая метка ручной заметки.</summary>
+    public DiaryNoteColor Color { get; set; }
+
+    /// <summary>Глава/раздел заметки.</summary>
+    public string Chapter { get; set; } = string.Empty;
+
     /// <summary>Важность.</summary>
     public DiaryImportance Importance { get; set; }
 
@@ -148,6 +154,15 @@ public sealed class DiaryEntryData
     /// <summary>Ссылка на запись.</summary>
     public string RecordingRef { get; set; } = string.Empty;
 
+    /// <summary>Ссылка на чат.</summary>
+    public string ChatRef { get; set; } = string.Empty;
+
+    /// <summary>Ссылка на СМИ.</summary>
+    public string MediaRef { get; set; } = string.Empty;
+
+    /// <summary>Идентификатор связанного достижения.</summary>
+    public string AchievementId { get; set; } = string.Empty;
+
     /// <summary>Интересность 0…1.</summary>
     public double Interest01 { get; set; }
 
@@ -171,6 +186,8 @@ public sealed class DiaryEntryData
             Text = entry.Text,
             Tags = new List<string>(entry.Tags),
             IsPinned = entry.IsPinned,
+            Color = entry.Color,
+            Chapter = entry.Chapter,
             Importance = entry.Importance,
             ImportanceScore = entry.ImportanceScore,
             Tone = entry.Tone,
@@ -184,6 +201,9 @@ public sealed class DiaryEntryData
             SourceNote = entry.SourceNote,
             ScreenshotRef = entry.ScreenshotRef,
             RecordingRef = entry.RecordingRef,
+            ChatRef = entry.ChatRef,
+            MediaRef = entry.MediaRef,
+            AchievementId = entry.AchievementId,
             Interest01 = entry.Interest01,
             Fingerprint = entry.Fingerprint,
             Seed = entry.Seed,
@@ -215,6 +235,8 @@ public sealed class DiaryEntryData
                 Text = Text ?? string.Empty,
                 Tags = Tags == null ? Array.Empty<string>() : Tags.ToArray(),
                 IsPinned = IsPinned,
+                Color = Enum.IsDefined(typeof(DiaryNoteColor), Color) ? Color : DiaryNoteColor.Default,
+                Chapter = Chapter ?? string.Empty,
                 Importance = Importance,
                 ImportanceScore = Math.Clamp(ImportanceScore, 0, 100),
                 Tone = Tone,
@@ -228,6 +250,9 @@ public sealed class DiaryEntryData
                 SourceNote = SourceNote ?? string.Empty,
                 ScreenshotRef = ScreenshotRef ?? string.Empty,
                 RecordingRef = RecordingRef ?? string.Empty,
+                ChatRef = ChatRef ?? string.Empty,
+                MediaRef = MediaRef ?? string.Empty,
+                AchievementId = AchievementId ?? string.Empty,
                 Interest01 = double.IsFinite(Interest01) ? Math.Clamp(Interest01, 0.0, 1.0) : 0.0,
                 Fingerprint = Fingerprint,
                 Seed = Seed,

@@ -107,6 +107,12 @@ public sealed class DiaryState
     /// <param name="participants">Участники (необязательно).</param>
     /// <param name="screenshotRef">Ссылка на скриншот (необязательно).</param>
     /// <param name="recordingRef">Ссылка на запись (необязательно).</param>
+    /// <param name="color">Цветовая метка заметки.</param>
+    /// <param name="chapter">Глава/раздел заметки (необязательно).</param>
+    /// <param name="pinned">Закрепить ли заметку сразу.</param>
+    /// <param name="chatRef">Ссылка на чат (необязательно).</param>
+    /// <param name="mediaRef">Ссылка на СМИ (необязательно).</param>
+    /// <param name="achievementId">Связанное достижение (необязательно).</param>
     /// <exception cref="ArgumentException">Если заметка не проходит проверку.</exception>
     public DiaryEntry AddManual(
         string title,
@@ -118,7 +124,13 @@ public sealed class DiaryState
         IEnumerable<string>? tags = null,
         IEnumerable<string>? participants = null,
         string? screenshotRef = null,
-        string? recordingRef = null)
+        string? recordingRef = null,
+        DiaryNoteColor color = DiaryNoteColor.Default,
+        string? chapter = null,
+        bool pinned = false,
+        string? chatRef = null,
+        string? mediaRef = null,
+        string? achievementId = null)
     {
         ulong id = Store.ReserveId();
         DiaryEntry entry = DiaryEntry.CreateManual(
@@ -139,7 +151,13 @@ public sealed class DiaryState
                 DiarySeedPurpose.EntrySeed,
                 id,
                 gameSecond,
-                0));
+                0),
+            color,
+            chapter,
+            pinned,
+            chatRef,
+            mediaRef,
+            achievementId);
         return Store.Add(entry);
     }
 
@@ -169,6 +187,15 @@ public sealed class DiaryState
 
     /// <summary>Возвращает статистику дневника.</summary>
     public DiaryStatistics Statistics() => Store.Statistics();
+
+    /// <summary>Ищет записи с полнотекстовым поиском, фильтрами, сортировкой и группировкой.</summary>
+    /// <param name="request">Параметры поиска.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="request"/> равен <see langword="null"/>.</exception>
+    public DiarySearchResult Search(DiarySearchRequest request) => DiarySearchEngine.Search(Store, request);
+
+    /// <summary>Собирает детерминированную сводку смены для экспорта.</summary>
+    /// <param name="options">Параметры экспорта (необязательно).</param>
+    public string ExportSummary(DiaryExportOptions? options = null) => DiaryExport.BuildSummary(this, options);
 
     /// <summary>
     /// Обрабатывает событие мира: автозапись, дедуп, кулдаун, лимит и оценка интересности.

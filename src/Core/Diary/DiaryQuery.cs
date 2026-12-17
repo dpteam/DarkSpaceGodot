@@ -28,6 +28,18 @@ public sealed class DiaryQuery
     /// <summary>Только закреплённые записи.</summary>
     public bool PinnedOnly { get; init; }
 
+    /// <summary>Только закреплённые (<see langword="true"/>) или только незакреплённые (<see langword="false"/>); <see langword="null"/> — все.</summary>
+    public bool? Pinned { get; init; }
+
+    /// <summary>Тон записи или <see langword="null"/>.</summary>
+    public DiaryTone? Tone { get; init; }
+
+    /// <summary>Цвет ручной заметки или <see langword="null"/>.</summary>
+    public DiaryNoteColor? Color { get; init; }
+
+    /// <summary>Глава записи (без учёта регистра и краевых пробелов) или <see langword="null"/>.</summary>
+    public string? Chapter { get; init; }
+
     /// <summary>Индекс галактики или <see langword="null"/>. Требует <see cref="SystemIndex"/> для точного места.</summary>
     public int? GalaxyIndex { get; init; }
 
@@ -81,6 +93,26 @@ public sealed class DiaryQuery
         }
 
         if (PinnedOnly && !entry.IsPinned)
+        {
+            return false;
+        }
+
+        if (Pinned.HasValue && entry.IsPinned != Pinned.Value)
+        {
+            return false;
+        }
+
+        if (Tone.HasValue && entry.Tone != Tone.Value)
+        {
+            return false;
+        }
+
+        if (Color.HasValue && entry.Color != Color.Value)
+        {
+            return false;
+        }
+
+        if (Chapter != null && !string.Equals(entry.Chapter, Chapter.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
