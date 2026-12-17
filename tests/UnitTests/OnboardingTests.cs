@@ -78,22 +78,93 @@ public class AssistProfileTests
         Assert.Contains("Стандарт", AssistProfiles.StatusLine(AssistProfiles.Get(AssistProfileKind.Standard)));
         Assert.Throws<ArgumentNullException>(() => AssistProfiles.StatusLine(null!));
     }
+
+    [Fact]
+    public void CardLegend_ShowsHelpAndOneKeyProfileCycle()
+    {
+        AssistProfile beginner = AssistProfiles.Get(AssistProfileKind.Beginner);
+        string keyboard = AssistProfiles.CardLegend(beginner, InputDeviceKind.KeyboardMouse);
+        Assert.Contains("F2", keyboard);
+        Assert.Contains(AssistProfiles.ProfileCycleKey, keyboard);
+        Assert.Contains("профиль", keyboard);
+        string gamepad = AssistProfiles.CardLegend(beginner, InputDeviceKind.GamepadXbox);
+        Assert.Contains("F2", gamepad);
+        Assert.DoesNotContain(AssistProfiles.ProfileCycleKey, gamepad);
+        Assert.Throws<ArgumentNullException>(() => AssistProfiles.CardLegend(null!, InputDeviceKind.KeyboardMouse));
+    }
+
+    [Fact]
+    public void CardTip_IsOnlyShownForDetailedBeginnerProfile()
+    {
+        Assert.True(AssistProfiles.CardTip(AssistProfiles.Get(AssistProfileKind.Beginner)).Length > 0);
+        Assert.Equal(string.Empty, AssistProfiles.CardTip(AssistProfiles.Get(AssistProfileKind.Standard)));
+        Assert.Equal(string.Empty, AssistProfiles.CardTip(AssistProfiles.Get(AssistProfileKind.Veteran)));
+        Assert.Throws<ArgumentNullException>(() => AssistProfiles.CardTip(null!));
+    }
+
+    [Fact]
+    public void Cycle_ProfileLegend_StartsFromBeginnerDefault()
+    {
+        var state = new OnboardingState();
+        Assert.Equal(AssistProfileKind.Beginner, state.Profile);
+        Assert.Equal(AssistProfileKind.Standard, AssistProfiles.Cycle(state.Profile, 1));
+        Assert.Equal(AssistProfileKind.Veteran, AssistProfiles.Cycle(AssistProfiles.Cycle(state.Profile, 1), 1));
+        Assert.Equal(AssistProfileKind.Beginner, AssistProfiles.Cycle(AssistProfileKind.Veteran, 1));
+    }
 }
 
 public class OnboardingStateTests
 {
     [Fact]
-    public void Defaults_AreStandardHintsOnSchema1()
+    public void Defaults_AreBeginnerHintsOnSchema1()
     {
         var state = new OnboardingState();
         Assert.Equal(OnboardingState.CurrentSchemaVersion, state.SchemaVersion);
-        Assert.Equal(AssistProfileKind.Standard, state.Profile);
+        Assert.Equal(AssistProfileKind.Beginner, state.Profile);
         Assert.True(state.HintsEnabled);
         Assert.False(state.CardCollapsed);
         Assert.Empty(state.DismissedHints);
         Assert.Empty(state.CompletedSteps);
         Assert.Empty(state.HintSeenCounts);
         Assert.Empty(state.HintLastShownAt);
+    }
+
+    [Fact]
+    public void FreshInstall_DefaultState_ShowsHubNextStepCard()
+    {
+        var state = new OnboardingState();
+        AssistProfile profile = AssistProfiles.Get(state.Profile);
+        OnboardingStep? step = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            Device = InputDeviceKind.KeyboardMouse,
+            HasOffers = true,
+        });
+        Assert.NotNull(step);
+        Assert.True(state.HintsEnabled);
+        Assert.True(profile.ShowContextCard);
+        Assert.False(state.CardCollapsed);
+        Assert.True(AssistProfiles.CardTip(profile).Length > 0);
+        var director = new GameplayHintDirector();
+        var candidates = new[]
+        {
+            new GameplayHint
+            {
+                Id = step!.Id,
+                Kind = GameplayHintKind.NextStep,
+                Title = step.Title,
+                Body = step.Detail,
+                ActionHint = step.ActionHint,
+                Priority = step.Priority,
+                Dismissible = true,
+                GuideArticleId = step.GuideArticleId,
+            },
+        };
+        HintPresentation? shown = director.Evaluate(candidates, state, profile, 0.0);
+        Assert.NotNull(shown);
+        Assert.Equal(OnboardingStepIds.StationTakeContract, shown!.Value.Hint.Id);
+        Assert.Contains("[E]", shown.Value.Hint.ActionHint);
+        Assert.True(shown.Value.Hint.Dismissible);
     }
 
     [Fact]
@@ -139,12 +210,12 @@ public class OnboardingStateTests
     public void BrokenAndFutureJson_ReturnFalseWithDefaults()
     {
         Assert.False(OnboardingState.TryFromJson(null, out OnboardingState fromNull));
-        Assert.Equal(AssistProfileKind.Standard, fromNull.Profile);
+        Assert.Equal(AssistProfileKind.Beginner, fromNull.Profile);
         Assert.False(OnboardingState.TryFromJson("   ", out _));
         Assert.False(OnboardingState.TryFromJson("{not valid json", out OnboardingState broken));
         Assert.True(broken.HintsEnabled);
-        Assert.False(OnboardingState.TryFromJson("{\"schemaVersion\": 99, \"profile\": \"Beginner\"}", out OnboardingState future));
-        Assert.Equal(AssistProfileKind.Standard, future.Profile);
+        Assert.False(OnboardingState.TryFromJson("{\"schemaVersion\": 99, \"profile\": \"Veteran\"}", out OnboardingState future));
+        Assert.Equal(AssistProfileKind.Beginner, future.Profile);
         Assert.False(OnboardingState.TryFromJson("null", out _));
         Assert.False(OnboardingState.TryFromJson("{\"profile\": \"UnknownProfile\"}", out _));
     }
@@ -258,7 +329,7 @@ public class OnboardingStateTests
         Assert.True(state.CardCollapsed);
 
         state.ResetToDefaults();
-        Assert.Equal(AssistProfileKind.Standard, state.Profile);
+        Assert.Equal(AssistProfileKind.Beginner, state.Profile);
         Assert.True(state.HintsEnabled);
         Assert.False(state.CardCollapsed);
     }
@@ -685,6 +756,110 @@ public class NextStepAdvisorTests
         Assert.Contains("[A]", step!.ActionHint);
         Assert.DoesNotContain("✕", step.ActionHint);
     }
+
+    [Fact]
+    public void Station_NearInteractable_SwitchesToSinglePrimaryKeyPrompt()
+    {
+        OnboardingStep? far = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = true,
+        });
+        Assert.Equal(OnboardingStepIds.StationTakeContract, far!.Id);
+        Assert.Contains("[E]", far.ActionHint);
+        Assert.Equal("mission_terminal", far.TargetId);
+        // Одно основное действие — одна клавиша взаимодействия, без цепочки «confirm».
+        Assert.DoesNotContain("принять", far.ActionHint);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(far.ActionHint, "\\[[A-Za-z0-9]+\\]"));
+
+        OnboardingStep? nearTerminal = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = true,
+            CurrentInteractableId = "mission_terminal",
+        });
+        Assert.Equal(OnboardingStepIds.StationTakeContract, nearTerminal!.Id);
+        Assert.Equal("Откройте доску контрактов", nearTerminal.Title);
+        Assert.Equal("[E] — открыть доску контрактов", nearTerminal.ActionHint);
+        Assert.Equal(far.TargetId, nearTerminal.TargetId);
+
+        OnboardingStep? nearGate = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasPendingOffer = true,
+            CurrentInteractableId = "boarding_gate",
+        });
+        Assert.Equal(OnboardingStepIds.StationGoToShip, nearGate!.Id);
+        Assert.Equal("Сядьте на корабль", nearGate.Title);
+        Assert.Contains("[E] — сесть на корабль", nearGate.ActionHint);
+
+        OnboardingStep? nearKiosk = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = true,
+            LowFuel = true,
+            CurrentInteractableId = "refuel_kiosk",
+        });
+        Assert.Equal(OnboardingStepIds.StationRefuel, nearKiosk!.Id);
+        Assert.Equal("Заправьтесь", nearKiosk.Title);
+        Assert.Equal("[E] — терминал заправки", nearKiosk.ActionHint);
+
+        OnboardingStep? unrelated = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = true,
+            CurrentInteractableId = "npc:monk",
+        });
+        Assert.Equal(OnboardingStepIds.StationTakeContract, unrelated!.Id);
+        Assert.Equal(far.Title, unrelated.Title);
+        Assert.Equal(far.ActionHint, unrelated.ActionHint);
+    }
+
+    [Fact]
+    public void Station_AllPrimaryHubSteps_UseSingleKeyInteractionGlyph()
+    {
+        OnboardingSituation[] situations =
+        {
+            new() { Stage = OnboardingStage.StationHub, HasOffers = true },
+            new() { Stage = OnboardingStage.StationHub, HasPendingOffer = true },
+            new() { Stage = OnboardingStage.StationHub, HasOffers = true, LowFuel = true },
+            new() { Stage = OnboardingStage.StationHub, HasOffers = false },
+        };
+        foreach (OnboardingSituation situation in situations)
+        {
+            OnboardingStep? step = NextStepAdvisor.Advise(situation);
+            Assert.NotNull(step);
+            Assert.Contains("[E]", step!.ActionHint);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(step.ActionHint, "\\[[A-Za-z0-9]+\\]"));
+        }
+    }
+
+    [Fact]
+    public void Station_RouteHintsForCargoAndShipyard_StaySinglePrimaryKey()
+    {
+        OnboardingStep? cargo = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = false,
+            HasCargoToSell = true,
+        });
+        Assert.Equal(OnboardingStepIds.StationSellCargo, cargo!.Id);
+        Assert.Contains("[M]", cargo.ActionHint);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(cargo.ActionHint, "\\[[A-Za-z0-9]+\\]"));
+
+        OnboardingStep? shipyard = NextStepAdvisor.Advise(new OnboardingSituation
+        {
+            Stage = OnboardingStage.StationHub,
+            HasOffers = false,
+            ShipyardAvailable = true,
+            CurrentInteractableId = "shipyard_terminal",
+        });
+        Assert.Equal(OnboardingStepIds.StationShipyard, shipyard!.Id);
+        Assert.Equal("Откройте верфь", shipyard.Title);
+        Assert.Equal("[E] — открыть верфь", shipyard.ActionHint);
+        Assert.Equal(StepTargetKind.HubInteractable, shipyard.TargetKind);
+        Assert.Equal("shipyard_terminal", shipyard.TargetId);
+    }
 }
 
 public class MovementAssistRulesTests
@@ -1034,6 +1209,38 @@ public class GameplayHintDirectorTests
         Assert.False(director.DismissActive(state));
         HintPresentation? fallback = director.Evaluate(new[] { MovementTip, StepHint }, state, profile, 0.0);
         Assert.Equal(StepHint.Id, fallback!.Value.Hint.Id);
+    }
+
+    [Fact]
+    public void ActiveHint_UpdatesContentWhenSameIdCandidateChanges()
+    {
+        var director = new GameplayHintDirector();
+        var state = new OnboardingState();
+        AssistProfile profile = AssistProfiles.Get(AssistProfileKind.Beginner);
+        var far = new GameplayHint
+        {
+            Id = OnboardingStepIds.StationTakeContract,
+            Kind = GameplayHintKind.NextStep,
+            Title = "Возьмите контракт на доске",
+            Body = "Терминал в канцелярии",
+            ActionHint = "канцелярия → [E] — открыть доску контрактов",
+            Priority = 90,
+            Dismissible = true,
+        };
+        GameplayHint near = far with { Title = "Откройте доску контрактов", ActionHint = "[E] — открыть доску контрактов" };
+
+        HintPresentation? first = director.Evaluate(new[] { far }, state, profile, 0.0);
+        Assert.NotNull(first);
+        HintPresentation? second = director.Evaluate(new[] { near }, state, profile, 0.5);
+        Assert.NotNull(second);
+        Assert.Equal(first!.Value.ShownAtSeconds, second!.Value.ShownAtSeconds, 6);
+        Assert.Equal("Откройте доску контрактов", second.Value.Hint.Title);
+        Assert.Equal("[E] — открыть доску контрактов", second.Value.Hint.ActionHint);
+        Assert.Equal(1, state.HintSeenCount(OnboardingStepIds.StationTakeContract));
+
+        // Тот же контент не плодит записи и возвращает стабильную презентацию.
+        HintPresentation? third = director.Evaluate(new[] { near }, state, profile, 0.6);
+        Assert.Equal(second, third);
     }
 
     [Fact]

@@ -194,19 +194,35 @@ public sealed class GameplayHintDirector
 
         if (_active is not null && _activePresentation is { } activePresentation)
         {
-            bool stillCandidate = false;
+            GameplayHint? matching = null;
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (string.Equals(candidates[i].Id, _active.Id, StringComparison.Ordinal))
+                if (string.Equals(candidates[i].Id.Trim(), _active.Id, StringComparison.Ordinal))
                 {
-                    stillCandidate = true;
+                    matching = candidates[i];
                     break;
                 }
             }
 
             bool expired = _active.DurationSeconds > 0.0 && now >= _activeUntil;
-            if (stillCandidate && !expired && !state.IsHintDismissed(_active.Id) && IsKindAllowed(_active.Kind, profile))
+            if (matching is not null && !expired && !state.IsHintDismissed(_active.Id) && IsKindAllowed(matching.Kind, profile))
             {
+                // Контент шага с тем же id мог измениться (например, игрок подошёл к терминалу):
+                // обновляем текст и действие, не записывая повторный показ и не сбрасывая таймер.
+                GameplayHint normalized = matching with { Id = _active.Id };
+                if (!Equals(normalized, _active))
+                {
+                    if (normalized.DurationSeconds != _active.DurationSeconds)
+                    {
+                        _activeUntil = normalized.DurationSeconds > 0.0
+                            ? activePresentation.ShownAtSeconds + normalized.DurationSeconds
+                            : double.PositiveInfinity;
+                    }
+
+                    _active = normalized;
+                    _activePresentation = activePresentation with { Hint = normalized, ExpiresAtSeconds = _activeUntil };
+                }
+
                 return _activePresentation;
             }
 

@@ -351,11 +351,14 @@ public static class NextStepAdvisor
     {
         if (situation.LowFuel)
         {
+            bool atKiosk = IsNearTarget(situation, "refuel_kiosk");
             return new OnboardingStep
             {
                 Id = OnboardingStepIds.StationRefuel,
-                Title = "Топлива мало — заправьтесь",
-                ActionHint = F("кубрик → {interact} — Терминал заправки", device, ascii),
+                Title = atKiosk ? "Заправьтесь" : "Топлива мало — заправьтесь",
+                ActionHint = atKiosk
+                    ? F("{interact} — терминал заправки", device, ascii)
+                    : F("кубрик → {interact} — терминал заправки", device, ascii),
                 Detail = "Топливо нужно, чтобы сесть на планету и взлететь обратно.",
                 Priority = 95,
                 TargetKind = StepTargetKind.HubInteractable,
@@ -366,11 +369,16 @@ public static class NextStepAdvisor
 
         if (situation.HasActiveMission || situation.HasPendingOffer)
         {
+            bool atGate = IsNearTarget(situation, "boarding_gate");
             return new OnboardingStep
             {
                 Id = OnboardingStepIds.StationGoToShip,
-                Title = "Идите к шлюзу «Шлюз 3» и садитесь на корабль",
-                ActionHint = F("шлюз 3 → {interact} — Сесть на корабль", device, ascii),
+                Title = atGate
+                    ? "Сядьте на корабль"
+                    : "Идите к шлюзу «Шлюз 3» и садитесь на корабль",
+                ActionHint = atGate
+                    ? F("{interact} — сесть на корабль", device, ascii)
+                    : F("шлюз 3 → {interact} — сесть на корабль", device, ascii),
                 Detail = "Контракт уже у вас. Корабль «Утренняя Звезда» ждёт в шлюзе.",
                 Priority = 90,
                 TargetKind = StepTargetKind.HubInteractable,
@@ -381,11 +389,14 @@ public static class NextStepAdvisor
 
         if (situation.HasOffers)
         {
+            bool atTerminal = IsNearTarget(situation, "mission_terminal");
             return new OnboardingStep
             {
                 Id = OnboardingStepIds.StationTakeContract,
-                Title = "Возьмите контракт на доске",
-                ActionHint = F("канцелярия → терминал контрактов → {confirm} — принять", device, ascii),
+                Title = atTerminal ? "Откройте доску контрактов" : "Возьмите контракт на доске",
+                ActionHint = atTerminal
+                    ? F("{interact} — открыть доску контрактов", device, ascii)
+                    : F("канцелярия → {interact} — открыть доску контрактов", device, ascii),
                 Detail = "За выполненный контракт платят кредиты. Цель и срок указаны на доске.",
                 Priority = 90,
                 TargetKind = StepTargetKind.HubInteractable,
@@ -400,8 +411,8 @@ public static class NextStepAdvisor
             {
                 Id = OnboardingStepIds.StationSellCargo,
                 Title = "Продайте груз на рынке",
-                ActionHint = F("рынок → {sell} — продать · {market} — открыть в доке", device, ascii),
-                Detail = "Рынок есть в доке станции: продайте товар и пополните счёт.",
+                ActionHint = F("док → {market} — открыть рынок", device, ascii),
+                Detail = F("В доке откройте рынок и продайте товар: {sell} — продать.", device, ascii),
                 Priority = 60,
                 GuideArticleId = "market-cargo-refuel",
             };
@@ -409,21 +420,29 @@ public static class NextStepAdvisor
 
         if (situation.ShipyardAvailable)
         {
+            bool atShipyard = IsNearTarget(situation, "shipyard_terminal");
             return new OnboardingStep
             {
                 Id = OnboardingStepIds.StationShipyard,
-                Title = "Загляните на верфь",
-                ActionHint = "верфь → посмотреть корабли и улучшения",
+                Title = atShipyard ? "Откройте верфь" : "Загляните на верфь",
+                ActionHint = atShipyard
+                    ? F("{interact} — открыть верфь", device, ascii)
+                    : F("кубрик → {interact} — терминал верфи", device, ascii),
                 Detail = "На верфи можно сменить корабль или купить улучшение.",
                 Priority = 55,
+                TargetKind = atShipyard ? StepTargetKind.HubInteractable : StepTargetKind.None,
+                TargetId = atShipyard ? "shipyard_terminal" : string.Empty,
             };
         }
 
+        bool atClerk = IsNearTarget(situation, "npc:clerk");
         return new OnboardingStep
         {
             Id = OnboardingStepIds.StationTalkToClerk,
-            Title = "Доска пуста — поговорите с клерком",
-            ActionHint = F("канцелярия → клерк → {interact} — Беседовать", device, ascii),
+            Title = atClerk ? "Поговорите с клерком" : "Доска пуста — поговорите с клерком",
+            ActionHint = atClerk
+                ? F("{interact} — беседовать", device, ascii)
+                : F("канцелярия → {interact} — беседовать с клерком", device, ascii),
             Detail = "Клерк подскажет, где взять работу, если на доске пока ничего нет.",
             Priority = 85,
             TargetKind = StepTargetKind.HubInteractable,
@@ -431,6 +450,11 @@ public static class NextStepAdvisor
             GuideArticleId = "station-free-roam",
         };
     }
+
+    private static bool IsNearTarget(OnboardingSituation situation, string targetId) =>
+        targetId.Length > 0
+        && !string.IsNullOrWhiteSpace(situation.CurrentInteractableId)
+        && string.Equals(situation.CurrentInteractableId.Trim(), targetId, StringComparison.Ordinal);
 
     private static OnboardingStep? AdviseFlight(OnboardingSituation situation, InputDeviceKind device, bool ascii)
     {

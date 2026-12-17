@@ -255,7 +255,7 @@ public partial class OnboardingOverlay : Control
             return false;
         }
 
-        if (!State.HintsEnabled)
+        if (!State.HintsEnabled || Hint is null)
         {
             return false;
         }
@@ -361,7 +361,9 @@ public partial class OnboardingOverlay : Control
             return;
         }
 
-        if (Hint is null && Step is null)
+        // Карточку рисуем только по актуальной подсказке режиссёра: если подсказка скрыта
+        // («не показывать снова») или профиль её отключил, карточка не должна оставаться на экране.
+        if (Hint is null)
         {
             return;
         }
@@ -373,10 +375,12 @@ public partial class OnboardingOverlay : Control
     {
         OnboardingState state = State!;
         AssistProfile profile = Profile!;
-        GameplayHint hint = Hint ?? StepToHint(Step!);
+        GameplayHint hint = Hint!;
         Color accent = AccentFor(hint.Kind);
         bool showDetail = hint.Body.Length > 0 && profile.Detail != HintDetailLevel.Minimal;
-        float height = showDetail ? 62.0f : 48.0f;
+        string tip = AssistProfiles.CardTip(profile);
+        bool showTip = showDetail && tip.Length > 0;
+        float height = !showDetail ? 48.0f : showTip ? 76.0f : 62.0f;
         float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - CardMaxWidth - 4.0f);
         float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - height - 4.0f);
         var rect = new Rect2(x, y, CardMaxWidth, height);
@@ -394,12 +398,12 @@ public partial class OnboardingOverlay : Control
 
         float textX = x + 8.0f;
         float maxTextWidth = CardMaxWidth - 18.0f;
+        string legend = AssistProfiles.CardLegend(profile, Controls.HintDevice);
+        float legendWidth = font.GetStringSize(legend, HorizontalAlignment.Left, -1.0f, HeaderFont).X;
         string header = KindTag(hint.Kind) + " · " + profile.Label;
-        DrawText(font, new Vector2(textX, y + 11.0f), Fit(font, header, maxTextWidth - 46.0f, HeaderFont), HeaderFont, WithA(accent, 0.95f));
-
-        string openHint = "F2 — помощь";
-        float openWidth = font.GetStringSize(openHint, HorizontalAlignment.Left, -1.0f, HeaderFont).X;
-        DrawText(font, new Vector2(x + CardMaxWidth - openWidth - 8.0f, y + 11.0f), openHint, HeaderFont, TextDim);
+        float headerMax = Mathf.Max(56.0f, maxTextWidth - legendWidth - 8.0f);
+        DrawText(font, new Vector2(textX, y + 11.0f), Fit(font, header, headerMax, HeaderFont), HeaderFont, WithA(accent, 0.95f));
+        DrawText(font, new Vector2(x + CardMaxWidth - legendWidth - 8.0f, y + 11.0f), legend, HeaderFont, TextDim);
 
         string title = Fit(font, hint.Title, maxTextWidth - 10.0f, TitleFont);
         DrawText(font, new Vector2(textX + 0.6f, y + 25.6f), title, TitleFont, Shadow);
@@ -418,6 +422,11 @@ public partial class OnboardingOverlay : Control
             DrawText(font, new Vector2(textX, y + 52.0f), detail, DetailFont, TextDim);
         }
 
+        if (showTip)
+        {
+            DrawText(font, new Vector2(textX, y + 66.0f), Fit(font, tip, maxTextWidth, DetailFont), DetailFont, WithA(Amber, 0.88f));
+        }
+
         if (hint.DurationSeconds > 0.0f && TipTimeTotal > 0.0f && TipTimeLeft > 0.0f)
         {
             float fraction = Mathf.Clamp(TipTimeLeft / TipTimeTotal, 0.0f, 1.0f);
@@ -431,6 +440,22 @@ public partial class OnboardingOverlay : Control
             DrawLine(dismissCenter + new Vector2(-3.0f, -3.0f), dismissCenter + new Vector2(3.0f, 3.0f), WithA(TextDim, 0.7f), 1.0f);
             DrawLine(dismissCenter + new Vector2(3.0f, -3.0f), dismissCenter + new Vector2(-3.0f, 3.0f), WithA(TextDim, 0.7f), 1.0f);
         }
+    }
+
+    private float CompactCardHeight()
+    {
+        if (Profile is null || Hint is null)
+        {
+            return 48.0f;
+        }
+
+        bool showDetail = Hint.Body.Length > 0 && Profile.Detail != HintDetailLevel.Minimal;
+        if (!showDetail)
+        {
+            return 48.0f;
+        }
+
+        return AssistProfiles.CardTip(Profile).Length > 0 ? 76.0f : 62.0f;
     }
 
     private void DrawTab(Font font)
@@ -509,7 +534,7 @@ public partial class OnboardingOverlay : Control
         }
 
         string footer = Controls.HintDevice == InputDeviceKind.KeyboardMouse
-            ? "1/2/3 — профиль · 0 — подсказки · C — карточка · D-pad/стрелки — в игре"
+            ? "1/2/3 или " + AssistProfiles.ProfileCycleKey + " — профиль · 0 — подсказки · C — карточка"
             : "D-pad ←/→ — профиль · ↓ — подсказки · F2/путеводитель";
         DrawText(font, new Vector2(x + 12.0f, y + h - 10.0f), Fit(font, footer, w - 24.0f, PanelSmallFont), PanelSmallFont, TextDim);
     }
@@ -549,25 +574,14 @@ public partial class OnboardingOverlay : Control
         {
             float x = Mathf.Clamp(Mathf.Round(PanelX), 4.0f, DesignWidth - CardMaxWidth - 4.0f);
             float y = Mathf.Clamp(Mathf.Round(PanelY), 28.0f, DesignHeight - 70.0f);
+            float cardHeight = CompactCardHeight();
             _tabRect = new Rect2(x, y, 44.0f, 18.0f);
-            _cardRect = new Rect2(x, y, CardMaxWidth, 62.0f);
-            _dismissRect = new Rect2(x + CardMaxWidth - 18.0f, y + 30.0f, 18.0f, 18.0f);
+            _cardRect = new Rect2(x, y, CardMaxWidth, cardHeight);
+            _dismissRect = new Rect2(x + CardMaxWidth - 18.0f, y + cardHeight - 20.0f, 18.0f, 18.0f);
         }
 
         _layoutValid = true;
     }
-
-    private static GameplayHint StepToHint(OnboardingStep step) => new()
-    {
-        Id = step.Id,
-        Kind = GameplayHintKind.NextStep,
-        Title = step.Title,
-        Body = step.Detail,
-        ActionHint = step.ActionHint,
-        Priority = step.Priority,
-        Dismissible = false,
-        GuideArticleId = step.GuideArticleId,
-    };
 
     private static string KindTag(GameplayHintKind kind) => kind switch
     {

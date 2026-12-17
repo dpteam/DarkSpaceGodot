@@ -5,6 +5,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Inventory;
 using DarkSpace.Core.Landing;
+using DarkSpace.Core.Onboarding;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
 using DarkSpace.Core.Systems.Orbital;
@@ -13,6 +14,7 @@ using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Landing;
 using DarkSpace.UI.Gameplay.Landing;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Onboarding;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -651,11 +653,22 @@ public partial class SystemFlightView
         // Красться — удержание Ctrl/Down (контекст поверхности): бег и присед взаимоисключающи.
         bool sneaking = !blocked && Controls.IsPressed(InputAction.SurfaceSneak);
         _surfaceSneaking = sneaking;
+        // Профиль «Новичок» включает бег-переключатель (правило MovementAssistRules), остальные — удержание.
+        AssistProfile sprintProfile = AssistProfiles.Get(OnboardingStore.Current.Profile);
+        bool sprintPressed = !blocked && Controls.PressedOnce(InputAction.Sprint);
+        _onboardingSprintLatched = MovementAssistRules.UpdateSprintToggle(_onboardingSprintLatched, sprintPressed, sprintProfile);
+        bool sprinting = !blocked && !sneaking
+            && MovementAssistRules.ResolveSprint(Controls.IsPressed(InputAction.Sprint), _onboardingSprintLatched, sprintProfile);
+        if (sprinting)
+        {
+            _onboardingSprintUsed = true;
+        }
+
         var input = new SurfaceWalkInput(
             blocked ? 0.0 : move.X,
             blocked ? 0.0 : move.Forward,
             _surfacePresence.CameraYaw,
-            !blocked && !sneaking && Controls.IsPressed(InputAction.Sprint),
+            sprinting,
             !blocked && _surfacePresence.JumpQueued,
             sneaking);
         _surfacePresence.JumpQueued = false;

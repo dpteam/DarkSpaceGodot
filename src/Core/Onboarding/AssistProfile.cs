@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Input;
 
 namespace DarkSpace.Core.Onboarding;
 
@@ -81,6 +82,9 @@ public sealed record AssistProfile
 /// <summary>Каталог пресетов помощи и операции выбора/переключения.</summary>
 public static class AssistProfiles
 {
+    /// <summary>Клавиша быстрого переключения профиля помощи по кругу (F3).</summary>
+    public const string ProfileCycleKey = "F3";
+
     private static readonly AssistProfile BeginnerProfile = new()
     {
         Kind = AssistProfileKind.Beginner,
@@ -176,5 +180,34 @@ public static class AssistProfiles
     {
         ArgumentNullException.ThrowIfNull(profile);
         return "Профиль помощи: " + profile.Label;
+    }
+
+    /// <summary>
+    /// Короткая легенда компактной карточки: текущий профиль уже в заголовке, а легенда
+    /// показывает клавиши помощи и переключения профиля (на клавиатуре — F2 и F3).
+    /// </summary>
+    /// <param name="profile">Текущий профиль.</param>
+    /// <param name="device">Устройство ввода.</param>
+    /// <returns>Например, «F2 — помощь · F3 — профиль».</returns>
+    public static string CardLegend(AssistProfile profile, InputDeviceKind device)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return device == InputDeviceKind.KeyboardMouse
+            ? "F2 — помощь · " + ProfileCycleKey + " — профиль"
+            : "F2 — помощь";
+    }
+
+    /// <summary>
+    /// Дополнительная строка-пояснение карточки для подробного профиля («Новичок»).
+    /// Для остальных профилей пустая строка — карточка остаётся компактной.
+    /// </summary>
+    /// <param name="profile">Текущий профиль.</param>
+    /// <returns>Короткая строка или пустая строка.</returns>
+    public static string CardTip(AssistProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return profile.Detail == HintDetailLevel.Full
+            ? "Подробно: что нажать и куда идти."
+            : string.Empty;
     }
 }
