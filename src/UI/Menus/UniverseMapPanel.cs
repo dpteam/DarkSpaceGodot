@@ -6,6 +6,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
+using DarkSpace.Core.Navigation;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -42,6 +43,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <summary>Хост просит закрыть панель (Esc, кнопка «назад», отпускание вне карты).</summary>
     [Signal]
     public delegate void CloseRequestedEventHandler();
+
+    /// <summary>Игрок подтвердил полёт к выбранной цели: заказ на полёт для хоста/полёта.</summary>
+    public event Action<NavigationIntent>? TravelRequested;
+
+    /// <summary>Игрок открыл список посещённых мест и возврата (клавиша I / кнопка).</summary>
+    public event Action? VisitedPlacesRequested;
 
     /// <summary>Сцена панели для загрузки из кода.</summary>
     public const string ScenePath = "res://src/UI/Menus/UniverseMapPanel.tscn";
@@ -113,7 +120,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int ZoomButtonSize = 20;
     private const int ZoomButtonGap = 3;
     private const int ZoomButtonTop = MapTop + MapChipMargin;
-    private const int MapButtonCount = 6;
+    private const int MapButtonCount = 7;
 
     private const int MiniMapWidth = 66;
     private const int MiniMapHeight = 76;
@@ -259,6 +266,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         ZoomButtonTop,
         ZoomButtonSize,
         ZoomButtonSize);
+    private static readonly Rect2 VisitedButtonRect = new(
+        BackButtonRect.Position.X + ZoomButtonSize + ZoomButtonGap,
+        ZoomButtonTop,
+        ZoomButtonSize,
+        ZoomButtonSize);
     private const int LayerRowCount = 14;
 
     private static readonly Rect2 LayerPanelRect = new(
@@ -340,6 +352,40 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private int _selectedAttractorOrdinal;
     private IReadOnlyList<AttractorSearchResult> _attractorResults = Array.Empty<AttractorSearchResult>();
     private bool _creativeMode;
+    private NavigationTarget? _flightTarget;
+    private TravelPlan? _flightPlan;
+    private string _flightPlanKey = string.Empty;
+    private double _currentFuel = double.NaN;
+    private double _shipGameTime;
+    private VisitedPlaceLedger? _visitedLedger;
+    private bool _showVisited = true;
+    private bool _suppressed;
+    private static readonly Color VisitedColor = new(0.35f, 0.95f, 1f, 1f);
+    private static readonly Color ReturnPinColor = new(1f, 0.55f, 0.85f, 1f);
+
+    /// <summary>Последний рассчитанный план полёта к выбранной цели (для отладки/визуального прогона).</summary>
+    public TravelPlan? FlightPlan => _flightPlan;
+
+    /// <summary>Журнал посещённых мест, переданный панели (или <see langword="null"/>).</summary>
+    public VisitedPlaceLedger? VisitedPlaces => _visitedLedger;
+
+    /// <summary>Ввод панели временно подавлен (например, поверх открыт список посещённых мест).</summary>
+    public bool InputSuppressed => _suppressed;
+
+    /// <summary>Передаёт журнал посещённых мест для меток на карте и быстрого возврата.</summary>
+    /// <param name="ledger">Журнал или <see langword="null"/>.</param>
+    public void SetVisitedPlaces(VisitedPlaceLedger? ledger)
+    {
+        _visitedLedger = ledger;
+        QueueRedraw();
+    }
+
+    /// <summary>Подавляет/возобновляет обработку ввода панели (пока поверх открыт дочерний список).</summary>
+    /// <param name="suppressed">Подавить ввод.</param>
+    public void SetInputSuppressed(bool suppressed)
+    {
+        _suppressed = suppressed;
+    }
 
     /// <summary>Открыта ли панель логически.</summary>
     public bool IsOpen => _open;
@@ -483,13 +529,26 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <param name="galaxyIndex">Индекс текущей галактики корабля.</param>
     /// <param name="systemIndex">Индекс текущей звёздной системы корабля.</param>
     /// <param name="tech">Технология путешествий для прогноза достижимости.</param>
-    public void Open(ulong worldSeed, int galaxyIndex, int systemIndex, JumpTech tech = JumpTech.Standard)
+    /// <param name="currentFuel">Текущее топливо корабля или <see langword="null"/> (проверять только бак).</param>
+    /// <param name="gameTime">Игровое время для детерминированного id заказа.</param>
+    /// <param name="creativeMode">Включить креативный режим карты (бесплатный/мгновенный маршрут).</param>
+    public void Open(
+        ulong worldSeed,
+        int galaxyIndex,
+        int systemIndex,
+        JumpTech tech = JumpTech.Standard,
+        double? currentFuel = null,
+        double gameTime = 0.0,
+        bool creativeMode = false)
     {
         _worldSeed = worldSeed;
         _homeGalaxyIndex = galaxyIndex;
         _homeSystemIndex = systemIndex;
         _tech = tech;
         _capability = TravelCapabilityCatalog.For(tech).Normalized();
+        _currentFuel = currentFuel ?? double.NaN;
+        _shipGameTime = gameTime;
+        _suppressed = false;
 
         if (_map is null || _map.WorldSeed != worldSeed)
         {
@@ -505,7 +564,15 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         _attractorState = _attractorState.Normalize(worldSeed, out _);
+        if (creativeMode)
+        {
+            _attractorState.SetCreativeMode(true);
+        }
+
         _creativeMode = _attractorState.Mode == AttractorMode.Creative;
+        _flightTarget = null;
+        _flightPlan = null;
+        _flightPlanKey = string.Empty;
         _selectedAttractorOrdinal = 0;
         _attractorResults = Array.Empty<AttractorSearchResult>();
         _knownIds = null;
@@ -612,6 +679,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _layerMode = false;
         _helpMode = false;
         _dragging = false;
+        _suppressed = false;
         Visible = false;
         MouseFilter = MouseFilterEnum.Ignore;
         QueueRedraw();
@@ -623,7 +691,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <returns><see langword="true"/>, если хост должен закрыть панель (Esc на корне карты).</returns>
     public bool ProcessInput()
     {
-        if (!_open || _nav is null)
+        if (!_open || _nav is null || _suppressed)
         {
             return false;
         }
@@ -739,7 +807,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (!keyboard && Controls.PressedOnce(InputAction.MissionAbandon))
         {
-            ToggleBookmark();
+            FlyToSelected(false);
+            return false;
         }
 
         if (!keyboard && Controls.PressedOnce(InputAction.FlightChat))
@@ -752,7 +821,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             CenterView();
         }
 
-        if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget))
+        if (Controls.PressedOnce(InputAction.UiConfirm))
+        {
+            FlyToSelected(false);
+        }
+        else if (keyboard && Controls.PressedOnce(InputAction.MapSetTarget))
         {
             PrepareRoute();
         }
@@ -817,7 +890,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_open || _nav is null)
+        if (!_open || _nav is null || _suppressed)
         {
             return;
         }
@@ -944,6 +1017,14 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 SetCreativeMode(!_creativeMode);
                 GetViewport().SetInputAsHandled();
                 break;
+            case Key.I:
+                VisitedPlacesRequested?.Invoke();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.M:
+                ToggleVisitedMarkers();
+                GetViewport().SetInputAsHandled();
+                break;
             case Key.Space:
                 CenterView();
                 Controls.RequireRelease(InputAction.UiConfirm);
@@ -990,7 +1071,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
     {
-        if (!_open || _nav is null)
+        if (!_open || _nav is null || _suppressed)
         {
             return;
         }
@@ -1090,7 +1171,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 if (button.Pressed && button.DoubleClick && MapRect.HasPoint(button.Position))
                 {
                     _dragging = false;
-                    FocusSelected();
+                    SelectAt(button.Position);
+                    FlyToSelected(false);
                     AcceptEvent();
                     return;
                 }
@@ -1148,6 +1230,18 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (pressed)
         {
+            if (HasFlightTarget() && FlyButtonRect(_creativeMode).HasPoint(position))
+            {
+                FlyToSelected(false);
+                return;
+            }
+
+            if (_creativeMode && HasFlightTarget() && CreativeButtonRect.HasPoint(position))
+            {
+                FlyToSelected(true);
+                return;
+            }
+
             if (ZoomInButtonRect.HasPoint(position))
             {
                 ZoomBy(1);
@@ -1172,6 +1266,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                     OpenLayerMode();
                 }
 
+                return;
+            }
+
+            if (VisitedButtonRect.HasPoint(position))
+            {
+                VisitedPlacesRequested?.Invoke();
                 return;
             }
 
@@ -2149,6 +2249,183 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _previewRoute = MapUxRoutePlanner.Plan(_map, _homeNodeId, new[] { selected.Id }, _capability, PlanOptions);
     }
 
+    private static Rect2 FlyButtonRect(bool creative)
+        => new(InfoLeft + InfoPaddingX, InfoTop + InfoHeight - (creative ? 48 : 26), InfoWidth - (2 * InfoPaddingX), 20);
+
+    private static Rect2 CreativeButtonRect
+        => new(InfoLeft + InfoPaddingX, InfoTop + InfoHeight - 48, InfoWidth - (2 * InfoPaddingX), 20);
+
+    private bool HasFlightTarget()
+        => _selectedAttractorOrdinal > 0 ? _attractors?.FindByOrdinal(_selectedAttractorOrdinal) is not null : _nav?.Selected is not null;
+
+    private NavigationTarget BuildFlightTarget()
+    {
+        if (_selectedAttractorOrdinal > 0 && _attractors is not null
+            && _attractors.FindByOrdinal(_selectedAttractorOrdinal) is { } attractor)
+        {
+            return NavigationTarget.FromAttractor(attractor);
+        }
+
+        if (_nav?.Selected is { } selected)
+        {
+            return NavigationTarget.FromMapNode(selected) with { IsKnown = IsKnownNode(selected) };
+        }
+
+        return NavigationTarget.None;
+    }
+
+    private AttractorNode? SelectedAttractorNode()
+        => _selectedAttractorOrdinal > 0 && _attractors is not null ? _attractors.FindByOrdinal(_selectedAttractorOrdinal) : null;
+
+    private MapTravelOrder BuildFlightOrder(NavigationTarget target, bool creative)
+    {
+        AttractorNode? attractor = SelectedAttractorNode();
+        IReadOnlyList<string> waypoints = _waypoints.Count > 0 && target.Kind != NavigationTargetKind.Attractor
+            && target.Kind != NavigationTargetKind.NegativeIndex
+            ? new List<string>(_waypoints)
+            : Array.Empty<string>();
+        return new MapTravelOrder
+        {
+            Target = target,
+            WaypointIds = waypoints,
+            Capability = _capability,
+            Creative = creative,
+            ShipNodeId = _homeNodeId,
+            GalaxyIndex = _homeGalaxyIndex,
+            SystemIndex = _homeSystemIndex,
+            CurrentFuel = _currentFuel,
+            GameTime = _shipGameTime,
+            Source = "map",
+            AutoPilot = true,
+            ArchitectProgress = _attractorState.GetArchitectProgress(),
+            AttractorNode = attractor is not null && attractor.SignedIndex == target.AttractorIndex ? attractor : null,
+        };
+    }
+
+    private TravelPlan? EnsureFlightPlan(bool creative)
+    {
+        if (_map is null)
+        {
+            _flightPlan = null;
+            return null;
+        }
+
+        NavigationTarget target = BuildFlightTarget();
+        _flightTarget = target;
+        if (target.Kind == NavigationTargetKind.None)
+        {
+            _flightPlan = null;
+            _flightPlanKey = string.Empty;
+            return null;
+        }
+
+        string fuelKey = double.IsNaN(_currentFuel) ? "nan" : _currentFuel.ToString("0.###", CultureInfo.InvariantCulture);
+        string waypointKey = string.Join(",", _waypoints);
+        string key = target.StableKey() + "|" + target.Name + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture)
+            + "|" + fuelKey + "|" + waypointKey + "|" + (creative ? "c" : "n")
+            + "|" + AttractorIndexKey(target);
+        if (_flightPlan is not null && string.Equals(key, _flightPlanKey, StringComparison.Ordinal))
+        {
+            return _flightPlan;
+        }
+
+        _flightPlanKey = key;
+        _flightPlan = TravelPlanner.Plan(_map, BuildFlightOrder(target, creative), PlanOptions);
+        return _flightPlan;
+    }
+
+    private static string AttractorIndexKey(NavigationTarget target)
+        => target.AttractorIndex != 0 ? target.AttractorIndex.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
+    private void FlyToSelected(bool creative)
+    {
+        if (_map is null)
+        {
+            ShowStatus("КАРТА НЕ ГОТОВА", ErrorColor);
+            return;
+        }
+
+        NavigationTarget target = BuildFlightTarget();
+        if (target.Kind == NavigationTargetKind.None)
+        {
+            ShowStatus("ЦЕЛЬ НЕ ВЫБРАНА: выберите узел карты или Аттрактор", ErrorColor);
+            return;
+        }
+
+        MapTravelOrder order = BuildFlightOrder(target, creative);
+        TravelPlan plan = TravelPlanner.Plan(_map, order, PlanOptions);
+        _flightTarget = target;
+        _flightPlan = plan;
+        _flightPlanKey = string.Empty;
+        if (!plan.IsFeasible)
+        {
+            string hint = plan.DenialHint.Length > 0 ? " · " + plan.DenialHint : string.Empty;
+            ShowStatus("ЦЕЛЬ НЕДОСТУПНА: " + plan.Message + hint, ErrorColor);
+            QueueRedraw();
+            return;
+        }
+
+        NavigationIntent intent = NavigationIntent.FromOrder(order, plan, "map");
+        _preparedTargetId = target.NodeId ?? target.Id;
+        string prefix = plan.IsCreative ? "КРЕАТИВ: КУРС" : "КУРС ПРОЛОЖЕН";
+        string suffix = plan.IsCreative && plan.SandboxCommand.Length > 0 ? " · " + plan.SandboxCommand : string.Empty;
+        ShowStatus(prefix + ": «" + target.Name + "» · " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture) + " шаг." + suffix, Green);
+        Log.Info("UniverseMap", $"Заказ на полёт к «{target.Name}» ({target.Id}): {plan.Message}; sandbox={plan.SandboxCommand}");
+        bool hasHost = TravelRequested is not null;
+        TravelRequested?.Invoke(intent);
+        if (hasHost && _open)
+        {
+            RequestClose();
+        }
+
+        QueueRedraw();
+    }
+
+    private void ToggleVisitedMarkers()
+    {
+        _showVisited = !_showVisited;
+        ShowStatus(_showVisited ? "МЕТКИ ПОСЕЩЁННЫХ МЕСТ: вкл" : "МЕТКИ ПОСЕЩЁННЫХ МЕСТ: выкл", _showVisited ? VisitedColor : TextDim);
+        QueueRedraw();
+    }
+
+    private VisitedPlace? FindVisitedPlaceForNode(string nodeId)
+    {
+        if (_visitedLedger is null)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < _visitedLedger.Places.Count; i++)
+        {
+            VisitedPlace place = _visitedLedger.Places[i];
+            if (string.Equals(place.SystemNodeId, nodeId, StringComparison.Ordinal))
+            {
+                return place;
+            }
+        }
+
+        return null;
+    }
+
+    private VisitedPlace? FindVisitedAttractor(int signedIndex)
+    {
+        if (_visitedLedger is null)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < _visitedLedger.Places.Count; i++)
+        {
+            VisitedPlace place = _visitedLedger.Places[i];
+            if (place.Kind == VisitedPlaceKind.Attractor && place.AttractorIndex == signedIndex)
+            {
+                return place;
+            }
+        }
+
+        return null;
+    }
+
     private void ShowStatus(string text, Color color)
     {
         _statusText = text;
@@ -2295,6 +2572,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         if (ZoomInButtonRect.HasPoint(localPosition) || ZoomOutButtonRect.HasPoint(localPosition)
             || LayersButtonRect.HasPoint(localPosition) || HelpButtonRect.HasPoint(localPosition)
             || CenterButtonRect.HasPoint(localPosition) || BackButtonRect.HasPoint(localPosition)
+            || VisitedButtonRect.HasPoint(localPosition)
+            || (HasFlightTarget() && FlyButtonRect(_creativeMode).HasPoint(localPosition))
+            || (_creativeMode && HasFlightTarget() && CreativeButtonRect.HasPoint(localPosition))
             || _helpMode)
         {
             return true;
