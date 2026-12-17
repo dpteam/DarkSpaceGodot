@@ -30,8 +30,17 @@ public enum MapUxAction
     /// <summary>Выбрать узел под указателем.</summary>
     Select,
 
-    /// <summary>Прямой маршрут к выбранному узлу.</summary>
+    /// <summary>Прямой маршрут к выбранному узлу (просмотр плана).</summary>
     ConfirmRoute,
+
+    /// <summary>Лететь к выбранному узлу/цели: заказ на полёт и закрытие карты.</summary>
+    FlyToTarget,
+
+    /// <summary>Открыть посещённые места и возврат.</summary>
+    VisitedPlaces,
+
+    /// <summary>Показать/скрыть метки посещённых мест на карте.</summary>
+    ToggleVisitedMarkers,
 
     /// <summary>Добавить выбранный узел точкой маршрута.</summary>
     AddWaypoint,
@@ -100,11 +109,14 @@ public static class MapUxHotkeys
         new(MapUxAction.FocusSelected, GroupNavigation, "F / двойной клик", "R3", "сфокусироваться на выбранном"),
         new(MapUxAction.Center, GroupNavigation, "Space / кнопка ◎", "L3", "центрировать карту"),
         new(MapUxAction.Rotate, GroupNavigation, "Q / E", "RS", "поворот и наклон карты"),
-        new(MapUxAction.ConfirmRoute, GroupRoute, "Enter", "{confirm}", "прямой маршрут к выбранному"),
+        new(MapUxAction.ConfirmRoute, GroupRoute, "T", "{map_target}", "подготовить маршрут к выбранному (план)"),
+        new(MapUxAction.FlyToTarget, GroupRoute, "Enter / 2×клик", "{confirm}/{abandon}", "ЛЕТЕТЬ СЮДА: заказ на полёт и возврат в полёт"),
+        new(MapUxAction.VisitedPlaces, GroupRoute, "I", "—", "посещённые места и возврат"),
+        new(MapUxAction.ToggleVisitedMarkers, GroupLayers, "M", "—", "метки посещённых мест на карте"),
         new(MapUxAction.AddWaypoint, GroupRoute, "R", "—", "добавить выбранный точкой маршрута"),
         new(MapUxAction.RemoveWaypoint, GroupRoute, "Shift+R", "—", "убрать последнюю точку маршрута"),
         new(MapUxAction.ClearRoute, GroupRoute, "C", "—", "очистить маршрут"),
-        new(MapUxAction.Bookmark, GroupRoute, "B", "{abandon}", "поставить / снять закладку"),
+        new(MapUxAction.Bookmark, GroupRoute, "B", "—", "поставить / снять закладку"),
         new(MapUxAction.BookmarkKind, GroupRoute, "Shift+B", "—", "сменить вид закладки"),
         new(MapUxAction.Search, GroupLayers, "/", "—", "поиск по имени, id или типу"),
         new(MapUxAction.Layers, GroupLayers, "Tab", "{guide}", "слои и фильтры"),
@@ -184,7 +196,7 @@ public static class MapUxHints
                     "все действия работают и на клавиатуре, и на геймпаде"),
                 _ => (
                     "{pad_v}/LS панорама · {page_up}/{page_down} зум · {tab_prev}/{tab_next} уровень",
-                    "{confirm} маршрут · {abandon} закладка · {guide} слои · {palette} помощь · {back} назад"),
+                    "{confirm}/{abandon} лететь · {map_target} план · {guide} слои · {palette} помощь · {back} назад"),
             };
         }
 
@@ -201,7 +213,7 @@ public static class MapUxHints
                 "легенда слева, управление справа; глифы геймпада подставлены по устройству"),
             _ => (
                 "WASD/стрелки панорама · +/−/колесо зум · 1–6 уровень · ЛКМ выбор · F/2×клик фокус · Space центр",
-                "Tab слои · Enter маршрут · R +точка · B закладка · / поиск · X тех · Esc назад · ? помощь"),
+                "Tab слои · Enter лететь · T план · I места · R +точка · B закладка · / поиск · X тех · Esc назад"),
         };
     }
 

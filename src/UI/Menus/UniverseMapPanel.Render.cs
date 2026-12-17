@@ -5,6 +5,7 @@ using DarkSpace.Core.Attractors;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
+using DarkSpace.Core.Navigation;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
@@ -571,6 +572,19 @@ public partial class UniverseMapPanel
                 DrawCircle(diamondCenter, 1.1f, bookmarkColor);
             }
 
+            VisitedPlace? visited = _showVisited && point.Known ? FindVisitedPlaceForNode(node.Id) : null;
+            if (visited is not null)
+            {
+                var visitedCenter = center + new Vector2(-radius - 5.0f, radius + 5.0f);
+                DrawCircle(visitedCenter, 2.4f, MarkerOutline);
+                DrawCircle(visitedCenter, 1.6f, VisitedColor);
+                if (string.Equals(_visitedLedger?.ReturnPinId, visited.Id, StringComparison.Ordinal))
+                {
+                    DrawArc(center, radius + 7.5f, 0f, Mathf.Tau, 20, ReturnPinColor, 1.4f);
+                    DrawDiamond(visitedCenter, 3.8f, ReturnPinColor, 1.2f);
+                }
+            }
+
             if (isTarget)
             {
                 DrawArc(center, radius + 5.5f, 0f, Mathf.Tau, 18, Green, 1.6f);
@@ -902,6 +916,7 @@ public partial class UniverseMapPanel
         DrawMapButton(font, HelpButtonRect, "?", _helpMode);
         DrawMapButton(font, CenterButtonRect, "◎");
         DrawMapButton(font, BackButtonRect, "<");
+        DrawMapButton(font, VisitedButtonRect, "I");
 
         (string scaleText, int barPixels) = LayoutScaleBar(font);
         int scaleChipWidth = ChipPaddingX + barPixels + ChipGap + Mathf.CeilToInt(Measure(font, scaleText, ChipFontSize)) + ChipPaddingX;
@@ -1020,7 +1035,13 @@ public partial class UniverseMapPanel
 
         float x = InfoLeft + InfoPaddingX;
         float y = InfoFirstBaseline;
+        bool hasTarget = HasFlightTarget();
         float bottom = InfoTop + InfoHeight - InfoBottomMargin;
+        if (hasTarget)
+        {
+            bottom = InfoTop + InfoHeight - (_creativeMode ? 52 : 30);
+        }
+
         if (_selectedAttractorOrdinal > 0 && _attractors is not null
             && _attractors.FindByOrdinal(_selectedAttractorOrdinal) is { } attractor)
         {
@@ -1072,10 +1093,10 @@ public partial class UniverseMapPanel
             y += HeaderStep;
             int cap = section.Title switch
             {
-                "ОБЪЕКТ" => 7,
-                "СИСТЕМА" => 4,
-                "МАРШРУТ" => 4,
-                _ => 4,
+                "ОБЪЕКТ" => 6,
+                "СИСТЕМА" => 3,
+                "МАРШРУТ" => 3,
+                _ => 3,
             };
             int shown = Math.Min(cap, section.Lines.Count);
             for (int i = 0; i < shown; i++)
@@ -1089,6 +1110,12 @@ public partial class UniverseMapPanel
             }
 
             y += BlockGap;
+        }
+
+        DrawFlightPlanBlock(font, x, ref y, bottom);
+        if (HasFlightTarget())
+        {
+            DrawFlightButtons(font);
         }
 
         if (y + HeaderStep <= bottom)
@@ -1117,13 +1144,13 @@ public partial class UniverseMapPanel
             y += HeaderStep;
             int cap = section.Title switch
             {
-                "АТТРАКТОР" => 7,
-                "ДОСТУП" => 5,
-                "АНОМАЛИИ" => 4,
-                "КРЕАТИВ-ХАОС" => 4,
-                "РЕКОРДЫ" => 3,
-                "НАГРАДЫ" => 3,
-                _ => 4,
+                "АТТРАКТОР" => 6,
+                "ДОСТУП" => 4,
+                "АНОМАЛИИ" => 3,
+                "КРЕАТИВ-ХАОС" => 3,
+                "РЕКОРДЫ" => 2,
+                "НАГРАДЫ" => 2,
+                _ => 3,
             };
             int shown = Math.Min(cap, section.Lines.Count);
             for (int i = 0; i < shown; i++)
@@ -1138,6 +1165,89 @@ public partial class UniverseMapPanel
 
             y += BlockGap;
         }
+
+        DrawFlightPlanBlock(font, x, ref y, bottom);
+        DrawFlightButtons(font);
+    }
+
+    private void DrawFlightPlanBlock(Font font, float x, ref float y, float bottom)
+    {
+        if (y + HeaderStep > bottom)
+        {
+            return;
+        }
+
+        DrawString(font, new Vector2(x, y), "ПОЛЁТ", HorizontalAlignment.Left, -1f, SectionFontSize, Green);
+        y += HeaderStep;
+        TravelPlan? plan = EnsureFlightPlan(false);
+        if (plan is null)
+        {
+            if (y <= bottom)
+            {
+                DrawString(font, new Vector2(x, y), "выберите цель или Аттрактор", HorizontalAlignment.Left, -1f, BodyFontSize, TextDim);
+            }
+
+            return;
+        }
+
+        Color summaryColor = plan.IsFeasible ? ReachableColor : ErrorColor;
+        if (y <= bottom)
+        {
+            DrawString(font, new Vector2(x, y), FitText(font, NavigationText.PlanSummary(plan), InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, summaryColor);
+            y += LineStep;
+        }
+
+        if (plan.IsFeasible && plan.Steps.Count > 0 && y <= bottom)
+        {
+            TravelStep step = plan.Steps[0];
+            string stepLine = "шаг 1/" + plan.Steps.Count.ToString(CultureInfo.InvariantCulture) + ": " + step.Title;
+            DrawString(font, new Vector2(x, y), FitText(font, stepLine, InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, TextMain);
+            y += LineStep;
+        }
+        else if (!plan.IsFeasible && plan.DenialHint.Length > 0 && y <= bottom)
+        {
+            DrawString(font, new Vector2(x, y), FitText(font, plan.DenialHint, InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
+            y += LineStep;
+        }
+
+        if (_creativeMode && y <= bottom)
+        {
+            DrawString(font, new Vector2(x, y), FitText(font, "КРЕАТИВ: бесплатно и мгновенно", InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
+            y += LineStep;
+        }
+
+        y += BlockGap;
+    }
+
+    private void DrawFlightButtons(Font font)
+    {
+        Rect2 fly = FlyButtonRect(_creativeMode);
+        DrawRect(fly, new Color(0.02f, 0.11f, 0.08f, 0.96f));
+        DrawRect(fly, ReachableColor, false, 1.2f);
+        DrawString(
+            font,
+            new Vector2(fly.Position.X + 4f, fly.Position.Y + 14f),
+            FitText(font, "ЛЕТЕТЬ СЮДА  [Enter/X]", fly.Size.X - 8f, BodyFontSize),
+            HorizontalAlignment.Center,
+            fly.Size.X - 8f,
+            BodyFontSize,
+            ReachableColor);
+        if (!_creativeMode)
+        {
+            return;
+        }
+
+        Rect2 creative = CreativeButtonRect;
+        DrawRect(creative, new Color(0.12f, 0.09f, 0.02f, 0.96f));
+        DrawRect(creative, Yellow, false, 1.2f);
+        DrawString(
+            font,
+            new Vector2(creative.Position.X + 4f, creative.Position.Y + 14f),
+            FitText(font, "КРЕАТИВ: К ЦЕЛИ (бесплатно)", creative.Size.X - 8f, BodyFontSize),
+            HorizontalAlignment.Center,
+            creative.Size.X - 8f,
+            BodyFontSize,
+            Yellow);
     }
 
     private MapUxCardInput BuildCardInput(UniverseNode selected, MapUxRouteResult? route)
@@ -1508,12 +1618,13 @@ public partial class UniverseMapPanel
             "1–6 — уровень: вселенная … системы",
             "Tab / Y — слои и фильтры; [–] — нет данных",
             "1–9 в панели слоёв — быстрый выбор фильтра",
-            "Enter — прямой маршрут · R — +точка",
-            "Shift+R — убрать точку · C — очистить",
+            "Enter / X — ЛЕТЕТЬ СЮДА · T — план",
+            "R — +точка · Shift+R — убрать · C — очистить",
             "B — закладка · Shift+B — вид · L — подписи",
+            "I — посещённые места · M — метки мест",
             "/ — поиск: имя, id или «звезда:имя»",
             "F — фокус · Space — центр · X — тех",
-            "мышь: drag, колесо, 2×клик, ПКМ — назад",
+            "мышь: drag, колесо, 2×клик = лететь",
             "G — аттракторы −1…−256 · V — креатив-хаос",
             "Аттракторы: только уровень Архитектора",
         };
@@ -1739,6 +1850,19 @@ public partial class UniverseMapPanel
             if (_creativeMode)
             {
                 DrawArc(point, radius + 5.5f + (pulse * 2f), _animTime * 2.2f, (_animTime * 2.2f) + 2.8f, 10, WithAlpha(BlackHoleColor, 0.65f), 1.2f);
+            }
+
+            VisitedPlace? visitedAttractor = _showVisited ? FindVisitedAttractor(node.SignedIndex) : null;
+            if (visitedAttractor is not null)
+            {
+                var visitedPoint = point + new Vector2(-radius - 5f, radius + 5f);
+                DrawCircle(visitedPoint, 2.4f, MarkerOutline);
+                DrawCircle(visitedPoint, 1.6f, VisitedColor);
+                if (string.Equals(_visitedLedger?.ReturnPinId, visitedAttractor.Id, StringComparison.Ordinal))
+                {
+                    DrawArc(point, radius + 9f, 0f, Mathf.Tau, 20, ReturnPinColor, 1.4f);
+                    DrawDiamond(visitedPoint, 3.8f, ReturnPinColor, 1.2f);
+                }
             }
 
             if (selected)

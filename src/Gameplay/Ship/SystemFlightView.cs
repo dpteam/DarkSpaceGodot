@@ -243,6 +243,7 @@ public partial class SystemFlightView : Node3D
         Controls.Reset(InputContext.Flight);
         SetupM0Ui();
         SetupGuidanceUi();
+        SetupNavigationUi();
         SetupOnboardingUi();
         SetupShipInteriorUi();
 
@@ -1572,6 +1573,8 @@ public partial class SystemFlightView : Node3D
         UpdateHud(present, currentSnapshot, delta);
         UpdateCuriosities(present);
         UpdateGuidance(present, currentSnapshot);
+        UpdateNavigationOverlay(present, currentSnapshot);
+        UpdateVisitedPlaces(present, currentSnapshot);
         UpdateOnboarding(present, currentSnapshot);
         _landingOverlay.UpdateLanding(present, _model);
         UpdateFlightAudio(currentSnapshot, delta);
@@ -1579,7 +1582,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
-        || _universeMapOpen
+        || _universeMapOpen || _visitedPlacesOpen
         || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
@@ -1595,7 +1598,7 @@ public partial class SystemFlightView : Node3D
         AddOpenOverlay(HudOverlayKind.DisconnectModal, _crewOverlay is { DisconnectModalVisible: true });
         AddOpenOverlay(HudOverlayKind.Guide, _guideOpen);
         AddOpenOverlay(HudOverlayKind.SystemMap, _mapOpen);
-        AddOpenOverlay(HudOverlayKind.UniverseMap, _universeMapOpen);
+        AddOpenOverlay(HudOverlayKind.UniverseMap, _universeMapOpen || _visitedPlacesOpen);
         AddOpenOverlay(HudOverlayKind.Market, _marketOpen);
         AddOpenOverlay(HudOverlayKind.MissionBoard, _missionOpen);
         AddOpenOverlay(HudOverlayKind.Computer, _computerOpen);
@@ -2245,6 +2248,7 @@ public partial class SystemFlightView : Node3D
         _mapOverlay.Visible = false;
         _universeMapOpen = false;
         _universeMap?.Close();
+        CleanupNavigationOnLeave();
         _systemsHud.Visible = false;
         _warpEffects.Visible = false;
         if (_curiosityOverlay is not null)
@@ -2684,9 +2688,9 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
-        if (_universeMapOpen)
+        if (_universeMapOpen || _visitedPlacesOpen)
         {
-            // Карта мироздания сама читает ввод и просит закрыться сигналом CloseRequested.
+            // Карта мироздания/посещённые места сами читают ввод и просят закрыться событием/сигналом.
             return;
         }
 
@@ -3183,7 +3187,7 @@ public partial class SystemFlightView : Node3D
 
         _universeMapOpen = true;
         _mapOverlay.Visible = false;
-        _universeMap.Open(GameContext.GetOrCreate().WorldSeed, _galaxyIndex, _systemIndex);
+        OpenUniverseMapWithContext();
         _hudLayer.MoveChild(_universeMap, _hudLayer.GetChildCount() - 1);
         AudioDirector.PlayUi(UiCue.PanelOpen);
         return true;
