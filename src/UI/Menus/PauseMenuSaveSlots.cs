@@ -40,7 +40,7 @@ public enum SaveSlotsMode
 /// мышь и тап по строке (в т.ч. тач). Перезапись ручного слота и загрузка требуют подтверждения.
 /// </para>
 /// </remarks>
-public partial class SaveSlotsPanel : Control
+public partial class SaveSlotsPanel : Control, IUiHandTarget
 {
     private const float PanelWidth = 560f;
     private const float HeaderHeight = 66f;
@@ -904,6 +904,23 @@ public partial class SaveSlotsPanel : Control
         float left = box.Position.X + ((box.Size.X - totalWidth) * 0.5f);
         float top = box.Position.Y + box.Size.Y - 40f;
         return new Rect2(yes ? left : left + 136f + 16f, top, 136f, 26f);
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible || _busy)
+        {
+            return false;
+        }
+
+        if (_confirming)
+        {
+            return GetConfirmRect(true).Grow(4f).HasPoint(localPosition)
+                || GetConfirmRect(false).Grow(4f).HasPoint(localPosition);
+        }
+
+        return HitTestRow(localPosition) >= 0;
     }
 
     private int HitTestRow(Vector2 position)

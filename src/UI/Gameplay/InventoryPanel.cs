@@ -14,7 +14,7 @@ namespace DarkSpace.UI.Gameplay;
 /// Инвентарь вылазки. Выбор ячеек и вкладок локальный, предметы, экипировка и результат
 /// любого действия приходят только со следующим снимком симуляции.
 /// </summary>
-public partial class InventoryPanel : Control
+public partial class InventoryPanel : Control, IUiHandTarget
 {
     private enum Page { Backpack, Hold, Workshop }
 
@@ -227,6 +227,63 @@ public partial class InventoryPanel : Control
             bool vertical = Math.Abs(stick.Y) > Math.Abs(stick.X);
             MoveSelection(vertical ? 0 : Math.Sign(stick.X), vertical ? Math.Sign(stick.Y) : 0);
         }
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!IsOpen || !Visible)
+        {
+            return false;
+        }
+
+        // Выбор вкладки, слота и быстрого слота доступен всегда — это просмотр.
+        if (CloseRect.HasPoint(localPosition))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < TabTitles.Length; i++)
+        {
+            if (TabRect(i).HasPoint(localPosition))
+            {
+                return true;
+            }
+        }
+
+        for (int i = FirstVisible; i < EndVisible; i++)
+        {
+            if (SlotRect(i).HasPoint(localPosition))
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < QuickCount; i++)
+        {
+            if (QuickRect(i).HasPoint(localPosition))
+            {
+                return true;
+            }
+        }
+
+        if (!CanOperate)
+        {
+            // Посадка/взлёт: действия недоступны, кнопки рисуются как disabled — стрелка.
+            return false;
+        }
+
+        if (PrimaryRect.HasPoint(localPosition)
+            || SecondaryRect.HasPoint(localPosition)
+            || QuantityRect.HasPoint(localPosition))
+        {
+            return true;
+        }
+
+        return SaleRect.HasPoint(localPosition)
+            && Selected >= 0 && Selected < CurrentContainer.Slots.Count
+            && Stack is { } stack
+            && ItemDefs.GetById(stack.ItemId).Kind == InventoryItemKind.Resource;
     }
 
     private void Click(Vector2 point)

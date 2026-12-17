@@ -6,6 +6,7 @@ using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Economy;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -58,7 +59,7 @@ public enum MarketSortMode
 /// видом полёта (<c>SystemFlightView</c>), который владеет командами ядра.
 /// </para>
 /// </remarks>
-public partial class MarketPanel : Control
+public partial class MarketPanel : Control, IUiHandTarget
 {
     /// <summary>Количество вариантов в селекторе количества (x1 / x10 / макс).</summary>
     public const int QuantityPresetCount = 3;
@@ -301,27 +302,13 @@ public partial class MarketPanel : Control
 
     private void SelectByPointer(SimulationSnapshot snapshot, Vector2 position)
     {
+        int index = HitTestRow(snapshot, position);
+        if (index < 0)
+        {
+            return;
+        }
+
         List<CommodityQuote> visible = BuildVisible(snapshot);
-        if (visible.Count == 0)
-        {
-            return;
-        }
-
-        float x = PanelX;
-        float y = PanelY;
-        float rowBaseline = y + RowStartOffset;
-        float hitTop = rowBaseline - 13f;
-        if (position.X < x + 8f || position.X > x + PanelW - 8f || position.Y < hitTop)
-        {
-            return;
-        }
-
-        int index = (int)MathF.Floor((position.Y - hitTop) / RowHeight);
-        if (index < 0 || index >= visible.Count)
-        {
-            return;
-        }
-
         int commodityId = visible[index].CommodityId;
         if (commodityId == Selected)
         {
@@ -330,6 +317,37 @@ public partial class MarketPanel : Control
 
         Selected = commodityId;
         QuantityPresetIndex = QuantityPresetOne;
+    }
+
+    /// <summary>Возвращает индекс строки товара под указателем или −1.</summary>
+    private int HitTestRow(SimulationSnapshot snapshot, Vector2 position)
+    {
+        List<CommodityQuote> visible = BuildVisible(snapshot);
+        if (visible.Count == 0)
+        {
+            return -1;
+        }
+
+        float hitTop = PanelY + RowStartOffset - 13f;
+        if (position.X < PanelX + 8f || position.X > PanelX + PanelW - 8f || position.Y < hitTop)
+        {
+            return -1;
+        }
+
+        int index = (int)MathF.Floor((position.Y - hitTop) / RowHeight);
+        return index >= 0 && index < visible.Count ? index : -1;
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!Visible || Snapshot is not { } snapshot)
+        {
+            return false;
+        }
+
+        // Кликабельны только строки товаров: шапка, футер и подсказки — стрелка.
+        return HitTestRow(snapshot, localPosition) >= 0;
     }
 
     /// <inheritdoc />

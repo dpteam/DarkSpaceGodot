@@ -26,7 +26,7 @@ namespace DarkSpace.UI.Menus;
 /// <see cref="CloseRequested"/>.
 /// </para>
 /// </remarks>
-public partial class WhatsNewPanel : Control
+public partial class WhatsNewPanel : Control, IUiHandTarget
 {
     /// <summary>Пользователь запросил закрыть панель (кнопка мышью, правый клик).</summary>
     [Signal]
@@ -406,6 +406,19 @@ public partial class WhatsNewPanel : Control
     {
         Rect2 rect = GetCloseButtonRect(GetPanelRect());
         return touch ? rect.ExpandToTouch().HasPoint(position) : rect.Grow(4f).HasPoint(position);
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        // «×» и полоса прокрутки (тянуть бегунок или кликнуть по треку) — остальное текст.
+        return IsOnCloseButton(localPosition, touch: false)
+            || (_maxScrollPx > 0 && IsOnScrollBarZone(localPosition, touch: false));
     }
 
     /// <inheritdoc />

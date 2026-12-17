@@ -27,7 +27,7 @@ namespace DarkSpace.UI.Gameplay;
 /// награду, <c>Esc/B/ПКМ</c> — закрыть. Мышь и касания работают наведением/кликом и прокруткой.
 /// </para>
 /// </remarks>
-public partial class AchievementPanel : Control
+public partial class AchievementPanel : Control, IUiHandTarget
 {
     private const float PanelMaxWidth = 612f;
     private const float PanelMaxHeight = 460f;
@@ -956,6 +956,20 @@ public partial class AchievementPanel : Control
         }
 
         QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!Visible)
+        {
+            return false;
+        }
+
+        // UpdateHover — та же синхронизация, что и по движению мыши: вкладки, строка,
+        // «×» и сброс подсвечиваются ровно тогда, когда по ним можно кликнуть.
+        UpdateHover(localPosition);
+        return _hoveredClose || _hoveredReset || _hoveredRow >= 0 || _hoveredTab >= 0;
     }
 
     private int HitTestRow(Vector2 position)

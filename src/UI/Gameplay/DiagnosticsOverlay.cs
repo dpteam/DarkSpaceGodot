@@ -30,7 +30,7 @@ namespace DarkSpace.UI.Gameplay;
 /// процедурно в <see cref="_Draw"/> шрифтом <see cref="ThemeDB.FallbackFont"/>.
 /// </para>
 /// </remarks>
-public partial class DiagnosticsOverlay : Control
+public partial class DiagnosticsOverlay : Control, IUiHandTarget
 {
     /// <summary>Слой CanvasLayer: выше игровых HUD (1..40) и портала (90), ниже PS1 (100).</summary>
     public const int LayerIndex = 92;
@@ -797,6 +797,44 @@ public partial class DiagnosticsOverlay : Control
     private static Rect2 SearchRect() => new(162f, 62f, 470f, 16f);
 
     private static Rect2 ButtonRect(int index) => new(8f + (index * 124f), 426f, 122f, 18f);
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible)
+        {
+            return false;
+        }
+
+        if (localPosition.Y >= ListTop && localPosition.Y < ListTop + ListHeight
+            && localPosition.X >= ListLeft && localPosition.X < ListLeft + ListWidth)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < CategoryOrder.Length; i++)
+        {
+            if (TabRect(i).HasPoint(localPosition))
+            {
+                return true;
+            }
+        }
+
+        if (LevelRect().HasPoint(localPosition) || SearchRect().HasPoint(localPosition))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            if (ButtonRect(i).HasPoint(localPosition))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <inheritdoc />
     public override void _Draw()

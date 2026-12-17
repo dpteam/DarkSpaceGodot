@@ -38,7 +38,7 @@ namespace DarkSpace.UI.Menus;
 /// только подготовка и прогноз. Команда прыжка — отдельная фаза интеграции.
 /// </para>
 /// </remarks>
-public partial class UniverseMapPanel : Control
+public partial class UniverseMapPanel : Control, IUiHandTarget
 {
     /// <summary>Хост просит закрыть панель (Esc, кнопка «назад», отпускание вне карты).</summary>
     [Signal]
@@ -1604,6 +1604,30 @@ public partial class UniverseMapPanel : Control
             -1f,
             ChipFontSize,
             TextMain);
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_open || !Visible || _nav is null)
+        {
+            return false;
+        }
+
+        if (ZoomInButtonRect.HasPoint(localPosition) || ZoomOutButtonRect.HasPoint(localPosition)
+            || LayersButtonRect.HasPoint(localPosition) || BackButtonRect.HasPoint(localPosition))
+        {
+            return true;
+        }
+
+        // Режим слоёв и пустое место карты не выбирают узел: там остаётся стрелка.
+        if (_layerMode || !MapRect.HasPoint(localPosition))
+        {
+            return false;
+        }
+
+        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
+        return _nav.HitTestAt(localPosition.X, localPosition.Y, frame) is not null;
     }
 
     private void DrawMapButton(Font font, Rect2 rect, string label)

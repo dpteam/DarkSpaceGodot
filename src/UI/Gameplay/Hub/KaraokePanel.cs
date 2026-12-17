@@ -73,7 +73,7 @@ public enum KaraokePanelMode
 /// Записи сессии (лучший счёт по песне) живут только в памяти панели.
 /// </para>
 /// </remarks>
-public partial class KaraokePanel : Control
+public partial class KaraokePanel : Control, IUiHandTarget
 {
     private const double MaxProcessDeltaSeconds = 0.25;
     private const float StickPressThreshold = 0.5f;
@@ -878,6 +878,26 @@ public partial class KaraokePanel : Control
         }
 
         QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!_isOpen || !Visible || _mode == KaraokePanelMode.Playing)
+        {
+            return false;
+        }
+
+        Vector2 position = PointerGestureTracker.ToLocal(this, localPosition);
+        for (int i = 0; i < _clickTargets.Count; i++)
+        {
+            if (_clickTargets[i].Rect.HasPoint(position))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void ClickAt(Vector2 position)
