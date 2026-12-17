@@ -585,6 +585,26 @@ public partial class SystemFlightView : Node3D
 
             _netSynced = true;
         }
+        else if (snapshot.GalaxyIndex != _galaxyIndex || snapshot.SystemIndex != _systemIndex)
+        {
+            // Хост перевёл мир в другую систему (креативный переход/смена на месте): клиент
+            // пересобирает визуал в той же сцене, без загрузочного экрана и смены сцены.
+            if (RebuildSystemInPlace(snapshot.GalaxyIndex, snapshot.SystemIndex, out string error))
+            {
+                _netTimeline = new NetworkSnapshotTimeline();
+                _prevSnapshot = snapshot;
+                _currSnapshot = snapshot;
+                _lastPresentSnapshot = snapshot;
+                _netTimeline.Add(snapshot, _netClock);
+                UpdateVisitedPlaces(snapshot, snapshot);
+            }
+            else
+            {
+                Log.Warning("SystemFlightView", $"Клиент не смог перестроить систему {snapshot.GalaxyIndex}:{snapshot.SystemIndex}: {error}");
+            }
+
+            return;
+        }
 
         _netTimeline.Add(snapshot, _netClock);
         _currSnapshot = snapshot;
@@ -699,6 +719,8 @@ public partial class SystemFlightView : Node3D
             _hudLayer.AddChild(_universeMap);
             _universeMap.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             _universeMap.CloseRequested += OnUniverseMapCloseRequested;
+            // Подписка на заказы «ЛЕТЕТЬ СЮДА»/«КРЕАТИВ: К ЦЕЛИ»/«ПОСЕЩЁННЫЕ МЕСТА» сразу после создания панели.
+            WireUniverseMapEvents();
         }
 
         // Пауза — верхний слой HUD: при открытии переставляется последней, чтобы быть выше экипажа/чата.
@@ -814,6 +836,16 @@ public partial class SystemFlightView : Node3D
 
     private void BuildScene()
     {
+        BuildSpaceEnvironment();
+        BuildSystemVisuals();
+    }
+
+    /// <summary>
+    /// Создаёт общее для всего мира окружение полёта (процедурное небо и WorldEnvironment).
+    /// Переживает смену звёздной системы на месте: небо зависит от сида мира, а не от системы.
+    /// </summary>
+    private void BuildSpaceEnvironment()
+    {
         // Процедурное небо: звёзды и галактическая полоса считаются из сида мира,
         // поэтому фон детерминирован и не требует текстур/скайбоксов.
         // В вакууме полярного сияния не бывает: полёт всегда использует space_sky (aurora_sky
@@ -850,7 +882,15 @@ public partial class SystemFlightView : Node3D
         _flightEnvironment = new WorldEnvironment { Name = "Environment", Environment = environment };
         AddChild(_flightEnvironment);
         StoreFlightSpaceEnvironment(environment);
+    }
 
+    /// <summary>
+    /// Строит зависящие от текущей системы визуальные узлы: звезду с короной и светом,
+    /// планеты с атмосферами, грозовые слои, станцию и камеру. Вызывается из <see cref="BuildScene"/>
+    /// и из <see cref="RebuildSystemInPlace"/> после замены <see cref="_model"/>.
+    /// </summary>
+    private void BuildSystemVisuals()
+    {
         (Color starColor, float energy) = PlanetVisuals.Star(_model.System.Star);
 
         // Звезда: лимб-затемнение и грануляция вместо плоского залитого круга.

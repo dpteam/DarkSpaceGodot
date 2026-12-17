@@ -65,12 +65,16 @@ public sealed class GameServer
     public ExpeditionSaveState CaptureExpeditionSave() => _simulation.CaptureExpeditionSave();
 
     /// <summary>
-    /// Перемещает авторитарную симуляцию сервера в заданную систему галактики.
+    /// Перемещает авторитарную симуляцию сервера в заданную систему галактики и сразу рассылает
+    /// подключённым игрокам новый снимок (без дополнительного шага симуляции).
     /// </summary>
     /// <param name="galaxyIndex">Индекс галактики.</param>
     /// <param name="systemIndex">Индекс системы.</param>
     public void SetCurrentSystem(int galaxyIndex, int systemIndex)
-        => _simulation.SetCurrentSystem(galaxyIndex, systemIndex);
+    {
+        _simulation.SetCurrentSystem(galaxyIndex, systemIndex);
+        BroadcastSnapshot();
+    }
 
     /// <summary>Текущий снимок состояния мира.</summary>
     public SimulationSnapshot CurrentSnapshot => _simulation.CaptureSnapshot();

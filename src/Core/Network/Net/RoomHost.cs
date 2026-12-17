@@ -729,7 +729,10 @@ public sealed class RoomHost : IDisposable
         }
     }
 
-    /// <summary>Перемещает симуляцию хоста в систему (доступно после старта).</summary>
+    /// <summary>
+    /// Перемещает симуляцию хоста в систему (доступно после старта), сразу обновляет последний
+    /// снимок хоста и рассылает его клиентам без дополнительного шага симуляции.
+    /// </summary>
     /// <param name="galaxyIndex">Индекс галактики.</param>
     /// <param name="systemIndex">Индекс системы.</param>
     /// <exception cref="InvalidOperationException">Игра ещё не запущена.</exception>
@@ -743,6 +746,8 @@ public sealed class RoomHost : IDisposable
             }
 
             _simulation.SetCurrentSystem(galaxyIndex, systemIndex);
+            _latestSnapshot = _simulation.CaptureSnapshot();
+            BroadcastSnapshotLocked(_latestSnapshot);
         }
     }
 
