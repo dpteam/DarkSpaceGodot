@@ -21,7 +21,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **5268 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **5398 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -38,6 +38,42 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Тест голоса «ЗАБОЛТАЙ» / «ЗАТКНИСЬ» — 2026-12-17
+
+- **`209992e`:** `src/Core/Audio/Tts/VoiceChatter.cs` — детерминированный поток реплик
+  (`VoiceChatterStream`): фразы-заполнители, фразы Маркова (`MarkovLexicon`), случайные наборы
+  игровых слов сессии; до 72 символов, паузы 0,35–0,85 с. `src/Gameplay/Audio/TtsChatterBox.cs` —
+  тестовый «болтун» с собственным `TtsService` для меню/паузы: громкость 60% от настроек голоса,
+  меняет голос на лету при смене режима/языка/голоса, после остановки возвращает громкость шины
+  `Voice`; `TtsService.IsSpeaking`/`StopSpeech`. UI: кнопка `ChatterButton` на вкладке «ГОЛОС»
+  (надпись «ЗАБОЛТАЙ» ↔ «ЗАТКНИСЬ»), подсказка «Болтаю: …», остановка при смене вкладки/закрытии/
+  открытии расширенной панели; 10 тестов `VoiceChatterTests`; `docs/tts-integration.md` §4.2.
+
+#### Юзабилити и онбординг Phase 1 — 2026-12-17
+
+- **`ef6b1d0`:** `src/Core/Onboarding/**` — `AssistProfile` (Новичок/Стандарт/Ветеран),
+  `OnboardingState` JSON schema 1 (`user://onboarding.json`), `NextStepAdvisor` (шаги меню/станции/
+  полёта/поверхности), `MovementAssistRules` (сближение/посадка/наведение/бег/StuckDetector),
+  `GameplayHintDirector`, `QuickHelpCatalog` (19 статей), `ContextualPromptCatalog` (16 подсказок);
+  UI `OnboardingOverlay` (карточка «Что дальше?»/панель помощи `F2`), `OnboardingStore`,
+  `SystemFlightView.Onboarding.cs`, `HubOnboardingCompanion` (готов к подключению в хаб),
+  `InputAction.OnboardingHelp` (`F2`); 52 теста `OnboardingTests`; `docs/usability-phase1.md`.
+  Подключение компаньона в хаб/меню и применение ассистов в представлении — Phase 2.
+
+#### Создание персонажа / меню старта Phase 1 — 2026-12-17
+
+- **`cfc6eb4`:** `src/Core/CharacterCreation/**` — `CharacterCreationCatalog` (13 профессий из
+  `ProfessionCatalog` с ролями/глифами/рекомендациями/стартовыми перками/рецептами/наборами),
+  `NewGameSetup`/`NewGameSummary` (ник, профессия, режим `Default`/`Creative`, `PlannedDifficulty`),
+  `NicknameRules` (тримминг/лимит 20/«Пилот»; DartPower → подсказка Механик/Повар без автовыбора),
+  `NewGameModeCatalog`, `DifficultyCatalog` (Story/Easy/Normal/Hard/Survival — «в планах»,
+  `IsImplemented=false`), JSON schema 1/миграция schema 0, `CharacterSetupFileStore`,
+  `CharacterCreationService.BuildStartPlan` (профессия + `SandboxSessionState`); UI
+  `NewGameSetupPanel` (PS1 640×480, секции Профессия/Режим/Ник/Бонус/Внешность/Сложность-тизер/
+  сводка/Начать), `CharacterSetupStore`; интеграция `MainMenu` («Новая игра» открывает настройку),
+  `GameContext.StartNewWithSetup`, `GameSession.Setup/StartPlan`; 68 тестов; `docs/character-creation-phase1.md`.
+  Реальные эффекты сложности, выдача бонусного набора в инвентарь и полная песочница — следующие фазы.
 
 #### Расширенные настройки TTS — 2026-12-17
 
