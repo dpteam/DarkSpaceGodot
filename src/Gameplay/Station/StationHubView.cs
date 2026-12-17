@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Station.Mega;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Guide;
@@ -75,6 +76,11 @@ public partial class StationHubView : Node3D
 
     /// <summary>Текст верхней подсказки управления.</summary>
     public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Esc — меню";
+
+    /// <summary>Видимая подсказка открытия процедурной карты станции в хабе.</summary>
+    public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
+
+    private StationMegaSummary? _megaStation;
 
     private const float MaxFrameDelta = 0.1f;
     private const int BoardJokeCount = 4;
@@ -275,6 +281,47 @@ public partial class StationHubView : Node3D
     /// <summary>Все интерактивные точки станции (стабильные id, подписи, NPC-каталог).</summary>
     public IReadOnlyList<HubInteractable> Interactables => _interactables;
 
+    /// <summary>Сводка процедурной мега-станции (идентичность, тир, размеры, службы, тайны) или <see langword="null"/>.</summary>
+    public StationMegaSummary? MegaStation => _megaStation;
+
+    /// <summary>Задана ли сводка мега-станции для хаба.</summary>
+    public bool HasMegaStationProfile => _megaStation is not null;
+
+    /// <summary>Отображаемое название станции: процедурное имя мега-плана или legacy-имя хаба.</summary>
+    public string DisplayStationName => _megaStation?.Name ?? _stationName;
+
+    /// <summary>Число палуб мега-станции (0, если сводка ещё не задана).</summary>
+    public int MegaDeckCount => _megaStation?.DeckCount ?? 0;
+
+    /// <summary>Число комнат мега-станции (0, если сводка ещё не задана).</summary>
+    public int MegaRoomCount => _megaStation?.RoomCount ?? 0;
+
+    /// <summary>Число различных служб мега-станции (0, если сводка ещё не задана).</summary>
+    public int MegaServiceCount => _megaStation?.ServiceCount ?? 0;
+
+    /// <summary>Число тайн мега-станции (0, если сводка ещё не задана).</summary>
+    public int MegaSecretCount => _megaStation?.SecretCount ?? 0;
+
+    /// <summary>
+    /// Задаёт сводку процедурной мега-станции для HUD/карточки хаба и обновляет заголовок станции.
+    /// Не меняет 3D-сцену, не переключает сцены и не трогает состояние мира.
+    /// </summary>
+    /// <param name="summary">Сводка мега-плана или <see langword="null"/> — вернуть legacy-название.</param>
+    public void SetMegaStationProfile(StationMegaSummary? summary)
+    {
+        if (ReferenceEquals(_megaStation, summary))
+        {
+            return;
+        }
+
+        _megaStation = summary;
+        if (_hud != null)
+        {
+            _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
+            _hud.QueueRedraw();
+        }
+    }
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -388,6 +435,24 @@ public partial class StationHubView : Node3D
         ClearRemotePlayers();
         _startedOnce = true;
         _livingStation = null;
+        try
+        {
+            // Стартовая/текущая станция всегда получает детерминированный крупный мега-план
+            // (Grand/Megastructure); контроллер хаба затем передаёт ту же сводку и открывает карту.
+            int megaSystem = Math.Clamp(_fanSystemIndex, 0, MegaStationGenerator.MaxSystemIndexExclusive - 1);
+            MegaStationPlan megaPlan = StationMegaIntegration.ResolveStartingPlan(
+                worldSeed,
+                megaSystem,
+                StationMegaIntegration.StartingStationIndex,
+                StationMegaIntegration.ConfigFor(PlatformProfile.LowSpec));
+            _megaStation = StationMegaIntegration.BuildSummary(megaPlan);
+        }
+        catch (Exception ex)
+        {
+            _megaStation = null;
+            Log.Warning("StationHub", $"Не удалось построить мега-план станции: {ex.Message}");
+        }
+
         _currentInteractable = null;
         _currentPrompt = string.Empty;
         _promptBlend = 0.0f;
@@ -405,7 +470,7 @@ public partial class StationHubView : Node3D
         SetStageVisible(hub: true, launch: false);
         _hudLayer.Visible = true;
         _hud.Mode = HubHudOverlay.HudMode.Roam;
-        _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
+        _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
         _hud.HintText = Controls.StationHint();
@@ -964,7 +1029,7 @@ public partial class StationHubView : Node3D
         _hud.OverlayAlpha = fade * fade;
 
         _hud.Mode = HubHudOverlay.HudMode.Roam;
-        _hud.StationCaption = $"СТАНЦИЯ «{_stationName}»";
+        _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
         _hud.HintText = Controls.StationHint();

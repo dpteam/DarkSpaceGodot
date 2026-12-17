@@ -74,6 +74,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     private int _hoverDeckIndex = -1;
     private StationServiceKind? _filter;
     private string _statusLine = string.Empty;
+    private int _serviceCount;
     private ulong _openedFrame;
     private readonly List<int> _route = new();
     private readonly HashSet<int> _routeRooms = new();
@@ -156,6 +157,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _state.MarkRoomVisited(_playerRoomId);
         _filter = null;
         _statusLine = string.Empty;
+        _serviceCount = CountServices(plan);
         _selectedDeckIndex = plan.Rooms[_playerRoomId].DeckIndex;
         if (!IsDeckRevealed(_selectedDeckIndex))
         {
@@ -384,6 +386,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         switch (key)
         {
             case Key.Escape:
+            case Key.M:
                 Close();
                 return;
             case Key.Up:
@@ -431,6 +434,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         if (!_isOpen)
         {
             _touch.Reset();
+            PollGamepadShortcut();
             return;
         }
 
@@ -563,7 +567,12 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         if (@event is InputEventKey { Pressed: true } key && !key.Echo)
         {
             Key code = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
-            if (code != Key.Escape)
+            if (code == Key.M)
+            {
+                // Повторное M закрывает карту (как и подсказка в шапке «M / Esc — закрыть»).
+                Close();
+            }
+            else if (code != Key.Escape)
             {
                 // Esc закрывается в _Process через Controls.PressedOnce(UiBack): так хаб успевает
                 // обработать кадр ещё заблокированным и не получает Esc как паузу/выход.
@@ -588,6 +597,65 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     };
 
     private void ConsumeInput() => GetViewport()?.SetInputAsHandled();
+
+    /// <summary>
+    /// Открытие карты с геймпада (D-pad вправо / MapToggle): клавиша M обрабатывается в <see cref="_Input"/>,
+    /// а геймпад приходит через действия <c>Controls</c>.
+    /// </summary>
+    private void PollGamepadShortcut()
+    {
+        if (!HandleShortcut || ShortcutPlan is null || !IsInsideTree())
+        {
+            return;
+        }
+
+        if (Controls.LastDevice == InputDeviceKind.KeyboardMouse)
+        {
+            return;
+        }
+
+        if (!Controls.PressedOnce(InputAction.MapToggle))
+        {
+            return;
+        }
+
+        if (CanOpenShortcut is not null && !CanOpenShortcut())
+        {
+            return;
+        }
+
+        Controls.Consume(InputAction.MapToggle);
+        Open(ShortcutPlan, ShortcutState, PlayerRoomProvider?.Invoke() ?? -1);
+        GetViewport()?.SetInputAsHandled();
+    }
+
+    private static int CountServices(MegaStationPlan plan)
+    {
+        var services = new HashSet<StationServiceKind>();
+        for (int i = 0; i < plan.Rooms.Count; i++)
+        {
+            StationRoom room = plan.Rooms[i];
+            if (room.IsSecret)
+            {
+                continue;
+            }
+
+            if (room.Service.HasValue)
+            {
+                services.Add(room.Service.Value);
+            }
+
+            if (room.Services is not null)
+            {
+                for (int s = 0; s < room.Services.Count; s++)
+                {
+                    services.Add(room.Services[s]);
+                }
+            }
+        }
+
+        return services.Count;
+    }
 
     private void HandleClick(Vector2 local)
     {
@@ -1039,7 +1107,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             StationHubUiTheme.TextDim);
 
         int secretRooms = _plan.SecretRoomCount;
-        string info = $"{_plan.StationTypeName} · {TierTitle(_plan.Tier)} · палуб {_plan.Decks.Count} · комнат {_plan.Rooms.Count} (скрытых {secretRooms}) · тайн {_plan.Secrets.Count} · {_plan.ReligionName}";
+        string info = $"{_plan.StationTypeName} · {TierTitle(_plan.Tier)} · палуб {_plan.Decks.Count} · комнат {_plan.Rooms.Count} (скрытых {secretRooms}) · служб {_serviceCount} · тайн {_plan.Secrets.Count} · население {_plan.Population} · {_plan.ReligionName}";
         info = StationHubUiTheme.FitSingleLine(font, info, PanelW - 22f, HeaderFont);
         DrawString(font, new Vector2(PanelX + 9f, PanelY + 35f), info, HorizontalAlignment.Left, -1f, HeaderFont, StationHubUiTheme.Cyan);
     }
@@ -1248,6 +1316,12 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             {
                 DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y - 2f), "ЛФ", HorizontalAlignment.Right, rect.Size.X - 2f, 7, StationHubUiTheme.Cyan);
             }
+
+            // Маркер узла-якоря текущего 3D-хаба (комната, в которую ведёт зона хаба).
+            if (room.IsHubAnchor && room.HubRoomId.Length > 0 && rect.Size.X >= 16f && rect.Size.Y >= 12f)
+            {
+                DrawCircle(rect.Position + new Vector2(rect.Size.X - 4f, 4f), 2.0f, StationHubUiTheme.Cyan);
+            }
         }
     }
 
@@ -1294,6 +1368,13 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         string codeLine = $"{room.Code} · палуба {deck?.Code ?? "?"}{badge}";
         DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, codeLine, width, SmallFont), HorizontalAlignment.Left, width, SmallFont, room.IsSecret ? Violet : StationHubUiTheme.Cyan);
         y += 13f;
+
+        if (room.IsHubAnchor && !string.IsNullOrEmpty(room.HubRoomId))
+        {
+            string anchorLine = "УЗЕЛ ХАБА: " + room.HubRoomId;
+            DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, anchorLine, width, SmallFont), HorizontalAlignment.Left, width, SmallFont, StationHubUiTheme.Green);
+            y += 11f;
+        }
 
         string services = room.Service.HasValue ? ServiceTitle(room.Service.Value) : "нет службы";
         DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, "СЛУЖБА: " + services, width, InfoFont), HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.Yellow);
@@ -1428,6 +1509,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         DrawLegendItem(font, ref x, y, "служба", StationHubUiTheme.Cyan);
         DrawLegendItem(font, ref x, y, "???", StationHubUiTheme.TextDim);
         DrawLegendItem(font, ref x, y, "тайна", Violet);
+        DrawLegendItem(font, ref x, y, "узел хаба", StationHubUiTheme.Cyan);
 
         Rect2 filterRect = FilterButtonRect();
         DrawRect(filterRect, StationHubUiTheme.CardBg);
@@ -1621,11 +1703,5 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _ => service.ToString(),
     };
 
-    private static string TierTitle(MegaStationTier tier) => tier switch
-    {
-        MegaStationTier.Outpost => "аванпост",
-        MegaStationTier.Standard => "стандартная",
-        MegaStationTier.Grand => "крупная",
-        _ => "мегаструктура",
-    };
+    private static string TierTitle(MegaStationTier tier) => StationMegaIntegration.TierTitle(tier);
 }

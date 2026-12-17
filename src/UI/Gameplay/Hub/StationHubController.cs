@@ -50,6 +50,9 @@ public sealed class StationHubController
     /// <summary>Слой CanvasLayer для панелей UI хаба (выше HUD хаба E1 = 10).</summary>
     public const int UiCanvasLayer = 20;
 
+    /// <summary>Видимая подсказка открытия процедурной карты станции в карточке хаба.</summary>
+    public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
+
     private static readonly double FuelBarCapacity = ShipPhysicsProfile.Default.FuelMass;
 
     private readonly StationHubView _hub;
@@ -81,6 +84,10 @@ public sealed class StationHubController
     private readonly StationMegaMapPanel _megaMap;
     private readonly MegaStationPlan _megaPlan;
     private readonly MegaStationState _megaState;
+    private readonly MegaStationHubPlan _megaHubPlan;
+    private readonly StationMegaSummary _megaSummary;
+    private readonly string _megaStationLine;
+    private readonly string _megaStationDetail;
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
@@ -225,9 +232,20 @@ public sealed class StationHubController
         _saveSlots.SlotActivated += OnSaveSlotActivated;
         _saveSlots.CloseRequested += OnSavePanelCloseRequested;
 
-        // Карта мега-станции по сиду локации: генерируется один раз на сессию хаба и открывается клавишей M.
-        _megaPlan = MegaStationPlanCache.GetOrGenerate(_worldSeed, 0, _systemIndex, 0);
+        // Карта мега-станции по сиду локации: стартовая/текущая станция всегда получает
+        // детерминированный крупный план (Grand/Megastructure), генерируется один раз на сессию
+        // хаба (с кэшем) и открывается клавишей M / D-pad вправо.
+        int megaSystemIndex = Math.Clamp(_systemIndex, 0, MegaStationGenerator.MaxSystemIndexExclusive - 1);
+        _megaPlan = StationMegaIntegration.ResolveStartingPlan(
+            _worldSeed,
+            megaSystemIndex,
+            StationMegaIntegration.StartingStationIndex,
+            StationMegaIntegration.ConfigFor(PlatformProfile.LowSpec));
         _megaState = MegaStationState.Create(_megaPlan);
+        _megaHubPlan = MegaStationHubAdapter.Build(_megaPlan);
+        _megaSummary = StationMegaIntegration.BuildSummary(_megaPlan, _megaHubPlan);
+        _megaStationLine = $"СТАНЦИЯ «{_megaSummary.Name}» · {_megaSummary.TierTitle.ToUpperInvariant()} · нас. {_megaSummary.Population}";
+        _megaStationDetail = $"палуб {_megaSummary.DeckCount} · комнат {_megaSummary.RoomCount} · служб {_megaSummary.ServiceCount} · тайн {_megaSummary.SecretCount} · якорей {_megaSummary.AnchorSlotCount}";
         _megaMap = new StationMegaMapPanel
         {
             Name = "HubMegaMap",
@@ -235,7 +253,7 @@ public sealed class StationHubController
             ShortcutState = _megaState,
             HandleShortcut = true,
             PlayerRoomProvider = ResolveMegaPlayerRoom,
-            CanOpenShortcut = () => _hub.IsPlaying && !_hub.IsInputBlocked && !_hub.IsLaunching,
+            CanOpenShortcut = CanOpenMegaMapShortcut,
         };
         _uiLayer.AddChild(_megaMap);
         _megaMap.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
@@ -319,6 +337,65 @@ public sealed class StationHubController
         return living;
     }
 
+    /// <summary>Процедурный мега-план текущей станции (стартовая станция — тир Grand/Megastructure).</summary>
+    public MegaStationPlan MegaPlan => _megaPlan;
+
+    /// <summary>Состояние исследования мега-плана (известные комнаты, тайны, награды).</summary>
+    public MegaStationState MegaState => _megaState;
+
+    /// <summary>План привязки мега-станции к зонам и якорям текущего 3D-хаба.</summary>
+    public MegaStationHubPlan MegaHubPlan => _megaHubPlan;
+
+    /// <summary>Сводка мега-станции для HUD/карточки хаба.</summary>
+    public StationMegaSummary MegaSummary => _megaSummary;
+
+    /// <summary>Открыта ли процедурная карта станции.</summary>
+    public bool IsMegaMapOpen => _megaMap.IsOpen;
+
+    /// <summary>Строка идентичности станции в карточке хаба (название, тир, население).</summary>
+    public string MegaStationLine => _megaStationLine;
+
+    /// <summary>Строка параметров станции в карточке хаба (палубы, комнаты, службы, тайны, якоря).</summary>
+    public string MegaStationDetail => _megaStationDetail;
+
+    /// <summary>
+    /// Программно открывает процедурную карту станции из хаба (то же, что клавиша M / D-pad вправо).
+    /// Не открывается во время старта корабля, при заблокированном вводе или после Dispose.
+    /// </summary>
+    /// <returns><see langword="true"/>, если карта открыта.</returns>
+    public bool OpenMegaMap()
+    {
+        if (_disposed || _megaMap.IsOpen)
+        {
+            return _megaMap.IsOpen && !_disposed;
+        }
+
+        if (!CanOpenMegaMapShortcut())
+        {
+            return false;
+        }
+
+        _megaMap.Open(_megaPlan, _megaState, ResolveMegaPlayerRoom());
+        return _megaMap.IsOpen;
+    }
+
+    /// <summary>Закрывает процедурную карту станции, если она открыта (безопасно вне открытой карты).</summary>
+    public void CloseMegaMap()
+    {
+        if (_megaMap.IsOpen)
+        {
+            _megaMap.Close();
+        }
+    }
+
+    private bool CanOpenMegaMapShortcut()
+        => !_disposed
+            && GodotObject.IsInstanceValid(_hub)
+            && GodotObject.IsInstanceValid(_megaMap)
+            && _hub.IsPlaying
+            && !_hub.IsInputBlocked
+            && !_hub.IsLaunching;
+
     private string BuildLivingStationLine()
     {
         string rumor = _livingStation.PriceRumors.Count > 0 ? _livingStation.PriceRumors[0].Text
@@ -392,6 +469,8 @@ public sealed class StationHubController
         _info.SetObjective(_objective);
         _info.SetContract(contractText, contractColor);
         _info.SetLivingStationLine(BuildLivingStationLine());
+        _info.SetStationProfile(_megaStationLine, _megaStationDetail, MegaMapPromptText);
+        _hub.SetMegaStationProfile(_megaSummary);
         if (_dialogue.IsOpen)
         {
             _dialogue.StatusLine = _statusLine;
@@ -518,7 +597,14 @@ public sealed class StationHubController
             return;
         }
 
+        // Закрываем карту до отписки: OnMegaMapClosed снимет StationModal и вернёт ввод, если хаб ещё играет.
+        if (_megaMap.IsOpen)
+        {
+            _megaMap.Close();
+        }
+
         _disposed = true;
+        _megaMap.HandleShortcut = false;
         _hub.NpcInteracted -= OnNpcInteracted;
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
@@ -573,8 +659,12 @@ public sealed class StationHubController
             return;
         }
 
-        Controls.Pop(InputContext.StationModal);
-        if (_hub.IsPlaying)
+        if (Controls.In(InputContext.StationModal))
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+
+        if (_hub.IsPlaying && !_hub.IsLaunching)
         {
             _hub.SetInputBlocked(false);
         }
@@ -584,7 +674,8 @@ public sealed class StationHubController
         AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
-    private int ResolveMegaPlayerRoom()
+    /// <summary>Индекс комнаты мега-плана, соответствующей текущей зоне 3D-хаба (или док).</summary>
+    public int ResolveMegaPlayerRoom()
     {
         string hubRoomId = _hub.CurrentRoomId;
         for (int i = 0; i < _megaPlan.Rooms.Count; i++)
