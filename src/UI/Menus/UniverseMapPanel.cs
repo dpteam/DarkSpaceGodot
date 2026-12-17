@@ -4,38 +4,36 @@ using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.MapUx;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
+using GodotFileAccess = Godot.FileAccess;
 
 namespace DarkSpace.UI.Menus;
 
 /// <summary>
-/// Модальная PS1-панель «Карта мироздания» (Phase 1): шесть уровней масштаба от вселенной до
-/// звёздных систем, свободный зум/поворот/панорама, поиск и выбор узла, слои, расстояния,
-/// достижимость целей и подготовка маршрута без изменения симуляции.
+/// Модальная PS1-панель «Карта мироздания»: шесть уровней масштаба от вселенной до звёздных
+/// систем, плавный зум/панорама, слои и фильтры, LOD-подписи, поиск с прыжком по типу/имени,
+/// закладки, маршрут с промежуточными точками, карточка объекта, мини-обзор, справка и история.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Вся логика навигации, проекции, слоёв, поиска и форматирования живёт в чистом ядре
-/// <see cref="UniverseMapNavigator"/>, <see cref="UniverseMapFrame"/>, <see cref="UniverseMapLayers"/>
-/// и <see cref="UniverseMapText"/> и покрыта unit-тестами. Панель — тонкое представление: читает карту,
-/// рисует процедурно на логическом кадре 640×480 шрифтом <see cref="ThemeDB.FallbackFont"/> в палитре
-/// <see cref="PsxMenuTheme"/> и не мутирует мир.
+/// Вся логика навигации, проекции, слоёв, поиска, маршрута, карточки и форматирования живёт в
+/// чистом ядре <see cref="UniverseMapNavigator"/>, <see cref="UniverseMapFrame"/>,
+/// <see cref="UniverseMapLayers"/> и <see cref="MapUxCardBuilder"/> и покрыта unit-тестами.
+/// Панель — тонкое представление: читает карту, рисует процедурно на логическом кадре 640×480
+/// шрифтом <see cref="ThemeDB.FallbackFont"/> и не мутирует мир.
 /// </para>
 /// <para>
-/// Управление: мышь (колесо — зум, перетаскивание — панорама, ЛКМ — выбор, двойной клик — фокус,
-/// ПКМ — уровень выше), клавиатура (стрелки/WASD — панорама, PgUp/PgDn и +/− — зум, Q/E — поворот,
-/// Tab — слои, Enter — цель, / — поиск, Backspace — уровень выше, R — прогноз технологии,
-/// Esc — назад/закрыть), геймпад (D-pad/стик — панорама, LB/RB — зум, A — цель, B — назад),
-/// тач (панорама и выбор пальцем, кнопки зума на карте).
-/// </para>
-/// <para>
-/// Панель не отправляет игровых команд и не меняет <c>SimulationSnapshot</c>: выбор цели и маршрут —
-/// только подготовка и прогноз. Команда прыжка — отдельная фаза интеграции.
+/// Мышь: drag — панорама, колесо — зум, ЛКМ — выбор, двойной клик — фокус, ПКМ — назад,
+/// кнопки на карте. Клавиатура: WASD/стрелки, +/−, 1–6 — уровни, Tab — слои, Enter — маршрут,
+/// R — точка маршрута, F — фокус, Space — центр, B — закладка, / — поиск, X — прогноз технологии,
+/// Esc — назад. Геймпад: D-pad/стик — панорама, LT/RT — зум, LB/RB — уровни, A — маршрут,
+/// X — закладка, Y — слои, B — назад, R3 — фокус, L3 — центр, Back/View — справка. Тач: drag/тап.
 /// </para>
 /// </remarks>
 public partial class UniverseMapPanel : Control, IUiHandTarget
@@ -52,14 +50,14 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     // ---------------------------------------------------------------------
 
     private const string TitleText = "КАРТА МИРОЗДАНИЯ";
-    private const string LegendText = "◎ скопление  ● галактика  · звезда  ◉ ЧД  ✳ пульсар  ▣ станция";
+    private const string LegendText = "◎ скопление  ● галактика  · звезда  ◉ ЧД  ✳ пульсар  ▣ станция  ◆ закладка";
     private const string NoSelectionText = "выбрано: —";
-    private const string EmptySearchText = "поиск: введите имя узла";
-    private const string LayerStubMark = "—";
+    private const string EmptySearchText = "поиск: введите имя, id или тип (звезда:, галактика:)";
     private const string TechPreviewLabel = "прогноз технологии";
+    private const string PreferencesPath = "user://universe_map_ux.json";
 
     // ---------------------------------------------------------------------
-    // Геометрия логического кадра 640x480 (как у карты системы)
+    // Геометрия логического кадра 640x480
     // ---------------------------------------------------------------------
 
     private const int PanelX = 10;
@@ -74,7 +72,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int HeaderTitleBaseline = 33;
     private const int HeaderNameGap = 12;
     private const int HeaderInfoGap = 8;
-    private const int HeaderInfoMaxWidth = 320;
+    private const int HeaderInfoMaxWidth = 300;
     private const int HeaderMinNameWidth = 90;
     private const int HeaderSeparatorY = 46;
 
@@ -89,11 +87,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int InfoWidth = 214;
     private const int InfoHeight = 372;
     private const int InfoPaddingX = 10;
-    private const int InfoFirstBaselineOffset = 18;
-    private const int InfoBottomMargin = 9;
-    private const int LineStep = 15;
-    private const int HeaderStep = 17;
-    private const int BlockGap = 5;
+    private const int InfoFirstBaselineOffset = 17;
+    private const int InfoBottomMargin = 7;
+    private const int LineStep = 14;
+    private const int HeaderStep = 15;
+    private const int BlockGap = 2;
 
     private const int InfoFirstBaseline = InfoTop + InfoFirstBaselineOffset;
     private const int InfoContentWidth = InfoWidth - (2 * InfoPaddingX);
@@ -103,7 +101,6 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int FooterHintBaselineSecond = 448;
     private const int FooterStatusBaseline = 462;
 
-    // Угловые плашки карты и кнопки зума.
     private const int MapChipMargin = 6;
     private const int ChipHeight = 22;
     private const int ChipPaddingX = 6;
@@ -115,17 +112,26 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int ZoomButtonSize = 20;
     private const int ZoomButtonGap = 3;
     private const int ZoomButtonTop = MapTop + MapChipMargin;
+    private const int MapButtonCount = 6;
 
-    // Панель слоёв.
-    private const int LayerPanelLeft = MapLeft + 26;
-    private const int LayerPanelTop = MapTop + 40;
-    private const int LayerPanelWidth = 318;
-    private const int LayerPanelRowHeight = 21;
+    private const int MiniMapWidth = 66;
+    private const int MiniMapHeight = 76;
+    private const int MiniMapRadius = 56;
+
+    private const int LayerPanelLeft = MapLeft + 8;
+    private const int LayerPanelTop = MapTop + 38;
+    private const int LayerPanelWidth = 356;
+    private const int LayerPanelRowHeight = 20;
     private const int LayerPanelPadding = 10;
     private const int LayerPanelTitleHeight = 20;
 
+    private const int HelpLeft = 30;
+    private const int HelpTop = 52;
+    private const int HelpWidth = 580;
+    private const int HelpHeight = 366;
+
     // ---------------------------------------------------------------------
-    // Размеры шрифтов (не меньше 10 px, иначе PS1-пикселизация съедает текст)
+    // Размеры шрифтов (не меньше 10-11 px, иначе PS1-пикселизация съедает текст)
     // ---------------------------------------------------------------------
 
     private const int TitleFontSize = 17;
@@ -136,6 +142,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const int FooterFontSize = 11;
     private const int ChipFontSize = 11;
     private const int LayerFontSize = 12;
+    private const int HelpFontSize = 11;
+    private const int HelpSmallFontSize = 10;
 
     // ---------------------------------------------------------------------
     // Поведение ввода
@@ -149,7 +157,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private const double ZoomScaleBarTargetPx = 34.0;
     private const double ZoomScaleBarMinPx = 8.0;
     private const double ZoomScaleBarMaxPx = 64.0;
-    private const int MaxLabelCount = 8;
+    private const int MaxLabelCount = 12;
+    private const float SmoothZoomSharpness = 18.0f;
+    private const float SmoothPanSharpness = 26.0f;
+    private const int SearchBufferMaxLength = 32;
+    private const int BackdropStarCount = 90;
+    private const int BackdropBlobCount = 4;
+    private const float AnalogZoomPressThreshold = 0.5f;
+    private const float AnalogRotateThreshold = 0.18f;
+    private const double AnalogRotateYawSpeed = 95.0;
+    private const double AnalogRotatePitchSpeed = 60.0;
 
     // ---------------------------------------------------------------------
     // Палитра (производная от PsxMenuTheme)
@@ -161,13 +178,15 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private static readonly Color InnerBorder = new(0f, 0.9f, 0.9f, 0.3f);
     private static readonly Color HeaderLine = new(0.49f, 0.99f, 0f, 0.55f);
     private static readonly Color FooterLine = new(0.49f, 0.99f, 0f, 0.35f);
-    private static readonly Color MapBackground = new(0.005f, 0.008f, 0.018f, 0.94f);
+    private static readonly Color MapBackground = new(0.005f, 0.008f, 0.018f, 0.97f);
     private static readonly Color MapBorder = new(0f, 0.9f, 0.9f, 0.5f);
     private static readonly Color InfoBackground = new(0.022f, 0.03f, 0.05f, 0.96f);
     private static readonly Color InfoBorder = new(0f, 0.9f, 0.9f, 0.4f);
     private static readonly Color GridColor = new(0.2f, 0.3f, 0.45f, 0.1f);
+    private static readonly Color RingColor = new(0.22f, 0.36f, 0.55f, 0.12f);
     private static readonly Color CrosshairColor = new(0.2f, 0.3f, 0.45f, 0.18f);
     private static readonly Color EdgeColor = new(0.3f, 0.4f, 0.55f, 0.22f);
+    private static readonly Color EdgeHighlight = new(0.45f, 0.7f, 0.9f, 0.4f);
     private static readonly Color TextDim = PsxMenuTheme.TextDim;
     private static readonly Color TextMain = PsxMenuTheme.TextMain;
     private static readonly Color Accent = PsxMenuTheme.Cyan;
@@ -185,21 +204,32 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private static readonly Color PulsarColor = new(0.6f, 0.9f, 1f, 1f);
     private static readonly Color StationColor = new(0.4f, 1f, 0.75f, 1f);
     private static readonly Color MarkerOutline = new(0f, 0f, 0f, 0.9f);
-    private static readonly Color LabelBackdrop = new(0.005f, 0.008f, 0.018f, 0.75f);
+    private static readonly Color LabelBackdrop = new(0.005f, 0.012f, 0.028f, 0.78f);
     private static readonly Color ChipBackground = new(0.01f, 0.016f, 0.03f, 0.92f);
     private static readonly Color ScaleBarColor = new(0.75f, 0.82f, 0.9f, 1f);
     private static readonly Color ButtonBackground = new(0.03f, 0.05f, 0.08f, 0.92f);
     private static readonly Color ButtonHoverBackground = new(0.05f, 0.12f, 0.16f, 0.95f);
     private static readonly Color LayerPanelBackground = new(0.01f, 0.016f, 0.03f, 0.97f);
     private static readonly Color LayerSelectedBackground = new(0f, 0.9f, 0.9f, 0.18f);
+    private static readonly Color RouteColor = new(1f, 0.78f, 0.28f, 0.95f);
+    private static readonly Color RoutePreparedColor = new(0.4f, 1f, 0.8f, 0.95f);
+    private static readonly Color RouteDeniedColor = new(1f, 0.42f, 0.36f, 0.8f);
+    private static readonly Color FogColor = new(0.32f, 0.4f, 0.55f, 0.5f);
+    private static readonly Color BookmarkNoteColor = new(1f, 0.85f, 0.3f, 1f);
+    private static readonly Color BookmarkResourceColor = new(0.4f, 1f, 0.75f, 1f);
+    private static readonly Color BookmarkDangerColor = new(1f, 0.42f, 0.36f, 1f);
+    private static readonly Color BookmarkInterestingColor = new(0f, 0.9f, 0.9f, 1f);
+    private static readonly Color TextDisabledColor = new(0.34f, 0.4f, 0.46f);
 
     private static readonly Rect2 PanelRect = new(PanelX, PanelY, PanelWidth, PanelHeight);
     private static readonly Rect2 MapRect = new(MapLeft, MapTop, MapSize, MapSize);
     private static readonly Rect2 InfoRect = new(InfoLeft, InfoTop, InfoWidth, InfoHeight);
+    private static readonly Rect2 HelpRect = new(HelpLeft, HelpTop, HelpWidth, HelpHeight);
+    private static readonly Rect2 MiniMapRect = new(MapLeft + 6, BottomChipTop - 6 - MiniMapHeight, MiniMapWidth, MiniMapHeight);
     private static readonly Vector2 MapCenter = new(MapLeft + (MapSize * 0.5f), MapTop + (MapSize * 0.5f));
 
     private static readonly Rect2 ZoomInButtonRect = new(
-        MapLeft + MapSize - MapChipMargin - (4 * ZoomButtonSize) - (3 * ZoomButtonGap),
+        MapLeft + MapSize - MapChipMargin - (MapButtonCount * ZoomButtonSize) - ((MapButtonCount - 1) * ZoomButtonGap),
         ZoomButtonTop,
         ZoomButtonSize,
         ZoomButtonSize);
@@ -213,17 +243,34 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         ZoomButtonTop,
         ZoomButtonSize,
         ZoomButtonSize);
-    private static readonly Rect2 BackButtonRect = new(
+    private static readonly Rect2 HelpButtonRect = new(
         LayersButtonRect.Position.X + ZoomButtonSize + ZoomButtonGap,
         ZoomButtonTop,
         ZoomButtonSize,
         ZoomButtonSize);
+    private static readonly Rect2 CenterButtonRect = new(
+        HelpButtonRect.Position.X + ZoomButtonSize + ZoomButtonGap,
+        ZoomButtonTop,
+        ZoomButtonSize,
+        ZoomButtonSize);
+    private static readonly Rect2 BackButtonRect = new(
+        CenterButtonRect.Position.X + ZoomButtonSize + ZoomButtonGap,
+        ZoomButtonTop,
+        ZoomButtonSize,
+        ZoomButtonSize);
+    private static readonly Rect2 LayerPanelRect = new(
+        LayerPanelLeft,
+        LayerPanelTop,
+        LayerPanelWidth,
+        LayerPanelTitleHeight + (MapUxFilters.Catalog.Count * LayerPanelRowHeight) + (LayerPanelPadding * 2));
 
     private static readonly UniverseRoutePlannerOptions PlanOptions = new()
     {
         MaxExpandedNodes = 512,
         MaxJumpsPerLeg = 64,
     };
+
+    private static readonly MapUxSearchOptions SearchOptions = new() { MaxResults = SearchResultLimit };
 
     private sealed class GalaxyCache
     {
@@ -237,9 +284,19 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         public Dictionary<int, StarSystemData> Systems { get; } = new();
     }
 
+    // ---------------------------------------------------------------------
+    // Состояние
+    // ---------------------------------------------------------------------
+
     private readonly Dictionary<int, GalaxyCache> _galaxies = new();
+    private readonly MapUxHistory _history = new();
+    private readonly List<string> _waypoints = new();
+    private MapUxPreferences _preferences = new();
+    private HashSet<string>? _knownIds;
+    private MapUxBackdrop.MapUxBackdropField? _backdrop;
     private UniverseMap? _map;
     private UniverseMapNavigator? _nav;
+    private UniverseNode? _homeNode;
     private ulong _worldSeed;
     private int _homeGalaxyIndex;
     private int _homeSystemIndex;
@@ -248,14 +305,19 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private TravelCapability _capability = TravelCapabilityCatalog.Starter;
     private IReadOnlyList<UniverseDestinationStatus> _targets = Array.Empty<UniverseDestinationStatus>();
     private string _targetsKey = string.Empty;
-    private UniverseRoutePlan? _plan;
-    private string _planKey = string.Empty;
+    private MapUxFilter _filters = MapUxFilters.Default;
+    private MapUxRouteResult? _routeResult;
+    private string _routeKey = string.Empty;
+    private MapUxRouteResult? _previewRoute;
+    private string _previewKey = string.Empty;
     private bool _open;
     private bool _searchMode;
     private bool _layerMode;
+    private bool _helpMode;
     private int _layerCursor;
     private string _searchBuffer = string.Empty;
-    private IReadOnlyList<UniverseNode> _searchResults = Array.Empty<UniverseNode>();
+    private IReadOnlyList<MapUxSearchResult> _searchResults = Array.Empty<MapUxSearchResult>();
+    private int _searchIndex;
     private string? _hoverNodeId;
     private string? _preparedTargetId;
     private string _statusText = string.Empty;
@@ -264,6 +326,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private bool _dragging;
     private float _dragTravel;
     private bool _closeRequested;
+    private float _animTime;
+    private double _viewRadius = UniverseMapConfig.LocalStarsZoomLy;
+    private double _viewPanX;
+    private double _viewPanY;
+    private int _lastTriggerZoomDirection;
+    private double _triggerZoomTimer;
 
     /// <summary>Открыта ли панель логически.</summary>
     public bool IsOpen => _open;
@@ -280,17 +348,32 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <summary>Идентификатор узла, для которого подготовлен маршрут, или <see langword="null"/>.</summary>
     public string? PreparedTargetId => _preparedTargetId;
 
-    /// <summary>Режим выбора слоёв открыт.</summary>
+    /// <summary>Режим выбора слоёв и фильтров открыт.</summary>
     public bool LayerModeOpen => _layerMode;
 
     /// <summary>Режим ввода строки поиска открыт.</summary>
     public bool SearchModeOpen => _searchMode;
 
+    /// <summary>Экран справки и легенды открыт.</summary>
+    public bool HelpModeOpen => _helpMode;
+
     /// <summary>Текущий текст поиска.</summary>
     public string SearchText => _searchBuffer;
 
+    /// <summary>Текущий набор фильтров/слоёв.</summary>
+    public MapUxFilter Filters => _filters;
+
+    /// <summary>Точки маршрута в порядке посещения (только чтение).</summary>
+    public IReadOnlyList<string> Waypoints => _waypoints;
+
+    /// <summary>Текущий результат цепочки маршрута (или <see langword="null"/>).</summary>
+    public MapUxRouteResult? RouteResult => _routeResult;
+
     /// <summary>Итоговый текст последнего действия (для подсказки в футере).</summary>
     public string StatusText => _statusText;
+
+    /// <summary>Текущие закладки и настройки карты (для отладки и тестов).</summary>
+    public MapUxPreferences Preferences => _preferences;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -328,22 +411,43 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             _galaxies.Clear();
         }
 
-        UniverseNode? home = _map.GetSystem(galaxyIndex, systemIndex);
-        _homeNodeId = home?.Id ?? _map.Root.Id;
+        _backdrop = MapUxBackdrop.Generate(worldSeed, BackdropStarCount, BackdropBlobCount);
+        _knownIds = null;
+        _homeNode = _map.GetSystem(galaxyIndex, systemIndex);
+        _homeNodeId = _homeNode?.Id ?? _map.Root.Id;
+
+        LoadPreferences(worldSeed);
+        _filters = _preferences.Filters;
         _nav = new UniverseMapNavigator(_map, _homeNodeId, UniverseMapConfig.LocalStarsZoomLy);
+        _nav.SetLayers(MapUxFilters.ToLayers(_filters));
         _nav.Select(_homeNodeId);
         _preparedTargetId = null;
+        _waypoints.Clear();
+        _routeResult = null;
+        _routeKey = string.Empty;
+        _previewRoute = null;
+        _previewKey = string.Empty;
+        _history.Reset();
+        RecordHistoryNow();
         _searchMode = false;
         _layerMode = false;
+        _helpMode = false;
         _layerCursor = 0;
         _searchBuffer = string.Empty;
-        _searchResults = Array.Empty<UniverseNode>();
+        _searchResults = Array.Empty<MapUxSearchResult>();
+        _searchIndex = 0;
         _hoverNodeId = null;
         _targets = Array.Empty<UniverseDestinationStatus>();
         _targetsKey = string.Empty;
-        _plan = null;
-        _planKey = string.Empty;
         _closeRequested = false;
+        _dragging = false;
+        _dragTravel = 0f;
+        _animTime = 0f;
+        _viewRadius = _nav.VisibleRadiusLy;
+        _viewPanX = 0.0;
+        _viewPanY = 0.0;
+        _lastTriggerZoomDirection = 0;
+        _triggerZoomTimer = 0.0;
         _open = true;
         Visible = true;
         MouseFilter = MouseFilterEnum.Stop;
@@ -354,6 +458,10 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         Controls.RequireRelease(InputAction.UiTabNext);
         Controls.RequireRelease(InputAction.UiConfirm);
         Controls.RequireRelease(InputAction.UiBack);
+        Controls.RequireRelease(InputAction.UiPause);
+        Controls.RequireRelease(InputAction.GuideToggle);
+        Controls.RequireRelease(InputAction.PaletteOpen);
+        Controls.RequireRelease(InputAction.MissionAbandon);
         ShowStatus("КАРТА МИРОЗДАНИЯ: " + UniverseMapText.Distance(_nav.VisibleRadiusLy), Green);
         Log.Info(
             "UniverseMap",
@@ -367,6 +475,32 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         Open(session.WorldSeed, 0, 0);
     }
 
+    /// <summary>
+    /// Задаёт множество известных (исследованных) узлов для тумана «неизвестное».
+    /// <see langword="null"/> — все узлы считаются известными (режим демо/без интеграции).
+    /// </summary>
+    /// <param name="knownNodeIds">Идентификаторы известных узлов или <see langword="null"/>.</param>
+    public void SetKnownNodes(IEnumerable<string>? knownNodeIds)
+    {
+        if (knownNodeIds is null)
+        {
+            _knownIds = null;
+            QueueRedraw();
+            return;
+        }
+
+        _knownIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? id in knownNodeIds)
+        {
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                _knownIds.Add(id.Trim());
+            }
+        }
+
+        QueueRedraw();
+    }
+
     /// <summary>Закрывает панель и снимает модальность.</summary>
     public void Close()
     {
@@ -375,9 +509,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        SavePreferences();
         _open = false;
         _searchMode = false;
         _layerMode = false;
+        _helpMode = false;
         _dragging = false;
         Visible = false;
         MouseFilter = MouseFilterEnum.Ignore;
@@ -385,7 +521,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     }
 
     /// <summary>
-    /// Обрабатывает клавиатуру и геймпад панели.
+    /// Обрабатывает клавиатуру и геймпад панели (действия через <see cref="Controls"/>).
     /// </summary>
     /// <returns><see langword="true"/>, если хост должен закрыть панель (Esc на корне карты).</returns>
     public bool ProcessInput()
@@ -400,6 +536,20 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return false;
         }
 
+        if (_helpMode)
+        {
+            if (Controls.PressedOnce(InputAction.UiBack)
+                || Controls.PressedOnce(InputAction.UiPause)
+                || Controls.PressedOnce(InputAction.UiConfirm)
+                || Controls.PressedOnce(InputAction.GuideToggle)
+                || Controls.PressedOnce(InputAction.PaletteOpen))
+            {
+                CloseHelp();
+            }
+
+            return false;
+        }
+
         if (_layerMode)
         {
             ProcessLayerInput();
@@ -409,13 +559,23 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         bool keyboard = Controls.LastDevice == InputDeviceKind.KeyboardMouse;
         if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
         {
-            RequestClose();
-            return true;
+            if (BackOrClose())
+            {
+                return true;
+            }
+
+            return false;
         }
 
         if (keyboard && Controls.PressedOnce(InputAction.UiTabNext))
         {
             OpenLayerMode();
+            return false;
+        }
+
+        if (keyboard && Controls.PressedOnce(InputAction.GuideToggle))
+        {
+            ToggleHelp();
             return false;
         }
 
@@ -425,15 +585,31 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return false;
         }
 
-        if (Controls.PressedOnce(InputAction.UiPageUp)
-            || (!keyboard && Controls.PressedOnce(InputAction.UiTabNext)))
+        if (!keyboard && Controls.PressedOnce(InputAction.PaletteOpen))
         {
-            ZoomBy(1);
+            ToggleHelp();
+            return false;
         }
-        else if (Controls.PressedOnce(InputAction.UiPageDown)
-                 || (!keyboard && Controls.PressedOnce(InputAction.UiTabPrev)))
+
+        if (!keyboard && Controls.PressedOnce(InputAction.UiTabNext))
         {
-            ZoomBy(-1);
+            LevelAdjacent(1);
+        }
+        else if (!keyboard && Controls.PressedOnce(InputAction.UiTabPrev))
+        {
+            LevelAdjacent(-1);
+        }
+
+        if (keyboard)
+        {
+            if (Controls.PressedOnce(InputAction.UiPageUp))
+            {
+                ZoomBy(1);
+            }
+            else if (Controls.PressedOnce(InputAction.UiPageDown))
+            {
+                ZoomBy(-1);
+            }
         }
 
         double panX = 0.0;
@@ -460,8 +636,23 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (panX != 0.0 || panY != 0.0)
         {
-            _nav.PanBy(panX, panY);
+            PanView(panX, panY);
             QueueRedraw();
+        }
+
+        if (!keyboard && Controls.PressedOnce(InputAction.MissionAbandon))
+        {
+            ToggleBookmark();
+        }
+
+        if (!keyboard && Controls.PressedOnce(InputAction.FlightChat))
+        {
+            FocusSelected();
+        }
+
+        if (!keyboard && Controls.PressedOnce(InputAction.ShipInterior))
+        {
+            CenterView();
         }
 
         if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget))
@@ -502,6 +693,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        double dt = Math.Max(0.0, delta);
+        _animTime = (_animTime + (float)dt) % 3600f;
+
         if (_statusLeft > 0f)
         {
             _statusLeft = Mathf.Max(0f, _statusLeft - (float)delta);
@@ -510,6 +704,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 _statusText = string.Empty;
             }
         }
+
+        UpdateSmoothView(dt);
+        ProcessAnalogControls(dt);
 
         // Панель сама читает клавиатуру и геймпад: хост только открывает/закрывает её и блокирует полёт.
         if (ProcessInput())
@@ -540,6 +737,46 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (_helpMode)
+        {
+            if (key.PhysicalKeycode is Key.Escape or Key.Enter or Key.KpEnter or Key.Backspace or Key.H or Key.F1
+                || key.PhysicalKeycode == Key.Slash)
+            {
+                CloseHelp();
+                Controls.RequireRelease(InputAction.UiBack);
+                Controls.RequireRelease(InputAction.UiPause);
+                Controls.RequireRelease(InputAction.UiConfirm);
+                Controls.RequireRelease(InputAction.GuideToggle);
+            }
+
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (_layerMode)
+        {
+            if (key.PhysicalKeycode == Key.Backspace)
+            {
+                _layerMode = false;
+                QueueRedraw();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            if (TryGetDigit(key.PhysicalKeycode, out int row))
+            {
+                if (row >= 1 && row <= MapUxFilters.Catalog.Count)
+                {
+                    _layerCursor = row - 1;
+                    ToggleLayerAtCursor();
+                }
+
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
         switch (key.PhysicalKeycode)
         {
             case Key.Equal:
@@ -563,39 +800,83 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 GetViewport().SetInputAsHandled();
                 break;
             case Key.R:
-                CycleTech();
-                GetViewport().SetInputAsHandled();
-                break;
-            case Key.Escape:
-                // Esc — «назад/закрыть»: сначала закрывает список слоёв, затем саму панель.
-                if (_layerMode)
+                if (key.ShiftPressed)
                 {
-                    _layerMode = false;
-                    ShowStatus("СЛОИ: закрыто", TextDim);
-                    QueueRedraw();
+                    RemoveLastWaypoint();
                 }
                 else
                 {
-                    RequestClose();
+                    AddWaypointSelected();
                 }
 
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.X:
+                CycleTech();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.F:
+                FocusSelected();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.B:
+                if (key.ShiftPressed)
+                {
+                    CycleBookmarkKind();
+                }
+                else
+                {
+                    ToggleBookmark();
+                }
+
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.C:
+                ClearRoute();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.L:
+                ToggleLabels();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Space:
+                CenterView();
+                Controls.RequireRelease(InputAction.UiConfirm);
                 GetViewport().SetInputAsHandled();
                 break;
             case Key.Slash:
-                BeginSearch();
+                if (key.ShiftPressed || key.Unicode == '?')
+                {
+                    ToggleHelp();
+                }
+                else
+                {
+                    BeginSearch();
+                }
+
                 GetViewport().SetInputAsHandled();
                 break;
             case Key.Backspace:
-                if (_layerMode)
+                BackOneLevel();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Key1:
+            case Key.Key2:
+            case Key.Key3:
+            case Key.Key4:
+            case Key.Key5:
+            case Key.Key6:
+            case Key.Key7:
+            case Key.Key8:
+            case Key.Key9:
+                if (TryGetDigit(key.PhysicalKeycode, out int hotkey))
                 {
-                    _layerMode = false;
-                }
-                else if (!_nav.FocusOnParent())
-                {
-                    ShowStatus("ВЫШЕ НЕКУДА: это корень карты", TextDim);
+                    if (MapUxLevels.TryGetByHotkey(hotkey, out MapUxLevelInfo levelInfo))
+                    {
+                        JumpToLevel(levelInfo.Level);
+                    }
                 }
 
-                QueueRedraw();
                 GetViewport().SetInputAsHandled();
                 break;
         }
@@ -637,30 +918,74 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (_helpMode)
+        {
+            if (button.Pressed)
+            {
+                CloseHelp();
+            }
+
+            AcceptEvent();
+            return;
+        }
+
         switch (button.ButtonIndex)
         {
             case MouseButton.WheelUp:
-                ZoomBy(1);
+                if (!_searchMode && !_layerMode)
+                {
+                    ZoomBy(1);
+                }
+
                 AcceptEvent();
                 return;
             case MouseButton.WheelDown:
-                ZoomBy(-1);
+                if (!_searchMode && !_layerMode)
+                {
+                    ZoomBy(-1);
+                }
+
                 AcceptEvent();
                 return;
             case MouseButton.Right:
                 if (button.Pressed)
                 {
-                    BackOneLevel();
+                    if (_layerMode)
+                    {
+                        _layerMode = false;
+                        QueueRedraw();
+                    }
+                    else if (!_searchMode)
+                    {
+                        BackOneLevel();
+                    }
+
                     AcceptEvent();
                 }
 
                 return;
             case MouseButton.Left:
+                if (_layerMode)
+                {
+                    if (button.Pressed)
+                    {
+                        HandleLayerClick(button.Position);
+                    }
+
+                    AcceptEvent();
+                    return;
+                }
+
+                if (_searchMode)
+                {
+                    AcceptEvent();
+                    return;
+                }
+
                 if (button.Pressed && button.DoubleClick && MapRect.HasPoint(button.Position))
                 {
                     _dragging = false;
-                    _nav.FocusSelected();
-                    QueueRedraw();
+                    FocusSelected();
                     AcceptEvent();
                     return;
                 }
@@ -671,10 +996,48 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
+    private void HandleLayerClick(Vector2 position)
+    {
+        if (!LayerPanelRect.HasPoint(position))
+        {
+            _layerMode = false;
+            QueueRedraw();
+            return;
+        }
+
+        float rowsTop = LayerPanelTop + LayerPanelPadding + LayerPanelTitleHeight - 8f;
+        int index = (int)((position.Y - rowsTop + 12f) / LayerPanelRowHeight);
+        if (index >= 0 && index < MapUxFilters.Catalog.Count)
+        {
+            _layerCursor = index;
+            ToggleLayerAtCursor();
+        }
+    }
+
     private void HandleTouch(Vector2 position, bool pressed)
     {
-        if (_nav is null)
+        if (_nav is null || _searchMode)
         {
+            return;
+        }
+
+        if (_helpMode)
+        {
+            if (pressed)
+            {
+                CloseHelp();
+            }
+
+            return;
+        }
+
+        if (_layerMode)
+        {
+            if (pressed)
+            {
+                HandleLayerClick(position);
+            }
+
             return;
         }
 
@@ -707,9 +1070,25 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 return;
             }
 
+            if (HelpButtonRect.HasPoint(position))
+            {
+                ToggleHelp();
+                return;
+            }
+
+            if (CenterButtonRect.HasPoint(position))
+            {
+                CenterView();
+                return;
+            }
+
             if (BackButtonRect.HasPoint(position))
             {
-                RequestClose();
+                if (BackOrClose())
+                {
+                    RequestClose();
+                }
+
                 return;
             }
 
@@ -745,12 +1124,14 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         if (_dragging)
         {
             _dragTravel += Mathf.Abs(relative.X) + Mathf.Abs(relative.Y);
-            _nav.PanBy(relative.X, relative.Y);
+            PanView(relative.X, relative.Y);
+            _viewPanX = _nav.PanXPixels;
+            _viewPanY = _nav.PanYPixels;
             QueueRedraw();
             return;
         }
 
-        if (!MapRect.HasPoint(position))
+        if (!MapRect.HasPoint(position) || _layerMode || _helpMode || _searchMode)
         {
             if (_hoverNodeId is not null)
             {
@@ -761,7 +1142,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
+        UniverseMapFrame frame = CreateDisplayFrame();
         string? hover = _nav.HitTestAt(position.X, position.Y, frame);
         if (!string.Equals(hover, _hoverNodeId, StringComparison.Ordinal))
         {
@@ -777,15 +1158,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_layerMode)
+        if (_layerMode || _helpMode)
         {
             return;
         }
 
-        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
+        UniverseMapFrame frame = CreateDisplayFrame();
         if (_nav.SelectAt(position.X, position.Y, frame))
         {
-            ShowStatus("ВЫБРАНО: " + (_nav.Selected?.Name ?? "—"), SelectionColor);
+            RecordHistoryNow();
+            ShowStatus("ВЫБРАНО: " + (IsKnownNode(_nav.Selected) ? _nav.Selected?.Name ?? "???" : "???"), SelectionColor);
         }
         else
         {
@@ -802,6 +1184,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (_helpMode)
+        {
+            CloseHelp();
+            return;
+        }
+
         if (_layerMode)
         {
             _layerMode = false;
@@ -809,12 +1197,106 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (!_nav.FocusOnParent())
+        if (_nav.FocusOnParent())
+        {
+            RecordHistoryNow();
+            ShowStatus("ВЫШЕ: " + _nav.ViewFocus.Name, Accent);
+        }
+        else if (_history.CanGoBack && _history.Back(out MapUxViewState previous))
+        {
+            ApplyHistory(previous);
+            ShowStatus("НАЗАД: " + _nav.ViewFocus.Name, Accent);
+        }
+        else
         {
             ShowStatus("ВЫШЕ НЕКУДА: это корень карты", TextDim);
         }
 
         QueueRedraw();
+    }
+
+    /// <summary>Возвращает <see langword="true"/>, если история/режим обработаны; иначе нужно закрыть панель.</summary>
+    private bool BackOrClose()
+    {
+        if (_nav is null)
+        {
+            return true;
+        }
+
+        if (_helpMode)
+        {
+            CloseHelp();
+            return false;
+        }
+
+        if (_layerMode)
+        {
+            _layerMode = false;
+            QueueRedraw();
+            return false;
+        }
+
+        if (_history.CanGoBack && _history.Back(out MapUxViewState previous))
+        {
+            ApplyHistory(previous);
+            ShowStatus("НАЗАД: " + _nav.ViewFocus.Name, Accent);
+            QueueRedraw();
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ApplyHistory(MapUxViewState state)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        _nav.SetVisibleRadius(state.VisibleRadiusLy);
+        if (!string.IsNullOrEmpty(state.FocusId))
+        {
+            _nav.FocusOn(state.FocusId!);
+        }
+
+        _nav.Select(state.SelectedId);
+        _nav.ResetPan();
+        _nav.PanBy(state.PanXPixels, state.PanYPixels);
+        _hoverNodeId = null;
+    }
+
+    private void RecordHistoryNow()
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        _history.Record(new MapUxViewState(
+            _nav.Level,
+            _nav.VisibleRadiusLy,
+            _nav.PanXPixels,
+            _nav.PanYPixels,
+            _nav.FocusId,
+            _nav.SelectedId));
+    }
+
+    private void PanView(double deltaX, double deltaY)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        double targetX = MapUxCamera.ClampPan(_nav.PanXPixels + deltaX, MapUxCamera.DefaultMaxPanPixels);
+        double targetY = MapUxCamera.ClampPan(_nav.PanYPixels + deltaY, MapUxCamera.DefaultMaxPanPixels);
+        double moveX = targetX - _nav.PanXPixels;
+        double moveY = targetY - _nav.PanYPixels;
+        if (Math.Abs(moveX) > 1e-9 || Math.Abs(moveY) > 1e-9)
+        {
+            _nav.PanBy(moveX, moveY);
+        }
     }
 
     private void ZoomBy(int steps)
@@ -824,6 +1306,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        UniverseMapLevel before = _nav.Level;
         if (!_nav.Zoom(steps))
         {
             ShowStatus(
@@ -832,8 +1315,89 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        ShowStatus("УРОВЕНЬ: " + UniverseMapText.Level(_nav.Level)
+        if (_nav.Level != before)
+        {
+            RecordHistoryNow();
+        }
+
+        ShowStatus("УРОВЕНЬ: " + MapUxLevels.ProgressLabel(_nav.Level)
             + " · " + UniverseMapText.Distance(_nav.VisibleRadiusLy), Accent);
+        QueueRedraw();
+    }
+
+    private void JumpToLevel(UniverseMapLevel level)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        if (!_nav.ZoomToLevel(level))
+        {
+            ShowStatus("УРОВЕНЬ УЖЕ ВЫБРАН: " + UniverseMapText.Level(level), TextDim);
+            return;
+        }
+
+        RecordHistoryNow();
+        ShowStatus("УРОВЕНЬ: " + MapUxLevels.ProgressLabel(_nav.Level)
+            + " · " + UniverseMapText.Distance(_nav.VisibleRadiusLy), Accent);
+        QueueRedraw();
+    }
+
+    private void LevelAdjacent(int direction)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        UniverseMapLevel? adjacent = MapUxLevels.Adjacent(_nav.Level, direction);
+        if (adjacent is null)
+        {
+            ShowStatus(direction > 0 ? "МАКСИМАЛЬНОЕ ПРИБЛИЖЕНИЕ" : "МАКСИМАЛЬНОЕ ОТДАЛЕНИЕ", TextDim);
+            return;
+        }
+
+        JumpToLevel(adjacent.Value);
+    }
+
+    private void FocusSelected()
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        if (_nav.Selected is null)
+        {
+            ShowStatus("ЦЕЛЬ НЕ ВЫБРАНА: выберите узел карты", ErrorColor);
+            return;
+        }
+
+        string name = IsKnownNode(_nav.Selected) ? _nav.Selected.Name : "???";
+        if (_nav.FocusSelected())
+        {
+            RecordHistoryNow();
+            ShowStatus("ФОКУС: «" + name + "»", Accent);
+        }
+        else
+        {
+            ShowStatus("ФОКУС УЖЕ ЗДЕСЬ: «" + name + "»", TextDim);
+        }
+
+        QueueRedraw();
+    }
+
+    private void CenterView()
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        bool changed = _nav.PanXPixels != 0.0 || _nav.PanYPixels != 0.0;
+        _nav.ResetPan();
+        ShowStatus(changed ? "ЦЕНТР: «" + _nav.ViewFocus.Name + "»" : "КАРТА УЖЕ В ЦЕНТРЕ", changed ? Accent : TextDim);
         QueueRedraw();
     }
 
@@ -848,9 +1412,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _capability = TravelCapabilityCatalog.For(_tech).Normalized();
         _targets = Array.Empty<UniverseDestinationStatus>();
         _targetsKey = string.Empty;
-        _plan = null;
-        _planKey = string.Empty;
+        _routeResult = null;
+        _routeKey = string.Empty;
+        _previewRoute = null;
+        _previewKey = string.Empty;
         ShowStatus(TechPreviewLabel + ": " + UniverseRouteRules.DescribeTech(_tech), Yellow);
+        EnsureChainRoute();
         QueueRedraw();
     }
 
@@ -858,15 +1425,17 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     {
         _searchMode = true;
         _layerMode = false;
+        _helpMode = false;
         _searchBuffer = string.Empty;
-        _searchResults = Array.Empty<UniverseNode>();
+        _searchResults = Array.Empty<MapUxSearchResult>();
+        _searchIndex = 0;
         ShowStatus(EmptySearchText, Accent);
         QueueRedraw();
     }
 
     private void HandleSearchKey(InputEventKey key)
     {
-        if (_nav is null)
+        if (_nav is null || _map is null)
         {
             return;
         }
@@ -875,7 +1444,10 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         {
             case Key.Escape:
                 _searchMode = false;
+                Controls.RequireRelease(InputAction.UiBack);
+                Controls.RequireRelease(InputAction.UiPause);
                 ShowStatus("ПОИСК ОТМЕНЁН", TextDim);
+                QueueRedraw();
                 return;
             case Key.Backspace:
                 if (_searchBuffer.Length > 0)
@@ -888,12 +1460,22 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             case Key.Enter:
             case Key.KpEnter:
                 ApplySearch();
+                Controls.RequireRelease(InputAction.UiConfirm);
+                return;
+            case Key.Up:
+                MoveSearchSelection(-1);
+                return;
+            case Key.Down:
+                MoveSearchSelection(1);
+                return;
+            case Key.Tab:
+                MoveSearchSelection(key.ShiftPressed ? -1 : 1);
                 return;
         }
 
         if (key.Unicode > 0 && !char.IsControl((char)key.Unicode))
         {
-            if (_searchBuffer.Length < 32)
+            if (_searchBuffer.Length < SearchBufferMaxLength)
             {
                 _searchBuffer += (char)key.Unicode;
                 RefreshSearch();
@@ -901,29 +1483,50 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
-    private void RefreshSearch()
+    private void MoveSearchSelection(int delta)
     {
-        if (_nav is null)
+        if (_nav is null || _searchResults.Count == 0 || delta == 0)
         {
             return;
         }
 
-        _searchResults = _nav.Search(_searchBuffer, SearchResultLimit);
+        _searchIndex = ((_searchIndex + delta) % _searchResults.Count + _searchResults.Count) % _searchResults.Count;
+        MapUxSearchResult result = _searchResults[_searchIndex];
+        _nav.Select(result.Node.Id);
+        ShowStatus(
+            "НАЙДЕНО: " + UniverseMapText.Number(_searchResults.Count, "0") + " · «"
+            + (IsKnownNode(result.Node) ? result.Node.Name : "???") + "»",
+            Accent);
+        QueueRedraw();
+    }
+
+    private void RefreshSearch()
+    {
+        if (_nav is null || _map is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<UniverseNode> candidates = MapUxSearch.CollectCandidates(
+            _map,
+            _nav.Focus,
+            _nav.VisibleNodes(),
+            _searchBuffer);
+        _searchResults = MapUxSearch.Search(candidates, _searchBuffer, SearchOptions);
+        _searchIndex = 0;
         if (_searchResults.Count == 0)
         {
-            ShowStatus(_searchBuffer.Length == 0 ? EmptySearchText : "НИЧЕГО НЕ НАЙДЕНО", TextDim);
+            ShowStatus(MapUxSearch.EmptyHint(_searchBuffer), TextDim);
             QueueRedraw();
             return;
         }
 
-        UniverseNode first = _searchResults[0];
+        UniverseNode first = _searchResults[0].Node;
         _nav.Select(first.Id);
-        if (!ContainsVisible(first.Id))
-        {
-            _nav.FocusOn(first.Id);
-        }
-
-        ShowStatus("НАЙДЕНО: " + UniverseMapText.Number(_searchResults.Count, "0") + " · «" + first.Name + "»", Accent);
+        ShowStatus(
+            "НАЙДЕНО: " + UniverseMapText.Number(_searchResults.Count, "0") + " · «"
+            + (IsKnownNode(first) ? first.Name : "???") + "»",
+            Accent);
         QueueRedraw();
     }
 
@@ -934,7 +1537,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_searchResults.Count == 0)
+        if (_searchResults.Count == 0 && _searchBuffer.Trim().Length > 0)
         {
             RefreshSearch();
         }
@@ -946,33 +1549,33 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        ShowStatus("ПЕРЕХОД К «" + _searchResults[0].Name + "»", Accent);
+        MapUxSearchResult picked = _searchResults[Math.Clamp(_searchIndex, 0, _searchResults.Count - 1)];
+        UniverseNode node = picked.Node;
+        _nav.FocusOn(node.Id);
+        UniverseMapLevel targetLevel = node.Kind switch
+        {
+            UniverseNodeKind.Universe => UniverseMapLevel.Universe,
+            UniverseNodeKind.Cluster => UniverseMapLevel.Clusters,
+            UniverseNodeKind.LocalGroup => UniverseMapLevel.LocalGroup,
+            UniverseNodeKind.Galaxy => UniverseMapLevel.Galaxy,
+            UniverseNodeKind.Star => UniverseMapLevel.LocalStars,
+            UniverseNodeKind.LocalStars => UniverseMapLevel.LocalStars,
+            _ => _nav.Level,
+        };
+        _nav.ZoomToLevel(targetLevel);
+        _nav.Select(node.Id);
+        RecordHistoryNow();
+        string name = IsKnownNode(node) ? node.Name : "???";
+        ShowStatus("ПЕРЕХОД К «" + name + "» · " + UniverseMapText.Level(_nav.Level), Accent);
+        Log.Info("UniverseMap", $"Поиск: переход к «{name}» ({node.Id}).");
         QueueRedraw();
-    }
-
-    private bool ContainsVisible(string nodeId)
-    {
-        if (_nav is null)
-        {
-            return false;
-        }
-
-        IReadOnlyList<UniverseNode> visible = _nav.VisibleNodes();
-        for (int i = 0; i < visible.Count; i++)
-        {
-            if (string.Equals(visible[i].Id, nodeId, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private void OpenLayerMode()
     {
         _layerMode = true;
         _searchMode = false;
+        _helpMode = false;
         _layerCursor = 0;
         QueueRedraw();
     }
@@ -988,6 +1591,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         if ((keyboard && Controls.PressedOnce(InputAction.UiTabNext))
             || Controls.PressedOnce(InputAction.UiBack)
             || Controls.PressedOnce(InputAction.UiPause)
+            || (!keyboard && Controls.PressedOnce(InputAction.GuideToggle))
             || Controls.PressedOnce(InputAction.PaletteOpen))
         {
             _layerMode = false;
@@ -995,16 +1599,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        int count = MapUxFilters.Catalog.Count;
         if (Controls.RepeatPressed(InputAction.UiDown))
         {
-            _layerCursor = (_layerCursor + 1) % UniverseMapLayers.Catalog.Count;
+            _layerCursor = (_layerCursor + 1) % count;
             QueueRedraw();
             return;
         }
 
         if (Controls.RepeatPressed(InputAction.UiUp))
         {
-            int count = UniverseMapLayers.Catalog.Count;
             _layerCursor = (_layerCursor - 1 + count) % count;
             QueueRedraw();
             return;
@@ -1023,23 +1627,55 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        UniverseMapLayerInfo info = UniverseMapLayers.Catalog[_layerCursor];
+        MapUxFilterInfo info = MapUxFilters.Catalog[_layerCursor];
         if (!info.HasData)
         {
-            ShowStatus("СЛОЙ «" + info.Title + "»: заглушка, данных нет", TextDim);
+            ShowStatus("ФИЛЬТР «" + info.Title + "»: заглушка, данных нет", TextDim);
             return;
         }
 
-        if (_nav.ToggleLayer(info.Layer))
-        {
-            bool enabled = UniverseMapLayers.IsEnabled(_nav.Layers, info.Layer);
-            ShowStatus("СЛОЙ «" + info.Title + "»: " + (enabled ? "вкл" : "выкл"), enabled ? Green : TextDim);
-        }
-        else
+        MapUxFilter updated = MapUxFilters.Toggle(_filters, info.Filter);
+        if (updated == _filters)
         {
             ShowStatus("НЕЛЬЗЯ СКРЫТЬ ПОСЛЕДНИЙ СЛОЙ КАРТЫ", ErrorColor);
+            return;
         }
 
+        _filters = updated;
+        _preferences.Filters = _filters;
+        _nav.SetLayers(MapUxFilters.ToLayers(_filters));
+        bool enabled = MapUxFilters.IsEnabled(_filters, info.Filter);
+        ShowStatus("ФИЛЬТР «" + info.Title + "»: " + (enabled ? "вкл" : "выкл"), enabled ? Green : TextDim);
+        QueueRedraw();
+    }
+
+    private void ToggleLabels()
+    {
+        _filters = MapUxFilters.Toggle(_filters, MapUxFilter.Labels);
+        _preferences.Filters = _filters;
+        bool enabled = MapUxFilters.IsEnabled(_filters, MapUxFilter.Labels);
+        ShowStatus("ПОДПИСИ: " + (enabled ? "вкл" : "выкл") + " (L)", enabled ? Green : TextDim);
+        QueueRedraw();
+    }
+
+    private void ToggleHelp()
+    {
+        if (_helpMode)
+        {
+            CloseHelp();
+            return;
+        }
+
+        _helpMode = true;
+        _searchMode = false;
+        _layerMode = false;
+        QueueRedraw();
+    }
+
+    private void CloseHelp()
+    {
+        _helpMode = false;
+        ShowStatus("СПРАВКА ЗАКРЫТА", TextDim);
         QueueRedraw();
     }
 
@@ -1057,24 +1693,205 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        UniverseRoutePlan plan = UniverseRoutePlanner.Plan(_map, _homeNodeId, selected.Id, _capability, PlanOptions);
-        UniverseRouteSummary summary = UniverseMapText.DescribePlan(plan);
+        _waypoints.Clear();
+        _waypoints.Add(selected.Id);
         _preparedTargetId = selected.Id;
-        _plan = plan;
-        _planKey = BuildPlanKey(selected.Id);
-        if (plan.IsFeasible)
+        _routeKey = string.Empty;
+        EnsureChainRoute();
+        MapUxRouteResult route = _routeResult!;
+        if (route.IsFeasible)
         {
-            ShowStatus("МАРШРУТ ПОДГОТОВЛЕН: " + summary.Headline.Replace("МОЖНО: ", string.Empty, StringComparison.Ordinal), Green);
+            ShowStatus(
+                "МАРШРУТ ПОДГОТОВЛЕН: " + UniverseMapText.Distance(route.DistanceLy)
+                + " · " + UniverseMapText.Eta(route.EtaSeconds),
+                Green);
         }
         else
         {
-            ShowStatus("ЦЕЛЬ НЕДОСТУПНА: " + summary.Reason, ErrorColor);
+            ShowStatus("ЦЕЛЬ НЕДОСТУПНА: " + route.Message, ErrorColor);
         }
 
-        Log.Info(
-            "UniverseMap",
-            $"Цель «{selected.Name}» ({selected.Id}): {(plan.IsFeasible ? "маршрут подготовлен" : plan.Message)}");
+        Log.Info("UniverseMap", $"Маршрут к «{selected.Name}» ({selected.Id}): {route.Message}");
         QueueRedraw();
+    }
+
+    private void AddWaypointSelected()
+    {
+        if (_map is null || _nav?.Selected is not { } selected)
+        {
+            ShowStatus("ТОЧКА НЕ ВЫБРАНА: выберите узел карты", ErrorColor);
+            return;
+        }
+
+        if (_homeNodeId is null)
+        {
+            ShowStatus("ТЕКУЩИЙ УЗЕЛ НЕ ОПРЕДЕЛЁН", ErrorColor);
+            return;
+        }
+
+        if (_waypoints.Count >= MapUxRoutePlanner.MaxWaypoints)
+        {
+            ShowStatus("МАРШРУТ ЗАПОЛНЕН: не больше " + MapUxRoutePlanner.MaxWaypoints.ToString(CultureInfo.InvariantCulture) + " точек", ErrorColor);
+            return;
+        }
+
+        if (_waypoints.Count > 0 && string.Equals(_waypoints[^1], selected.Id, StringComparison.Ordinal))
+        {
+            ShowStatus("УЖЕ ПОСЛЕДНЯЯ ТОЧКА МАРШРУТА: «" + selected.Name + "»", TextDim);
+            return;
+        }
+
+        _waypoints.Add(selected.Id);
+        _preparedTargetId = selected.Id;
+        _routeKey = string.Empty;
+        EnsureChainRoute();
+        MapUxRouteResult route = _routeResult!;
+        string pointLabel = "ТОЧКА " + _waypoints.Count.ToString(CultureInfo.InvariantCulture) + " ДОБАВЛЕНА: «" + selected.Name + "»";
+        if (route.IsFeasible)
+        {
+            ShowStatus(pointLabel + " · " + UniverseMapText.Distance(route.DistanceLy) + " · " + UniverseMapText.Eta(route.EtaSeconds), Green);
+        }
+        else
+        {
+            ShowStatus(pointLabel + " · " + route.Message, ErrorColor);
+        }
+
+        Log.Info("UniverseMap", $"Точка маршрута {_waypoints.Count}: {selected.Id}; {route.Message}");
+        QueueRedraw();
+    }
+
+    private void RemoveLastWaypoint()
+    {
+        if (_waypoints.Count == 0)
+        {
+            ShowStatus("МАРШРУТ ПУСТ: добавляйте точки клавишей R", TextDim);
+            return;
+        }
+
+        string removedId = _waypoints[^1];
+        _waypoints.RemoveAt(_waypoints.Count - 1);
+        if (_waypoints.Count == 0)
+        {
+            _preparedTargetId = null;
+            _routeResult = null;
+            _routeKey = string.Empty;
+            ShowStatus("МАРШРУТ ОЧИЩЕН", TextDim);
+            QueueRedraw();
+            return;
+        }
+
+        _preparedTargetId = _waypoints[^1];
+        _routeKey = string.Empty;
+        EnsureChainRoute();
+        string name = _map?.GetNode(removedId)?.Name ?? removedId;
+        ShowStatus("ТОЧКА УБРАНА: «" + name + "» · точек: " + _waypoints.Count.ToString(CultureInfo.InvariantCulture), Accent);
+        QueueRedraw();
+    }
+
+    private void ClearRoute()
+    {
+        if (_waypoints.Count == 0)
+        {
+            ShowStatus("МАРШРУТ УЖЕ ПУСТ", TextDim);
+            return;
+        }
+
+        _waypoints.Clear();
+        _preparedTargetId = null;
+        _routeResult = null;
+        _routeKey = string.Empty;
+        ShowStatus("МАРШРУТ ОЧИЩЕН", Accent);
+        QueueRedraw();
+    }
+
+    private void ToggleBookmark()
+    {
+        if (_map is null || _nav?.Selected is not { } selected)
+        {
+            ShowStatus("ЗАКЛАДКА: выберите узел карты", ErrorColor);
+            return;
+        }
+
+        if (MapUxBookmarks.IsBookmarked(_preferences, selected.Id))
+        {
+            MapUxBookmarks.Remove(_preferences, selected.Id);
+            SavePreferences();
+            ShowStatus("ЗАКЛАДКА СНЯТА: «" + selected.Name + "» · " + MapUxBookmarks.CountLabel(_preferences), TextDim);
+        }
+        else if (MapUxBookmarks.Set(_preferences, selected.Id, selected.Name, MapUxBookmarkKind.Note, _map))
+        {
+            SavePreferences();
+            ShowStatus("ЗАКЛАДКА: «" + selected.Name + "» · " + MapUxBookmarks.CountLabel(_preferences), Green);
+        }
+        else
+        {
+            ShowStatus("ЗАКЛАДКА НЕ СОХРАНЕНА: лимит " + MapUxPreferences.MaxBookmarks.ToString(CultureInfo.InvariantCulture), ErrorColor);
+        }
+
+        QueueRedraw();
+    }
+
+    private void CycleBookmarkKind()
+    {
+        if (_nav?.Selected is not { } selected)
+        {
+            ShowStatus("ЗАКЛАДКА: выберите узел карты", ErrorColor);
+            return;
+        }
+
+        if (!MapUxBookmarks.CycleKind(_preferences, selected.Id, out MapUxBookmarkKind kind))
+        {
+            ShowStatus("НЕТ ЗАКЛАДКИ: нажмите B, затем Shift+B сменит вид", TextDim);
+            return;
+        }
+
+        SavePreferences();
+        ShowStatus("ВИД ЗАКЛАДКИ: " + MapUxText.BookmarkKindLabel(kind), Yellow);
+        QueueRedraw();
+    }
+
+    private void EnsureChainRoute()
+    {
+        if (_map is null || _homeNodeId is null)
+        {
+            _routeResult = null;
+            return;
+        }
+
+        if (_waypoints.Count == 0)
+        {
+            _routeResult = null;
+            _routeKey = string.Empty;
+            return;
+        }
+
+        string key = _homeNodeId + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture)
+            + "|" + string.Join(",", _waypoints);
+        if (_routeResult is not null && string.Equals(key, _routeKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _routeKey = key;
+        _routeResult = MapUxRoutePlanner.Plan(_map, _homeNodeId, _waypoints, _capability, PlanOptions);
+    }
+
+    private void EnsurePreviewRoute(UniverseNode selected)
+    {
+        if (_map is null || _homeNodeId is null)
+        {
+            _previewRoute = null;
+            return;
+        }
+
+        string key = _homeNodeId + "|" + selected.Id + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture);
+        if (_previewRoute is not null && string.Equals(key, _previewKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _previewKey = key;
+        _previewRoute = MapUxRoutePlanner.Plan(_map, _homeNodeId, new[] { selected.Id }, _capability, PlanOptions);
     }
 
     private void ShowStatus(string text, Color color)
@@ -1085,525 +1902,131 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         QueueRedraw();
     }
 
-    private string BuildPlanKey(string targetId)
-        => (_homeNodeId ?? string.Empty) + "|" + targetId + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture);
+    private bool IsKnownNode(UniverseNode? node)
+        => node is not null && (_knownIds is null || _knownIds.Contains(node.Id));
 
-    // ---------------------------------------------------------------------
-    // Отрисовка
-    // ---------------------------------------------------------------------
+    private bool IsFilterEnabled(MapUxFilter filter) => MapUxFilters.IsEnabled(_filters, filter);
 
-    /// <inheritdoc />
-    public override void _Draw()
-    {
-        if (!_open || _map is null || _nav is null)
-        {
-            return;
-        }
-
-        Font? font = ThemeDB.FallbackFont;
-        if (font is null)
-        {
-            return;
-        }
-
-        DrawRect(new Rect2(Vector2.Zero, Size), Backdrop);
-        DrawRect(PanelRect, PanelBackground);
-        DrawRect(PanelRect, PanelBorder, false, PanelBorderWidth);
-        DrawRect(
-            new Rect2(
-                PanelX + InnerBorderInset,
-                PanelY + InnerBorderInset,
-                PanelWidth - (2 * InnerBorderInset),
-                PanelHeight - (2 * InnerBorderInset)),
-            InnerBorder,
-            false,
-            1f);
-
-        DrawHeader(font);
-        DrawMap(font);
-        DrawInfo(font);
-        DrawFooter(font);
-        if (_layerMode)
-        {
-            DrawLayerPanel(font);
-        }
-    }
-
-    private void DrawHeader(Font font)
+    private void UpdateSmoothView(double delta)
     {
         if (_nav is null)
         {
             return;
         }
 
-        DrawString(
-            font,
-            new Vector2(HeaderLeft, HeaderTitleBaseline),
-            TitleText,
-            HorizontalAlignment.Left,
-            -1f,
-            TitleFontSize,
-            Green);
-        float titleWidth = Measure(font, TitleText, TitleFontSize);
-
-        float headerWidth = HeaderRight - HeaderLeft;
-        float fixedWidth = titleWidth + HeaderNameGap + HeaderInfoGap + HeaderMinNameWidth;
-        float infoMaxWidth = Mathf.Max(80f, Mathf.Min(HeaderInfoMaxWidth, headerWidth - fixedWidth));
-        string infoText = FitText(font, BuildHeaderInfo(), infoMaxWidth, HeaderInfoFontSize);
-        float infoWidth = Measure(font, infoText, HeaderInfoFontSize);
-        float infoX = HeaderRight - infoWidth;
-        DrawString(
-            font,
-            new Vector2(infoX, HeaderTitleBaseline - 2),
-            infoText,
-            HorizontalAlignment.Left,
-            -1f,
-            HeaderInfoFontSize,
-            TextDim);
-
-        float nameX = HeaderLeft + titleWidth + HeaderNameGap;
-        float nameMaxWidth = Mathf.Max(24f, infoX - HeaderInfoGap - nameX);
-        if (_searchMode)
+        _viewRadius = MapUxSmoothStep.ApproachLog(_viewRadius, _nav.VisibleRadiusLy, delta, SmoothZoomSharpness);
+        if (_dragging)
         {
-            var searchRect = new Rect2(nameX, HeaderTitleBaseline - 16, nameMaxWidth, 21);
-            DrawRect(searchRect, ButtonBackground);
-            DrawRect(searchRect, Yellow, false, 1f);
-            string typed = _searchBuffer.Length == 0 ? "_" : _searchBuffer + "_";
-            DrawString(
-                font,
-                new Vector2(nameX + 5, HeaderTitleBaseline),
-                FitText(font, "поиск: " + typed, nameMaxWidth - 10, HeaderNameFontSize),
-                HorizontalAlignment.Left,
-                -1f,
-                HeaderNameFontSize,
-                Yellow);
+            _viewPanX = _nav.PanXPixels;
+            _viewPanY = _nav.PanYPixels;
         }
         else
         {
-            string focusName = _nav.ViewFocus.Name;
-            DrawString(
-                font,
-                new Vector2(nameX, HeaderTitleBaseline),
-                FitText(font, "«" + focusName + "»", nameMaxWidth, HeaderNameFontSize),
-                HorizontalAlignment.Left,
-                -1f,
-                HeaderNameFontSize,
-                TextMain);
+            _viewPanX = MapUxSmoothStep.Approach(_viewPanX, _nav.PanXPixels, delta, SmoothPanSharpness);
+            _viewPanY = MapUxSmoothStep.Approach(_viewPanY, _nav.PanYPixels, delta, SmoothPanSharpness);
         }
-
-        DrawLine(
-            new Vector2(HeaderLeft, HeaderSeparatorY),
-            new Vector2(HeaderRight, HeaderSeparatorY),
-            HeaderLine,
-            1f);
     }
 
-    private string BuildHeaderInfo()
+    private void ProcessAnalogControls(double delta)
     {
-        if (_nav is null)
-        {
-            return string.Empty;
-        }
-
-        return "ур.: " + UniverseMapText.Level(_nav.Level)
-            + " · " + UniverseMapText.Distance(_nav.VisibleRadiusLy)
-            + " · " + ShortTechLabel(_tech);
-    }
-
-    private static string ShortTechLabel(JumpTech tech) => tech switch
-    {
-        JumpTech.PartialLightCheat => "обман ×2.5",
-        JumpTech.PhysicsHack => "взлом физики",
-        _ => "обычный прыжок",
-    };
-
-    private string BuildBreadcrumb(UniverseNode node)
-    {
-        var parts = new List<string>(8);
-        IReadOnlyList<UniverseNode> ancestors = _nav?.Map.GetAncestors(node) ?? Array.Empty<UniverseNode>();
-        for (int i = ancestors.Count - 1; i >= 0; i--)
-        {
-            parts.Add(ancestors[i].Name);
-        }
-
-        parts.Add("«" + node.Name + "»");
-        return string.Join(" / ", parts);
-    }
-
-    private void DrawMap(Font font)
-    {
-        if (_nav is null)
+        if (_nav is null || _searchMode || _layerMode || _helpMode)
         {
             return;
         }
 
-        DrawRect(MapRect, MapBackground);
-        DrawGrid();
-        DrawRect(MapRect, MapBorder, false, 1f);
-
-        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
-        UniverseNode viewFocus = _nav.ViewFocus;
-        Vector3D origin = viewFocus.PositionLy;
-
-        IReadOnlyList<UniverseNode> visible = _nav.VisibleNodes();
-        var points = new (UniverseNode Node, double X, double Y, double Depth, double Radius)[visible.Count];
-        for (int i = 0; i < visible.Count; i++)
+        if (Controls.LastDevice == InputDeviceKind.KeyboardMouse)
         {
-            UniverseNode node = visible[i];
-            (double x, double y, double depth) = frame.Project(node.PositionLy, origin);
-            points[i] = (node, x, y, depth, UniverseMapMarkers.RadiusPixels(node, frame.PixelsPerLightYear));
-        }
-
-        DrawEdges(points);
-        DrawNodes(points);
-        DrawLabels(font, points);
-        DrawMapChips(font);
-    }
-
-    private void DrawGrid()
-    {
-        float left = MapRect.Position.X + 1f;
-        float right = MapRect.End.X - 1f;
-        float top = MapRect.Position.Y + 1f;
-        float bottom = MapRect.End.Y - 1f;
-
-        for (int i = 1; i < GridDivisions; i++)
-        {
-            int gridX = MapLeft + ((MapSize * i) / GridDivisions);
-            int gridY = MapTop + ((MapSize * i) / GridDivisions);
-            Color color = i == GridDivisions / 2 ? CrosshairColor : GridColor;
-            DrawLine(new Vector2(gridX, top), new Vector2(gridX, bottom), color, 1f);
-            DrawLine(new Vector2(left, gridY), new Vector2(right, gridY), color, 1f);
-        }
-    }
-
-    private void DrawEdges((UniverseNode Node, double X, double Y, double Depth, double Radius)[] points)
-    {
-        if (points.Length < 2)
-        {
+            _lastTriggerZoomDirection = 0;
             return;
         }
 
-        var index = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
-        for (int i = 0; i < points.Length; i++)
+        float yawAxis = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
+        float pitchAxis = Controls.Axis(InputAction.LookUp, InputAction.LookDown);
+        if (Math.Abs(yawAxis) > AnalogRotateThreshold || Math.Abs(pitchAxis) > AnalogRotateThreshold)
         {
-            index[points[i].Node.Id] = (points[i].X, points[i].Y);
+            _nav.RotateBy(yawAxis * AnalogRotateYawSpeed * delta, pitchAxis * AnalogRotatePitchSpeed * delta);
         }
 
-        Rect2 bounds = MapRect.Grow(-MapInnerInset);
-        for (int i = 0; i < points.Length; i++)
+        float zoomIn = Controls.Strength(InputAction.UiPageUp);
+        float zoomOut = Controls.Strength(InputAction.UiPageDown);
+        int direction = zoomIn > AnalogZoomPressThreshold ? 1 : zoomOut > AnalogZoomPressThreshold ? -1 : 0;
+        if (direction == 0)
         {
-            if (points[i].Node.ParentId is not { } parentId
-                || !index.TryGetValue(parentId, out (double X, double Y) parent))
-            {
-                continue;
-            }
-
-            var from = new Vector2((float)parent.X, (float)parent.Y);
-            var to = new Vector2((float)points[i].X, (float)points[i].Y);
-            // Рёбра за пределы карты не обрезаем по рамке: иначе к границе тянутся ложные лучи.
-            if (!bounds.HasPoint(from) || !bounds.HasPoint(to))
-            {
-                continue;
-            }
-
-            DrawLine(from, to, EdgeColor, 1f);
-        }
-    }
-
-    private void DrawNodes((UniverseNode Node, double X, double Y, double Depth, double Radius)[] points)
-    {
-        if (_nav is null)
-        {
+            _lastTriggerZoomDirection = 0;
+            _triggerZoomTimer = 0.0;
             return;
         }
 
-        var order = new List<int>(points.Length);
-        for (int i = 0; i < points.Length; i++)
+        if (direction != _lastTriggerZoomDirection)
         {
-            order.Add(i);
-        }
-
-        order.Sort((a, b) => points[b].Depth.CompareTo(points[a].Depth));
-
-        Rect2 bounds = MapRect.Grow(-MapInnerInset);
-        for (int k = 0; k < order.Count; k++)
-        {
-            int i = order[k];
-            UniverseNode node = points[i].Node;
-            var center = new Vector2((float)points[i].X, (float)points[i].Y);
-            if (!bounds.HasPoint(center))
-            {
-                continue;
-            }
-
-            float radius = (float)Math.Max(1.5, points[i].Radius);
-            Color color = NodeColor(node);
-            bool isSelected = string.Equals(node.Id, _nav.SelectedId, StringComparison.Ordinal);
-            bool isFocus = string.Equals(node.Id, _nav.FocusId, StringComparison.Ordinal);
-            bool isHover = string.Equals(node.Id, _hoverNodeId, StringComparison.Ordinal);
-            bool isTarget = string.Equals(node.Id, _preparedTargetId, StringComparison.Ordinal);
-
-            DrawNodeMarker(node, center, radius, color);
-
-            if (UniverseMapLayers.IsEnabled(_nav.Layers, UniverseMapLayer.BlackHoles)
-                && node.StarClass == SpectralClass.BlackHole)
-            {
-                DrawArc(center, radius + 3f, 0f, Mathf.Tau, 16, BlackHoleColor, 1.4f);
-            }
-
-            if (UniverseMapLayers.IsEnabled(_nav.Layers, UniverseMapLayer.Pulsars)
-                && node.StarClass == SpectralClass.NeutronStar)
-            {
-                DrawLine(center + new Vector2(-radius - 2f, 0f), center + new Vector2(radius + 2f, 0f), PulsarColor, 1f);
-                DrawLine(center + new Vector2(0f, -radius - 2f), center + new Vector2(0f, radius + 2f), PulsarColor, 1f);
-            }
-
-            if (UniverseMapLayers.IsEnabled(_nav.Layers, UniverseMapLayer.Settlements)
-                && node.IsCatalogStar
-                && GetSystemData(node) is { HasStation: true })
-            {
-                var stationPoint = center + new Vector2(radius + 3f, -radius - 2f);
-                DrawRect(new Rect2(stationPoint.X - 1.5f, stationPoint.Y - 1.5f, 3f, 3f), StationColor);
-            }
-
-            if (isTarget)
-            {
-                DrawArc(center, radius + 5f, 0f, Mathf.Tau, 18, Green, 1.5f);
-            }
-
-            if (isHover && !isSelected)
-            {
-                DrawArc(center, radius + 2.5f, 0f, Mathf.Tau, 14, HoverColor, 1f);
-            }
-
-            if (isSelected)
-            {
-                DrawArc(center, radius + 5f, 0f, Mathf.Tau, 20, SelectionColor, 2f);
-            }
-
-            if (isFocus && !isSelected)
-            {
-                DrawArc(center, radius + 4f, 0f, Mathf.Tau, 18, Accent, 1.2f);
-            }
-
-            if (isFocus)
-            {
-                DrawLine(center + new Vector2(-radius - 7f, 0f), center + new Vector2(-radius - 3f, 0f), Accent, 1.4f);
-                DrawLine(center + new Vector2(radius + 3f, 0f), center + new Vector2(radius + 7f, 0f), Accent, 1.4f);
-                DrawLine(center + new Vector2(0f, -radius - 7f), center + new Vector2(0f, -radius - 3f), Accent, 1.4f);
-                DrawLine(center + new Vector2(0f, radius + 3f), center + new Vector2(0f, radius + 7f), Accent, 1.4f);
-            }
-        }
-    }
-
-    private void DrawNodeMarker(UniverseNode node, Vector2 center, float radius, Color color)
-    {
-        (Color starColor, _) = PlanetVisuals.Star(node.StarClass ?? SpectralClass.G);
-        switch (node.Kind)
-        {
-            case UniverseNodeKind.Universe:
-                DrawCircle(center, radius + 1f, MarkerOutline);
-                DrawCircle(center, radius, Green);
-                DrawArc(center, radius + 4f, 0f, Mathf.Tau, 20, Green, 1f);
-                break;
-            case UniverseNodeKind.Cluster:
-                DrawArc(center, radius, 0f, Mathf.Tau, 24, MarkerOutline, 3f);
-                DrawArc(center, radius, 0f, Mathf.Tau, 24, color, 1.4f);
-                DrawCircle(center, 1.6f, color);
-                break;
-            case UniverseNodeKind.LocalGroup:
-                DrawArc(center, radius, 0f, Mathf.Tau, 18, MarkerOutline, 2.6f);
-                DrawArc(center, radius, 0f, Mathf.Tau, 18, color, 1.2f);
-                break;
-            case UniverseNodeKind.Galaxy:
-                DrawCircle(center, radius + 1.2f, MarkerOutline);
-                DrawCircle(center, radius, color);
-                DrawArc(center, radius + 2.2f, 0f, Mathf.Tau, 16, WithAlpha(color, 0.55f), 1f);
-                break;
-            default:
-                DrawCircle(center, radius + 1f, MarkerOutline);
-                DrawCircle(center, radius, starColor);
-                break;
-        }
-    }
-
-    private void DrawLabels(
-        Font font,
-        (UniverseNode Node, double X, double Y, double Depth, double Radius)[] points)
-    {
-        if (_nav is null)
-        {
+            _lastTriggerZoomDirection = direction;
+            _triggerZoomTimer = 0.35;
+            ZoomBy(direction);
             return;
         }
 
-        var placed = new List<Rect2>(MaxLabelCount);
-        var order = new List<int>(MaxLabelCount);
-        for (int i = 0; i < points.Length && order.Count < MaxLabelCount; i++)
+        _triggerZoomTimer -= delta;
+        if (_triggerZoomTimer <= 0.0)
         {
-            UniverseNode node = points[i].Node;
-            bool important = string.Equals(node.Id, _nav.SelectedId, StringComparison.Ordinal)
-                || string.Equals(node.Id, _nav.FocusId, StringComparison.Ordinal)
-                || string.Equals(node.Id, _hoverNodeId, StringComparison.Ordinal)
-                || string.Equals(node.Id, _preparedTargetId, StringComparison.Ordinal);
-            if (important)
-            {
-                order.Add(i);
-            }
-        }
-
-        for (int i = 0; i < points.Length && order.Count < MaxLabelCount; i++)
-        {
-            if (!order.Contains(i))
-            {
-                order.Add(i);
-            }
-        }
-
-        Rect2 clip = MapRect.Grow(-MapInnerInset);
-        float minX = clip.Position.X + 1f;
-        float maxX = clip.End.X - 1f;
-        float minY = clip.Position.Y + 10f;
-        float maxY = clip.End.Y - 4f;
-
-        foreach (int i in order)
-        {
-            UniverseNode node = points[i].Node;
-            var center = new Vector2((float)points[i].X, (float)points[i].Y);
-            if (!clip.HasPoint(center))
-            {
-                continue;
-            }
-
-            float radius = (float)Math.Max(1.5, points[i].Radius);
-            string text = node.Name;
-            float textWidth = Measure(font, text, ChipFontSize);
-            float labelX = center.X + radius + 4f;
-            if (labelX + textWidth > maxX)
-            {
-                labelX = center.X - radius - 4f - textWidth;
-            }
-
-            labelX = Mathf.Clamp(labelX, minX, Mathf.Max(minX, maxX - textWidth));
-            float labelY = Mathf.Clamp(center.Y - 4f, minY, maxY);
-            var rect = new Rect2(labelX, labelY - 9f, textWidth, 12f);
-            if (IsLabelBlocked(rect, placed))
-            {
-                continue;
-            }
-
-            placed.Add(rect);
-            DrawRect(rect.Grow(1f), LabelBackdrop);
-            Color color = string.Equals(node.Id, _nav.SelectedId, StringComparison.Ordinal)
-                ? SelectionColor
-                : string.Equals(node.Id, _nav.FocusId, StringComparison.Ordinal) ? Accent : TextMain;
-            DrawString(font, new Vector2(labelX, labelY), text, HorizontalAlignment.Left, -1f, ChipFontSize, color);
+            _triggerZoomTimer = 0.12;
+            ZoomBy(direction);
         }
     }
 
-    private static bool IsLabelBlocked(Rect2 rect, List<Rect2> placed)
-    {
-        Rect2 padded = rect.Grow(1f);
-        for (int i = 0; i < placed.Count; i++)
-        {
-            if (padded.Intersects(placed[i].Grow(1f)))
-            {
-                return true;
-            }
-        }
+    private UniverseMapFrame CreateDisplayFrame() => new(
+        MapCenter.X,
+        MapCenter.Y,
+        MapSize,
+        Math.Max(_viewRadius, UniverseMapFrame.MinVisibleRadiusLy),
+        _nav?.YawDegrees ?? 0.0,
+        _nav?.PitchDegrees ?? 0.0,
+        _viewPanX,
+        _viewPanY);
 
-        return false;
+    private void LoadPreferences(ulong worldSeed)
+    {
+        _preferences = new MapUxPreferences { WorldSeed = worldSeed };
+        try
+        {
+            if (!GodotFileAccess.FileExists(PreferencesPath))
+            {
+                return;
+            }
+
+            string json = GodotFileAccess.GetFileAsString(PreferencesPath);
+            MapUxPreferences loaded = MapUxPreferences.FromJson(json);
+            if (loaded.WorldSeed != worldSeed)
+            {
+                return;
+            }
+
+            _preferences = loaded.Normalize(_map, out _);
+            _preferences.WorldSeed = worldSeed;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("UniverseMap", $"Настройки карты не загружены: {ex.Message}");
+            _preferences = new MapUxPreferences { WorldSeed = worldSeed };
+        }
     }
 
-    private void DrawMapChips(Font font)
+    private void SavePreferences()
     {
-        if (_nav is null)
+        if (_nav is not null)
         {
-            return;
+            _preferences.VisibleRadiusLy = _nav.VisibleRadiusLy;
         }
 
-        string selectedText = _nav.Selected is { } selected
-            ? "выбрано: " + selected.Name
-            : NoSelectionText;
-        float maxChipWidth = MapSize - (2 * MapChipMargin) - (2 * ChipPaddingX) - (3 * ZoomButtonSize);
-        selectedText = FitText(font, selectedText, Mathf.Max(60f, maxChipWidth), ChipFontSize);
-        int chipWidth = Mathf.CeilToInt(Measure(font, selectedText, ChipFontSize)) + (2 * ChipPaddingX);
-        var selectedChip = new Rect2(SelectedChipLeft, SelectedChipTop, chipWidth, ChipHeight);
-        DrawRect(selectedChip, ChipBackground);
-        DrawRect(selectedChip, WithAlpha(SelectionColor, 0.7f), false, 1f);
-        DrawString(
-            font,
-            new Vector2(selectedChip.Position.X + ChipPaddingX, selectedChip.Position.Y + ChipBaselineOffset),
-            selectedText,
-            HorizontalAlignment.Left,
-            -1f,
-            ChipFontSize,
-            SelectionColor);
-
-        DrawMapButton(font, ZoomInButtonRect, "+");
-        DrawMapButton(font, ZoomOutButtonRect, "−");
-        DrawMapButton(font, LayersButtonRect, "≡");
-        DrawMapButton(font, BackButtonRect, "<");
-
-        // Наведение на цель из списка: строка «цель: ✓ 12 св. лет · 1 мин · 12 ед.» под плашкой выбора.
-        if (_hoverNodeId is { } hoverId && FindTargetStatus(hoverId) is { } hoverStatus)
+        _preferences.Filters = _filters;
+        try
         {
-            string hoverText = "цель: " + UniverseMapText.Status(hoverStatus);
-            float maxWidth = MapSize - (2 * MapChipMargin) - (2 * ChipPaddingX);
-            hoverText = FitText(font, hoverText, Mathf.Max(80f, maxWidth), ChipFontSize);
-            int width = Mathf.CeilToInt(Measure(font, hoverText, ChipFontSize)) + (2 * ChipPaddingX);
-            var hoverChip = new Rect2(SelectedChipLeft, SelectedChipTop + ChipHeight + 3, width, ChipHeight);
-            DrawRect(hoverChip, ChipBackground);
-            DrawRect(
-                hoverChip,
-                hoverStatus.IsReachable ? ReachableColor : UnreachableColor,
-                false,
-                1f);
-            DrawString(
-                font,
-                new Vector2(hoverChip.Position.X + ChipPaddingX, hoverChip.Position.Y + ChipBaselineOffset),
-                hoverText,
-                HorizontalAlignment.Left,
-                -1f,
-                ChipFontSize,
-                hoverStatus.IsReachable ? ReachableColor : UnreachableColor);
+            using GodotFileAccess? file = GodotFileAccess.Open(PreferencesPath, GodotFileAccess.ModeFlags.Write);
+            file?.StoreString(_preferences.ToJson());
         }
-
-        (string scaleText, int barPixels) = LayoutScaleBar(font);
-        int scaleChipWidth = ChipPaddingX + barPixels + ChipGap + Mathf.CeilToInt(Measure(font, scaleText, ChipFontSize)) + ChipPaddingX;
-        int scaleLeft = MapLeft + MapSize - MapChipMargin - scaleChipWidth;
-        var scaleChip = new Rect2(scaleLeft, BottomChipTop, scaleChipWidth, ChipHeight);
-        DrawRect(scaleChip, ChipBackground);
-        DrawRect(scaleChip, WithAlpha(Accent, 0.45f), false, 1f);
-        int barStartX = (int)scaleChip.Position.X + ChipPaddingX;
-        int barEndX = barStartX + barPixels;
-        int barY = BottomChipTop + (ChipHeight / 2) + 2;
-        DrawLine(new Vector2(barStartX, barY), new Vector2(barEndX, barY), ScaleBarColor, 2f);
-        DrawLine(new Vector2(barStartX, barY - 4), new Vector2(barStartX, barY + 4), ScaleBarColor, 2f);
-        DrawLine(new Vector2(barEndX, barY - 4), new Vector2(barEndX, barY + 4), ScaleBarColor, 2f);
-        DrawString(
-            font,
-            new Vector2(barEndX + ChipGap, scaleChip.Position.Y + ChipBaselineOffset),
-            scaleText,
-            HorizontalAlignment.Left,
-            -1f,
-            ChipFontSize,
-            TextMain);
-
-        float legendMaxWidth = scaleChip.Position.X - ChipGap - SelectedChipLeft - (2 * ChipPaddingX);
-        string legend = FitText(font, LegendText, Mathf.Max(60f, legendMaxWidth), ChipFontSize);
-        int legendWidth = Mathf.CeilToInt(Measure(font, legend, ChipFontSize)) + (2 * ChipPaddingX);
-        var legendChip = new Rect2(SelectedChipLeft, BottomChipTop, legendWidth, ChipHeight);
-        DrawRect(legendChip, ChipBackground);
-        DrawRect(legendChip, WithAlpha(Accent, 0.45f), false, 1f);
-        DrawString(
-            font,
-            new Vector2(legendChip.Position.X + ChipPaddingX, legendChip.Position.Y + ChipBaselineOffset),
-            legend,
-            HorizontalAlignment.Left,
-            -1f,
-            ChipFontSize,
-            TextMain);
+        catch (Exception ex)
+        {
+            Log.Warning("UniverseMap", $"Настройки карты не сохранены: {ex.Message}");
+        }
     }
 
     /// <inheritdoc />
@@ -1615,393 +2038,67 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         if (ZoomInButtonRect.HasPoint(localPosition) || ZoomOutButtonRect.HasPoint(localPosition)
-            || LayersButtonRect.HasPoint(localPosition) || BackButtonRect.HasPoint(localPosition))
+            || LayersButtonRect.HasPoint(localPosition) || HelpButtonRect.HasPoint(localPosition)
+            || CenterButtonRect.HasPoint(localPosition) || BackButtonRect.HasPoint(localPosition)
+            || _helpMode)
         {
             return true;
         }
 
-        // Режим слоёв и пустое место карты не выбирают узел: там остаётся стрелка.
-        if (_layerMode || !MapRect.HasPoint(localPosition))
+        // Режим слоёв/поиска и пустое место карты не выбирают узел: там остаётся стрелка.
+        if (_layerMode || _searchMode || !MapRect.HasPoint(localPosition))
         {
             return false;
         }
 
-        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
+        UniverseMapFrame frame = CreateDisplayFrame();
         return _nav.HitTestAt(localPosition.X, localPosition.Y, frame) is not null;
     }
 
-    private void DrawMapButton(Font font, Rect2 rect, string label)
+    private static bool TryGetDigit(Key key, out int digit)
     {
-        Vector2 mouse = GetLocalMousePosition();
-        bool hover = rect.HasPoint(mouse);
-        DrawRect(rect, hover ? ButtonHoverBackground : ButtonBackground);
-        DrawRect(rect, hover ? Accent : WithAlpha(Accent, 0.5f), false, 1f);
-        float width = Measure(font, label, 12);
-        DrawString(
-            font,
-            new Vector2(rect.Position.X + ((rect.Size.X - width) * 0.5f), rect.Position.Y + 15f),
-            label,
-            HorizontalAlignment.Left,
-            -1f,
-            12,
-            hover ? HoverColor : TextMain);
-    }
-
-    private (string Text, int BarPixels) LayoutScaleBar(Font font)
-    {
-        if (_nav is null)
+        digit = key switch
         {
-            return ("—", 8);
-        }
-
-        double pixelsPerLy = (MapSize * 0.5) / Math.Max(_nav.VisibleRadiusLy, UniverseMapFrame.MinVisibleRadiusLy);
-        double units = ZoomScaleBarTargetPx / Math.Max(pixelsPerLy, 1e-12);
-        double nice = NiceScaleValue(units);
-        int pixels = (int)Math.Round(Math.Clamp(nice * pixelsPerLy, ZoomScaleBarMinPx, ZoomScaleBarMaxPx));
-        return (UniverseMapText.Distance(nice), Mathf.Max(pixels, 4));
-    }
-
-    private static double NiceScaleValue(double raw)
-    {
-        if (!(raw > 0.0) || double.IsNaN(raw) || double.IsInfinity(raw))
-        {
-            return 1.0;
-        }
-
-        double exponent = Math.Floor(Math.Log10(raw));
-        double power = Math.Pow(10.0, exponent);
-        double fraction = raw / power;
-        double niceFraction = fraction < 1.5 ? 1.0 : fraction < 3.5 ? 2.0 : fraction < 7.5 ? 5.0 : 10.0;
-        return niceFraction * power;
-    }
-
-    private void DrawInfo(Font font)
-    {
-        if (_nav is null)
-        {
-            return;
-        }
-
-        DrawRect(InfoRect, InfoBackground);
-        DrawRect(InfoRect, InfoBorder, false, 1f);
-
-        UniverseNode? selected = _nav.Selected;
-        var blocks = new List<(string Header, List<(string Text, Color Color)> Lines)>
-        {
-            ("УЗЕЛ", BuildNodeLines(selected)),
-            ("МАРШРУТ", BuildRouteLines(selected)),
-            ("ЦЕЛИ ИЗ ТЕКУЩЕГО УЗЛА", BuildTargetLines()),
+            Key.Key1 => 1,
+            Key.Key2 => 2,
+            Key.Key3 => 3,
+            Key.Key4 => 4,
+            Key.Key5 => 5,
+            Key.Key6 => 6,
+            Key.Key7 => 7,
+            Key.Key8 => 8,
+            Key.Key9 => 9,
+            _ => 0,
         };
-
-        float x = InfoLeft + InfoPaddingX;
-        float y = InfoFirstBaseline;
-        float bottom = InfoTop + InfoHeight - InfoBottomMargin;
-
-        for (int b = 0; b < blocks.Count; b++)
-        {
-            if (y > bottom)
-            {
-                break;
-            }
-
-            DrawString(font, new Vector2(x, y), blocks[b].Header, HorizontalAlignment.Left, -1f, SectionFontSize, Green);
-            y += HeaderStep;
-
-            List<(string Text, Color Color)> lines = blocks[b].Lines;
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (y > bottom)
-                {
-                    break;
-                }
-
-                string text = FitText(font, lines[i].Text, InfoContentWidth, BodyFontSize);
-                DrawString(font, new Vector2(x, y), text, HorizontalAlignment.Left, -1f, BodyFontSize, lines[i].Color);
-                y += LineStep;
-            }
-
-            y += BlockGap;
-        }
+        return digit > 0;
     }
 
-    private List<(string Text, Color Color)> BuildNodeLines(UniverseNode? node)
+    private static Color WithAlpha(Color color, float alpha) => new(color.R, color.G, color.B, alpha);
+
+    private static float Measure(Font font, string text, int size)
+        => font.GetStringSize(text, HorizontalAlignment.Left, -1f, size).X;
+
+    private static string FitText(Font font, string text, float maxWidth, int size)
     {
-        var lines = new List<(string Text, Color Color)>(8);
-        if (_nav is null)
+        if (string.IsNullOrEmpty(text) || maxWidth <= 0f)
         {
-            return lines;
+            return string.Empty;
         }
 
-        if (node is null)
+        if (Measure(font, text, size) <= maxWidth)
         {
-            lines.Add((NoSelectionText, TextDim));
-            return lines;
+            return text;
         }
 
-        lines.Add((node.Name, SelectionColor));
-        lines.Add(("путь: " + BuildBreadcrumb(node), TextDim));
-        lines.Add(("уровень: " + UniverseMapText.Level(node.Level) + " · " + UniverseMapText.Kind(node.Kind), TextMain));
-
-        double distance = node.DistanceTo(_nav.ViewFocusPosition);
-        lines.Add(("от центра: " + UniverseMapText.Distance(distance), TextMain));
-
-        if (node.Kind == UniverseNodeKind.Star)
+        const string Ellipsis = "…";
+        int length = text.Length;
+        while (length > 0 && Measure(font, text[..length] + Ellipsis, size) > maxWidth)
         {
-            StarSystemData? system = GetSystemData(node);
-            string starClass = StarClassLabel(node.StarClass);
-            if (system is not null)
-            {
-                string station = system.HasStation ? "есть" : "нет";
-                lines.Add(("класс: " + starClass + " · планет: " + UniverseMapText.Number(system.PlanetCount, "0"), TextMain));
-                lines.Add(("станция: " + station, system.HasStation ? ReachableColor : TextDim));
-            }
-            else
-            {
-                lines.Add(("класс: " + starClass + " · соседняя звезда", TextMain));
-            }
-        }
-        else if (node.Kind == UniverseNodeKind.Galaxy)
-        {
-            GalaxyData? galaxy = GetGalaxyData(node.GalaxyIndex);
-            if (galaxy is not null)
-            {
-                lines.Add(("систем: " + UniverseMapText.Number(galaxy.StarCount, "0") + " · " + GalaxyTypeLabel(galaxy.Type), TextMain));
-                lines.Add(("ЧД в ядре: " + (galaxy.HasCentralBlackHole ? "да" : "нет"),
-                    galaxy.HasCentralBlackHole ? BlackHoleColor : TextDim));
-            }
-        }
-        else if (node.Kind == UniverseNodeKind.Cluster || node.Kind == UniverseNodeKind.LocalGroup)
-        {
-            lines.Add(("радиус: " + UniverseMapText.Distance(node.RadiusLy), TextMain));
+            length--;
         }
 
-        if (string.Equals(node.Id, _homeNodeId, StringComparison.Ordinal))
-        {
-            lines.Add(("ЗДЕСЬ КОРАБЛЬ", Accent));
-        }
-
-        lines.Add(("координаты: " + UniverseMapText.Coordinates(node.PositionLy), TextDim));
-        return lines;
+        return length <= 0 ? Ellipsis : text[..length] + Ellipsis;
     }
-
-    private UniverseDestinationStatus? FindTargetStatus(string nodeId)
-    {
-        EnsureTargets();
-        for (int i = 0; i < _targets.Count; i++)
-        {
-            if (string.Equals(_targets[i].NodeId, nodeId, StringComparison.Ordinal))
-            {
-                return _targets[i];
-            }
-        }
-
-        return null;
-    }
-
-    private void EnsureTargets()
-    {
-        if (_map is null || _homeNodeId is null)
-        {
-            _targets = Array.Empty<UniverseDestinationStatus>();
-            return;
-        }
-
-        string key = _homeNodeId + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture);
-        if (string.Equals(key, _targetsKey, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _targetsKey = key;
-        _targets = UniverseRoutePlanner.Reachable(_map, _homeNodeId, _capability, 5, PlanOptions);
-    }
-
-    private List<(string Text, Color Color)> BuildRouteLines(UniverseNode? selected)
-    {
-        var lines = new List<(string Text, Color Color)>(6);
-        if (_map is null || selected is null || _homeNodeId is null)
-        {
-            lines.Add(("нет цели", TextDim));
-            return lines;
-        }
-
-        string key = BuildPlanKey(selected.Id);
-        if (!string.Equals(key, _planKey, StringComparison.Ordinal) || _plan is null)
-        {
-            _planKey = key;
-            _plan = UniverseRoutePlanner.Plan(_map, _homeNodeId, selected.Id, _capability, PlanOptions);
-        }
-
-        UniverseRouteSummary summary = UniverseMapText.DescribePlan(_plan);
-        lines.Add((summary.Headline, summary.IsFeasible ? ReachableColor : ErrorColor));
-        for (int i = 0; i < summary.Details.Count && i < 2; i++)
-        {
-            lines.Add((summary.Details[i], TextMain));
-        }
-
-        if (string.Equals(selected.Id, _preparedTargetId, StringComparison.Ordinal))
-        {
-            lines.Add(("цель подготовлена к прыжку", Green));
-        }
-
-        return lines;
-    }
-
-    private List<(string Text, Color Color)> BuildTargetLines()
-    {
-        var lines = new List<(string Text, Color Color)>(8);
-        if (_map is null || _homeNodeId is null)
-        {
-            lines.Add(("нет исходного узла", TextDim));
-            return lines;
-        }
-
-        EnsureTargets();
-        if (_targets.Count == 0)
-        {
-            lines.Add(("нет доступных целей", TextDim));
-            return lines;
-        }
-
-        for (int i = 0; i < _targets.Count; i++)
-        {
-            UniverseDestinationStatus status = _targets[i];
-            bool isSelected = string.Equals(status.NodeId, _nav?.SelectedId, StringComparison.Ordinal);
-            lines.Add((
-                UniverseMapText.TargetLine(status),
-                isSelected ? SelectionColor : status.IsReachable ? ReachableColor : UnreachableColor));
-        }
-
-        return lines;
-    }
-
-    private void DrawFooter(Font font)
-    {
-        DrawLine(
-            new Vector2(HeaderLeft, FooterSeparatorY),
-            new Vector2(HeaderRight, FooterSeparatorY),
-            FooterLine,
-            1f);
-
-        (string first, string second) hints = _layerMode ? BuildLayerHints() : BuildFooterHints();
-        float width = HeaderRight - HeaderLeft;
-        DrawString(
-            font,
-            new Vector2(HeaderLeft, FooterHintBaseline),
-            FitText(font, hints.first, width, FooterFontSize),
-            HorizontalAlignment.Left,
-            -1f,
-            FooterFontSize,
-            TextDim);
-
-        if (_statusText.Length > 0)
-        {
-            DrawString(
-                font,
-                new Vector2(HeaderLeft, FooterStatusBaseline),
-                FitText(font, _statusText, width, FooterFontSize),
-                HorizontalAlignment.Left,
-                -1f,
-                FooterFontSize,
-                _statusColor);
-            return;
-        }
-
-        DrawString(
-            font,
-            new Vector2(HeaderLeft, FooterStatusBaseline),
-            FitText(font, hints.second, width, FooterFontSize),
-            HorizontalAlignment.Left,
-            -1f,
-            FooterFontSize,
-            TextDim);
-    }
-
-    private (string First, string Second) BuildFooterHints()
-    {
-        if (Controls.LastDevice == InputDeviceKind.KeyboardMouse)
-        {
-            return (
-                "колесо/PgUp/PgDn/+−: зум · drag: панорама · ЛКМ: выбор · двойной клик: фокус · ПКМ/Backspace: выше",
-                "Tab: слои · Enter: цель · /: поиск · Q/E: поворот · R: тех · Esc: назад");
-        }
-
-        return (
-            Controls.Format(
-                "{pad_v}: панорама · LT/RT: зум · {confirm}: цель · {back}: назад · Y: слои"),
-            Controls.Format("{confirm}: подготовить маршрут к выбранному узлу · {back}: вернуться к карте системы"));
-    }
-
-    private (string First, string Second) BuildLayerHints()
-    {
-        if (Controls.LastDevice == InputDeviceKind.KeyboardMouse)
-        {
-            return (
-                "↑↓ / W S: выбор слоя · Enter: включить/выключить · Tab: закрыть список слоёв",
-                "слои без данных помечены [–]: это честные заглушки, маркеров у них нет");
-        }
-
-        return (
-            Controls.Format("{pad_v}: выбор слоя · {confirm}: включить/выключить · {back}: закрыть список"),
-            "слои без данных помечены [–]: это честные заглушки, маркеров у них нет");
-    }
-
-    private void DrawLayerPanel(Font font)
-    {
-        if (_nav is null)
-        {
-            return;
-        }
-
-        int rows = UniverseMapLayers.Catalog.Count;
-        int height = LayerPanelTitleHeight + (rows * LayerPanelRowHeight) + (LayerPanelPadding * 2);
-        var rect = new Rect2(LayerPanelLeft, LayerPanelTop, LayerPanelWidth, height);
-        DrawRect(rect, LayerPanelBackground);
-        DrawRect(rect, WithAlpha(Accent, 0.7f), false, 1f);
-
-        float x = rect.Position.X + LayerPanelPadding;
-        float y = rect.Position.Y + LayerPanelPadding + 13f;
-        DrawString(font, new Vector2(x, y), "СЛОИ КАРТЫ", HorizontalAlignment.Left, -1f, SectionFontSize, Green);
-        y += LayerPanelTitleHeight - 8f;
-
-        for (int i = 0; i < rows; i++)
-        {
-            UniverseMapLayerInfo info = UniverseMapLayers.Catalog[i];
-            bool enabled = info.HasData && UniverseMapLayers.IsEnabled(_nav.Layers, info.Layer);
-            var row = new Rect2(x - 4f, y - 12f, rect.Size.X - (2 * LayerPanelPadding) + 8f, LayerPanelRowHeight - 2f);
-            if (i == _layerCursor)
-            {
-                DrawRect(row, LayerSelectedBackground);
-                DrawRect(row, Accent, false, 1f);
-            }
-
-            string mark = info.HasData ? (enabled ? "[x]" : "[ ]") : "[–]";
-            DrawString(
-                font,
-                new Vector2(x, y),
-                mark + " " + info.Title,
-                HorizontalAlignment.Left,
-                -1f,
-                LayerFontSize,
-                info.HasData ? (enabled ? TextMain : TextDim) : TextDisabledColor);
-
-            string note = info.HasData
-                ? info.Note
-                : info.Note + " " + LayerStubMark;
-            DrawString(
-                font,
-                new Vector2(x + 108f, y),
-                FitText(font, note, rect.Size.X - 118f - LayerPanelPadding, FooterFontSize),
-                HorizontalAlignment.Left,
-                -1f,
-                FooterFontSize,
-                info.HasData ? TextDim : ErrorColor);
-
-            y += LayerPanelRowHeight;
-        }
-    }
-
-    private static readonly Color TextDisabledColor = new(0.34f, 0.4f, 0.46f);
 
     // ---------------------------------------------------------------------
     // Данные о галактиках и системах (только чтение, кэш панели)
@@ -2048,66 +2145,35 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         return data;
     }
 
-    // ---------------------------------------------------------------------
-    // Мелкие помощники
-    // ---------------------------------------------------------------------
-
-    private Color NodeColor(UniverseNode node) => node.Kind switch
+    private UniverseDestinationStatus? FindTargetStatus(string nodeId)
     {
-        UniverseNodeKind.Universe => Green,
-        UniverseNodeKind.Cluster => ClusterColor,
-        UniverseNodeKind.LocalGroup => GroupColor,
-        UniverseNodeKind.Galaxy => GalaxyColor,
-        _ => node.StarClass == SpectralClass.BlackHole
-            ? BlackHoleColor
-            : node.StarClass == SpectralClass.NeutronStar ? PulsarColor : PlanetVisuals.Star(node.StarClass ?? SpectralClass.G).Color,
-    };
-
-    private static Color WithAlpha(Color color, float alpha) => new(color.R, color.G, color.B, alpha);
-
-    private static string StarClassLabel(SpectralClass? spectral) => spectral switch
-    {
-        null => "—",
-        SpectralClass.NeutronStar => "нейтронная",
-        SpectralClass.BlackHole => "чёрная дыра",
-        SpectralClass.Binary => "двойная",
-        { } value => value.ToString(),
-    };
-
-    private static string GalaxyTypeLabel(GalaxyType type) => type switch
-    {
-        GalaxyType.Spiral => "спиральная",
-        GalaxyType.Elliptical => "эллиптическая",
-        GalaxyType.Irregular => "неправильная",
-        GalaxyType.Dwarf => "карликовая",
-        GalaxyType.Ring => "кольцевая",
-        GalaxyType.Lenticular => "линзовидная",
-        GalaxyType.Peculiar => "пекулярная",
-        _ => type.ToString(),
-    };
-
-    private static float Measure(Font font, string text, int size)
-        => font.GetStringSize(text, HorizontalAlignment.Left, -1f, size).X;
-
-    private static string FitText(Font font, string text, float maxWidth, int size)
-    {
-        if (string.IsNullOrEmpty(text) || maxWidth <= 0f)
+        EnsureTargets();
+        for (int i = 0; i < _targets.Count; i++)
         {
-            return string.Empty;
+            if (string.Equals(_targets[i].NodeId, nodeId, StringComparison.Ordinal))
+            {
+                return _targets[i];
+            }
         }
 
-        if (Measure(font, text, size) <= maxWidth)
+        return null;
+    }
+
+    private void EnsureTargets()
+    {
+        if (_map is null || _homeNodeId is null)
         {
-            return text;
+            _targets = Array.Empty<UniverseDestinationStatus>();
+            return;
         }
 
-        const string Ellipsis = "…";
-        int length = text.Length;
-        while (length > 0 && Measure(font, text[..length] + Ellipsis, size) > maxWidth)
+        string key = _homeNodeId + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture);
+        if (string.Equals(key, _targetsKey, StringComparison.Ordinal))
         {
-            length--;
+            return;
         }
 
-        return length <= 0 ? Ellipsis : text[..length] + Ellipsis;
+        _targetsKey = key;
+        _targets = UniverseRoutePlanner.Reachable(_map, _homeNodeId, _capability, 5, PlanOptions);
     }
 }
