@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.UI;
+using DarkSpace.UI.Hud;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay.Hub;
@@ -64,6 +65,7 @@ public partial class StationHubInfoOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        HudSettingsAccess.ApplyOpacity(this);
         if (Visible)
         {
             QueueRedraw();
@@ -163,6 +165,14 @@ public partial class StationHubInfoOverlay : Control
             return;
         }
 
+        // Карточку и строку новостей можно выключить в разделе «ИНТЕРФЕЙС / HUD»: рисуем
+        // ровно то, что разрешено, не меняя вёрстку и зоны 640×480.
+        HudSettings hud = HudSettingsAccess.Current;
+        if (!HudVisibilityPolicy.ShowStationCard(hud))
+        {
+            return;
+        }
+
         Vector2 size = Size;
         if (size.X < 1.0f || size.Y < 1.0f)
         {
@@ -186,7 +196,7 @@ public partial class StationHubInfoOverlay : Control
         string status = _status;
         string objective = _objective.Length > 0 ? "ЦЕЛЬ: " + _objective : string.Empty;
         string contract = _contract;
-        string living = _livingLine;
+        string living = HudVisibilityPolicy.ShowNewsLine(hud) ? _livingLine : string.Empty;
         if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0
             && stationTitle.Length == 0 && stationDetail.Length == 0 && mapPrompt.Length == 0)
         {

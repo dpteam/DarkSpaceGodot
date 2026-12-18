@@ -8,7 +8,7 @@ namespace DarkSpace.Core.Audio;
 
 /// <summary>
 /// Пользовательские настройки игры (экран, звук, графика меню, PS1-постобработка и визуальные
-/// эффекты, управление, качество мира, озвучка, режим СДВГ) с культурно-независимой
+/// эффекты, управление, качество мира, озвучка, режим СДВГ, HUD) с культурно-независимой
 /// JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
@@ -116,6 +116,24 @@ public sealed class GameSettings
     /// </summary>
     public VisualEffectsSettings VisualEffects { get; set; } = new();
 
+    private HudSettings? _hud;
+
+    /// <summary>
+    /// Настройки HUD: минимальный режим «одна строка», авто-скрытие ambient-подсказок и чата,
+    /// выключатели трекера заданий, карточки станции, новостей/бегущей строки, прозрачность и
+    /// масштаб. Старый <c>settings.json</c> без секции <c>hud</c> получает дефолты, а прежний
+    /// масштаб HUD из <see cref="VisualEffects"/> переносится один раз.
+    /// </summary>
+    /// <remarks>
+    /// Внутреннее поле <see langword="null"/> означает «секции в файле не было»: только так можно
+    /// отличить старый файл от нового с дефолтными значениями и выполнить миграцию масштаба.
+    /// </remarks>
+    public HudSettings Hud
+    {
+        get => _hud ??= new HudSettings();
+        set => _hud = value;
+    }
+
     /// <summary>
     /// Настройки экранного тач-оверлея (масштаб, прозрачность, мёртвая зона, левая рука, видимость
     /// кнопок). <see langword="null"/> — секция <c>touchControls</c> в файле отсутствует, и оверлей
@@ -143,6 +161,7 @@ public sealed class GameSettings
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
         Tts = Tts?.Clone() ?? new TtsSettings(),
         VisualEffects = VisualEffects?.Clone() ?? new VisualEffectsSettings(),
+        Hud = _hud?.Clone() ?? new HudSettings(),
         TouchControls = TouchControls?.Clone(),
     };
 
@@ -164,6 +183,11 @@ public sealed class GameSettings
         Tts.Normalize();
         VisualEffects ??= new VisualEffectsSettings();
         VisualEffects.Normalize();
+        Hud.Normalize();
+
+        // Обратная совместимость: секция эффектов по-прежнему выставляет масштаб в движок,
+        // поэтому хранит зеркало значения раздела HUD (один источник истины — Hud.ScalePercent).
+        VisualEffects.HudScalePercent = Hud.ScalePercent;
         TouchControls?.Normalize();
     }
 
@@ -229,7 +253,24 @@ public sealed class GameSettings
                 return false;
             }
 
+            // Миграция: старый файл не имел секции hud, а масштаб HUD хранил в visualEffects.
+            // Запоминаем его до Normalize (тот зеркалит значение раздела HUD в секцию эффектов).
+            bool hadHudSection = parsed._hud is not null;
+            int legacyHudScale = parsed.VisualEffects is { } visualEffects
+                ? visualEffects.HudScalePercent
+                : HudSettings.DefaultScalePercent;
             parsed.Normalize();
+            if (!hadHudSection)
+            {
+                HudSettings hud = parsed.Hud;
+                hud.ScalePercent = legacyHudScale;
+                hud.Normalize();
+                if (parsed.VisualEffects is { } normalizedEffects)
+                {
+                    normalizedEffects.HudScalePercent = hud.ScalePercent;
+                }
+            }
+
             settings = parsed;
             return true;
         }

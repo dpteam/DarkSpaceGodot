@@ -10,6 +10,7 @@ using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.UI;
 using DarkSpace.Gameplay.Ship;
+using DarkSpace.UI.Hud;
 using DarkSpace.UI.Input;
 using Godot;
 
@@ -33,6 +34,11 @@ namespace DarkSpace.UI.Gameplay;
 /// (до y = 334, выше строки подсказок). Пока открыта модальная панель или «Полётный лист»,
 /// <see cref="HudVisible"/> выключается — таймеры тостов при этом ставятся на паузу, а новые
 /// уведомления продолжают накапливаться (последние 4).
+/// </para>
+/// <para>
+/// Раздел настроек «ИНТЕРФЕЙС / HUD» применяется здесь же, без переписывания вёрстки:
+/// <see cref="HudVisibilityPolicy"/> решает, какие секции рисовать (минимальный режим, трекер,
+/// лента), а <see cref="HudSettingsAccess.ApplyOpacity"/> задаёт общую непрозрачность узла.
 /// </para>
 /// </remarks>
 public partial class RunHudOverlay : Control
@@ -145,6 +151,7 @@ public partial class RunHudOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        HudSettingsAccess.ApplyOpacity(this);
         _blinkTime += (float)delta;
         if (Snapshot is { } snapshot)
         {
@@ -229,11 +236,33 @@ public partial class RunHudOverlay : Control
             size = new Vector2(640f, 480f);
         }
 
+        // Настройки HUD читаются каждый кадр: панель «Графика и эффекты → HUD» меняет вид живьём.
+        HudSettings hud = HudSettingsAccess.Current;
         DrawTopStrip(font, snapshot, size);
-        DrawWantedBadge(font);
-        DrawContractCompass(font, snapshot);
-        DrawMissionTracker(font, snapshot, size);
-        DrawFeed(font, size);
+        if (HudVisibilityPolicy.ShowWantedBadge(hud))
+        {
+            DrawWantedBadge(font);
+        }
+
+        if (HudVisibilityPolicy.ShowContractCompass(hud))
+        {
+            DrawContractCompass(font, snapshot);
+        }
+
+        if (HudVisibilityPolicy.ShowContractTracker(hud))
+        {
+            DrawMissionTracker(font, snapshot, size);
+        }
+        else
+        {
+            // Трекера нет — лента поднимается к верхней границе своей зоны, а не к пустоте.
+            _feedTop = TrackerZone.Y;
+        }
+
+        if (HudVisibilityPolicy.ShowNoticeFeed(hud))
+        {
+            DrawFeed(font, size);
+        }
     }
 
     /// <summary>

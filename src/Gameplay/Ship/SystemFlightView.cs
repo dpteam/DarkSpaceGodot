@@ -29,6 +29,7 @@ using DarkSpace.UI.Gameplay.Emotes;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Gameplay.Ranks;
 using DarkSpace.UI.Guide;
+using DarkSpace.UI.Hud;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Net;
@@ -1668,7 +1669,9 @@ ConfigureDiary(worldSeed);
         _systemsHud.Snapshot = currentSnapshot;
         _systemsHud.Present = present;
         _systemsHud.Model = _model;
-        _systemsHud.Visible = !inputBlocked && !_leaving;
+        // Минимальный HUD («ИНТЕРФЕЙС / HUD») оставляет только верхнюю строку и приборную панель.
+        _systemsHud.Visible = !inputBlocked && !_leaving
+            && HudVisibilityPolicy.ShowSystemsPanel(HudSettingsAccess.Current);
 
         UpdateWantedHud(delta);
         UpdateFlightChat(currentSnapshot);
@@ -1792,7 +1795,8 @@ ConfigureDiary(worldSeed);
             && !DarkSpace.Core.UI.HudLayoutRules.ShowNavigationBar(context, owner));
         if (_onboardingOverlay is not null)
         {
-            bool showCard = DarkSpace.Core.UI.HudLayoutRules.ShowOnboardingCard(context, owner);
+            bool showCard = DarkSpace.Core.UI.HudLayoutRules.ShowOnboardingCard(context, owner)
+                && HudVisibilityPolicy.ShowOnboardingCard(HudSettingsAccess.Current);
             if (_onboardingOverlay.SuppressedByPrimaryPrompt != !showCard)
             {
                 _onboardingOverlay.SuppressedByPrimaryPrompt = !showCard;
@@ -5195,11 +5199,12 @@ ConfigureDiary(worldSeed);
         // через 4–6 секунд и не возвращается в той же ситуации. Полный список клавиш — в
         // путеводителе (H/F1), поэтому постоянной строки помощи на HUD больше нет.
         string desiredHelp;
+        bool hintsAllowed = HudVisibilityPolicy.ShowTransientHints(HudSettingsAccess.Current);
         if (landingState is { Visible: true })
         {
             desiredHelp = landingState.HelpLine;
         }
-        else if (!s.Destroyed)
+        else if (!s.Destroyed && hintsAllowed)
         {
             (string promptText, string promptContext) = BuildFlightContextPrompt(s);
             if (promptText.Length > 0)

@@ -10,6 +10,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay.Activities;
+using DarkSpace.UI.Hud;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Widgets;
@@ -1322,6 +1323,30 @@ public partial class CrewOverlay : Control
         DrawCompactChat(font);
     }
 
+    /// <summary>
+    /// Время жизни строки компактной ленты. При включённом авто-скрытии ambient-строк (раздел
+    /// «ИНТЕРФЕЙС / HUD») чат не висит дольше паузы без событий, но раскрытая панель не затрагивается.
+    /// </summary>
+    /// <param name="kind">Тип сообщения (системные живут немного дольше).</param>
+    /// <returns>Секунды до исчезновения строки.</returns>
+    private static double CompactLineLifeSeconds(ChatMessageKind kind)
+    {
+        double baseLife = kind is ChatMessageKind.System or ChatMessageKind.Activity
+            ? ChatLifeSeconds * 1.5
+            : ChatLifeSeconds;
+        HudSettings hud = HudSettingsAccess.Current;
+        if (!hud.AutoHideAmbient)
+        {
+            return baseLife;
+        }
+
+        double idleLimit = Math.Clamp(
+            hud.AmbientIdleSeconds,
+            HudSettings.MinAmbientIdleSeconds,
+            HudSettings.MaxAmbientIdleSeconds);
+        return Math.Min(baseLife, idleLimit);
+    }
+
     private void DrawCompactChat(Font font)
     {
         double now = _time;
@@ -1331,9 +1356,7 @@ public partial class CrewOverlay : Control
         for (int i = messages.Count - 1; i >= 0 && visibleMessages.Count < 12; i--)
         {
             ChatMessage message = messages[i];
-            double life = message.Kind is ChatMessageKind.System or ChatMessageKind.Activity
-                ? ChatLifeSeconds * 1.5
-                : ChatLifeSeconds;
+            double life = CompactLineLifeSeconds(message.Kind);
             if (message.TimeSeconds + life > now)
             {
                 visibleMessages.Add(message);
@@ -1353,9 +1376,7 @@ public partial class CrewOverlay : Control
             for (int i = lines.Count - 1; i >= 0 && drawn < maxLines; i--)
             {
                 ChatDisplayLine line = lines[i];
-                double life = line.Kind is ChatMessageKind.System or ChatMessageKind.Activity
-                    ? ChatLifeSeconds * 1.5
-                    : ChatLifeSeconds;
+                double life = CompactLineLifeSeconds(line.Kind);
                 double remaining = line.TimeSeconds + life - now;
                 if (remaining <= 0.0)
                 {
@@ -1376,6 +1397,15 @@ public partial class CrewOverlay : Control
 
         // Компактная строка-статус: подсказка открытия, текущий канал и счётчик непрочитанного.
         int unread = _model.UnreadTotal;
+        HudSettings hud = HudSettingsAccess.Current;
+        double lastMessageTime = _model.LastMessage?.TimeSeconds ?? _time;
+        bool showStatus = unread > 0
+            || !HudVisibilityPolicy.AmbientIdle(hud, _time - lastMessageTime);
+        if (!showStatus)
+        {
+            return;
+        }
+
         string status = $"{Controls.Prompt(InputAction.FlightChat)} чат · {ChatFormatter.ChannelLabel(_model.ActiveChannel)}";
         DrawString(font, new Vector2(ChatX + 4f, statusBaseline), status, HorizontalAlignment.Left, ChatWidth - 10f, CrewHeaderFontSize, new Color(0.56f, 0.68f, 0.82f, 0.9f));
         if (unread > 0)

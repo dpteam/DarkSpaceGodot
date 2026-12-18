@@ -6,6 +6,7 @@ using DarkSpace.Core.Chat;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.UI;
+using DarkSpace.UI.Hud;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using Godot;
@@ -331,7 +332,7 @@ public partial class HubChatOverlay : Control
             case InputEventMouseButton mouse when mouse.Pressed && mouse.ButtonIndex == MouseButton.Left:
             {
                 Vector2 point = ToBasePoint(mouse.Position);
-                if (CompactRect().HasPoint(point))
+                if (CompactVisible(_adapter) && CompactRect().HasPoint(point))
                 {
                     GetViewport().SetInputAsHandled();
                     OpenChat();
@@ -343,7 +344,7 @@ public partial class HubChatOverlay : Control
             case InputEventScreenTouch touch when touch.Pressed:
             {
                 Vector2 point = ToBasePoint(touch.Position);
-                if (CompactRect().HasPoint(point))
+                if (CompactVisible(_adapter) && CompactRect().HasPoint(point))
                 {
                     GetViewport().SetInputAsHandled();
                     OpenChat();
@@ -392,10 +393,35 @@ public partial class HubChatOverlay : Control
         {
             DrawPanel(font, adapter);
         }
-        else
+        else if (CompactVisible(adapter))
         {
             DrawCompact(font, adapter);
         }
+    }
+
+    /// <summary>
+    /// Видна ли компактная плашка чата: в минимальном HUD — никогда, при включённом авто-скрытии
+    /// ambient-строк — только пока есть свежие сообщения или непрочитанное (раздел «ИНТЕРФЕЙС / HUD»).
+    /// </summary>
+    /// <param name="adapter">Адаптер чата (источник истории и непрочитанного).</param>
+    /// <returns><see langword="true"/>, если компактную плашку нужно рисовать и можно нажать.</returns>
+    private bool CompactVisible(HubChatAdapter adapter)
+    {
+        HudSettings hud = HudSettingsAccess.Current;
+        if (hud.MinimalHud)
+        {
+            return false;
+        }
+
+        if (!hud.AutoHideAmbient || adapter.Model.UnreadTotal > 0)
+        {
+            return true;
+        }
+
+        ChatMessage? last = adapter.Model.LastMessage;
+        // Пока сообщений не было, плашка остаётся подсказкой «чат здесь»; после первых
+        // сообщений она ведёт себя как ambient-строка и прячется по паузе.
+        return last is null || !HudVisibilityPolicy.AmbientIdle(hud, _time - last.TimeSeconds);
     }
 
     private bool CanOpen() => _canOpen is null ? false : _canOpen();

@@ -21,8 +21,11 @@ public enum VisualEffectsGroup
     /// <summary>Экран: FOV, сглаживание, vsync, масштаб HUD, фон субтитров.</summary>
     Screen = 3,
 
+    /// <summary>Интерфейс/HUD: минимальный режим, авто-скрытие, трекер, карточка станции, новости.</summary>
+    Hud = 4,
+
     /// <summary>Интерфейс и озвучка: подсказки, субтитры, TTS, язык.</summary>
-    Interface = 4,
+    Interface = 5,
 }
 
 /// <summary>Тип ручки в интерфейсе настроек.</summary>
@@ -150,6 +153,7 @@ public static class VisualEffectsCatalog
         VisualEffectsGroup.Post,
         VisualEffectsGroup.Camera,
         VisualEffectsGroup.Screen,
+        VisualEffectsGroup.Hud,
         VisualEffectsGroup.Interface,
     };
 
@@ -398,17 +402,6 @@ public static class VisualEffectsCatalog
             "Вертикальная синхронизация",
             g => g.VisualEffects.VsyncEnabled,
             (g, value) => g.VisualEffects.VsyncEnabled = value),
-        Number(
-            "screen.hudScale",
-            VisualEffectsGroup.Screen,
-            "Масштаб HUD",
-            VisualEffectsSettings.MinHudScalePercent,
-            VisualEffectsSettings.MaxHudScalePercent,
-            5,
-            g => g.VisualEffects.HudScalePercent,
-            (g, value) => g.VisualEffects.HudScalePercent = value,
-            PercentText,
-            "Масштаб HUD и интерфейса; 100% — базовая сетка 640×480, выше — крупнее всё меню."),
         Percent(
             "screen.subtitleBackground",
             VisualEffectsGroup.Screen,
@@ -416,6 +409,77 @@ public static class VisualEffectsCatalog
             100.0,
             g => g.VisualEffects.SubtitleBackgroundOpacity,
             (g, value) => g.VisualEffects.SubtitleBackgroundOpacity = value),
+
+        // ---- Интерфейс / HUD ----
+        Toggle(
+            "hud.minimal",
+            VisualEffectsGroup.Hud,
+            "Минимальный HUD (одна строка)",
+            g => g.Hud.MinimalHud,
+            (g, value) => g.Hud.MinimalHud = value,
+            "Оставить только строку смены и приборную панель: трекер, лента, компас, розыск, "
+            + "карточка станции, задания, онбординг и ambient-чат скрываются."),
+        Toggle(
+            "hud.autoHideAmbient",
+            VisualEffectsGroup.Hud,
+            "Авто-скрытие подсказок и чата",
+            g => g.Hud.AutoHideAmbient,
+            (g, value) => g.Hud.AutoHideAmbient = value,
+            "Краткие подсказки и компактный чат/бейдж экипажа исчезают после паузы без событий."),
+        Number(
+            "hud.ambientIdle",
+            VisualEffectsGroup.Hud,
+            "Скрывать через, с",
+            HudSettings.MinAmbientIdleSeconds,
+            HudSettings.MaxAmbientIdleSeconds,
+            1,
+            g => g.Hud.AmbientIdleSeconds,
+            (g, value) => g.Hud.AmbientIdleSeconds = value,
+            value => Integer(value) + " с",
+            "Пауза без новых сообщений/подсказок перед авто-скрытием ambient-строк."),
+        Toggle(
+            "hud.questTracker",
+            VisualEffectsGroup.Hud,
+            "Трекер заданий",
+            g => g.Hud.ShowQuestTracker,
+            (g, value) => g.Hud.ShowQuestTracker = value,
+            "Компактная плашка журнала заданий в полёте и в хабе станции."),
+        Toggle(
+            "hud.stationCard",
+            VisualEffectsGroup.Hud,
+            "Карточка станции",
+            g => g.Hud.ShowStationCard,
+            (g, value) => g.Hud.ShowStationCard = value,
+            "Информационная карточка хаба: статус, цель, контракт, параметры станции."),
+        Toggle(
+            "hud.news",
+            VisualEffectsGroup.Hud,
+            "Новости и бегущая строка",
+            g => g.Hud.ShowNews,
+            (g, value) => g.Hud.ShowNews = value,
+            "Слухи рынка и новости табло в карточке станции."),
+        Number(
+            "hud.opacity",
+            VisualEffectsGroup.Hud,
+            "Непрозрачность HUD",
+            HudSettings.MinOpacityPercent,
+            HudSettings.MaxOpacityPercent,
+            5,
+            g => g.Hud.OpacityPercent,
+            (g, value) => g.Hud.OpacityPercent = value,
+            PercentText,
+            "Прозрачность строк и панелей HUD; 100% — как задумано, ниже — HUD мягче и не мешает обзору."),
+        Number(
+            "hud.scale",
+            VisualEffectsGroup.Hud,
+            "Масштаб HUD",
+            HudSettings.MinScalePercent,
+            HudSettings.MaxScalePercent,
+            5,
+            g => g.Hud.ScalePercent,
+            (g, value) => g.Hud.ScalePercent = value,
+            PercentText,
+            "Масштаб HUD и интерфейса; 100% — базовая сетка 640×480, выше — крупнее всё меню."),
 
         // ---- Интерфейс и озвучка ----
         Toggle(
@@ -476,7 +540,8 @@ public static class VisualEffectsCatalog
         VisualEffectsGroup.Post => "ПОСТ-ЭФФЕКТЫ",
         VisualEffectsGroup.Camera => "КАМЕРА",
         VisualEffectsGroup.Screen => "ЭКРАН",
-        VisualEffectsGroup.Interface => "ИНТЕРФЕЙС",
+        VisualEffectsGroup.Hud => "ИНТЕРФЕЙС / HUD",
+        VisualEffectsGroup.Interface => "ИНТЕРФЕЙС И ОЗВУЧКА",
         _ => "PS1-СТИЛЬ",
     };
 
@@ -488,6 +553,7 @@ public static class VisualEffectsCatalog
         VisualEffectsGroup.Post => "ПОСТ",
         VisualEffectsGroup.Camera => "КАМЕРА",
         VisualEffectsGroup.Screen => "ЭКРАН",
+        VisualEffectsGroup.Hud => "HUD",
         VisualEffectsGroup.Interface => "ИНТЕРФЕЙС",
         _ => "PS1",
     };

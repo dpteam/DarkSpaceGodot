@@ -998,7 +998,7 @@ public partial class SettingsPanel : PanelContainer
         {
             Name = "EffectsButton",
             Text = "ГРАФИКА И ЭФФЕКТЫ ▸",
-            TooltipText = "PS1-стиль, пост-эффекты, камера, экран и интерфейс (FOV, HUD, субтитры).",
+            TooltipText = "PS1-стиль, пост-эффекты, камера, экран, HUD и интерфейс (FOV, прозрачность/масштаб HUD, субтитры).",
             CustomMinimumSize = new Vector2(0, 24),
         };
         _effectsButton.AddThemeFontSizeOverride("font_size", 12);
