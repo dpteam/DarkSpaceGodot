@@ -12,6 +12,7 @@ using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Landing;
+using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Landing;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Onboarding;
@@ -75,6 +76,12 @@ public partial class SystemFlightView
         _surfaceHud = new SurfaceHudOverlay { Name = "SurfaceHud" };
         _hudLayer.AddChild(_surfaceHud);
         _surfaceHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        // Последствия событий неба (удар/находка/помехи) — отдельный самодостаточный оверлей в
+        // собственной безопасной зоне; сцен не создаёт и мир не меняет.
+        _skyConsequenceHud = new SkyConsequenceOverlay { Name = "SkyConsequenceHud" };
+        _hudLayer.AddChild(_skyConsequenceHud);
+        _skyConsequenceHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _surfaceWorld = new SurfaceWorldView { Name = "SurfaceWorld", Visible = false };
         AddChild(_surfaceWorld);

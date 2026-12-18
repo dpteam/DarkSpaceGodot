@@ -304,7 +304,7 @@ public sealed class HudLayoutModelTests
     {
         Assert.Equal(HudLayoutZones.LeftOnboarding, HudLayoutZones.LeftOnboarding);
         Assert.Equal(15, HudLayoutZones.AllFlight.Count);
-        Assert.Equal(13, HudLayoutZones.AllSurface.Count);
+        Assert.Equal(14, HudLayoutZones.AllSurface.Count);
         Assert.Equal(9, HudLayoutZones.AllStation.Count);
     }
 

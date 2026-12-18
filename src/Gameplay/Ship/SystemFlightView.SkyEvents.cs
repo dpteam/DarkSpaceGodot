@@ -7,6 +7,7 @@ using DarkSpace.Core.Surface;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
+using DarkSpace.UI.Gameplay;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -22,9 +23,18 @@ public partial class SystemFlightView
     private const float SkyAuroraRadiusMeters = 1600.0f;
     private const float SkyStormRadiusMeters = 26.0f;
     private const float SkyRigMarginMeters = 0.0f;
+    private const double SkyResultSeconds = 6.0;
+    private const double SkySuitProtection01 = 0.35;
 
     private readonly Dictionary<ulong, SkyEventState> _skyStates = new();
+    private readonly List<string> _skyConsequenceDetails = new();
+    private readonly List<string> _skyConsequenceResults = new();
     private SkyEventDirector? _skyDirector;
+    private SkyEventConsequences? _skyConsequences;
+    private SkyConsequenceOverlay? _skyConsequenceHud;
+    private string _skyWarnLine = string.Empty;
+    private int _skyWarnSeverity;
+    private double _skyResultTimer;
     private SkyEventState _skyState = new();
     private ulong _skyObservatoryKey;
     private double _skyClock;
@@ -73,6 +83,10 @@ public partial class SystemFlightView
             ObserveSkyEvent(step.Started[i], present);
         }
 
+        SkyConsequenceStepResult consequence = StepSkyConsequences(step, present);
+        _skyWarnLine = consequence.Warnings.Count > 0 ? consequence.Warnings[0] : string.Empty;
+        _skyWarnSeverity = consequence.Modifiers.DangerLevel;
+
         bool surfaceVisible = _surfaceWorld is not null
             && (_surfaceWalking
                 || present.Landing.Phase == LandingPhase.Landed
@@ -87,12 +101,20 @@ public partial class SystemFlightView
             _skyFlightLine = string.Empty;
             EnsureSkyRig();
             UpdateSkyVisuals(present, primary, simTime);
+            UpdateSkyConsequenceHud(consequence, delta);
         }
         else
         {
             _skyFlightLine = line;
             _skySurfaceLine = string.Empty;
             HideSkyRig();
+            _skyResultTimer = Math.Max(0.0, _skyResultTimer - delta);
+            if (_skyResultTimer <= 0.0)
+            {
+                _skyConsequenceResults.Clear();
+            }
+
+            HideSkyConsequenceHud();
         }
 
         if (_surfaceHud is not null)
@@ -109,6 +131,7 @@ public partial class SystemFlightView
     private void ResetSkyEvents()
     {
         _skyDirector = null;
+        _skyConsequences = null;
         _skyStates.Clear();
         _skyState = new SkyEventState();
         _skyObservatoryKey = 0UL;
@@ -116,7 +139,13 @@ public partial class SystemFlightView
         _skySurfaceLine = string.Empty;
         _skyFlightLine = string.Empty;
         _skyLineDanger = 0;
+        _skyWarnLine = string.Empty;
+        _skyWarnSeverity = 0;
+        _skyResultTimer = 0.0;
+        _skyConsequenceDetails.Clear();
+        _skyConsequenceResults.Clear();
         HideSkyRig();
+        HideSkyConsequenceHud();
         if (_surfaceHud is not null)
         {
             _surfaceHud.SkyLine = string.Empty;
@@ -176,6 +205,9 @@ public partial class SystemFlightView
             _skyState = stored;
         }
 
+        // Смена планеты/площадки — новое накопление последствий; смена стороны дня или места
+        // наблюдения на той же планете сохраняет дозу и заряд щита.
+        bool observatoryChanged = _skyDirector is null || _skyObservatoryKey != observatoryKey;
         _skyObservatoryKey = observatoryKey;
         if (_skyDirector is null)
         {
@@ -184,6 +216,15 @@ public partial class SystemFlightView
         else
         {
             _skyDirector.Reset(context, present.SimTime);
+        }
+
+        if (_skyConsequences is null || observatoryChanged)
+        {
+            _skyConsequences = new SkyEventConsequences(context);
+        }
+        else
+        {
+            _skyConsequences.Reconfigure(context, present.SimTime);
         }
 
         DarkSpace.Core.Utils.Logging.Log.Info(
@@ -282,11 +323,104 @@ public partial class SystemFlightView
         return string.Empty;
     }
 
+    /// <summary>
+    /// Считает последствия активного события неба чистым ядром (<see cref="SkyEventConsequences"/>):
+    /// урон/дозу/видимость/помехи и хуки наград. Мир не меняется — наружу идут только данные HUD.
+    /// </summary>
+    /// <param name="step">Результат шага директора неба.</param>
+    /// <param name="present">Презентационный снимок текущего кадра.</param>
+    private SkyConsequenceStepResult StepSkyConsequences(SkyEventStepResult step, SimulationSnapshot present)
+    {
+        if (_skyConsequences is null)
+        {
+            return default;
+        }
+
+        // Внутри корабля укрытие полное и щит работает; на прогулке защищает только скафандр.
+        bool inShip = !_surfaceWalking;
+        var input = new SkyConsequenceInput(
+            inShip ? 1.0 : 0.0,
+            _surfaceWalking ? SkySuitProtection01 : 0.0,
+            inShip);
+        return _skyConsequences.Step(step.Primary, present.SimTime, input);
+    }
+
+    /// <summary>
+    /// Показывает предупреждение и карточку результата события неба в собственной зоне HUD.
+    /// Результаты держатся <see cref="SkyResultSeconds"/> секунд и плавно гаснут.
+    /// </summary>
+    /// <param name="consequence">Последствия шага.</param>
+    /// <param name="delta">Дельта времени кадра, секунды.</param>
+    private void UpdateSkyConsequenceHud(SkyConsequenceStepResult consequence, double delta)
+    {
+        if (_skyConsequenceHud is null)
+        {
+            return;
+        }
+
+        if (consequence.Results.Count > 0)
+        {
+            _skyConsequenceResults.Clear();
+            for (int i = 0; i < consequence.Results.Count && i < 2; i++)
+            {
+                _skyConsequenceResults.Add(consequence.Results[i]);
+            }
+
+            _skyResultTimer = SkyResultSeconds;
+        }
+        else if (_skyResultTimer > 0.0)
+        {
+            _skyResultTimer = Math.Max(0.0, _skyResultTimer - delta);
+            if (_skyResultTimer <= 0.0)
+            {
+                _skyConsequenceResults.Clear();
+            }
+        }
+
+        _skyConsequenceDetails.Clear();
+        if (!string.IsNullOrEmpty(consequence.Summary))
+        {
+            _skyConsequenceDetails.Add(consequence.Summary);
+        }
+
+        _skyConsequenceHud.Active = true;
+        _skyConsequenceHud.WarnLine = _skyWarnLine;
+        _skyConsequenceHud.WarnSeverity = _skyWarnSeverity;
+        _skyConsequenceHud.DetailLines = _skyConsequenceDetails;
+        _skyConsequenceHud.ResultLines = _skyConsequenceResults;
+        _skyConsequenceHud.ResultAlpha = _skyResultTimer <= 0.0
+            ? 0.0f
+            : _skyResultTimer < 1.0 ? (float)_skyResultTimer : 1.0f;
+        _skyConsequenceHud.PulseTime = (float)_skyAnimTime;
+        _skyConsequenceHud.QueueRedraw();
+    }
+
+    /// <summary>Скрывает оверлей последствий (полёт, смена сцены наблюдения, сброс).</summary>
+    private void HideSkyConsequenceHud()
+    {
+        if (_skyConsequenceHud is null || !_skyConsequenceHud.Active)
+        {
+            return;
+        }
+
+        _skyConsequenceHud.Active = false;
+        _skyConsequenceHud.WarnLine = string.Empty;
+        _skyConsequenceHud.DetailLines = Array.Empty<string>();
+        _skyConsequenceHud.ResultLines = Array.Empty<string>();
+        _skyConsequenceHud.QueueRedraw();
+    }
+
     private void ClearSkyHud()
     {
         _skySurfaceLine = string.Empty;
         _skyFlightLine = string.Empty;
         _skyLineDanger = 0;
+        _skyWarnLine = string.Empty;
+        _skyWarnSeverity = 0;
+        _skyResultTimer = 0.0;
+        _skyConsequenceDetails.Clear();
+        _skyConsequenceResults.Clear();
+        HideSkyConsequenceHud();
         if (_surfaceHud is not null)
         {
             _surfaceHud.SkyLine = string.Empty;
