@@ -132,6 +132,10 @@ public partial class Controls : Node
         GodotInput.JoyConnectionChanged += OnJoyConnectionChanged;
         UpdateHintDevice(raiseEvent: false);
         _resolver.Reset(InputContext.Menu);
+
+        // Тач-оверлей живёт отдельным узлом рядом с вводом: он читает контекст/фокус у Controls
+        // и сам решает, когда подключиться (тач-устройство или тумблер в настройках).
+        AddChild(new TouchControlsHost { Name = "TouchControls" });
     }
 
     /// <inheritdoc />
