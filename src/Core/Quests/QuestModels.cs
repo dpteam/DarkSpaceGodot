@@ -1681,7 +1681,10 @@ public sealed class QuestObjectiveProgress
             return Completed;
         }
 
-        Current = QuestMath.Clamp(Current + amount, 0, Required);
+        // Считаем остаток, а не сумму: Current + int.MaxValue переполняет int и делает прогресс
+        // отрицательным, после чего кламп обнулял бы уже набранные единицы (регресс вместо зачёта).
+        int remaining = Required - Current;
+        Current = amount >= remaining ? Required : Current + amount;
         if (Current >= Required)
         {
             Completed = true;

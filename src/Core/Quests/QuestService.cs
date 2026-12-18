@@ -481,19 +481,7 @@ public sealed class QuestService
 
         double now = QuestMath.TimeOrZero(simTime);
         Log.SimTime = Math.Max(Log.SimTime, now);
-        var reward = new QuestRewardApplication();
-        QuestPenalty penalty = entry.Definition.Penalty ?? new QuestPenalty();
-        reward.Credits = -penalty.Credits;
-        reward.RelationDelta = penalty.RelationDelta;
-        reward.WantedDelta = penalty.WantedDelta;
-        if (penalty.Reputation is not null)
-        {
-            for (int i = 0; i < penalty.Reputation.Count; i++)
-            {
-                reward.Reputation.Add(penalty.Reputation[i].Clone());
-            }
-        }
-
+        QuestRewardApplication reward = BuildPenaltyReward(entry.Definition.Penalty);
         FinalizeSandboxSuppression(reward);
         entry.Status = QuestStatus.Failed;
         entry.CompletedAtSimTime = now;
@@ -627,15 +615,7 @@ public sealed class QuestService
             }
             else
             {
-                var reward = new QuestRewardApplication();
-                QuestPenalty penalty = entry.Definition.Penalty ?? new QuestPenalty();
-                reward.Credits = -penalty.Credits;
-                reward.RelationDelta = penalty.RelationDelta;
-                for (int r = 0; r < penalty.Reputation.Count; r++)
-                {
-                    reward.Reputation.Add(penalty.Reputation[r].Clone());
-                }
-
+                QuestRewardApplication reward = BuildPenaltyReward(entry.Definition.Penalty);
                 FinalizeSandboxSuppression(reward);
                 entry.Status = QuestStatus.Expired;
                 entry.CompletedAtSimTime = now;
@@ -1089,6 +1069,27 @@ public sealed class QuestService
         }
     }
 
+    /// <summary>Собирает данные штрафа определения в единый вид для провала и просрочки.</summary>
+    /// <param name="source">Штраф определения или <see langword="null"/>.</param>
+    /// <returns>Данные награды с отрицательными кредитами и остальными полями штрафа.</returns>
+    private static QuestRewardApplication BuildPenaltyReward(QuestPenalty? source)
+    {
+        var reward = new QuestRewardApplication();
+        QuestPenalty penalty = source ?? new QuestPenalty();
+        reward.Credits = -penalty.Credits;
+        reward.RelationDelta = penalty.RelationDelta;
+        reward.WantedDelta = penalty.WantedDelta;
+        if (penalty.Reputation is not null)
+        {
+            for (int i = 0; i < penalty.Reputation.Count; i++)
+            {
+                reward.Reputation.Add(penalty.Reputation[i].Clone());
+            }
+        }
+
+        return reward;
+    }
+
     private void FinalizeSandboxSuppression(QuestRewardApplication reward)
     {
         if (!IsSandboxIsolated)
@@ -1236,8 +1237,15 @@ public sealed class QuestService
 
         if (state.CurrentChapterIds.Count == 0)
         {
+            // Награда за всю цепочку выдаётся ровно один раз. Повторное прохождение финальной
+            // главы возможно (журнал вытесняет закрытые записи, и «уникальное» задание снова
+            // попадает в выдачу), но это не должно начислять 1500 кр за цепочку второй раз.
+            bool firstCompletion = !state.Completed;
             state.Completed = true;
-            ApplyBaseReward(chain.CompletionReward, reward);
+            if (firstCompletion)
+            {
+                ApplyBaseReward(chain.CompletionReward, reward);
+            }
         }
     }
 }
