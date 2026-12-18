@@ -63,8 +63,11 @@ LavaDisplace/MultiLayer/Reflection/Specular/Translucent/Invisible) ложатс�
 - флаги `full_bright` (без расчёта света) и `overbright` (множитель текстуры) — прямая калька
   `BASE_FULL_BRIGHT`/`BASE_OVERBRIGHT`;
 - Detail: UV второй текстуры масштабируются `detail_tiling`, модуляция `DST_COLOR * SRC_COLOR`
-  ложится на умножение `ALBEDO`;
-- MultiLayer: два слоя с тайлингом и alpha-mix;
+  ложится на умножение `ALBEDO`; скрытого `×2` нет (в Serious деталь центрирована около 0.5,
+  у нас — около 1.0), переяркость задаёт только `overbright`, а `use_vertex_color` добавляет
+  цвет плитки из `COLOR`;
+- MultiLayer: два слоя с тайлингом и alpha-mix; вес слоя = альфа текстуры × альфа `detail_color`
+  (у непрозрачного процедурного зерна силу слоя задаёт материал, иначе он заменял базу целиком);
 - LavaDisplace: формула смещения и предел `amplitude <= 0.75`;
 - alpha-scissor как в Serious Base/Detail (порог `alpha_scissor`, в Detail/MultiLayer — константа 0.5).
 
@@ -77,8 +80,8 @@ LavaDisplace/MultiLayer/Reflection/Specular/Translucent/Invisible) ложатс�
 - **Translucent** — в Serious это двухпроходный материал; у нас один проход с альфа-смешиванием и
   сортировкой объектов движком. Пересекающиеся полупрозрачные меши могут сортироваться неверно —
   принятый компромисс (для устойчивости используйте alpha-scissor/depth-prepass).
-- **MultiLayer** — ровно два слоя, смешанных по альфе второй текстуры; произвольного количества
-  слоёв и масок Serious нет (бюджет LowSpec).
+- **MultiLayer** — ровно два слоя, смешанных по весу второй текстуры (её альфа × альфа
+  `detail_color`); произвольного количества слоёв и масок Serious нет (бюджет LowSpec).
 - **Invisible** — не отсутствие шейдера, а `invisible.gdshader` с безусловным `discard`:
   материал существует, но не рисуется и не пишет глубину.
 - **`*_ds.gdshader`** — дубликаты вместо одного uniform-варианта (см. §1 и §8).

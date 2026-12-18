@@ -34,19 +34,23 @@ public sealed class HubMaterialThemeMapTests
         }
     }
 
-    /// <summary>CRT-контент — full-bright Color: яркость 1:1, без аддитивной засветки чёрного.</summary>
+    /// <summary>
+    /// CRT-контент — Base с full bright: текстура вьюпорта уходит в эмиссию 1:1.
+    /// Пресет Color текстуру не выбирает и нарисовал бы белый прямоугольник вместо табло.
+    /// </summary>
     [Fact]
-    public void CrtScreenStaysFullBrightColorAtUnitBrightness()
+    public void CrtScreenStaysFullBrightTextureAtUnitBrightness()
     {
         HubSurfaceRecipe recipe = HubMaterialThemeMap.For(HubSurfaceKind.CrtScreen, lowSpec: true);
 
-        Assert.Equal(HubSurfacePreset.Color, recipe.Preset);
+        Assert.Equal(HubSurfacePreset.Base, recipe.Preset);
         Assert.True(recipe.FullBright);
         Assert.True(recipe.UsesBaseTexture);
         Assert.False(recipe.AdditiveBlend);
         Assert.False(recipe.AlphaBlend);
         Assert.True(recipe.WritesDepth);
         Assert.Equal(HubMaterialThemeMap.MinOverbright, recipe.Overbright);
+        Assert.Equal(1, recipe.TextureSampleCount);
     }
 
     /// <summary>Свечение CRT — аддитивный слой без записи глубины (SRC_ALPHA, ONE).</summary>

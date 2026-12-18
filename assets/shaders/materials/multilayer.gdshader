@@ -4,7 +4,10 @@ shader_type spatial;
 // второй слой накладывается на первый по своей альфе (alpha-mix).
 //
 // Отличие от detail: там деталь только умножает цвет (DST_COLOR * SRC_COLOR), а здесь слой реально
-// заменяет базу пропорционально layer.a — так делаются надписи/декали/второй материал на панели.
+// заменяет базу пропорционально весу слоя. Вес = альфа текстуры слоя × альфа detail_color: у
+// процедурного зерна альфа всегда 1, поэтому сила слоя задаётся из материала (detail_color.a).
+// Без этого множителя непрозрачный второй слой заменял базу целиком, и крашеные стены хаба
+// становились бело-серыми, теряя палитру.
 //
 // LowSpec: две выборки текстуры на весь материал, без SCREEN_TEXTURE/DEPTH_TEXTURE, cubemap и циклов.
 // Шейдер статичный: анимаций нет, time_seconds не используется.
@@ -24,7 +27,7 @@ uniform sampler2D detail_texture : source_color, hint_default_white, repeat_enab
 // Тинт базового слоя.
 uniform vec4 base_color : source_color = vec4(1.0);
 
-// Тинт второго слоя.
+// Тинт второго слоя; альфа — доля слоя (0 — слой выключен, 1 — полная замена базы).
 uniform vec4 detail_color : source_color = vec4(1.0);
 
 // Тайлинг UV базы: 0.01…64 — тот же диапазон, что клампит MaterialPresets.ClampTiling.
@@ -64,8 +67,11 @@ void fragment()
     vec3 base_rgb = base_sample.rgb * base_color.rgb;
     vec3 layer_rgb = layer_sample.rgb * detail_color.rgb;
 
-    // Alpha-mix: второй слой проявляется пропорционально собственной альфе.
-    vec3 tinted = mix(base_rgb, layer_rgb, layer_sample.a) * overbright;
+    // Вес слоя: альфа текстуры × альфа тинта (0 — база как есть, 1 — полная замена).
+    float layer_weight = clamp(layer_sample.a * detail_color.a, 0.0, 1.0);
+
+    // Alpha-mix: второй слой проявляется пропорционально своему весу.
+    vec3 tinted = mix(base_rgb, layer_rgb, layer_weight) * overbright;
 
     // Alpha-scissor базы: слой не меняет силуэт, он только перекрашивает непрозрачные пиксели.
     ALPHA = base_sample.a * base_color.a;

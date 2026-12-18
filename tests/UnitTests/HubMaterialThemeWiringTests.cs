@@ -94,7 +94,25 @@ public sealed class HubMaterialThemeWiringTests
         // Общие хелперы контракта — единственный способ ставить флаги пресета.
         Assert.Contains("MaterialPresets.SetFullBright(material, recipe.FullBright)", theme, StringComparison.Ordinal);
         Assert.Contains("MaterialPresets.SetDoubleSided(material, recipe.DoubleSided)", theme, StringComparison.Ordinal);
-        Assert.Contains("MaterialPresets.SetOverbright(material, recipe.Overbright)", theme, StringComparison.Ordinal);
+        Assert.Contains(
+            "MaterialPresets.SetOverbright(material, HubMaterialThemeMap.ClampOverbright(recipe.Overbright))",
+            theme,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Палитра поверхностей: слой стен красится тинтом и включается весом, а плитка пола
+    /// умножается на вершинный цвет — иначе пол/стены выглядят белыми (регрессия волны 6).
+    /// </summary>
+    [Fact]
+    public void WallLayerIsTintedAndFloorKeepsVertexColors()
+    {
+        string theme = ReadSource("src/Gameplay/Station/HubMaterialTheme.cs");
+
+        Assert.Contains("HubMaterialThemeMap.LayerStrength(recipe)", theme, StringComparison.Ordinal);
+        Assert.Contains("new Color(tint.R, tint.G, tint.B, layerStrength)", theme, StringComparison.Ordinal);
+        Assert.Contains("MaterialPresets.UseVertexColorParam", theme, StringComparison.Ordinal);
+        Assert.Contains("HubMaterialThemeMap.ClampOverbright(recipe.Overbright)", theme, StringComparison.Ordinal);
     }
 
     [Fact]
