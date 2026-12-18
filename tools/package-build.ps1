@@ -4,6 +4,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-build.ps1
 # or simply:
 #   tools\build-artifacts.cmd
+# Usage / parameters:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-build.ps1 -Help
 #
 # Outputs (artifacts/ is git-ignored):
 #   artifacts/DarkSpace-client-windows-x64.zip
@@ -21,15 +23,48 @@ param(
     [string]$Configuration = "Release",
     [string]$Output = "artifacts",
     [string]$Godot = "",
+    [string]$GodotVersion = "",
     [switch]$SkipClient,
     [switch]$SkipServers,
     [switch]$SkipTests,
     [switch]$DownloadTemplates,
-    [switch]$VersionedCopies
+    [switch]$VersionedCopies,
+    [switch]$Help
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+if ($Help) {
+    Write-Host @'
+Dark Space - local Windows x64 artifact builder (mirrors .github/workflows/release.yml).
+
+Usage:
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-build.ps1 [options]
+  tools\build-artifacts.cmd [options]
+
+Options:
+  -Version <string>         Version label for -VersionedCopies (default: GameVersion.cs, then project.godot).
+  -Configuration <string>   Build configuration (default: Release).
+  -Output <string>          Output folder, relative to the repo root (default: artifacts).
+  -Godot <path>             Godot .NET executable; overrides DARKSPACE_GODOT and tools/godot-path.txt.
+  -GodotVersion <string>    Engine version for export templates (default: detected from the Godot
+                            executable name, then DarkSpace.csproj, else 4.7.1).
+  -SkipClient               Do not build/export/package the client zip.
+  -SkipServers              Do not publish/package the servers zip.
+  -SkipTests                Do not run unit and integration tests first.
+  -DownloadTemplates        Allow the full ~1.2 GB export templates download when the
+                            Windows-only partial download is not possible.
+  -VersionedCopies          Also write *-<version>.zip copies next to the stable names.
+  -Help                     Show this help and exit.
+
+Environment:
+  DARKSPACE_GODOT           Godot .NET executable path.
+  DARKSPACE_GODOT_VERSION   Engine version override for export templates.
+'@
+    exit 0
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
@@ -69,8 +104,6 @@ function Resolve-Godot {
     }
     $localGodot = Join-Path $root ".local/Godot_v4.7.1-stable_mono_win64/Godot_v4.7.1-stable_mono_win64.exe"
     $candidates.Add($localGodot)
-    $toolsGodot = "E:\_DPT_Projects_E\__Tools\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64_console.exe"
-    $candidates.Add($toolsGodot)
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path $candidate)) {
             $console = $candidate -replace '(?i)\.exe$', '_console.exe'
@@ -81,6 +114,21 @@ function Resolve-Godot {
     $command = Get-Command "godot*" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) { return $command.Source }
     return $null
+}
+
+function Resolve-GodotVersion([string]$godotExecutable) {
+    if ($GodotVersion) { return $GodotVersion }
+    if ($env:DARKSPACE_GODOT_VERSION) { return $env:DARKSPACE_GODOT_VERSION }
+    if ($godotExecutable) {
+        $match = [regex]::Match($godotExecutable, 'Godot_v([0-9]+\.[0-9]+(?:\.[0-9]+)?)')
+        if ($match.Success) { return $match.Groups[1].Value }
+    }
+    $project = Join-Path $root "DarkSpace.csproj"
+    if (Test-Path $project) {
+        $match = [regex]::Match((Get-Content $project -Raw), 'Godot\.NET\.Sdk/([0-9]+\.[0-9]+(?:\.[0-9]+)?)')
+        if ($match.Success) { return $match.Groups[1].Value }
+    }
+    return "4.7.1"
 }
 
 function Ensure-ExportTemplates([string]$godotVersion) {
@@ -165,7 +213,9 @@ try {
         $godotExe = Resolve-Godot
         if (-not $godotExe) { Fail "Godot .NET executable not found. Pass -Godot <path>, set DARKSPACE_GODOT or create tools/godot-path.txt." }
         Write-Host "[build-artifacts] Godot: $godotExe"
-        $templates = Ensure-ExportTemplates "4.7.1"
+        $engineVersion = Resolve-GodotVersion $godotExe
+        Write-Host "[build-artifacts] Godot version: $engineVersion"
+        $templates = Ensure-ExportTemplates $engineVersion
         Write-Host "[build-artifacts] Export templates: $templates"
 
         $windowsDir = Join-Path $buildDir "windows"
@@ -235,7 +285,8 @@ try {
         Write-Host ("  {0}  ({1} MB)" -f (Split-Path -Leaf $file), $size)
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllLines((Join-Path $artifacts "SHA256SUMS.txt"), $hashLines, $utf8NoBom)
+    # LF line endings so `sha256sum -c SHA256SUMS.txt` works on Linux/CI too.
+    [System.IO.File]::WriteAllText((Join-Path $artifacts "SHA256SUMS.txt"), (($hashLines -join "`n") + "`n"), $utf8NoBom)
 
     $info = @(
         "Dark Space local artifacts",
@@ -247,7 +298,7 @@ try {
         "Servers zip: $(if ($builtServers) { 'DarkSpace-servers-win-x64.zip' } else { 'skipped' })",
         "Godot: $(if ($SkipClient) { 'skipped' } else { 'exported' })"
     )
-    [System.IO.File]::WriteAllLines((Join-Path $artifacts "build-info.txt"), $info, $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $artifacts "build-info.txt"), (($info -join "`n") + "`n"), $utf8NoBom)
 
     Write-Step "Done. Artifacts in $artifacts"
     Write-Host "  Client:  $clientZip"

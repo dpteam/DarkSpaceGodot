@@ -1,5 +1,8 @@
 name: CI
 
+# Validation only: compile + unit/integration/replay tests + headless smoke.
+# Packaged Windows zips and GitHub releases belong to `release.yml`, so a commit
+# is built once per concern instead of publishing the same artifacts twice.
 on:
   workflow_dispatch:
   push:
@@ -15,6 +18,7 @@ permissions:
   contents: read
 
 env:
+  GODOT_VERSION: '4.7.1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: 'true'
 
@@ -57,29 +61,6 @@ jobs:
           name: test-reports-${{ github.sha }}
           path: tests/**/TestResults/*.trx
           if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Collect release assemblies
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/assemblies artifacts/metadata
-          cp -v src/Core/bin/Release/net8.0/DarkSpace.Core.dll artifacts/assemblies/
-          # Godot.NET.Sdk currently places the game assembly in its Debug staging
-          # directory even when the outer solution is built as Release. Resolve
-          # the actual output instead of assuming a configuration-specific path.
-          game_dll="$(find .godot/mono/temp/bin -type f -name 'DarkSpace.dll' -print -quit)"
-          test -n "$game_dll"
-          cp -v "$(dirname "$game_dll")"/DarkSpace.* artifacts/assemblies/
-          git rev-parse HEAD > artifacts/metadata/commit.txt
-          dotnet --info > artifacts/metadata/dotnet-info.txt
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: darkspace-build-${{ github.sha }}
-          path: artifacts/
-          if-no-files-found: error
           retention-days: 14
 
   replay-windows:
@@ -133,7 +114,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version='4.7.1'
+          version="${GODOT_VERSION}"
           mkdir -p "$RUNNER_TEMP/godot"
           curl --fail --location --retry 3 \
             -o "$RUNNER_TEMP/godot/godot.zip" \
