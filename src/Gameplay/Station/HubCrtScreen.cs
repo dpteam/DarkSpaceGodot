@@ -105,6 +105,9 @@ public partial class HubCrtScreen : Control
         _mode = ScreenMode.Contracts;
         _rows = rows is { Length: > 0 } ? rows : new[] { "1 ДОСТАВКА  520 кр.", "2 РАЗВЕДКА  480 кр.", "3 СНАБЖЕНИЕ  700 кр." };
         _footer = "ВЗЯЛ КОНТРАКТ — ВЫПОЛНИ. ИЛИ НЕТ. НО ЛУЧШЕ ВЫПОЛНИ.";
+        // Бегущая строка контрактов рисуется из _jokes (DrawTypedFooter). Без этой строки доска
+        // показывала шутку табло рейсов по умолчанию, а её собственная подпись не выводилась вовсе.
+        _jokes = new[] { _footer };
         _time = 0.0f;
         QueueRedraw();
     }
@@ -324,7 +327,10 @@ case ScreenMode.Media:
         DrawHeader(font, "ДОСКА КОНТРАКТОВ · СМЕНА", "L-3");
         DrawString(font, new Vector2(TextX, 42.0f), "АКТУАЛЬНЫЕ ЗАЯВКИ:", HorizontalAlignment.Left, -1.0f, 11, Amber);
 
-        int active = ((int)(_time / 1.9f)) % Math.Max(1, _rows.Length);
+        // Подсветка идёт по тем строкам, которые реально видны (не больше трёх), иначе при
+        // длинном списке курсор на несколько секунд исчезал совсем.
+        int visibleRows = Math.Min(3, _rows.Length);
+        int active = visibleRows > 0 ? ((int)(_time / 1.9f)) % visibleRows : 0;
         for (int i = 0; i < _rows.Length && i < 3; i++)
         {
             float y = 64.0f + (i * 26.0f);
