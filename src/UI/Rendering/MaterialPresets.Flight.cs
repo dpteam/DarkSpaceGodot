@@ -109,6 +109,9 @@ public static partial class MaterialPresets
         SetIfDeclared(material, AmplitudeParam, plan.Amplitude);
         SetIfDeclared(material, RipplesParam, plan.Ripples);
         SetIfDeclared(material, FrequencyParam, plan.Frequency);
+        // Ambient-пол читаемости: ночная сторона корпуса/станции не проваливается в чёрный силуэт.
+        // Шейдеры без этого uniform'а (Add/Translucent/Invisible) его игнорируют.
+        SetIfDeclared(material, AmbientFillParam, plan.AmbientFill);
         SetIfDeclared(material, TimeSecondsParam, 0.0f);
         SetDoubleSided(material, plan.DoubleSided);
         SetFullBright(material, plan.FullBright);
@@ -203,6 +206,15 @@ public static partial class MaterialPresets
             baseColor.G * plan.Overbright,
             baseColor.B * plan.Overbright,
             baseColor.A);
+        // Тот же ambient-пол, что у шейдерных пресетов: фолбэк не должен быть темнее (задача
+        // читаемости не зависит от того, загрузился ли шейдер).
+        if (plan.AmbientFill > 0.0f)
+        {
+            material.EmissionEnabled = true;
+            material.Emission = baseColor;
+            material.EmissionEnergyMultiplier = plan.AmbientFill;
+        }
+
         return material;
     }
 }

@@ -91,6 +91,7 @@ public sealed class ShaderPresetAssetsTests
         "frequency",
         "time_seconds",
         "emission_color",
+        "ambient_fill",
         "double_sided",
         "full_bright",
         "overbright",
@@ -103,7 +104,7 @@ public sealed class ShaderPresetAssetsTests
     /// </summary>
     internal static readonly Dictionary<string, string[]> RequiredUniforms = new(StringComparer.Ordinal)
     {
-        ["base"] = new[] { "base_texture", "base_color", "overbright", "full_bright" },
+        ["base"] = new[] { "base_texture", "base_color", "overbright", "full_bright", "ambient_fill" },
         ["base_transparent"] = new[] { "base_texture", "base_color", "overbright", "full_bright" },
         ["base_ds"] = new[] { "base_texture", "base_color", "overbright", "full_bright", "double_sided" },
         ["base_transparent_ds"] = new[] { "base_texture", "base_color", "overbright", "full_bright", "double_sided" },
@@ -115,12 +116,12 @@ public sealed class ShaderPresetAssetsTests
         ["detail"] = new[]
         {
             "base_texture", "detail_texture", "base_color", "detail_color", "detail_tiling",
-            "overbright", "full_bright", "double_sided",
+            "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["multilayer"] = new[]
         {
             "base_texture", "detail_texture", "base_color", "detail_color", "base_tiling",
-            "detail_tiling", "overbright", "full_bright", "double_sided",
+            "detail_tiling", "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["lava_displace"] = new[]
         {
@@ -131,32 +132,34 @@ public sealed class ShaderPresetAssetsTests
         ["specular"] = new[]
         {
             "base_texture", "base_color", "specular_texture", "specular_color",
-            "overbright", "full_bright", "double_sided",
+            "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["specular_ds"] = new[]
         {
             "base_texture", "base_color", "specular_texture", "specular_color",
-            "overbright", "full_bright", "double_sided",
+            "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["reflection"] = new[]
         {
             "base_texture", "base_color", "reflection_texture", "reflection_color",
-            "overbright", "full_bright", "double_sided",
+            "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["reflection_ds"] = new[]
         {
             "base_texture", "base_color", "reflection_texture", "reflection_color",
-            "overbright", "full_bright", "double_sided",
+            "overbright", "full_bright", "double_sided", "ambient_fill",
         },
         ["reflection_specular"] = new[]
         {
             "base_texture", "base_color", "specular_texture", "specular_color",
             "reflection_texture", "reflection_color", "overbright", "full_bright", "double_sided",
+            "ambient_fill",
         },
         ["reflection_specular_ds"] = new[]
         {
             "base_texture", "base_color", "specular_texture", "specular_color",
             "reflection_texture", "reflection_color", "overbright", "full_bright", "double_sided",
+            "ambient_fill",
         },
     };
 
@@ -326,6 +329,72 @@ public sealed class ShaderPresetAssetsTests
             {
                 Assert.Matches(@"uniform\s+bool\s+double_sided\s*=\s*true", Normalize(shader));
             }
+        }
+    }
+
+    [Fact]
+    public void DoubleSidedShaders_DoNotFlipNormalsManually()
+    {
+        // Godot сам разворачивает NORMAL для задней грани при cull_disabled. Ручной разворот
+        // (NORMAL = -NORMAL / n = -n) даёт двойной разворот: изнанка тора/панели чернеет —
+        // именно так корабль и станция «пропадали» в полёте (регрессия flight-lighting).
+        foreach ((string shaderName, string path) in AllShaderSources())
+        {
+            string shader = StripComments(ReadSource(path));
+            Assert.False(
+                shader.Contains("NORMAL = -NORMAL", StringComparison.Ordinal),
+                $"{shaderName}: ручной разворот NORMAL запрещён (двойной разворот на задней грани)");
+            Assert.False(
+                Regex.IsMatch(shader, @"\bNORMAL\s*=\s*-NORMAL\b"),
+                $"{shaderName}: ручной разворот NORMAL запрещён (двойной разворот на задней грани)");
+            Assert.False(
+                Regex.IsMatch(shader, @"\bn\s*=\s*-n\b"),
+                $"{shaderName}: локальная нормаль блика/отражения не переворачивается вручную");
+        }
+    }
+
+    [Fact]
+    public void AmbientFillReachesEmissionAndDefaultsToZero()
+    {
+        // Ambient-пол читаемости: uniform обязан доходить до EMISSION, иначе ночная сторона
+        // остаётся чёрной; дефолт 0.0 — чтобы хаб/меню и прочие потребители пресетов не менялись.
+        int checkedShaders = 0;
+        foreach ((string shaderName, string path) in ShaderFiles())
+        {
+            string shader = StripComments(ReadSource(path));
+            if (!DeclaredUniforms(shader).ContainsKey("ambient_fill"))
+            {
+                continue;
+            }
+
+            checkedShaders++;
+            string normalized = Normalize(shader);
+            Assert.Matches(
+                @"uniform\s+float\s+ambient_fill\s*:[^=]*=\s*0\.0",
+                normalized);
+            Assert.Matches(
+                @"EMISSION\s*=[^;]*(ambient_fill|fill)",
+                normalized);
+        }
+
+        Assert.True(checkedShaders >= 5, "Lit-пресеты полёта должны объявлять ambient_fill.");
+    }
+
+    [Fact]
+    public void LitBaseSamplersDefaultToWhite()
+    {
+        // Без назначенной текстуры base_texture не должна читаться как чёрная (hint_default_white):
+        // иначе пропавший ресурс даёт чёрную модель вместо материала базового цвета.
+        foreach ((string shaderName, string path) in ShaderFiles())
+        {
+            if (!string.Equals(shaderName, "detail", StringComparison.Ordinal)
+                && !string.Equals(shaderName, "multilayer", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string shader = Normalize(StripComments(ReadSource(path)));
+            Assert.Matches(@"uniform\s+sampler2D\s+base_texture\s*:[^;]*hint_default_white", shader);
         }
     }
 

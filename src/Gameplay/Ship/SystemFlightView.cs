@@ -943,8 +943,11 @@ ConfigureDiary(worldSeed);
             Sky = sky,
             BackgroundColor = new Color(0.004f, 0.005f, 0.014f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color(0.18f, 0.20f, 0.28f),
-            AmbientLightEnergy = 0.45f,
+            // Ambient-пол читаемости (SpaceAmbientFloor): deep-space ambient сам по себе слишком
+            // тёмен — корабль и станция превращаются в чёрный силуэт на фоне светящейся планеты.
+            // Реальную подсветку каждый кадр ставит ApplySpaceLighting из плана освещения.
+            AmbientLightColor = new Color(0.27f, 0.30f, 0.42f),
+            AmbientLightEnergy = 1.0f,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,
         };
         _flightEnvironment = new WorldEnvironment { Name = "Environment", Environment = environment };
@@ -1216,9 +1219,12 @@ ConfigureDiary(worldSeed);
         // Detail, кольцо — MultiLayer+Reflection, маяки — Add. LowSpec из плана качества полёта
         // выключает блик/отражение и мельчит текстуры; цвет и геометрия остаются прежними.
         bool lowSpec = FlightQuality.LowSpecShaders;
-        Color hullTint = new(0.52f, 0.56f, 0.62f);
-        Color panelTint = new(0.28f, 0.32f, 0.38f);
-        Color ringTint = new(0.42f, 0.45f, 0.52f);
+        // Тинты совпадают с FlightMaterialTheme.DefaultTint (иначе смена пресета качества
+        // перекрашивала бы станцию) и подобраны так, чтобы корпус/кольцо читались с ночной
+        // стороны: прежние 0.52/0.42 в deep-space ambient давали почти чёрный силуэт.
+        Color hullTint = new(0.62f, 0.68f, 0.78f);
+        Color panelTint = new(0.36f, 0.40f, 0.46f);
+        Color ringTint = new(0.50f, 0.54f, 0.62f);
         Color beaconTint = new(1.0f, 0.55f, 0.2f);
         Material hull = FlightMaterialTheme.Create(FlightSurfaceKind.ShipHull, hullTint, lowSpec, _worldSeed);
         Material panel = FlightMaterialTheme.Create(FlightSurfaceKind.StationPanel, panelTint, lowSpec, _worldSeed);

@@ -90,7 +90,7 @@ public sealed class MaterialPresetsSpecularReflectionTests
             Assert.Contains("(VIEW_MATRIX * vec4(normalize(light_direction), 0.0)).xyz", shader, StringComparison.Ordinal);
             // Сила блика живёт в альфе specular_color, маска текстуры — множитель.
             Assert.Contains("sr_specular(n, v, l, specular_power, specular_color.a * specular_mask)", shader, StringComparison.Ordinal);
-            Assert.Contains("EMISSION = clamp(full_bright ? albedo : emission, vec3(0.0), vec3(1.0));", shader, StringComparison.Ordinal);
+            Assert.Contains("EMISSION = clamp(full_bright ? albedo : emission + fill, vec3(0.0), vec3(1.0));", shader, StringComparison.Ordinal);
             // Full bright: альбедо выключено, текстура едет в эмиссию.
             Assert.Contains("ALBEDO = full_bright ? vec3(0.0) : albedo;", shader, StringComparison.Ordinal);
         }

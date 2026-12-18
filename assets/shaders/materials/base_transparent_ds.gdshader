@@ -5,8 +5,8 @@ render_mode cull_disabled, blend_mix, depth_draw_never, diffuse_lambert, specula
 //
 // Прозрачное стекло кабины, тенты, щиты, полупрозрачные плоскости: альфа-смешивание без
 // записи глубины, грань не отсекается, а флаг double_sided позволяет выключить обратную
-// сторону в рантайме. У обратной грани нормаль разворачивается — иначе свет «из-за спины»
-// делает её тёмным пятном.
+// сторону в рантайме. Нормаль задней грани разворачивает сам движок (cull_disabled) —
+// мануально её не крутим, иначе двойной разворот делает изнанку тёмным пятном.
 //
 // Туман Environment (fog) встроенный: render_mode fog_disabled НЕ ставится.
 // Значения uniform-ов выставляет MaterialPresets.BaseTransparentDoubleSided(...).
@@ -29,10 +29,7 @@ void fragment() {
         discard;
     }
 
-    if (!FRONT_FACING) {
-        NORMAL = -NORMAL;
-    }
-
+    // Нормаль задней грани движок разворачивает сам (cull_disabled): второй раз не крутим.
     if (full_bright) {
         ALBEDO = vec3(0.0);
         EMISSION = tint.rgb * overbright;

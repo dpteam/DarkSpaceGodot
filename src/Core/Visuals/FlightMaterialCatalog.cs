@@ -124,6 +124,12 @@ public sealed record FlightMaterialPlan
     /// <summary>Амплитуда вершинного смещения (LavaDisplace, 0…<see cref="FlightMaterialCatalog.MaxAmplitude"/>).</summary>
     public float Amplitude { get; init; }
 
+    /// <summary>
+    /// Ambient-пол читаемости: доля тинта, уходящая в <c>EMISSION</c>
+    /// (0…<see cref="FlightMaterialCatalog.MaxAmbientFill"/>, 0 — пол выключен).
+    /// </summary>
+    public float AmbientFill { get; init; }
+
     /// <summary>Плотность волн вершинного смещения.</summary>
     public float Ripples { get; init; }
 
@@ -164,7 +170,7 @@ public sealed record FlightMaterialPlan
     /// <returns>Однострочное описание плана в инвариантной культуре.</returns>
     public string Describe() => string.Format(
         CultureInfo.InvariantCulture,
-        "{0}:{1}{2} LowSpec={3} ds={4} fb={5} ob={6:0.##} base={7:0.##} detail={8:0.##} amp={9:0.##} sub={10}",
+        "{0}:{1}{2} LowSpec={3} ds={4} fb={5} ob={6:0.##} fill={7:0.##} base={8:0.##} detail={9:0.##} amp={10:0.##} sub={11}",
         Surface,
         Preset,
         Layers == FlightMaterialLayer.None ? string.Empty : "/" + Layers,
@@ -172,6 +178,7 @@ public sealed record FlightMaterialPlan
         DoubleSided,
         FullBright,
         Overbright,
+        AmbientFill,
         BaseTiling,
         DetailTiling,
         Amplitude,
@@ -224,6 +231,33 @@ public static class FlightMaterialCatalog
 
     /// <summary>Подразбиения без смещения (LowSpec): одна плоскость, ноль лишних вершин.</summary>
     public const int FlatSubdivisions = 1;
+
+    /// <summary>Нижняя граница ambient-пола материала (0 — пол выключен).</summary>
+    public const float MinAmbientFill = 0.0f;
+
+    /// <summary>
+    /// Верхняя граница ambient-пола: выше поверхность начинает светиться как экран и перестаёт
+    /// отличаться от <c>Add</c>-эмиссии.
+    /// </summary>
+    public const float MaxAmbientFill = 0.35f;
+
+    /// <summary>
+    /// Пол читаемости корпуса корабля: 14 % тинта уходит в EMISSION. Без него ночная сторона
+    /// (звезда за станцией) проваливается в чёрный силуэт: deep-space ambient слишком тёмен.
+    /// </summary>
+    public const float HullAmbientFill = 0.14f;
+
+    /// <summary>Пол читаемости панелей/дока станции: тинт темнее корпуса, поэтому доля выше.</summary>
+    public const float PanelAmbientFill = 0.24f;
+
+    /// <summary>Пол читаемости внутренних панелей корабля (интерьер освещён слабее полётной сцены).</summary>
+    public const float InteriorAmbientFill = 0.22f;
+
+    /// <summary>Пол читаемости астероида: камень должен читаться силуэтом на фоне туманности.</summary>
+    public const float AsteroidAmbientFill = 0.20f;
+
+    /// <summary>Пол читаемости кольца станции/планеты (MultiLayer): тор темнее панелей.</summary>
+    public const float RingAmbientFill = 0.22f;
 
     private const float HullBaseTiling = 1.0f;
     private const float HullDetailTiling = 1.5f;
@@ -283,6 +317,7 @@ public static class FlightMaterialCatalog
                 BaseTiling = HullBaseTiling,
                 DetailTiling = HullDetailTiling,
                 Overbright = MinOverbright,
+                AmbientFill = HullAmbientFill,
             },
 
             // Панели станции: базовый слой с деталью (швы, заклёпки, потёки).
@@ -293,6 +328,7 @@ public static class FlightMaterialCatalog
                 BaseTiling = HullBaseTiling,
                 DetailTiling = PanelDetailTiling,
                 Overbright = MinOverbright,
+                AmbientFill = PanelAmbientFill,
             },
 
             // Внутренние панели: та же деталь, но мельче — интерьер ближе к камере.
@@ -303,6 +339,7 @@ public static class FlightMaterialCatalog
                 BaseTiling = HullBaseTiling,
                 DetailTiling = InteriorDetailTiling,
                 Overbright = MinOverbright,
+                AmbientFill = InteriorAmbientFill,
             },
 
             // Экраны/пульты: аддитивное свечение без расчёта света (цвет — эмиссия).
@@ -324,6 +361,7 @@ public static class FlightMaterialCatalog
                 BaseTiling = HullBaseTiling,
                 DetailTiling = AsteroidDetailTiling,
                 Overbright = MinOverbright,
+                AmbientFill = AsteroidAmbientFill,
             },
 
             // Кольцо: два слоя (структура + пыль) и фейковое отражение звезды.
@@ -336,6 +374,7 @@ public static class FlightMaterialCatalog
                 BaseTiling = RingBaseTiling,
                 DetailTiling = RingDetailTiling,
                 Overbright = MinOverbright,
+                AmbientFill = RingAmbientFill,
             },
 
             // Лава: вершинная рябь плюс горящая эмиссия без расчёта света.
@@ -401,6 +440,11 @@ public static class FlightMaterialCatalog
     /// LowSpec-редакция плана: выключает блик и отражение, убирает вершинное смещение
     /// и вдвое снижает частоту слоя детали (меньше мерцания на слабом GPU).
     /// </summary>
+    /// <remarks>
+    /// Ambient-пол (<see cref="FlightMaterialPlan.AmbientFill"/>) сохраняется: на H700/LowSpec
+    /// ночная сторона корпуса и станции должна читаться так же, как на High, иначе модель
+    /// выглядит чёрным силуэтом именно на слабых машинах.
+    /// </remarks>
     private static FlightMaterialPlan Downgrade(FlightMaterialPlan plan) => plan with
     {
         LowSpec = true,

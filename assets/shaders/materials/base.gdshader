@@ -32,6 +32,10 @@ uniform bool full_bright = false;
 // Порог alpha-отсечения для листвы/сеток (0 — листва непрозрачная, 1 — всё отсекается).
 uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
 
+// Ambient-пол читаемости (0 — выключен): доля тинта, уходящая в EMISSION. Ночная сторона
+// корпуса/станции не проваливается в чёрный силуэт, диффуз от звезды при этом не меняется.
+uniform float ambient_fill : hint_range(0.0, 0.35) = 0.0;
+
 void fragment() {
     vec4 tint = texture(base_texture, UV) * base_color;
 
@@ -47,6 +51,7 @@ void fragment() {
         EMISSION = tint.rgb * overbright;
     } else {
         ALBEDO = tint.rgb * overbright;
+        EMISSION = clamp(base_color.rgb * ambient_fill, vec3(0.0), vec3(1.0));
     }
 
     ROUGHNESS = 0.95;

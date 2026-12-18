@@ -16,8 +16,8 @@ shader_type spatial;
 
 render_mode cull_disabled, depth_prepass_alpha;
 
-// Основная текстура (альбедо) — PS1-стиль: ближайшая фильтрация и повтор UV.
-uniform sampler2D base_texture : source_color, repeat_enable, filter_nearest;
+// Основная текстура (альбедо) — PS1-стиль: ближайшая фильтрация и повтор UV; без текстуры — белая.
+uniform sampler2D base_texture : source_color, hint_default_white, repeat_enable, filter_nearest;
 
 // Детальная текстура: белый по умолчанию, чтобы без назначенной текстуры материал оставался валидным.
 uniform sampler2D detail_texture : source_color, hint_default_white, repeat_enable, filter_nearest;
@@ -40,6 +40,10 @@ uniform bool full_bright = false;
 // PS1 overbright: множитель 1…2, применяется к итоговому цвету.
 uniform float overbright : hint_range(1.0, 2.0) = 1.0;
 
+// Ambient-пол читаемости (0 — выключен): доля тинта, уходящая в EMISSION. Ночная сторона
+// панелей/корпуса не проваливается в чёрный силуэт, диффуз от звезды не меняется.
+uniform float ambient_fill : hint_range(0.0, 0.35) = 0.0;
+
 // Порог alpha-scissor для базы: пиксели прозрачнее отбрасываются, глубина пишется как у непрозрачных.
 const float ALPHA_SCISSOR_CUTOFF = 0.5;
 
@@ -50,10 +54,8 @@ void fragment()
         discard;
     }
 
-    // Обратной стороне переворачиваем нормаль, иначе свет «изнанки» считается неверно.
-    if (!FRONT_FACING) {
-        NORMAL = -NORMAL;
-    }
+    // Нормаль задней грани движок разворачивает сам (cull_disabled): второй раз не крутим,
+    // иначе изнанка получает инвертированную нормаль и светится «в себя» (чёрная панель).
 
     vec4 base_sample = texture(base_texture, UV);
 
@@ -71,5 +73,11 @@ void fragment()
         EMISSION = tinted;
     } else {
         ALBEDO = tinted;
+        EMISSION = clamp(base_color.rgb * ambient_fill, vec3(0.0), vec3(1.0));
     }
+
+    // PS1: собственный блик движка выключен — блик/отражение делает соответствующая семья,
+    // и настоящий specular не отбирает энергию у диффуза.
+    ROUGHNESS = 0.95;
+    SPECULAR = 0.0;
 }

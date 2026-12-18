@@ -382,7 +382,11 @@ public partial class SystemFlightView
 
         if (_flightSpaceEnvironment is not null)
         {
-            _flightSpaceEnvironment.AmbientLightColor = ToColor(plan.AmbientColor);
+            // Ambient-пол читаемости: физически честный deep-space ambient (≈0.09) в Filmic-
+            // тонмаппинге даёт чёрные корпус и станцию (детали не читаются), хотя планета
+            // светится своим шейдером. Пол поднимает только фон, диффуз звезды не меняется.
+            LightingRgb ambient = SpaceAmbientFloor.Apply(plan.AmbientColor);
+            _flightSpaceEnvironment.AmbientLightColor = ToColor(ambient);
             _flightSpaceEnvironment.AmbientLightEnergy = 1.0f;
         }
 

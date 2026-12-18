@@ -168,8 +168,9 @@ public sealed class MaterialPresetsDetailTests
             Assert.Contains("render_mode cull_disabled", shader, StringComparison.Ordinal);
             Assert.Contains("if (!FRONT_FACING && !double_sided) {", shader, StringComparison.Ordinal);
             Assert.Contains("discard;", shader, StringComparison.Ordinal);
-            // Изнанке переворачиваем нормаль, иначе свет на двусторонних панелях считается неверно.
-            Assert.Contains("NORMAL = -NORMAL;", shader, StringComparison.Ordinal);
+            // Нормаль задней грани разворачивает движок (cull_disabled): в шейдере её не крутим,
+            // иначе двойной разворот делает изнанку панели чёрной.
+            Assert.DoesNotContain("NORMAL = -NORMAL", shader, StringComparison.Ordinal);
             // Alpha-scissor: прозрачные пиксели не пишут глубину, иначе появляются чёрные ореолы.
             Assert.Contains("depth_prepass_alpha", shader, StringComparison.Ordinal);
         }

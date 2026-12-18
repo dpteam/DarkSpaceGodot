@@ -96,8 +96,9 @@ public sealed class MaterialPresetsBaseTests
             Assert.Contains("cull_disabled", shader, StringComparison.Ordinal);
             Assert.Contains("uniform bool double_sided = true;", shader, StringComparison.Ordinal);
             Assert.Contains("if (!FRONT_FACING && !double_sided) {", shader, StringComparison.Ordinal);
-            // Обратная грань освещается развёрнутой нормалью, а не выглядит чёрным пятном.
-            Assert.Contains("NORMAL = -NORMAL;", shader, StringComparison.Ordinal);
+            // Нормаль задней грани разворачивает движок (cull_disabled): в шейдере её не крутим,
+            // иначе двойной разворот делает изнанку чёрной (регрессия flight-lighting).
+            Assert.DoesNotContain("NORMAL = -NORMAL", shader, StringComparison.Ordinal);
         }
 
         Assert.Contains(
