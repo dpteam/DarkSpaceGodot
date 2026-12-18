@@ -46,6 +46,27 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Материалы Serious Engine: пресеты Detail и MultiLayer — 2026-12-18
+
+- **Шейдеры:** `assets/shaders/materials/detail.gdshader` (база + деталь с `UV * detail_tiling`,
+  цвет = `base.rgb * (detail.rgb * 2)` — аналог `DST_COLOR * SRC_COLOR`) и
+  `assets/shaders/materials/multilayer.gdshader` (база `UV * base_tiling` + второй слой
+  `UV * detail_tiling`, `mix(base_rgb, layer_rgb, layer_sample.a)`).
+- **Один проход вместо второго blend-прохода Serious Engine:** Compatibility/ANGLE и LowSpec/H700
+  получают по два `sampler2D` без `SCREEN_TEXTURE`/`DEPTH_TEXTURE`, cubemap, циклов и анимаций,
+  поэтому шейдеры статичные и одинаково выглядят на 640×480.
+- **Флаги без второй версии шейдера:** `render_mode cull_disabled` + `if (!FRONT_FACING && !double_sided) discard;`
+  (на изнанке нормаль переворачивается), `full_bright` уводит цвет в `EMISSION` при `ALBEDO = 0`,
+  `overbright` 1…2; база режется `ALPHA_SCISSOR_THRESHOLD` (0.5) с `depth_prepass_alpha`.
+- **C#:** `src/UI/Rendering/MaterialPresets.Detail.cs` — `MaterialPresets.Detail(...)`,
+  `MaterialPresets.MultiLayer(...)`, `ClampTiling` (0.01…64) и имена шейдеров; общий
+  `MaterialPresets.cs` не менялся, поэтому семьи пресетов по-прежнему собираются параллельно.
+- **Проверено:** `dotnet build DarkSpace.sln` 0/0; **7736 unit + 50 integration**; новые тесты —
+  `tests/UnitTests/MaterialPresetsDetailTests.cs` (uniform'ы, кламп тайлинга, формулы слоёв,
+  `cull_disabled`+`discard`, отсутствие screen/depth-текстур, детерминизм partial-методов);
+  шейдеры загружаются Godot 4.7.1 (headless) без ошибок парсинга; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не затронут — в игровой логике ничего не менялось.
+
 #### Раунд бесшовности и UX-багфиксов (wave 5) — 2026-12-18
 
 - **13 параллельных веток:** HUD полёта/хаба/путеводителя, настройки HUD и экрана, дневник, док/отстыковка,

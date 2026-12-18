@@ -1,0 +1,80 @@
+shader_type spatial;
+
+// MultiLayer-пресет в духе Serious Engine (BASE_MULTILAYER): два слоя с независимым тайлингом UV,
+// второй слой накладывается на первый по своей альфе (alpha-mix).
+//
+// Отличие от detail: там деталь только умножает цвет (DST_COLOR * SRC_COLOR), а здесь слой реально
+// заменяет базу пропорционально layer.a — так делаются надписи/декали/второй материал на панели.
+//
+// LowSpec: две выборки текстуры на весь материал, без SCREEN_TEXTURE/DEPTH_TEXTURE, cubemap и циклов.
+// Шейдер статичный: анимаций нет, time_seconds не используется.
+//
+// Двусторонний режим без второго варианта шейдера: cull_disabled + отбраковка изнанки при double_sided == false.
+//
+// uniform'ы совпадают с контрактом DarkSpace.UI.Rendering.MaterialPresets (см. MaterialPresets.cs).
+
+render_mode cull_disabled, depth_prepass_alpha;
+
+// Базовый слой.
+uniform sampler2D base_texture : source_color, repeat_enable, filter_nearest;
+
+// Второй слой (деталь/декаль); белый по умолчанию, чтобы материал оставался валидным без текстуры.
+uniform sampler2D detail_texture : source_color, hint_default_white, repeat_enable, filter_nearest;
+
+// Тинт базового слоя.
+uniform vec4 base_color : source_color = vec4(1.0);
+
+// Тинт второго слоя.
+uniform vec4 detail_color : source_color = vec4(1.0);
+
+// Тайлинг UV базы: 0.01…64 — тот же диапазон, что клампит MaterialPresets.ClampTiling.
+uniform float base_tiling : hint_range(0.01, 64.0) = 1.0;
+
+// Тайлинг UV второго слоя: 0.01…64.
+uniform float detail_tiling : hint_range(0.01, 64.0) = 1.0;
+
+// Рисовать обе стороны (аналог BASE_DOUBLE_SIDED).
+uniform bool double_sided = false;
+
+// Полная яркость: без расчёта света, только эмиссия (аналог BASE_FULL_BRIGHT).
+uniform bool full_bright = false;
+
+// PS1 overbright: множитель 1…2, применяется к итоговому цвету.
+uniform float overbright : hint_range(1.0, 2.0) = 1.0;
+
+// Порог alpha-scissor для базы: прозрачные пиксели отбрасываются, глубина пишется как у непрозрачных.
+const float ALPHA_SCISSOR_CUTOFF = 0.5;
+
+void fragment()
+{
+    // Двусторонний режим без двух вариантов материала.
+    if (!FRONT_FACING && !double_sided) {
+        discard;
+    }
+
+    // Обратной стороне переворачиваем нормаль, иначе свет «изнанки» считается неверно.
+    if (!FRONT_FACING) {
+        NORMAL = -NORMAL;
+    }
+
+    // У каждого слоя свой тайлинг: UV масштабируется отдельно, чтобы слой жил в своей частоте.
+    vec4 base_sample = texture(base_texture, UV * base_tiling);
+    vec4 layer_sample = texture(detail_texture, UV * detail_tiling);
+
+    vec3 base_rgb = base_sample.rgb * base_color.rgb;
+    vec3 layer_rgb = layer_sample.rgb * detail_color.rgb;
+
+    // Alpha-mix: второй слой проявляется пропорционально собственной альфе.
+    vec3 tinted = mix(base_rgb, layer_rgb, layer_sample.a) * overbright;
+
+    // Alpha-scissor базы: слой не меняет силуэт, он только перекрашивает непрозрачные пиксели.
+    ALPHA = base_sample.a * base_color.a;
+    ALPHA_SCISSOR_THRESHOLD = ALPHA_SCISSOR_CUTOFF;
+
+    if (full_bright) {
+        ALBEDO = vec3(0.0);
+        EMISSION = tinted;
+    } else {
+        ALBEDO = tinted;
+    }
+}
