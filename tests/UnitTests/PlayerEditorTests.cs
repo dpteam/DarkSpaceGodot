@@ -481,6 +481,72 @@ public sealed class PlayerEditorTests : IDisposable
     }
 
     [Fact]
+    public void MustacheSlot_AdjustsRoundTripsAndPersists_ForEveryCatalogId()
+    {
+        // Регресс «усы/борода не применяются»: выбор слота обязан доезжать до профиля и обратно.
+        IReadOnlyList<PilotCosmeticItem> items = PilotCosmeticCatalog.ItemsFor(PilotCosmeticSlot.Mustache);
+        Assert.Equal(4, items.Count);
+
+        var appearance = PilotPresetCatalog.Create(PilotPresetId.Pilot);
+        Assert.Equal(PilotCosmeticCatalog.MustacheNone, appearance.MustacheId);
+
+        for (int step = 1; step < items.Count; step++)
+        {
+            Assert.True(PilotEditorCatalog.Adjust(appearance, PilotEditorParameter.Mustache, 1));
+            Assert.Equal(items[step].Id, appearance.MustacheId);
+            Assert.Equal(items[step].Title, PilotEditorCatalog.ValueText(appearance, PilotEditorParameter.Mustache));
+
+            string json = appearance.ToJson();
+            Assert.Contains($"\"mustacheId\": \"{items[step].Id}\"", json, StringComparison.Ordinal);
+            Assert.True(PilotAppearance.TryFromJson(json, out PilotAppearance parsed));
+            Assert.Equal(items[step].Id, parsed.MustacheId);
+            Assert.True(PilotPresetCatalog.Matches(appearance, parsed));
+        }
+
+        // Полный круг возвращает «без усов».
+        Assert.True(PilotEditorCatalog.Adjust(appearance, PilotEditorParameter.Mustache, 1));
+        Assert.Equal(PilotCosmeticCatalog.MustacheNone, appearance.MustacheId);
+
+        // Шаг назад от «без усов» — последний предмет слота.
+        Assert.True(PilotEditorCatalog.Adjust(appearance, PilotEditorParameter.Mustache, -1));
+        Assert.Equal(items[items.Count - 1].Id, appearance.MustacheId);
+
+        // Мусор в профиле и чужой id слота нормализуются в «без усов», известный id сохраняется.
+        var garbage = new PilotAppearance { MustacheId = "mustache_dlc_locked" };
+        garbage.Normalize();
+        Assert.Equal(PilotCosmeticCatalog.MustacheNone, garbage.MustacheId);
+        var foreign = new PilotAppearance { MustacheId = "hat_cap" };
+        foreign.Normalize();
+        Assert.Equal(PilotCosmeticCatalog.MustacheNone, foreign.MustacheId);
+        var valid = new PilotAppearance { MustacheId = "MUSTACHE_BEARD" };
+        valid.Normalize();
+        Assert.Equal("mustache_beard", valid.MustacheId);
+    }
+
+    [Fact]
+    public void MustacheSlot_SurvivesProfileFileStoreRoundTrip()
+    {
+        string path = Path.Combine(_directory, "player_profile_mustache.json");
+        var store = new PilotProfileFileStore(path);
+        store.Load();
+
+        PilotAppearance edited = PilotPresetCatalog.Create(PilotPresetId.Merchant);
+        edited.MustacheId = "mustache_beard";
+        store.Replace(edited);
+        Assert.True(store.SaveNow());
+
+        var reopened = new PilotProfileFileStore(path);
+        reopened.Load();
+        Assert.Equal("mustache_beard", reopened.Current.MustacheId);
+        Assert.Equal(PilotPresetId.Merchant, PilotPresetCatalog.Detect(PilotPresetCatalog.Create(PilotPresetId.Merchant)));
+        // Смена усов уводит образ из готового пресета — профиль остаётся «ручным», но целым.
+        Assert.Null(PilotPresetCatalog.Detect(edited));
+        Assert.Null(PilotPresetCatalog.Detect(reopened.Current));
+        Assert.True(PilotPresetCatalog.Matches(edited, reopened.Current));
+        Assert.False(reopened.Dirty);
+    }
+
+    [Fact]
     public void FileStore_LoadsDefault_ThenSavesAtomicallyAfterDebounce()
     {
         string path = Path.Combine(_directory, "player_profile.json");
