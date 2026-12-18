@@ -167,6 +167,9 @@ public partial class SystemFlightView : Node3D
     private bool _marketOpen;
     private bool _computerOpen;
     private bool _guideOpen;
+    // Переключатель путеводителя: первое нажатие открывает, второе закрывает, а «двойной тап»
+    // во время закрывающего перехода не открывает панель заново (см. PanelToggleModel).
+    private readonly PanelToggleModel _guideToggle = new();
     private bool _mapOpen;
     private bool _missionOpen;
     private bool _summaryOpen;
@@ -2593,6 +2596,7 @@ public partial class SystemFlightView : Node3D
             _marketOpen = false;
             _computerOpen = false;
             _guideOpen = false;
+            _guideToggle.Reset();
             _mapOpen = false;
             _missionOpen = false;
             _marketPanel.Visible = false;
@@ -2640,6 +2644,7 @@ public partial class SystemFlightView : Node3D
         _marketOpen = false;
         _computerOpen = false;
         _guideOpen = false;
+        _guideToggle.Reset();
         _mapOpen = false;
         _missionPanel.Visible = false;
         _marketPanel.Visible = false;
@@ -2847,7 +2852,9 @@ public partial class SystemFlightView : Node3D
 
         if (Controls.PressedOnce(InputAction.FlightGuide))
         {
-            OpenGuidePanel();
+            // Клавиша путеводителя — переключатель: открытие/закрытие решает ToggleGuidePanel,
+            // чтобы «двойной тап» не открывал панель повторно со сбросом прокрутки и фокуса.
+            ToggleGuidePanel();
             return;
         }
 
@@ -3320,8 +3327,15 @@ public partial class SystemFlightView : Node3D
 
     private void OpenGuidePanel()
     {
+        if (_guideOpen)
+        {
+            // Панель уже открыта: повторный Open() сбросил бы раздел, фокус и прокрутку статьи.
+            return;
+        }
+
         ReleaseFlightControls();
         _guideOpen = true;
+        _guideToggle.MarkOpened();
         _guidePanel.Open();
         // Путеводитель из полёта — модалка: поднимаем его над чатом/сетевой панелью и HUD-эффектами.
         _hudLayer.MoveChild(_guidePanel, _hudLayer.GetChildCount() - 1);
@@ -3331,6 +3345,9 @@ public partial class SystemFlightView : Node3D
 
     private void CloseGuidePanel()
     {
+        // Защитная пауза ставится и при закрытии «в обход» клавиши (Esc, палитра, правый клик):
+        // следующее нажатие H/F1 в том же окне перехода не должно открыть панель заново.
+        _guideToggle.MarkClosing(_netClock);
         if (!_guideOpen)
         {
             return;
@@ -3342,15 +3359,48 @@ public partial class SystemFlightView : Node3D
         AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
+    /// <summary>
+    /// Переключает путеводитель по H/F1: открывает закрытую панель и закрывает открытую.
+    /// </summary>
+    /// <remarks>
+    /// Пока идёт портальный переход закрытия, нажатие игнорируется: иначе хост снова вызвал бы
+    /// <see cref="OpenGuidePanel"/>, и панель «переоткрылась» бы со сбросом навигации вместо закрытия.
+    /// </remarks>
+    private void ToggleGuidePanel()
+    {
+        if (_guideOpen)
+        {
+            CloseGuidePanel();
+            return;
+        }
+
+        if (_guideToggle.IsOpen)
+        {
+            // Модель разошлась с панелью (закрыли в обход CloseGuidePanel): синхронизируемся,
+            // чтобы клавиша не оказалась «мёртвой» навсегда.
+            _guideToggle.Reset();
+        }
+
+        if (_guideToggle.Decide(_netClock) == PanelToggleRequest.Open)
+        {
+            OpenGuidePanel();
+        }
+    }
+
     private void HandleGuideCommands()
     {
+        bool guideKey = Controls.PressedOnce(InputAction.FlightGuide)
+            || (Controls.PressedOnce(InputAction.GuideToggle) && Controls.LastDevice != InputDeviceKind.KeyboardMouse);
         bool keyboardBack = Controls.PressedOnce(InputAction.UiBack)
             && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
-        bool closeByGuideKey = Controls.PressedOnce(InputAction.FlightGuide)
-            || Controls.PressedOnce(InputAction.PaletteOpen)
-            || (Controls.PressedOnce(InputAction.GuideToggle) && Controls.LastDevice != InputDeviceKind.KeyboardMouse)
-            || keyboardBack;
-        if (closeByGuideKey)
+        if (guideKey)
+        {
+            // Та же клавиша, что открыла путеводитель, его и закрывает (без повторного открытия).
+            ToggleGuidePanel();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.PaletteOpen) || keyboardBack)
         {
             CloseGuidePanel();
             return;
