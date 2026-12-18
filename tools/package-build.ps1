@@ -14,6 +14,11 @@
 #   artifacts/DarkSpace-servers-win-x64-<version>.zip      (only with -VersionedCopies)
 #   artifacts/SHA256SUMS.txt, artifacts/build-info.txt
 #
+# Both archives are flat: exported game files (client) / servers publish output
+# (servers) sit at the archive root, exactly like the GitHub release assets. They
+# are built and verified by tools/package-archive.ps1, which fails the build on a
+# nested .zip or on dist/servers/build leftovers in the staging directory.
+#
 # Does NOT touch the default Release server build output (so a running
 # play.dartpower.xyz master/relay is not disturbed): servers are built with
 # dotnet publish -r win-x64 into build/servers.
@@ -58,6 +63,12 @@ Options:
   -VersionedCopies          Also write *-<version>.zip copies next to the stable names.
   -Help                     Show this help and exit.
 
+Archive layout:
+  Each zip is flat (no wrapper folder): DarkSpace.exe + DarkSpace.pck + data_*/ +
+  README.txt for the client, DarkSpace.Servers.exe + README.md for the servers.
+  Packaging fails if the staging directory holds a previous .zip or a dist/servers
+  tree, so a release archive can never contain another archive.
+
 Environment:
   DARKSPACE_GODOT           Godot .NET executable path.
   DARKSPACE_GODOT_VERSION   Engine version override for export templates.
@@ -67,6 +78,15 @@ Environment:
 
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
+
+# Shared archive builder/verifier (same code path as the CI "Package zips" step).
+. (Join-Path $PSScriptRoot "package-archive.ps1")
+
+# Top-level entries that must never appear inside a shipped archive: they mean the
+# staging directory still holds a previous package, an export scratch tree or the
+# other half of the build ("zip in zip", client zip carrying servers/dist files).
+$ClientForbiddenRoots = @('dist', 'artifacts', 'build', 'servers', 'windows', '.git')
+$ServersForbiddenRoots = @('dist', 'artifacts', 'build', 'windows', '.git')
 
 function Write-Step([string]$message) {
     Write-Host ""
@@ -233,8 +253,12 @@ try {
         Copy-Item (Join-Path $root "tools/RELEASE-README.txt") (Join-Path $windowsDir "README.txt") -Force
 
         Write-Step "Packaging client zip"
+        # The archive is built from build/windows only, flat at the archive root,
+        # and verified: no nested .zip, no dist/servers/build leftovers.
         if (Test-Path $clientZip) { Remove-Item $clientZip -Force }
-        Compress-Archive -Path (Join-Path $windowsDir "*") -DestinationPath $clientZip -Force
+        $clientArchive = New-DarkSpaceArchive -SourceDirectory $windowsDir -DestinationPath $clientZip `
+            -ForbiddenRootNames $ClientForbiddenRoots -RequiredEntries @('DarkSpace.exe', 'README.txt') -Label 'client'
+        Write-DarkSpaceArchiveSummary -Archive $clientArchive -Label 'client'
         $builtClient = $true
     }
 
@@ -255,8 +279,11 @@ try {
         if ($LASTEXITCODE -ne 0) { Fail "Servers selftest failed with exit code $LASTEXITCODE" }
 
         Write-Step "Packaging servers zip"
+        # Separate archive: only the published servers, never the client export.
         if (Test-Path $serversZip) { Remove-Item $serversZip -Force }
-        Compress-Archive -Path (Join-Path $serversDir "*") -DestinationPath $serversZip -Force
+        $serversArchive = New-DarkSpaceArchive -SourceDirectory $serversDir -DestinationPath $serversZip `
+            -ForbiddenRootNames $ServersForbiddenRoots -RequiredEntries @('DarkSpace.Servers.exe', 'README.md') -Label 'servers'
+        Write-DarkSpaceArchiveSummary -Archive $serversArchive -Label 'servers'
         $builtServers = $true
     }
 
@@ -278,6 +305,15 @@ try {
     }
 
     $hashLines = @()
+    # Stale packages (an older layout, -VersionedCopies leftovers) can live next to
+    # the fresh ones; they are never hashed or shipped, so say so instead of letting
+    # them look current.
+    $producedNames = @($produced | ForEach-Object { Split-Path -Leaf $_ })
+    foreach ($old in @(Get-ChildItem -LiteralPath $artifacts -Filter '*.zip' -File -ErrorAction SilentlyContinue)) {
+        if ($producedNames -notcontains $old.Name) {
+            Write-Warning "Stale archive in $artifacts (not built by this run, not hashed): $($old.Name)"
+        }
+    }
     foreach ($file in $produced) {
         $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
         $hashLines += "$hash  $(Split-Path -Leaf $file)"
