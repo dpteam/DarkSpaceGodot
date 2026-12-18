@@ -17,7 +17,10 @@ public sealed class CollisionResponseTests
     [Fact]
     public void EliteAligned_FullThrottleNearSurface_BouncesWithoutAutoLanding_NotInside()
     {
-        var sim = new WorldSimulation(LandingWorldSeed);
+        // Коридор подхода отключён: тест проверяет именно отклик на касание (отскок без авто-посадки)
+        // под мягким лимитером подлёта. С включённым коридором контакт не наступает — см.
+        // PlanetApproachGuardTests.
+        var sim = new WorldSimulation(LandingWorldSeed) { ApproachCorridorEnabled = false };
         StarSystemModel model = sim.SystemModel;
         Assert.Equal(LandingPhase.None, sim.LandingPhase);
         Assert.NotEqual(PlanetType.GasGiant, model.Body(0).Planet.Type);

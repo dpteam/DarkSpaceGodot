@@ -305,7 +305,10 @@ public sealed class ScalePhysicsTests
     [Fact]
     public void LocalFrame_Entering_SubtractsFrameBodyVelocity_WithoutKick()
     {
-        var sim = new WorldSimulation(1234);
+        // Тест про кинематику преобразования фрейма: коридор подхода отключён, иначе полный ход
+        // 0.01 AU/с в планету с 2.7e-3 AU тормозится (тормозной путь 0.011 AU) и корабль не догоняет тело.
+        // Мягкий лимитер подлёта (ApproachAssistEnabled) остаётся включён — от него зависит ожидание ниже.
+        var sim = new WorldSimulation(1234) { ApproachCorridorEnabled = false };
         StarSystemModel model = sim.SystemModel;
         double frameRadius = model.LocalFrameRadius(0);
         Vector3D planetPosition = model.BodyPosition(0, sim.SimTime);
