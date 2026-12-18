@@ -155,6 +155,25 @@ public sealed class QuestRuntime
     }
 
     /// <summary>
+    /// Остаток срока первого отслеживаемого активного задания для HUD или 0, если срока нет.
+    /// </summary>
+    /// <returns>Секунды до истечения (не отрицательные); 0 — задание без срока либо просрочено.</returns>
+    public double TrackedDeadlineRemaining()
+    {
+        QuestLog log = Service.Log;
+        for (int i = 0; i < log.Entries.Count; i++)
+        {
+            QuestEntry entry = log.Entries[i];
+            if (entry.Tracked && entry.IsActive && entry.DeadlineSimTime > 0.0)
+            {
+                return Math.Max(0.0, entry.DeadlineSimTime - SimTime);
+            }
+        }
+
+        return 0.0;
+    }
+
+    /// <summary>
     /// Продвигает игровое время и закрывает просроченные задания (детерминированный порядок журнала).
     /// </summary>
     /// <param name="simTime">Игровое время, с.</param>

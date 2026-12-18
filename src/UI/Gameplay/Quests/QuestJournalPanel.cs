@@ -971,9 +971,14 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
                 ListSmallFont,
                 RunUiFormat.TextDim);
             string bottom = QuestEnumText.StatusTitle(entry.Status);
-            if (entry.DeadlineSimTime > 0.0 && entry.IsActive)
+            if (entry.IsActive && entry.DeadlineSimTime > 0.0)
             {
                 bottom += " · " + RunUiFormat.Time(entry.RemainingSeconds(_simTime));
+            }
+            else if ((entry.Status is QuestStatus.Offered or QuestStatus.Deferred) && entry.Definition.DeadlineSeconds > 0.0)
+            {
+                // Срок виден ещё до принятия: решение принимается с оглядкой на дорогу.
+                bottom += " · " + QuestDeadline.FormatSpan(entry.Definition.DeadlineSeconds);
             }
 
             DrawString(
@@ -1116,7 +1121,15 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
 
         if (entry.DeadlineSimTime > 0.0 && entry.IsActive)
         {
-            string deadline = "Срок: осталось " + RunUiFormat.Time(entry.RemainingSeconds(_simTime)) + " · " + definition.DeadlineSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " с";
+            string deadline = QuestDeadline.Describe(definition.DeadlineSeconds)
+                + " · осталось " + QuestDeadline.Format(entry.RemainingSeconds(_simTime));
+            DrawString(font, new Vector2(left, line), RunUiFormat.FitSingleLine(font, deadline, width, CardSmallFont), HorizontalAlignment.Left, -1f, CardSmallFont, RunUiFormat.Cyan);
+            line += 11f;
+        }
+        else if (definition.DeadlineSeconds > 0.0 && (entry.Status is QuestStatus.Offered or QuestStatus.Deferred))
+        {
+            string deadline = "Срок: " + QuestDeadline.FormatSpan(definition.DeadlineSeconds)
+                + " (" + QuestDeadline.Format(definition.DeadlineSeconds) + ")";
             DrawString(font, new Vector2(left, line), RunUiFormat.FitSingleLine(font, deadline, width, CardSmallFont), HorizontalAlignment.Left, -1f, CardSmallFont, RunUiFormat.Cyan);
             line += 11f;
         }

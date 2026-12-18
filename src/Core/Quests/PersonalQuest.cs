@@ -734,7 +734,9 @@ public static class PersonalQuestGenerator
                 RaceIndex = request.RaceIndex,
                 MinLevel = 0,
             },
-            DeadlineSeconds = theme == PersonalQuestTheme.Rescue || theme == PersonalQuestTheme.MissingPerson ? 600.0 : 900.0,
+            DeadlineSeconds = theme is PersonalQuestTheme.Rescue or PersonalQuestTheme.MissingPerson
+                ? QuestDeadline.PersonalUrgentSeconds
+                : QuestDeadline.PersonalBaseSeconds,
             Risk = theme is PersonalQuestTheme.Rescue or PersonalQuestTheme.MissingPerson or PersonalQuestTheme.Grudge
                 ? QuestRiskLevel.Medium
                 : QuestRiskLevel.Low,
