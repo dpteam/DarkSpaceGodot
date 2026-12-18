@@ -15,8 +15,18 @@ public sealed class DangerCooldown
     /// <summary>Длительность удержания для самых опасных действий (сброс всех ачивок, удаление сохранения), с.</summary>
     public const double DestructiveDurationSeconds = 10.0;
 
-    /// <summary>Длительность удержания для менее опасных подтверждений (выход в меню, перезапись сохранения), с.</summary>
+    /// <summary>
+    /// Длительность удержания для менее опасных подтверждений (перезапись сохранения, выход из игры), с.
+    /// Выход в главное меню мягче — см. <see cref="MenuExitHoldSeconds"/>.
+    /// </summary>
     public const double StandardDurationSeconds = 3.0;
+
+    /// <summary>
+    /// Длительность удержания для выхода в главное меню из паузы, с: самый частый и наименее
+    /// разрушительный пункт, поэтому 2 с вместо стандартных 3 с. Политику «нужно ли удержание
+    /// вообще» задаёт <see cref="MenuExitPolicy"/>.
+    /// </summary>
+    public const double MenuExitHoldSeconds = 2.0;
 
     /// <summary>Длительность удержания по умолчанию для самых опасных подтверждений, с.</summary>
     public const double DefaultDurationSeconds = DestructiveDurationSeconds;

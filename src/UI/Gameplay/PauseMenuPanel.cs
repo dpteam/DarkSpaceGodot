@@ -70,7 +70,11 @@ public enum PauseLeaveKind
 /// </para>
 /// <para>
 /// «Опасные» пункты (выход в меню, закрытие/покидание комнаты, выход из игры) сначала переходят
-/// в подсостояние подтверждения: Enter/A — да, Esc/B — нет. Сама панель мир не меняет: она лишь
+/// в подсостояние подтверждения: Enter/A — да, Esc/B — нет. Выход в меню мягче прочих: «да»
+/// держится <see cref="DangerCooldown.MenuExitHoldSeconds"/> (2 с), а если незаписанной смены нет
+/// (хаб до старта, отмена новой игры, нет сессии), панель выходит сразу без подтверждения —
+/// решение принимает <see cref="MenuExitPolicy"/>. Остальные подтверждения держатся стандартные
+/// <see cref="DangerCooldown.StandardDurationSeconds"/> (3 с). Сама панель мир не меняет: она лишь
 /// поднимает события <see cref="ResumeRequested"/> и <see cref="LeaveRequested"/>, а решение о
 /// заморозке симуляции, портале и сетевой очистке принимает <c>SystemFlightView</c>.
 /// </para>
@@ -117,7 +121,15 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private const float ConfirmButtonHeight = 26f;
     private const float ConfirmButtonGap = 16f;
     private const float ConfirmButtonBottomInset = 14f;
+
+    /// <summary>
+    /// Удержание «да» для подтверждений, не связанных с выходом в меню (выход из игры, завершение
+    /// смены), с.
+    /// </summary>
     private const float ConfirmHoldSeconds = (float)DangerCooldown.StandardDurationSeconds;
+
+    /// <summary>Удержание «да» для выхода в главное меню (самый частый и мягкий выход), с.</summary>
+    private const float MenuExitConfirmHoldSeconds = (float)DangerCooldown.MenuExitHoldSeconds;
 
     private const int TitleFontSize = 20;
     private const int SubtitleFontSize = 10;
@@ -388,6 +400,33 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     private bool IsStationHub => _context == PauseMenuContext.StationHub;
 
+    /// <summary>
+    /// Есть ли незаписанный прогресс смены, который выход в меню уничтожит: активная смена в полёте
+    /// (в т.ч. пауза интерьера) или доковый хаб поверх неё. В хабе до старта смены (отмена новой игры,
+    /// «Продолжить» из главного меню) и без сессии терять нечего.
+    /// </summary>
+    private bool HasUnsavedRun => _runActive || _stationRun;
+
+    /// <summary>
+    /// Нужен ли удерживаемый шаг подтверждения для этого вида выхода. Выход в меню без незаписанной
+    /// смены выполняется сразу (см. <see cref="MenuExitPolicy"/>); закрытие/покидание комнаты и выход
+    /// из игры затрагивают других игроков или закрывают приложение — подтверждение всегда.
+    /// </summary>
+    private bool RequiresHold(PauseLeaveKind kind)
+        => kind != PauseLeaveKind.ToMenu || MenuExitPolicy.RequiresHold(HasUnsavedRun);
+
+    /// <summary>Сколько секунд держать «да» в текущем подтверждении (выход в меню — 2 с, остальное — 3 с), с.</summary>
+    private float CurrentConfirmHoldSeconds => _confirmKind switch
+    {
+        PauseLeaveKind.ToMenu or PauseLeaveKind.CloseRoom or PauseLeaveKind.LeaveRoom
+            => MenuExitConfirmHoldSeconds,
+        _ => ConfirmHoldSeconds,
+    };
+
+    /// <summary>Подпись длительности для текстов панели: «2 с»/«3 с» (без дробной части у целых).</summary>
+    private static string HoldSecondsLabel(float seconds)
+        => seconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " с";
+
     /// <summary>Скрывает панель и закрывает вложенные оверлеи, снимая их контексты ввода.</summary>
     /// <param name="playSound">Проигрывать ли звук закрытия панели.</param>
     /// <param name="animate">
@@ -498,7 +537,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             {
                 if (!_confirmCooldown.IsActive)
                 {
-                    _confirmCooldown.Begin(ConfirmHoldSeconds);
+                    _confirmCooldown.Begin(CurrentConfirmHoldSeconds);
                     AudioDirector.PlayUi(UiCue.Click, -6f);
                 }
 
@@ -867,8 +906,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             }
 
             return KeyboardHints
-                ? "Удерживайте Enter/Space на «да» 3 с · Esc — нет"
-                : "Удерживайте A на «да» 3 с · B — нет";
+                ? "Удерживайте Enter/Space на «да» " + HoldSecondsLabel(CurrentConfirmHoldSeconds) + " · Esc — нет"
+                : "Удерживайте A на «да» " + HoldSecondsLabel(CurrentConfirmHoldSeconds) + " · B — нет";
         }
 
         return KeyboardHints
@@ -899,7 +938,21 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         return _confirmTouchHeld;
     }
 
-    private void ExecuteConfirm()
+    private void ExecuteConfirm() => ResolveLeave(_confirmKind, heldConfirm: true);
+
+    /// <summary>
+    /// Выход в меню без подтверждения: незаписанной смены нет (пре-ран/нет сессии), терять нечего,
+    /// поэтому ни диалога, ни удержания не показываем — игрок уходит сразу.
+    /// </summary>
+    /// <param name="kind">Вид выхода (на практике — <see cref="PauseLeaveKind.ToMenu"/>).</param>
+    private void ExecuteLeaveImmediately(PauseLeaveKind kind) => ResolveLeave(kind, heldConfirm: false);
+
+    /// <summary>Снимает состояние подтверждения и передаёт решение виду полёта/меню.</summary>
+    /// <param name="kind">Вид выхода.</param>
+    /// <param name="heldConfirm">
+    /// <see langword="true"/> — «да» подтверждено удержанием; <see langword="false"/> — выход сразу.
+    /// </param>
+    private void ResolveLeave(PauseLeaveKind kind, bool heldConfirm)
     {
         if (_confirmPending)
         {
@@ -909,7 +962,6 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _confirmCooldown.Cancel();
         _confirmMouseHeld = false;
         _confirmTouchHeld = false;
-        PauseLeaveKind kind = _confirmKind;
         _confirming = false;
         _confirmHover = -1;
         if (kind == PauseLeaveKind.FinishRun)
@@ -920,7 +972,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             return;
         }
 
-        AudioDirector.PlayUi(kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied);
+        AudioDirector.PlayUi(heldConfirm ? (kind == PauseLeaveKind.Quit ? UiCue.Back : UiCue.Denied) : UiCue.Confirm);
         LeaveRequested?.Invoke(kind);
     }
 
@@ -1135,6 +1187,13 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 break;
 
             case PauseItem.Leave:
+                if (!RequiresHold(PendingLeaveKind))
+                {
+                    // Незаписанной смены нет (пре-ран/нет сессии) — терять нечего: выходим сразу.
+                    ExecuteLeaveImmediately(PendingLeaveKind);
+                    break;
+                }
+
                 BeginConfirm(PendingLeaveKind);
                 break;
 
@@ -1227,15 +1286,15 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             : "Досрочно закрыть смену и открыть «Полётный лист».",
         PauseItem.Leave => _mode switch
         {
-            PauseMenuMode.Host => "Комната закроется для всех. Потребуется подтверждение.",
-            PauseMenuMode.Client => "Выход из комнаты в главное меню.",
-            _ => IsStationHub
-                ? (_stationRun
-                    ? "Смена будет потеряна. Потребуется подтверждение."
-                    : (_hubFromContinue
-                        ? "Выход в главное меню. Потребуется подтверждение."
-                        : "Новая игра отменится. Потребуется подтверждение."))
-                : "Смена будет потеряна. Потребуется подтверждение.",
+            PauseMenuMode.Host => "Комната закроется для всех. Удерживайте «да» "
+                + HoldSecondsLabel(MenuExitConfirmHoldSeconds) + ".",
+            PauseMenuMode.Client => "Выход из комнаты в главное меню. Удерживайте «да» "
+                + HoldSecondsLabel(MenuExitConfirmHoldSeconds) + ".",
+            _ => HasUnsavedRun
+                ? "Смена будет потеряна. Удерживайте «да» " + HoldSecondsLabel(MenuExitConfirmHoldSeconds) + "."
+                : IsStationHub && !_hubFromContinue
+                    ? "Новая игра отменится сразу, без подтверждения."
+                    : "Выход в главное меню без подтверждения.",
         },
         PauseItem.Quit => _mode == PauseMenuMode.Host
             ? "Комната закроется для всех, игра завершится."
@@ -1362,8 +1421,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             font,
             new Vector2(box.Position.X + 10f, box.Position.Y + ConfirmLineBaselineOffset + (ConfirmLineStep * 2f)),
             _mode == PauseMenuMode.Single
-                ? "Необратимо. Удерживайте «да» 3 с."
-                : "Удерживайте «да» 3 с; остальные получат уведомление.",
+                ? "Необратимо. Удерживайте «да» " + HoldSecondsLabel(CurrentConfirmHoldSeconds) + "."
+                : "Удерживайте «да» " + HoldSecondsLabel(CurrentConfirmHoldSeconds) + "; остальные получат уведомление.",
             HorizontalAlignment.Center,
             box.Size.X - 20f,
             DescriptionFontSize,

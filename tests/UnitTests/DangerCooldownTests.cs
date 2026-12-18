@@ -19,8 +19,10 @@ public class DangerCooldownTests
     {
         Assert.Equal(10.0, DangerCooldown.DestructiveDurationSeconds);
         Assert.Equal(3.0, DangerCooldown.StandardDurationSeconds);
+        Assert.Equal(2.0, DangerCooldown.MenuExitHoldSeconds);
         Assert.Equal(DangerCooldown.DestructiveDurationSeconds, DangerCooldown.DefaultDurationSeconds);
         Assert.True(DangerCooldown.DestructiveDurationSeconds > DangerCooldown.StandardDurationSeconds);
+        Assert.True(DangerCooldown.StandardDurationSeconds > DangerCooldown.MenuExitHoldSeconds);
 
         var standard = new DangerCooldown();
         Assert.True(standard.Begin(DangerCooldown.StandardDurationSeconds));
