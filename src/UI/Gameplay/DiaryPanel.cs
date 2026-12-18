@@ -251,6 +251,7 @@ public partial class DiaryPanel : Control, IUiHandTarget
         Controls.RequireRelease(InputAction.UiBack);
         Controls.RequireRelease(InputAction.UiPause);
         Controls.RequireRelease(InputAction.UiConfirm);
+        Controls.RequireRelease(InputAction.Diary);
         RebuildView();
         ShowStatus("ДНЕВНИК ПИЛОТА: " + DiaryManualNotes.FormatCount(state.Store.Count), Green);
         AudioDirector.PlayUi(UiCue.PanelOpen);

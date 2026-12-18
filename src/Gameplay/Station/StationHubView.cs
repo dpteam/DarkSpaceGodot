@@ -75,7 +75,7 @@ public partial class StationHubView : Node3D
     public const float DefaultInteractRange = 2.2f;
 
     /// <summary>Текст верхней подсказки управления.</summary>
-    public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Z — вид 1-е/3-е · Esc — меню";
+    public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · U — дневник · Z — вид 1-е/3-е · Esc — меню";
 
     /// <summary>Видимая подсказка открытия процедурной карты станции в хабе.</summary>
     public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
@@ -150,6 +150,12 @@ public partial class StationHubView : Node3D
     /// Если подписчиков нет (например, доковый хаб поверх полёта), сохраняется прежнее поведение <c>Esc</c>.
     /// </summary>
     public event Action? PauseRequested;
+
+    /// <summary>
+    /// Событие: игрок нажал U в прогулке по станции — интегратор открывает дневник пилота
+    /// (<c>DiaryPanel</c>) поверх хаба и возвращает управление после закрытия.
+    /// </summary>
+    public event Action? DiaryRequested;
 
     private HubPhase _phase = HubPhase.Idle;
     private bool _startedOnce;
@@ -930,6 +936,12 @@ public partial class StationHubView : Node3D
             _exitHold.Reset();
             _hud.HoldProgress = 0f;
             _hud.HoldLabel = string.Empty;
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.Diary))
+        {
+            DiaryRequested?.Invoke();
             return;
         }
 

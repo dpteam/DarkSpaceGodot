@@ -6,6 +6,7 @@ using DarkSpace.Core.ALife;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Diary;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
@@ -76,6 +77,8 @@ public sealed partial class StationHubController
     private readonly Action<BarOrderRequest>? _orderBar;
     private readonly Func<string?>? _wantedLine;
     private readonly HubSaveBridge? _saveBridge;
+    private readonly DiaryJournal? _diaryJournal;
+    private readonly DiaryHost? _diaryHost;
     private readonly CanvasLayer _uiLayer;
     private readonly StationLifeOverlay _lifeOverlay;
     private readonly StationHubInfoOverlay _info;
@@ -151,6 +154,10 @@ public sealed partial class StationHubController
     /// управления. <see langword="null"/> — предрейсовый хаб: точка честно сообщает, что смена ещё
     /// не началась, и ничего не пишет.
     /// </param>
+    /// <param name="diary">
+    /// Дневник пилота для клавиши U и автозаписей хаба (принятый контракт, знакомство с NPC,
+    /// заправка). <see langword="null"/> — дневник в этом хабе недоступен.
+    /// </param>
     public StationHubController(
         Node host,
         StationHubView hub,
@@ -167,7 +174,8 @@ public sealed partial class StationHubController
         Action? abandonMission = null,
         Action<BarOrderRequest>? orderBar = null,
         Func<string?>? wantedLine = null,
-        HubSaveBridge? saveBridge = null)
+        HubSaveBridge? saveBridge = null,
+        DiaryJournal? diary = null)
     {
         _hub = hub;
         _worldSeed = worldSeed;
@@ -184,12 +192,21 @@ public sealed partial class StationHubController
         _orderBar = orderBar;
         _wantedLine = wantedLine;
         _saveBridge = saveBridge;
+        _diaryJournal = diary;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
         _livingStation = BuildLivingStationSnapshot();
 
         _uiLayer = new CanvasLayer { Name = "HubUiLayer", Layer = UiCanvasLayer };
         host.AddChild(_uiLayer);
+
+        if (_diaryJournal is not null)
+        {
+            _diaryHost = new DiaryHost { Name = "HubDiary" };
+            _uiLayer.AddChild(_diaryHost);
+            _diaryHost.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            _diaryHost.Closed += OnDiaryClosed;
+        }
 
         _lifeOverlay = new StationLifeOverlay { Name = "HubStationLife" };
         _uiLayer.AddChild(_lifeOverlay);
@@ -274,6 +291,7 @@ public sealed partial class StationHubController
         _hub.ShipyardTerminalActivated += OpenShipyard;
         _hub.BoardingRequested += OnBoardingRequested;
         _hub.InteractableActivated += OnHubInteractableActivated;
+        _hub.DiaryRequested += OnDiaryRequested;
 
         _dialogue.Closed += OnDialogueClosed;
         _dialogue.ChoiceSelected += OnDialogueChoiceSelected;
@@ -366,6 +384,9 @@ public sealed partial class StationHubController
 
     /// <summary>Открыта ли процедурная карта станции.</summary>
     public bool IsMegaMapOpen => _megaMap.IsOpen;
+
+    /// <summary>Дневник пилота хаба (клавиша U) или <see langword="null"/>, если он не подключён.</summary>
+    public DiaryHost? Diary => _diaryHost;
 
     /// <summary>Строка идентичности станции в карточке хаба (название, тир, население).</summary>
     public string MegaStationLine => _megaStationLine;
@@ -646,8 +667,19 @@ public sealed partial class StationHubController
         }
 
         CloseHubChatForTeardown();
+        if (_diaryHost is { IsOpen: true })
+        {
+            _diaryHost.Close();
+        }
+
         _disposed = true;
         _megaMap.HandleShortcut = false;
+        _hub.DiaryRequested -= OnDiaryRequested;
+        if (_diaryHost is not null)
+        {
+            _diaryHost.Closed -= OnDiaryClosed;
+        }
+
         _hub.NpcInteracted -= OnNpcInteracted;
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
@@ -934,6 +966,78 @@ public sealed partial class StationHubController
         AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
+    private void OnDiaryRequested()
+    {
+        if (_disposed || _diaryHost is null || !_hub.IsPlaying || _hub.IsInputBlocked
+            || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen
+            || _arcadeMatch.IsOpen || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen)
+        {
+            return;
+        }
+
+        SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+        _diaryHost.Sync(DiarySecond(snapshot), BuildDiaryPlace(snapshot));
+        _diaryHost.Open();
+        if (!_diaryHost.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnDiaryClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (Controls.In(InputContext.StationModal))
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private static long DiarySecond(SimulationSnapshot? snapshot)
+        => snapshot is not null && double.IsFinite(snapshot.SimTime) && snapshot.SimTime > 0.0
+            ? (long)Math.Floor(snapshot.SimTime)
+            : 0L;
+
+    private DiaryPlace BuildDiaryPlace(SimulationSnapshot? snapshot)
+    {
+        int galaxy = Math.Clamp(snapshot?.GalaxyIndex ?? 0, 0, DiaryPlace.MaxGalaxyIndex);
+        int system = Math.Min(_systemIndex, DiaryPlace.MaxSystemIndex);
+        int planet = -1;
+        string planetName = string.Empty;
+        if (_model is { Station: { } station } && _model.BodyCount > 0)
+        {
+            int host = Math.Clamp(station.HostBodyIndex, 0, _model.BodyCount - 1);
+            if (host <= DiaryPlace.MaxPlanetIndex)
+            {
+                planet = host;
+                planetName = _model.Body(host).Planet.Name;
+            }
+        }
+
+        return planet >= 0
+            ? new DiaryPlace(galaxy, -1, system, planet, -1, systemName: snapshot?.SystemName, planetName: planetName)
+            : new DiaryPlace(galaxy, -1, system, -1, -1, systemName: snapshot?.SystemName);
+    }
+
     private void OnNpcInteracted(string npcId, string displayName)
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
@@ -952,6 +1056,12 @@ public sealed partial class StationHubController
 
         int priorVisits = _npcVisits.TryGetValue(npc.Id, out int known) ? known : 0;
         _npcVisits[npc.Id] = priorVisits + 1;
+        if (priorVisits == 0)
+        {
+            // Первое знакомство — единственная автозапись о NPC, чтобы дневник не превращался в лог визитов.
+            SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+            _diaryJournal?.FriendMet(npc.Id, npc.DisplayName, DiarySecond(snapshot), BuildDiaryPlace(snapshot));
+        }
         var memory = new NpcMemory(
             priorVisits,
             _lastHereItemId,
@@ -1186,6 +1296,12 @@ public sealed partial class StationHubController
 
         if (string.Equals(choiceId, "refuel.confirm", StringComparison.Ordinal))
         {
+            SimulationSnapshot? refuel = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+            _diaryJournal?.VisitLogged(
+                "refuel-" + _systemIndex.ToString(CultureInfo.InvariantCulture) + "-" + DiaryHookCatalog.CleanId(_stationName),
+                "заправка на «" + _stationName + "»",
+                DiarySecond(refuel),
+                BuildDiaryPlace(refuel));
             _requestRefuel?.Invoke();
             AudioDirector.PlayUi(UiCue.Confirm);
             return;
@@ -1383,6 +1499,13 @@ public sealed partial class StationHubController
 
         _pendingOffer = offer;
         _contractsAcceptedSession++;
+        SimulationSnapshot? accepted = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+        _diaryJournal?.ContractSigned(
+            "contract-" + _systemIndex.ToString(CultureInfo.InvariantCulture) + "-" + offer.OfferIndex.ToString(CultureInfo.InvariantCulture),
+            offer.Title,
+            DiarySecond(accepted),
+            BuildDiaryPlace(accepted),
+            offer.RewardCredits);
         _acceptOffer?.Invoke(offer);
         Refresh(force: true);
         _board.SetNotice(

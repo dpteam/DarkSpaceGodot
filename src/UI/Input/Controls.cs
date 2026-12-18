@@ -39,6 +39,7 @@ public partial class Controls : Node
         InputAction.QuickLoad,
         InputAction.ShipInterior,
         InputAction.Inventory,
+        InputAction.Diary,
         InputAction.SurfaceView,
         InputAction.SurfaceSneak,
         InputAction.SurfaceHeadBob,

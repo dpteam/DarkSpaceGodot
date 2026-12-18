@@ -324,6 +324,7 @@ public partial class SystemFlightView : Node3D
 
         GameContext.StartNew(worldSeed);
         _worldSeed = worldSeed;
+        ConfigureDiary(worldSeed);
         _commandSequence = 0;
         _accumulator = 0.0;
         _prevSnapshot = null;
@@ -760,6 +761,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.FinishRunRequested += OnPauseFinishRunRequested;
         SetupAchievementsUi();
         SetupPhotoModeUi();
+        SetupDiaryUi();
     }
 
     private void StartLocalHost()
@@ -767,6 +769,7 @@ public partial class SystemFlightView : Node3D
         GameSession session = GameContext.GetOrCreate();
         ulong worldSeed = session.WorldSeed;
         _worldSeed = worldSeed;
+        ConfigureDiary(worldSeed);
         int? pendingOfferIndex = GameContext.ConsumePendingMissionOffer();
         PreRunHubState hubState = GameContext.ConsumeHubStateForFlight();
 
@@ -1461,6 +1464,8 @@ public partial class SystemFlightView : Node3D
             SyncHudOverlayPolicy();
         }
 
+        UpdateDiaryTracking(LatestSnapshot);
+
         if (_dockedHubOpen)
         {
             return;
@@ -1640,7 +1645,7 @@ public partial class SystemFlightView : Node3D
 
     /// <summary>Открыта ли хоть одна модальная панель (рынок, карта, ПК, путеводитель, доска, палитра, чат).</summary>
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
-        || _universeMapOpen || _visitedPlacesOpen
+        || _universeMapOpen || _visitedPlacesOpen || DiaryOpen
         || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
@@ -1670,6 +1675,7 @@ public partial class SystemFlightView : Node3D
         AddOpenOverlay(HudOverlayKind.ShipInterior, _interiorOpen);
         AddOpenOverlay(HudOverlayKind.PhotoMode, _photoOpen);
         AddOpenOverlay(HudOverlayKind.Diagnostics, DiagnosticsOverlay.IsOpen);
+        AddOpenOverlay(HudOverlayKind.Diary, DiaryOpen);
         _overlayStack.SetOpen(_overlayOpenBuffer);
 
         if (_crewOverlay is not null)
@@ -2042,7 +2048,8 @@ public partial class SystemFlightView : Node3D
                 }
             },
             wantedLine: WantedHubLine,
-            saveBridge: CreateHubSaveBridge());
+            saveBridge: CreateHubSaveBridge(),
+            diary: _diaryJournal);
 
         UpdateFlightAudio(latest, 0.0);
         Log.Info(
@@ -2739,6 +2746,11 @@ public partial class SystemFlightView : Node3D
 
     private void HandleCommands(double delta)
     {
+        if (DiaryOpen)
+        {
+            return;
+        }
+
         if (_inventoryPanel.IsOpen)
         {
             return;
@@ -2820,6 +2832,12 @@ public partial class SystemFlightView : Node3D
                 && Controls.PressedOnce(InputAction.FlightSupercruise)))
         {
             OpenInventory();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.Diary))
+        {
+            OpenDiaryPanel();
             return;
         }
 
@@ -3421,6 +3439,12 @@ public partial class SystemFlightView : Node3D
 
     private void HandleComputerCommands()
     {
+        if (Controls.PressedOnce(InputAction.Diary))
+        {
+            OpenDiaryPanel();
+            return;
+        }
+
         if (Controls.PressedOnce(InputAction.FlightComputer) || Controls.PressedOnce(InputAction.UiBack)
             || Controls.PressedOnce(InputAction.UiPause))
         {
@@ -5085,7 +5109,7 @@ public partial class SystemFlightView : Node3D
             {
                 // Один раз за рейс: куда унесли подробности. Через 5 секунд HUD снова чист.
                 desiredHelp = _hudHints.Present(FlightGuideHintId, FlightGuideHintContext, _hudHintClock)
-                    ? Controls.Format("{guide} — руководство · {onboarding} — помощь")
+                    ? Controls.Format("{guide} — руководство · {diary} — дневник · {onboarding} — помощь")
                     : string.Empty;
             }
         }

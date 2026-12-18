@@ -53,6 +53,7 @@ public partial class SystemFlightView
         _interiorOverlay = null;
         _interiorPauseLayer = null;
         _interiorPauseMenu = null;
+        Achievements.Unlocked -= OnDiaryAchievementUnlocked;
         TeardownTts();
     }
 
