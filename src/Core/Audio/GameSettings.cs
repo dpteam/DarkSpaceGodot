@@ -7,7 +7,7 @@ using DarkSpace.Core.UI;
 namespace DarkSpace.Core.Audio;
 
 /// <summary>
-/// Пользовательские настройки игры (звук, графика меню, PS1-эффект, управление, качество мира, режим СДВГ)
+/// Пользовательские настройки игры (экран, звук, графика меню, PS1-эффект, управление, качество мира, режим СДВГ)
 /// с культурно-независимой JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
@@ -34,8 +34,33 @@ public sealed class GameSettings
     /// <summary>Включён ли PS1-постэффект (<c>Ps1Overlay</c>).</summary>
     public bool Ps1Enabled { get; set; } = true;
 
-    /// <summary>Полноэкранный режим окна.</summary>
-    public bool Fullscreen { get; set; }
+    /// <summary>
+    /// Совместимый фасад старого поля <c>fullscreen</c>: <see langword="true"/> соответствует
+    /// <see cref="DisplayWindowMode.Fullscreen"/>, <see langword="false"/> — оконному режиму.
+    /// Полные настройки экрана живут в <see cref="Display"/>.
+    /// </summary>
+    /// <remarks>
+    /// Поле объявлено раньше <see cref="Display"/>, поэтому в JSON <c>fullscreen</c> идёт первым:
+    /// старые файлы без секции <c>display</c> мигрируют через сеттер, а новые значения секции
+    /// применяются следом и имеют приоритет.
+    /// </remarks>
+    public bool Fullscreen
+    {
+        get => Display is not null
+            && Display.WindowMode is DisplayWindowMode.Fullscreen or DisplayWindowMode.ExclusiveFullscreen;
+        set
+        {
+            Display ??= new DisplaySettings();
+            Display.WindowMode = value ? DisplayWindowMode.Fullscreen : DisplayWindowMode.Windowed;
+        }
+    }
+
+    /// <summary>
+    /// Настройки экрана: режим окна (окно/borderless/полный экран), разрешение, режим и аспект
+    /// растяжения 640×480, пиксель-перфект масштаб, VSync и масштаб интерфейса. Старый
+    /// <c>settings.json</c> без секции <c>display</c> получает значения по умолчанию.
+    /// </summary>
+    public DisplaySettings Display { get; set; } = new();
 
     /// <summary>Общая громкость (0..1), по умолчанию 0.85.</summary>
     public float MasterVolume { get; set; } = AudioMixMath.DefaultMasterVolume;
@@ -87,7 +112,7 @@ public sealed class GameSettings
         SpinEnabled = SpinEnabled,
         StarsEnabled = StarsEnabled,
         Ps1Enabled = Ps1Enabled,
-        Fullscreen = Fullscreen,
+        Display = Display?.Clone() ?? new DisplaySettings(),
         MasterVolume = MasterVolume,
         MusicVolume = MusicVolume,
         AmbienceVolume = AmbienceVolume,
@@ -109,6 +134,8 @@ public sealed class GameSettings
         AmbienceVolume = ClampVolume(AmbienceVolume, AudioMixMath.DefaultAmbienceVolume);
         EffectsVolume = ClampVolume(EffectsVolume, AudioMixMath.DefaultEffectsVolume);
         UiVolume = ClampVolume(UiVolume, AudioMixMath.DefaultUiVolume);
+        Display ??= new DisplaySettings();
+        Display.Normalize();
         Controls ??= new ControlsSettings();
         Controls.Normalize();
         WorldQuality ??= new WorldQualitySettings();
