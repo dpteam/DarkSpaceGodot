@@ -750,7 +750,7 @@ public sealed partial class WorldSimulation
             UpdateDockedPosition();
         }
 
-        PostStepAutoNavigation();
+        PostStepAutoNavigation(deltaSeconds);
         UpdateRunAndMission(deltaSeconds);
     }
 

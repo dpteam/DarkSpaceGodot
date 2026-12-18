@@ -103,9 +103,11 @@ public sealed partial class WorldSimulation
     }
 
     /// <summary>
-    /// Команда посадки на целевую планету: проверяет условия (не газовый гигант, топливо ≥ 4.0,
-    /// дистанция ≤ 40·R, не в суперкруизе/доке/посадке) и запускает 8-секундное снижение со списанием
-    /// <see cref="LandingProfile.LandingFuelCost"/> массы топлива. DockedBodyIndex выставляется только по завершении касания.
+    /// Команда посадки на целевую планету: проверяет условия (не газовый гигант,
+    /// топливо ≥ <see cref="LandingProfile.LandingFuelCost"/> + <see cref="LandingProfile.TakeoffFuelCost"/>
+    /// — списание за посадку плюс неснижаемый запас на взлёт, дистанция ≤ 40·R, не в суперкруизе/доке/посадке)
+    /// и запускает 8-секундное снижение со списанием <see cref="LandingProfile.LandingFuelCost"/> массы топлива.
+    /// DockedBodyIndex выставляется только по завершении касания.
     /// Повторная команда во время ранней фазы Approach (до 2 с) отменяет заход с возвратом топлива;
     /// после точки невозврата команда отклоняется уведомлением.
     /// </summary>
@@ -224,7 +226,8 @@ public sealed partial class WorldSimulation
         _landingNadirOrientation = LookRotation(site.Direction * -1.0, heading);
         _landingLandedOrientation = LookRotation(heading, site.Direction);
 
-        // Кинематика обнуляется автопилотом; посадка списывает 1.5 массы, резерв 2.5 остаётся на взлёт.
+        // Кинематика обнуляется автопилотом; посадка списывает LandingFuelCost (0.75 массы),
+// неснижаемый резерв TakeoffFuelCost (1.25) остаётся на взлёт.
         ResetKinematics();
         Fuel = Math.Max(0.0, Fuel - LandingProfile.LandingFuelCost);
         _landingPhase = LandingPhase.Descent;
@@ -247,7 +250,8 @@ public sealed partial class WorldSimulation
 
     /// <summary>
     /// Команда взлёта: разрешена только в фазе <see cref="LandingPhase.Landed"/> при остатке топлива
-    /// не менее 2.5 массы; списывает 2.5 массы и запускает 4-секундный взлёт до высоты 40·R.
+    /// не менее <see cref="LandingProfile.TakeoffFuelCost"/>; списывает эту массу и запускает
+    /// 4-секундный взлёт до высоты 40·R.
     /// </summary>
     private void ApplyTakeOff()
     {

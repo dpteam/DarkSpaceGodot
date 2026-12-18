@@ -420,4 +420,85 @@ public sealed class AutoNavTests
             Assert.Equal("cascade-active", s.AutoNav.Reason);
         }
     }
+
+    /// <summary>
+    /// Регрессия: подлёт к цели, чья орбитальная скорость в активном фрейме сопоставима с профилем
+    /// подхода (полёт «вдогонку» за планетой со стороны внешней орбиты), раньше уходил в бесконечный
+    /// вираж: корабль проходил рядом с целью, не мог сравнять скорость и жёг топливо без сближения,
+    /// пока не кончится бак. Теперь сторож сближения снимает автопилот с внятным уведомлением и
+    /// отдаёт штурвал игроку.
+    /// </summary>
+    [Fact]
+    public void AutoNav_FlybyChaseWithoutClosing_IsAbortedByStallGuardInsteadOfOrbitingForever()
+    {
+        (ulong seed, int systemIndex) = M0TestKit.StationWorld();
+        var sim = new WorldSimulation(seed);
+        sim.SetCurrentSystem(0, systemIndex);
+        const int target = 5;
+        Assert.True(target < sim.SystemModel.BodyCount, "в тестовом мире есть планета 5");
+        double standoff = WorldSimulation.AutoNavPlanetStandoff(sim.SystemModel, target);
+
+        // Стартовое состояние из детерминированного фаззинга (точка вне локального фрейма цели,
+        // курс сбоку от орбитальной скорости планеты, скорость выше крейсерской подхода).
+        V2TestKit.PlaceAt(
+            sim,
+            new Vector3D(2.1566318470572736, -10.004299116337354, 0.62602),
+            new Vector3D(0.518426, -0.8825000000000001, -0.96109),
+            0.006633744);
+        sim.Enqueue(new SetTargetCommand(1, 1, target));
+        sim.Enqueue(new SetAutoNavigateCommand(1, 2, true));
+        sim.Advance(Dt);
+        Assert.True(sim.AutoNavActive, "автонавигация включается из этой точки");
+
+        double minDistance = double.MaxValue;
+        int ticks = 0;
+        int limit = (int)(120.0 / Dt);
+        while (ticks < limit && sim.AutoNavActive)
+        {
+            SimulationSnapshot s = sim.CaptureSnapshot();
+            minDistance = Math.Min(minDistance, sim.SystemModel.DistanceToBody(target, s.Position, s.SimTime));
+            sim.Advance(Dt);
+            ticks++;
+            Assert.False(sim.Destroyed, "автопилот не должен разбивать корабль");
+        }
+
+        SimulationSnapshot final = sim.CaptureSnapshot();
+        Assert.False(sim.AutoNavActive, "автопилот обязан завершиться, а не кружить вокруг цели");
+        Assert.Equal(AutoNavPhase.Aborted, final.AutoNav.Phase);
+        Assert.Equal("no-progress", final.AutoNav.Reason);
+        Assert.Contains(final.Notices, n => n.Code == "autonav-stalled");
+        Assert.True(final.SimTime < 120.0, $"сторож должен снять автопилот раньше лимита: t={final.SimTime:F1}");
+        // Корабль действительно подошёл к цели (сценарий «пролёт мимо»), но не остановился в точке стоянки.
+        Assert.True(minDistance < 100.0 * standoff, $"подлёт состоялся: минимум {minDistance:F6} при стоянке {standoff:F6}");
+
+        // После снятия автопилота топливо больше не жжётся в вираже.
+        double fuelAtAbort = final.Fuel;
+        for (int i = 0; i < 600; i++)
+        {
+            sim.Advance(Dt);
+        }
+
+        Assert.Equal(fuelAtAbort, sim.Fuel, 9);
+    }
+
+    /// <summary>
+    /// Сторож сближения не должен ложно срабатывать на штатном подлёте: от спавна к цели контракта
+    /// автопилот прибывает как раньше, без уведомлений «нет сближения».
+    /// </summary>
+    [Fact]
+    public void AutoNav_RegularApproach_IsNotAbortedByStallGuard()
+    {
+        WorldSimulation sim = NewStationSim();
+        int target = FindOffer(sim, MissionType.Delivery).TargetBodyIndex;
+        sim.Enqueue(new SetTargetCommand(1, 1, target));
+        sim.Enqueue(new SetAutoNavigateCommand(1, 2, true));
+        sim.Advance(Dt);
+        Assert.True(sim.AutoNavActive);
+
+        SimulationSnapshot done = RunAutoUntilDone(sim, 180.0);
+        Assert.Equal(AutoNavPhase.Arrived, done.AutoNav.Phase);
+        Assert.Equal("arrived", done.AutoNav.Reason);
+        Assert.DoesNotContain(done.Notices, n => n.Code == "autonav-stalled");
+        Assert.DoesNotContain(done.Notices, n => n.Code == "autonav-aborted" && n.Text.Contains("нет сближения"));
+    }
 }

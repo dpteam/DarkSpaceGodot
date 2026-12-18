@@ -329,10 +329,12 @@ public partial class FlightSystemsOverlay : Control
         double progress = Math.Clamp(auto.Progress, 0.0, 1.0);
         string progressLine = auto.Phase == AutoNavPhase.Denied
             ? "Отказ: " + QuickWinUi.AutoNavReasonText(auto.Reason)
-            : overshoot
-                ? "Перелёт: аварийное торможение · ETA " + RunUiFormat.Time(auto.EtaSeconds)
-                : "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
-                    + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
+            : auto.Phase == AutoNavPhase.Aborted && auto.Reason.Length > 0
+                ? "Прервана: " + QuickWinUi.AutoNavReasonText(auto.Reason)
+                : overshoot
+                    ? "Перелёт: аварийное торможение · ETA " + RunUiFormat.Time(auto.EtaSeconds)
+                    : "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
+                        + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 30.0f),
