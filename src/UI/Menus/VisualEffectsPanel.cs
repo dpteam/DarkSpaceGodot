@@ -12,7 +12,7 @@ namespace DarkSpace.UI.Menus;
 
 /// <summary>
 /// Панель «Графика и эффекты» (616×444 при базовых 640×480): под-вкладки «PS1», «ПОСТ»,
-/// «КАМЕРА», «ЭКРАН», «ИНТЕРФЕЙС». Каждая ручка каталога <see cref="VisualEffectsCatalog"/>
+/// «КАМЕРА», «ЭКРАН», «HUD», «ИНТЕРФЕЙС». Каждая ручка каталога <see cref="VisualEffectsCatalog"/>
 /// превращается в переключатель или ползунок, значения сразу пишутся в <c>SettingsStore</c>
 /// и применяются к шейдеру/движку через <see cref="VisualEffectsApplier"/>.
 /// </summary>
@@ -111,7 +111,7 @@ public partial class VisualEffectsPanel : Control
         Visible = false;
     }
 
-    /// <summary>Переключает под-вкладку по индексу (0 — PS1, 1 — пост, 2 — камера, 3 — экран, 4 — интерфейс).</summary>
+    /// <summary>Переключает под-вкладку по индексу (0 — PS1, 1 — пост, 2 — камера, 3 — экран, 4 — HUD, 5 — интерфейс).</summary>
     /// <param name="index">Индекс группы в <see cref="VisualEffectsCatalog.Groups"/>.</param>
     public void SelectGroup(int index)
     {
@@ -306,7 +306,7 @@ public partial class VisualEffectsPanel : Control
         footer.AddChild(_status);
 
         _resetButton = CreateFooterButton("СБРОС", 74);
-        _resetButton.TooltipText = "Вернуть все эффекты, экран и интерфейс к значениям по умолчанию.";
+        _resetButton.TooltipText = "Вернуть все эффекты, экран, HUD и интерфейс к значениям по умолчанию.";
         _resetButton.Pressed += OnResetPressed;
         footer.AddChild(_resetButton);
 
@@ -530,6 +530,7 @@ public partial class VisualEffectsPanel : Control
     private void OnResetPressed()
     {
         SettingsStore.Current.VisualEffects.ResetToDefaults();
+        SettingsStore.Current.Hud.ResetToDefaults();
         SettingsStore.Current.Normalize();
         PersistAndApply();
         SyncFromSettings();

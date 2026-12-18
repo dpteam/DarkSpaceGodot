@@ -2,6 +2,7 @@ using System;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Quests;
 using DarkSpace.Core.UI;
+using DarkSpace.UI.Hud;
 using DarkSpace.UI.Input;
 using Godot;
 
@@ -103,6 +104,7 @@ public partial class QuestHudPrompt : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        HudSettingsAccess.ApplyOpacity(this);
         if (SimTimeProvider is not null && _runtime is not null)
         {
             double simTime = SimTimeProvider();
@@ -185,6 +187,13 @@ public partial class QuestHudPrompt : Control
     private bool ShouldShow()
     {
         if (Suppressed || _runtime is null || _runtime.IsJournalOpen)
+        {
+            return false;
+        }
+
+        // Настройки HUD («ИНТЕРФЕЙС / HUD»): трекер можно выключить целиком или оставить
+        // только одну строку смены в минимальном режиме. Хост по-прежнему задаёт CanShow.
+        if (!HudVisibilityPolicy.ShowQuestTracker(HudSettingsAccess.Current))
         {
             return false;
         }

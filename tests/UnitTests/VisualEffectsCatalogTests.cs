@@ -55,13 +55,20 @@ public sealed class VisualEffectsCatalogTests
         ["FieldOfView"] = "screen.fov",
         ["AntiAliasing"] = "screen.antiAliasing",
         ["VsyncEnabled"] = "screen.vsync",
-        ["HudScalePercent"] = "screen.hudScale",
+        ["HudScalePercent"] = "hud.scale",
         ["SubtitleBackgroundOpacity"] = "screen.subtitleBackground",
     };
 
     private static readonly string[] ExtraIds =
     {
         "ps1.master",
+        "hud.minimal",
+        "hud.autoHideAmbient",
+        "hud.ambientIdle",
+        "hud.questTracker",
+        "hud.stationCard",
+        "hud.news",
+        "hud.opacity",
         "ui.hints",
         "ui.subtitles",
         "ui.subtitleSize",
@@ -107,7 +114,7 @@ public sealed class VisualEffectsCatalogTests
         master.Apply(settings, 1);
         Assert.True(settings.Ps1Enabled);
 
-        Assert.Equal(5, VisualEffectsCatalog.Groups.Count);
+        Assert.Equal(6, VisualEffectsCatalog.Groups.Count);
         Assert.Equal(
             new[]
             {
@@ -115,6 +122,7 @@ public sealed class VisualEffectsCatalogTests
                 VisualEffectsGroup.Post,
                 VisualEffectsGroup.Camera,
                 VisualEffectsGroup.Screen,
+                VisualEffectsGroup.Hud,
                 VisualEffectsGroup.Interface,
             },
             VisualEffectsCatalog.Groups.ToArray());
@@ -187,15 +195,58 @@ public sealed class VisualEffectsCatalogTests
     [Fact]
     public void Catalog_HudScaleAlignsToStep()
     {
-        VisualEffectsOption option = VisualEffectsCatalog.Find("screen.hudScale")!;
+        VisualEffectsOption option = VisualEffectsCatalog.Find("hud.scale")!;
         var settings = new GameSettings();
 
         option.Apply(settings, 103);
-        Assert.Equal(105, settings.VisualEffects.HudScalePercent);
-        Assert.Equal(0, settings.VisualEffects.HudScalePercent % 5);
+        Assert.Equal(105, settings.Hud.ScalePercent);
+        Assert.Equal(0, settings.Hud.ScalePercent % 5);
+        // Секция эффектов хранит зеркало масштаба: движок читает одно значение.
+        Assert.Equal(settings.Hud.ScalePercent, settings.VisualEffects.HudScalePercent);
 
         option.Apply(settings, 1000);
-        Assert.Equal(VisualEffectsSettings.MaxHudScalePercent, settings.VisualEffects.HudScalePercent);
+        Assert.Equal(HudSettings.MaxScalePercent, settings.Hud.ScalePercent);
+        Assert.Equal(HudSettings.MaxScalePercent, settings.VisualEffects.HudScalePercent);
+    }
+
+    [Fact]
+    public void Catalog_HudGroupControlsHudSection()
+    {
+        IReadOnlyList<VisualEffectsOption> hud = VisualEffectsCatalog.ForGroup(VisualEffectsGroup.Hud);
+        Assert.Equal(8, hud.Count);
+        Assert.Equal("ИНТЕРФЕЙС / HUD", VisualEffectsCatalog.GroupTitle(VisualEffectsGroup.Hud));
+        Assert.Equal("HUD", VisualEffectsCatalog.GroupShortTitle(VisualEffectsGroup.Hud));
+
+        var settings = new GameSettings();
+
+        // Дефолты ненавязчивые: полный HUD, но ambient-строки сами прячутся после паузы.
+        Assert.False(settings.Hud.MinimalHud);
+        Assert.True(settings.Hud.AutoHideAmbient);
+        Assert.True(settings.Hud.ShowQuestTracker);
+        Assert.True(settings.Hud.ShowStationCard);
+        Assert.True(settings.Hud.ShowNews);
+        Assert.Equal(HudSettings.DefaultOpacityPercent, settings.Hud.OpacityPercent);
+
+        VisualEffectsCatalog.Find("hud.minimal")!.Apply(settings, 1);
+        Assert.True(settings.Hud.MinimalHud);
+
+        VisualEffectsCatalog.Find("hud.ambientIdle")!.Apply(settings, 1000);
+        Assert.Equal(HudSettings.MaxAmbientIdleSeconds, settings.Hud.AmbientIdleSeconds);
+
+        VisualEffectsCatalog.Find("hud.opacity")!.Apply(settings, 1);
+        Assert.Equal(HudSettings.MinOpacityPercent, settings.Hud.OpacityPercent);
+
+        VisualEffectsCatalog.Find("hud.news")!.Apply(settings, 0);
+        Assert.False(settings.Hud.ShowNews);
+
+        VisualEffectsCatalog.Find("hud.stationCard")!.Apply(settings, 0);
+        Assert.False(settings.Hud.ShowStationCard);
+
+        VisualEffectsCatalog.Find("hud.questTracker")!.Apply(settings, 0);
+        Assert.False(settings.Hud.ShowQuestTracker);
+
+        VisualEffectsCatalog.Find("hud.autoHideAmbient")!.Apply(settings, 0);
+        Assert.False(settings.Hud.AutoHideAmbient);
     }
 
     [Fact]
