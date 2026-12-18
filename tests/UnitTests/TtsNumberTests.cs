@@ -58,6 +58,73 @@ public class TtsNumberTests
     }
 
     [Fact]
+    public void Expand_SpeaksMinusBeforeNegativeNumbers()
+    {
+        Assert.Equal("минус сорок два", TtsNumberText.Expand("-42", SpeechLanguage.Russian));
+        Assert.Equal(
+            "Температура: минус сорок два",
+            TtsNumberText.Expand("Температура: -42", SpeechLanguage.Russian));
+        Assert.Equal("minus three point five", TtsNumberText.Expand("-3.5", SpeechLanguage.English));
+        Assert.Equal("минус семь", TtsNumberText.Expand("\u22127", SpeechLanguage.Russian));
+
+        // Дефис внутри диапазона — разделитель, а не знак минус.
+        Assert.Equal(
+            "диапазон десять-двадцать",
+            TtsNumberText.Expand("диапазон 10-20", SpeechLanguage.Russian));
+    }
+
+    [Theory]
+    [InlineData("1000000000000000")]
+    [InlineData("1000000000000001")]
+    [InlineData("9223372036854775807")]
+    public void IntegersAboveTrillions_AreReadDigitByDigit_InsteadOfSilence(string digits)
+    {
+        string russian = TtsNumberText.SpellInteger(digits, russian: true);
+        string english = TtsNumberText.SpellInteger(digits, russian: false);
+        Assert.False(string.IsNullOrWhiteSpace(russian));
+        Assert.False(string.IsNullOrWhiteSpace(english));
+        Assert.Equal(TtsNumberText.SpellDigits(digits, russian: true), russian);
+        Assert.Equal(TtsNumberText.SpellDigits(digits, russian: false), english);
+    }
+
+    [Fact]
+    public void Expand_LargeNumberKeepsEveryDigitAndTheRestOfThePhrase()
+    {
+        string expanded = TtsNumberText.Expand("Баланс: 1000000000000000 кредитов", SpeechLanguage.Russian);
+        Assert.DoesNotContain("0", expanded);
+        Assert.Contains("ноль", expanded);
+        Assert.EndsWith("кредитов", expanded);
+    }
+
+    [Fact]
+    public void IntegersAtTheRankedBoundary_StillUseTrillions()
+    {
+        string spoken = TtsNumberText.SpellInteger("999999999999999", russian: true);
+        Assert.Contains("триллионов", spoken);
+        Assert.Contains("девятьсот девяносто девять", spoken);
+    }
+
+    [Fact]
+    public void Render_LargeNumberPhraseIsActuallyVoiced()
+    {
+        SpeechResult withNumber = SpeechSynth.Render(SpeechRequest.FromText("1000000000000000 кредитов"));
+        SpeechResult withoutNumber = SpeechSynth.Render(SpeechRequest.FromText("кредитов"));
+        Assert.True(
+            withNumber.PhonemeCount > withoutNumber.PhonemeCount + 8,
+            $"число не озвучено: {withNumber.PhonemeCount} против {withoutNumber.PhonemeCount} фонем");
+        Assert.True(withNumber.Audio.Rms() > 0.001f);
+    }
+
+    [Fact]
+    public void Render_NegativeNumberIsLongerThanPositive()
+    {
+        SpeechResult negative = SpeechSynth.Render(SpeechRequest.FromText("-42"));
+        SpeechResult positive = SpeechSynth.Render(SpeechRequest.FromText("42"));
+        Assert.True(negative.PhonemeCount > positive.PhonemeCount);
+        Assert.True(negative.DurationSeconds > positive.DurationSeconds);
+    }
+
+    [Fact]
     public void Expand_DoesNotChangeTextWithoutDigits()
     {
         Assert.Equal("Топливо на исходе.", TtsNumberText.Expand("Топливо на исходе.", SpeechLanguage.Russian));

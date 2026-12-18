@@ -280,6 +280,36 @@ public class TtsSubtitleFormatterTests
         Assert.True(subtitle.HasText);
         Assert.All(subtitle.Lines, line => Assert.True(line.Length <= 10));
     }
+
+    [Fact]
+    public void Format_SingleLineLongWord_IsTruncatedInsteadOfVanishing()
+    {
+        TtsSubtitle subtitle = TtsSubtitleFormatter.Format("abcdefghijkl", 8, 1);
+        Assert.True(subtitle.HasText);
+        Assert.True(subtitle.Truncated);
+        Assert.Single(subtitle.Lines);
+        Assert.EndsWith("…", subtitle.Lines[0]);
+        Assert.True(subtitle.Lines[0].Length <= 8);
+    }
+
+    [Fact]
+    public void Format_LongWordFillsAllAvailableLinesBeforeTruncating()
+    {
+        TtsSubtitle subtitle = TtsSubtitleFormatter.Format(new string('ж', 30), 10, 2);
+        Assert.True(subtitle.Truncated);
+        Assert.Equal(2, subtitle.Lines.Length);
+        Assert.All(subtitle.Lines, line => Assert.True(line.Length <= 10));
+        Assert.EndsWith("…", subtitle.Lines[^1]);
+    }
+
+    [Fact]
+    public void Format_ClampsExtremeLimitsToProtectMemoryAndScreen()
+    {
+        TtsSubtitle subtitle = TtsSubtitleFormatter.Format(new string('x', 2000), 10_000, 100_000);
+        Assert.True(subtitle.HasText);
+        Assert.True(subtitle.Lines.Length <= TtsSubtitleFormatter.MaxLines);
+        Assert.All(subtitle.Lines, line => Assert.True(line.Length <= TtsSubtitleFormatter.MaxCharsPerLine));
+    }
 }
 
 public class TtsNoticePolicyTests

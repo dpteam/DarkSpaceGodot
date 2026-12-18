@@ -33,19 +33,25 @@ public static class TtsSubtitleFormatter
     /// <summary>Строк по умолчанию.</summary>
     public const int DefaultMaxLines = 2;
 
+    /// <summary>Жёсткий предел символов в строке: защита от случайно огромного параметра.</summary>
+    public const int MaxCharsPerLine = 512;
+
+    /// <summary>Жёсткий предел числа строк: субтитр всегда помещается в полосу 640×480.</summary>
+    public const int MaxLines = 8;
+
     private const char Ellipsis = '…';
 
     /// <summary>Форматирует текст в строки субтитра.</summary>
     /// <param name="text">Исходный текст (может быть <see langword="null"/>).</param>
-    /// <param name="maxCharsPerLine">Максимум символов в строке (не меньше 8).</param>
-    /// <param name="maxLines">Максимум строк (не меньше 1).</param>
+    /// <param name="maxCharsPerLine">Максимум символов в строке (не меньше 8; больше <see cref="MaxCharsPerLine"/> клампится).</param>
+    /// <param name="maxLines">Максимум строк (не меньше 1; больше <see cref="MaxLines"/> клампится).</param>
     public static TtsSubtitle Format(
         string? text,
         int maxCharsPerLine = DefaultMaxCharsPerLine,
         int maxLines = DefaultMaxLines)
     {
-        int width = Math.Max(8, maxCharsPerLine);
-        int height = Math.Max(1, maxLines);
+        int width = Math.Clamp(maxCharsPerLine, 8, MaxCharsPerLine);
+        int height = Math.Clamp(maxLines, 1, MaxLines);
         string normalized = Normalize(text);
         if (normalized.Length == 0)
         {
@@ -94,10 +100,18 @@ public static class TtsSubtitleFormatter
                 int offset = 0;
                 while (offset < word.Length)
                 {
+                    if (lines.Count >= height)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
                     int take = Math.Min(width, word.Length - offset);
                     bool last = offset + take >= word.Length;
                     if (!last && lines.Count == height - 1)
                     {
+                        // Последняя доступная строка: кладём срез целиком, многоточие добавит финал.
+                        lines.Add(word.Substring(offset, take));
                         truncated = true;
                         break;
                     }
