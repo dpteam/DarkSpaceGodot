@@ -169,6 +169,11 @@
 | [`bugfix-wave4.md`](bugfix-wave4.md) | исправления | 20 веток: CI/zip, `F1`-тоггл, торможение у планет, Archi-16, глифы Аттракторов, звёзды, гиперпрыжок, ачивка ЧД, креатив, 88 достижений/6 категорий, доска буфета, журнал заданий, валюты, лаборатории, дневник, ранги, чит-коды, тач, СМИ, фото вне полёта |
 | [`bugfix-wave5.md`](bugfix-wave5.md) | исправления | 13 веток: HUD (полёт/хаб/пауза) и настройки HUD, дневник, док/отстыковка, карты системы и мироздания, вёрстка путеводителя, Stretch/Pixel Perfect и сохранение окна, бесшовная посадка и бесшовный старт в доке |
 | [`shader-presets-wave6.md`](shader-presets-wave6.md) | реализовано | 9 веток: 18 Serious-пресетов, Base/Add/Detail/MultiLayer/Specular/Reflection/LavaDisplace/Translucent, интеграция в хаб и полёт, QA-доки |
+| [`replication-state-sync.md`](replication-state-sync.md) | план | дельта-репликация сущностей: поля/диапазоны, full/delta-пакеты, digest, шаги и интерполяция, forwarding, формат и фазы R0–R3 |
+| [`liquid-flow-3d.md`](liquid-flow-3d.md) | план | перенос 2D FlowingLiquidAgent в 3D: формулы, вода/лава/кислота, dirty set и бюджет, стриминг чанков, снимки/сеть |
+| [`animation-core.md`](animation-core.md) | реализовано | детерминированное ядро анимаций: кадры/правила/переходы, JSON schema 1, server/client драйвер, события для репликации |
+| [`text-utils.md`](text-utils.md) | реализовано | StringList/StringMap-утилиты: Python-срезы, case-insensitive карта, стабильный FNV-1a хэш |
+| [`prototype-mapping.md`](prototype-mapping.md) | аудит | карта переноса модулей DarkSpaceCpp: что адаптируем, откладываем или отклоняем |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`sandbox-phase0.md`](sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`cosmic-events-phase0.md`](cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
