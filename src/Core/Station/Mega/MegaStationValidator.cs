@@ -570,7 +570,15 @@ public static class MegaStationValidator
             int normalCount = 0;
             for (int i = 0; i < deck.RoomIds.Count; i++)
             {
-                if (!plan.Rooms[deck.RoomIds[i]].IsSecret)
+                // Битая ссылка на комнату уже помечена в ValidateDecks; здесь её пропускаем,
+                // чтобы валидатор отдавал отчёт, а не падал с IndexOutOfRange.
+                int deckRoomId = deck.RoomIds[i];
+                if (deckRoomId < 0 || deckRoomId >= plan.Rooms.Count)
+                {
+                    continue;
+                }
+
+                if (!plan.Rooms[deckRoomId].IsSecret)
                 {
                     normalCount++;
                 }
@@ -746,7 +754,7 @@ public static class MegaStationValidator
                 continue;
             }
 
-            if (!referencedSecretRooms.Contains(i) && !plan.Decks[room.DeckIndex].IsSecret)
+            if (!referencedSecretRooms.Contains(i) && !IsSecretDeck(plan, room.DeckIndex))
             {
                 errors.Add($"Скрытая комната {i} не привязана ни к одной тайне.");
             }
@@ -1005,6 +1013,16 @@ public static class MegaStationValidator
 
         return visited;
     }
+
+    /// <summary>
+    /// Истина, если палуба с указанным индексом существует и помечена как секретная.
+    /// </summary>
+    /// <remarks>
+    /// Битый <c>DeckIndex</c> комнаты уже отмечен в <see cref="ValidateRooms"/>; проверка не должна
+    /// падать на таком плане — иначе валидатор бросает исключение вместо списка нарушений.
+    /// </remarks>
+    private static bool IsSecretDeck(MegaStationPlan plan, int deckIndex)
+        => deckIndex >= 0 && deckIndex < plan.Decks.Count && plan.Decks[deckIndex].IsSecret;
 
     private static bool Contains<T>(IReadOnlyList<T> items, T value)
     {

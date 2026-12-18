@@ -875,6 +875,56 @@ public class MegaStationTests
         Assert.Contains(result.Errors, e => e.Contains("указателя", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Validator_ReportsBrokenReferencesInsteadOfThrowing()
+    {
+        // Валидатор обязан описывать повреждённый план, а не падать: битые ссылки палубы и комнаты
+        // раньше приводили к IndexOutOfRangeException внутри проверки связности и тайн.
+        MegaStationPlan deckPlan = Generate(14);
+        var decks = deckPlan.Decks.ToList();
+        var deckRoomIds = decks[0].RoomIds.ToList();
+        deckRoomIds.Add(deckPlan.Rooms.Count + 5);
+        decks[0].RoomIds = deckRoomIds;
+        deckPlan.Decks = decks;
+        MegaStationValidationResult deckResult = MegaStationValidator.Validate(deckPlan);
+        Assert.False(deckResult.IsValid);
+        Assert.Contains(deckResult.Errors, e => e.Contains("несуществующую комнату", StringComparison.Ordinal));
+
+        MegaStationPlan secretDeckPlan = Generate(15);
+        StationRoom secretRoom = secretDeckPlan.Rooms.First(r => r.IsSecret);
+        secretRoom.DeckIndex = secretDeckPlan.Decks.Count + 3;
+        MegaStationValidationResult secretResult = MegaStationValidator.Validate(secretDeckPlan);
+        Assert.False(secretResult.IsValid);
+        Assert.Contains(secretResult.Errors, e => e.Contains("DeckIndex", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ComputeRoute_SkipsConnectionsWithBrokenRoomIds()
+    {
+        MegaStationPlan plan = Generate(16);
+        int from = plan.EntryRoomId;
+        int to = plan.Rooms.First(r => r.Id != from && !r.IsSecret).Id;
+        List<int> healthy = plan.ComputeRoute(from, to);
+        Assert.NotEmpty(healthy);
+
+        var connections = plan.Connections.ToList();
+        connections.Add(new StationConnection
+        {
+            Id = connections.Count,
+            RoomAId = from,
+            RoomBId = plan.Rooms.Count + 7,
+            Kind = StationConnectionKind.Corridor,
+            DeckA = plan.Rooms[from].DeckIndex,
+            DeckB = plan.Rooms[from].DeckIndex,
+            IsLoop = false,
+            IsVertical = false,
+            IsSecret = false,
+        });
+        plan.Connections = connections;
+        List<int> broken = plan.ComputeRoute(from, to);
+        Assert.Equal(healthy, broken);
+    }
+
     // ---------------- Тайны ----------------
 
     [Fact]
