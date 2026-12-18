@@ -80,6 +80,10 @@ public partial class MainMenu : Control
     private MenuStatusBar _statusBar = null!;
     private SettingsPanel _settingsPanel = null!;
     private GuidePanel _guidePanel = null!;
+
+    // Путеводитель меню — модалка-переключатель с защитной паузой закрытия: H/F1 открывает и
+    // закрывает, повторный тап в портальном переходе не воскрешает панель (см. ModalContextModel).
+    private readonly ModalContextModel _guideModal = new();
     private WeeklyGatheringPanel _weeklyPanel = null!;
     private WhatsNewPanel _whatsNewPanel = null!;
     private PlayerEditorPanel _playerEditorPanel = null!;
@@ -600,12 +604,8 @@ public partial class MainMenu : Control
         }
         else
         {
-            if (_guidePanel.IsOpen)
-            {
-                _guidePanel.Close();
-                PopMenuModal();
-            }
-
+            // Путеводитель уступает настройкам — закрываем его вместе с контекстом.
+            CloseMenuGuide();
             _settingsPanel.Open();
             Controls.Push(InputContext.MenuModal);
             AudioDirector.PlayUi(UiCue.PanelOpen);
@@ -629,9 +629,19 @@ public partial class MainMenu : Control
 
     private void CloseMenuGuide()
     {
+        bool wasOpen = _guidePanel.IsOpen;
         _guidePanel.Close();
-        PopMenuModal();
-        AudioDirector.PlayUi(UiCue.PanelClose);
+        // Контекст снимается только если он лежит в стеке — иначе он «застрял» бы поверх меню
+        // и съедал Esc после серии открытий/закрытий путеводителя.
+        if (_guideModal.Close(MenuToggleClock(), wasOpen) == ModalContextRequest.Pop)
+        {
+            PopMenuModal();
+        }
+
+        if (wasOpen)
+        {
+            AudioDirector.PlayUi(UiCue.PanelClose);
+        }
     }
 
     private void OnGuide()
@@ -649,16 +659,51 @@ public partial class MainMenu : Control
             return;
         }
 
+        OpenMenuGuide();
+    }
+
+    /// <summary>Открывает путеводитель главного меню и поднимает его модальный контекст.</summary>
+    private void OpenMenuGuide()
+    {
         if (_settingsPanel.IsOpen)
         {
             _settingsPanel.Close();
             PopMenuModal();
         }
 
+        bool alreadyOpen = _guidePanel.IsOpen;
         _guidePanel.Open();
-        Controls.Push(InputContext.MenuModal);
+        if (_guideModal.Open(alreadyOpen) == ModalContextRequest.Push)
+        {
+            Controls.Push(InputContext.MenuModal);
+        }
+
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
+
+    /// <summary>
+    /// Переключает путеводитель по H/F1: открывает закрытый, закрывает открытый и игнорирует
+    /// нажатие внутри портального перехода закрытия (<see cref="ModalContextModel"/>).
+    /// </summary>
+    private void ToggleMenuGuide()
+    {
+        switch (_guideModal.Toggle(MenuToggleClock(), _guidePanel.IsOpen))
+        {
+            case ModalContextRequest.Push:
+                OpenMenuGuide();
+                break;
+
+            case ModalContextRequest.Pop:
+                CloseMenuGuide();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Монотонное время UI в секундах для защитной паузы закрытия панелей. Это не игровая логика,
+    /// поэтому часы Godot допустимы (симуляция и реплей сюда не обращаются).
+    /// </summary>
+    private static double MenuToggleClock() => Time.GetTicksMsec() / 1000.0;
 
     private void OnWeeklyGathering()
     {
@@ -675,11 +720,8 @@ public partial class MainMenu : Control
             return;
         }
 
-        if (_guidePanel.IsOpen)
-        {
-            _guidePanel.Close();
-            PopMenuModal();
-        }
+        // Путеводитель уступает следующему экрану — закрываем через снятие его контекста.
+        CloseMenuGuide();
 
         if (_settingsPanel.IsOpen)
         {
@@ -724,11 +766,8 @@ public partial class MainMenu : Control
             return;
         }
 
-        if (_guidePanel.IsOpen)
-        {
-            _guidePanel.Close();
-            PopMenuModal();
-        }
+        // Путеводитель уступает следующему экрану — закрываем через снятие его контекста.
+        CloseMenuGuide();
 
         if (_weeklyPanel.IsOpen)
         {
@@ -782,11 +821,8 @@ public partial class MainMenu : Control
             return;
         }
 
-        if (_guidePanel.IsOpen)
-        {
-            _guidePanel.Close();
-            PopMenuModal();
-        }
+        // Путеводитель уступает следующему экрану — закрываем через снятие его контекста.
+        CloseMenuGuide();
 
         if (_settingsPanel.IsOpen)
         {
@@ -975,7 +1011,9 @@ public partial class MainMenu : Control
                 && !_achievementsPanel.IsOpen && !_slotsPanel.IsOpen && !_newGamePanel.IsOpen
                 && Controls.PressedOnce(InputAction.GuideToggle))
             {
-                OnGuide();
+                // Клавиша путеводителя — переключатель с защитной паузой закрытия: пока идёт
+                // портальный переход, ToggleMenuGuide вернёт None и панель не «воскреснет».
+                ToggleMenuGuide();
             }
         }
 
@@ -1264,11 +1302,8 @@ public partial class MainMenu : Control
             return;
         }
 
-        if (_guidePanel.IsOpen)
-        {
-            _guidePanel.Close();
-            PopMenuModal();
-        }
+        // Путеводитель уступает следующему экрану — закрываем через снятие его контекста.
+        CloseMenuGuide();
 
         if (_settingsPanel.IsOpen)
         {

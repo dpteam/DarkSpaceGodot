@@ -4,6 +4,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Guide;
@@ -189,6 +190,15 @@ public partial class StationHubView : Node3D
     private bool _inputBlocked;
     private GuidePanel? _guidePanel;
     private bool _guideOpen;
+
+    // Путеводитель хаба — та же модалка-переключатель, что и в полёте: H/F1 открывает и закрывает,
+    // во время портального закрытия нажатие игнорируется, а GuideModal в стеке ввода ровно один
+    // (см. ModalContextModel). Иначе повторные циклы оставляли «съеденный» Esc.
+    private readonly ModalContextModel _guideModal = new();
+
+    // Стек слоёв хаба для общей политики HUD: пока путеводитель открыт, он модалка
+    // (HudOverlayKind.Guide), и ambient-подсказки уступают ему.
+    private readonly OverlayStackModel _overlayStack = new();
     private readonly HoldTracker _exitHold = new();
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private static readonly InputAction[] GuideNavigateActions =
@@ -541,6 +551,8 @@ public partial class StationHubView : Node3D
         _exitHold.Reset();
         _guideOpen = false;
         _guidePanel?.Close();
+        _guideModal.Reset();
+        _overlayStack.Clear();
         Controls.Reset(InputContext.StationRoam);
         UpdateHud(0.0f);
         Log.Info("StationHub", $"Хаб станции запущен: «{_stationName}», планета {_planetType}, экипаж {_crewCount}, сид 0x{_worldSeed:X16}.");
@@ -678,6 +690,8 @@ public partial class StationHubView : Node3D
         _currentPrompt = string.Empty;
         _guideOpen = false;
         _guidePanel?.Close();
+        _guideModal.Reset();
+        _overlayStack.Clear();
         _exitHold.Reset();
         HideAllStage();
         Visible = false;
@@ -721,6 +735,8 @@ public partial class StationHubView : Node3D
         }
 
         Controls.Reset(InputContext.StationLaunch);
+        _guideModal.Reset();
+        _overlayStack.Clear();
         SetStageVisible(hub: false, launch: true);
         _launchCamera.Current = true;
         PrepareLaunchStage();
@@ -877,8 +893,10 @@ public partial class StationHubView : Node3D
 
         bool keyboardBack = Controls.PressedOnce(InputAction.UiBack) && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
         if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.FlightGuide)
-            || Controls.PressedOnce(InputAction.PaletteOpen) || keyboardBack)
+            || Controls.PressedOnce(InputAction.UiPause) || Controls.PressedOnce(InputAction.PaletteOpen)
+            || keyboardBack)
         {
+            // Та же клавиша/крест, что открыла путеводитель, его и закрывает — без повторного открытия.
             CloseHubGuide();
             return;
         }
@@ -936,20 +954,76 @@ public partial class StationHubView : Node3D
 
         _guideOpen = true;
         _guidePanel.Open();
-        Controls.Push(InputContext.GuideModal);
+        if (_guideModal.Open(panelOpen: false) == ModalContextRequest.Push)
+        {
+            Controls.Push(InputContext.GuideModal);
+        }
+
+        // Путеводитель — верхний слой хаба: поднимаем его над подсказками/тостами HUD-слоя.
+        _hudLayer?.MoveChild(_guidePanel, _hudLayer.GetChildCount() - 1);
         Controls.Vibrate(0.15f, 0.1f, 0.08f);
+    }
+
+    /// <summary>
+    /// Переключает путеводитель хаба по H/F1: открывает закрытую панель, закрывает открытую и
+    /// игнорирует нажатие внутри портального перехода закрытия (<see cref="ModalContextModel"/>).
+    /// </summary>
+    private void ToggleHubGuide()
+    {
+        switch (_guideModal.Toggle(_elapsed, _guideOpen))
+        {
+            case ModalContextRequest.Pop:
+                CloseHubGuide();
+                break;
+
+            case ModalContextRequest.Push:
+                OpenHubGuide();
+                break;
+        }
     }
 
     private void CloseHubGuide()
     {
-        if (!_guideOpen)
-        {
-            return;
-        }
-
+        bool wasOpen = _guideOpen;
         _guideOpen = false;
         _guidePanel?.Close();
-        Controls.Pop(InputContext.GuideModal);
+        // Контекст снимается только если он реально лежит в стеке: застрявший GuideModal
+        // «съедал» Esc и не давал открыть паузу после серии закрытий.
+        if (_guideModal.Close(_elapsed, wasOpen) == ModalContextRequest.Pop
+            && Controls.In(InputContext.GuideModal))
+        {
+            Controls.Pop(InputContext.GuideModal);
+        }
+    }
+
+    /// <summary>
+    /// Сверяет флаг панели путеводителя хаба с её реальным состоянием и с контекстом ввода:
+    /// закрытая панель не оставляет <see cref="InputContext.GuideModal"/> в стеке, а открытая —
+    /// не остаётся без него. Безопасно вызывать каждый кадр.
+    /// </summary>
+    private void SyncHubGuideContext()
+    {
+        bool panelOpen = _guidePanel?.IsOpen ?? false;
+        _guideOpen = panelOpen;
+        if (panelOpen)
+        {
+            _overlayStack.Push(HudOverlayKind.Guide);
+        }
+        else
+        {
+            _overlayStack.Remove(HudOverlayKind.Guide);
+        }
+
+        switch (_guideModal.Sync(panelOpen))
+        {
+            case ModalContextRequest.Push:
+                Controls.Push(InputContext.GuideModal);
+                break;
+
+            case ModalContextRequest.Pop when Controls.In(InputContext.GuideModal):
+                Controls.Pop(InputContext.GuideModal);
+                break;
+        }
     }
 
     private void HandleRoamActions(double dt)
@@ -1008,7 +1082,13 @@ public partial class StationHubView : Node3D
             ToggleView();
         }
 
-        if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.PaletteOpen))
+        if (Controls.PressedOnce(InputAction.GuideToggle))
+        {
+            ToggleHubGuide();
+            return;
+        }
+
+        if (Controls.PressedOnce(InputAction.PaletteOpen))
         {
             OpenHubGuide();
             return;
@@ -1107,6 +1187,7 @@ public partial class StationHubView : Node3D
             }
 
             UpdateEmoteWheelInput(dt);
+            SyncHubGuideContext();
             if (_guideOpen)
             {
                 HandleGuideActions();
@@ -1137,15 +1218,23 @@ public partial class StationHubView : Node3D
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
+
+        // Ambient HUD (подсказка, промпт, тост) уступает модалке по общей политике:
+        // путеводитель хаба — HudOverlayKind.Guide, как и в полёте, чтобы правила не расходились.
+        bool ambient = HudOverlayPolicy.AmbientHudVisible(_overlayStack);
         _hud.HintText = Controls.StationHint(IsFirstPerson);
-        _hud.HintAlpha = _inputBlocked ? 0.0f : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
+        _hud.HintAlpha = _inputBlocked || !ambient
+            ? 0.0f
+            : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
 
         // Тост-настроение (результат сохранения) гаснет сам; модальная панель его прячет.
         _bannerTimer = Mathf.Max(0.0f, _bannerTimer - dt);
         _hud.BannerText = _bannerText;
-        _hud.BannerAlpha = _inputBlocked ? 0.0f : Mathf.Clamp(_bannerTimer / BannerFadeSeconds, 0.0f, 1.0f);
+        _hud.BannerAlpha = _inputBlocked || !ambient
+            ? 0.0f
+            : Mathf.Clamp(_bannerTimer / BannerFadeSeconds, 0.0f, 1.0f);
 
-        bool showPrompt = !_inputBlocked && _currentInteractable != null;
+        bool showPrompt = ambient && !_inputBlocked && _currentInteractable != null;
         _promptBlend = Mathf.MoveToward(_promptBlend, showPrompt ? 1.0f : 0.0f, dt * 9.0f);
         _hud.PromptText = _currentInteractable?.Label ?? string.Empty;
         _hud.PromptKey = Controls.Glyph(InputAction.UiInteract);

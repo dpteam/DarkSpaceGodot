@@ -170,8 +170,8 @@ public partial class SystemFlightView : Node3D
     private bool _computerOpen;
     private bool _guideOpen;
     // Переключатель путеводителя: первое нажатие открывает, второе закрывает, а «двойной тап»
-    // во время закрывающего перехода не открывает панель заново (см. PanelToggleModel).
-    private readonly PanelToggleModel _guideToggle = new();
+    // во время закрывающего перехода не открывает панель заново (см. ModalContextModel).
+    private readonly ModalContextModel _guideModal = new();
     private bool _mapOpen;
     private bool _missionOpen;
     private bool _summaryOpen;
@@ -361,6 +361,9 @@ ConfigureDiary(worldSeed);
         _scannerModel = null;
         _audioState = AudioState.None;
         _netClock = 0.0;
+        // Часы сети обнулились: защитная пауза путеводителя тоже начинается с нуля,
+        // иначе метка закрытия из прошлой сессии сделала бы H/F1 «мёртвой».
+        _guideModal.Reset();
         _netDisconnected = false;
         _netSynced = false;
         ResetNetworkPresentationState();
@@ -1712,7 +1715,9 @@ ConfigureDiary(worldSeed);
         _overlayOpenBuffer.Clear();
         AddOpenOverlay(HudOverlayKind.Chat, _crewOverlay is { ChatOpen: true });
         AddOpenOverlay(HudOverlayKind.DisconnectModal, _crewOverlay is { DisconnectModalVisible: true });
-        AddOpenOverlay(HudOverlayKind.Guide, _guideOpen);
+        // Путеводитель — и самостоятельная модалка полёта, и дочерний экран паузы: оба случая
+        // поднимают один и тот же слой HudOverlayKind.Guide над PauseMenu.
+        AddOpenOverlay(HudOverlayKind.Guide, _guideOpen || _pauseMenu is { GuideOpen: true });
         AddOpenOverlay(HudOverlayKind.SystemMap, _mapOpen);
         AddOpenOverlay(HudOverlayKind.UniverseMap, _universeMapOpen || _visitedPlacesOpen);
         AddOpenOverlay(HudOverlayKind.Market, _marketOpen);
@@ -2655,7 +2660,7 @@ ConfigureDiary(worldSeed);
             _marketOpen = false;
             _computerOpen = false;
             _guideOpen = false;
-            _guideToggle.Reset();
+            _guideModal.Reset();
             _mapOpen = false;
             _missionOpen = false;
             _marketPanel.Visible = false;
@@ -2703,7 +2708,7 @@ ConfigureDiary(worldSeed);
         _marketOpen = false;
         _computerOpen = false;
         _guideOpen = false;
-        _guideToggle.Reset();
+        _guideModal.Reset();
         _mapOpen = false;
         _missionPanel.Visible = false;
         _marketPanel.Visible = false;
@@ -3415,11 +3420,14 @@ ConfigureDiary(worldSeed);
 
         ReleaseFlightControls();
         _guideOpen = true;
-        _guideToggle.MarkOpened();
+        if (_guideModal.Open(panelOpen: false) == ModalContextRequest.Push)
+        {
+            Controls.Push(InputContext.GuideModal);
+        }
+
         _guidePanel.Open();
         // Путеводитель из полёта — модалка: поднимаем его над чатом/сетевой панелью и HUD-эффектами.
         _hudLayer.MoveChild(_guidePanel, _hudLayer.GetChildCount() - 1);
-        Controls.Push(InputContext.GuideModal);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
@@ -3427,16 +3435,18 @@ ConfigureDiary(worldSeed);
     {
         // Защитная пауза ставится и при закрытии «в обход» клавиши (Esc, палитра, правый клик):
         // следующее нажатие H/F1 в том же окне перехода не должно открыть панель заново.
-        _guideToggle.MarkClosing(_netClock);
-        if (!_guideOpen)
-        {
-            return;
-        }
-
+        bool wasOpen = _guideOpen;
         _guideOpen = false;
         _guidePanel.Close();
-        Controls.Pop(InputContext.GuideModal);
-        AudioDirector.PlayUi(UiCue.PanelClose);
+        if (_guideModal.Close(_netClock, wasOpen) == ModalContextRequest.Pop)
+        {
+            Controls.Pop(InputContext.GuideModal);
+        }
+
+        if (wasOpen)
+        {
+            AudioDirector.PlayUi(UiCue.PanelClose);
+        }
     }
 
     /// <summary>
@@ -3448,22 +3458,15 @@ ConfigureDiary(worldSeed);
     /// </remarks>
     private void ToggleGuidePanel()
     {
-        if (_guideOpen)
+        switch (_guideModal.Toggle(_netClock, _guideOpen))
         {
-            CloseGuidePanel();
-            return;
-        }
+            case ModalContextRequest.Pop:
+                CloseGuidePanel();
+                break;
 
-        if (_guideToggle.IsOpen)
-        {
-            // Модель разошлась с панелью (закрыли в обход CloseGuidePanel): синхронизируемся,
-            // чтобы клавиша не оказалась «мёртвой» навсегда.
-            _guideToggle.Reset();
-        }
-
-        if (_guideToggle.Decide(_netClock) == PanelToggleRequest.Open)
-        {
-            OpenGuidePanel();
+            case ModalContextRequest.Push:
+                OpenGuidePanel();
+                break;
         }
     }
 
