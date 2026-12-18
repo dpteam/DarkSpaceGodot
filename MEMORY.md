@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **6584 unit + 44 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **7037 unit + 46 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,49 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Волна идей issue #3 и ROADMAP: 14 модулей/интеграций — 2026-12-18
+
+- **3D-хаб (`ec14a55`):** `MegaHubLayoutBuilder` + `StationHubView.Mega.cs` — 10 процедурных
+  annex-комнат вокруг пяти коридоров, реальные дверные проёмы 2.3 м, вывески палуб/служб/тайн,
+  директирия, `WorldAnchorId`/`MegaHubAnnexLink` из `MegaStationSeamlessBinding`, LowSpec-бюджет;
+  хаб остаётся одной сценой, без загрузок; headless smoke + `MegaHubAnnexIntegrationTests`.
+- **Боевые питомцы (`500d5bf`):** `PetRuntime`/`PetVisualPlan`/`PetNaming`/`PetNurseryModel`,
+  `PetCompanionHost`/`PetCompanion`/`PetVisualFactory`, тренировочный дрон, 3D low-poly компаньон,
+  команды Follow/Stay/Attack/Defend/Return/Play/Feed/Special, питомник 1+8 и HUD-карточка; хуки в
+  хабе/доковом хабе/поверхности, JSON save/restore.
+- **1-е/3-е лицо (`cfbdb7c`):** `src/Core/Cameras/WalkCameraModel.cs`, `WalkViewSession`,
+  `WalkCameraRig` + `HubCameraRig`/`ShipInteriorCameraRig`: плавный переход 0.30 с, высота глаз/FOV/
+  плечо/коллизии, `Z`/`R3`/тач, сессионная память; headless smoke хаба/интерьера.
+- **Чат хаба и лобби (`b37f2a1`):** `HubChatAdapter`, `HubChatOverlay`, partial-интеграция
+  `StationHubController.Chat.cs`/`MultiplayerLobbyPanel.Chat.cs`: каналы, история, команды,
+  быстрые фразы, `/who`, модальная блокировка ввода, зона `StationChat`; headless startup.
+- **Секретная косметика-лут (`4659b02`):** `src/Core/Secrets/CosmeticsLoot/**` — руины, дрейфующие
+  корабли, пиратские тайники, аномалии/планемо, секреты поселений; осколки, дубликаты, слухи,
+  прогресс, JSON; панель «Тайники и находки» и тосты.
+- **Последствия событий неба (`21f78c7`):** `SkyEventConsequences` — 17 профилей, урон/радиация/
+  видимость/свет/температура/электроника/щиты, защита укрытием/скафандром, data-хуки лута/торговли/
+  встреч, JSON; HUD-предупреждения и зона `SurfaceSkyConsequence`.
+- **Micro-interactions (`50539ac`):** 25 взаимодействий (станция/корабль/поверхность), контекст/
+  близость/кулдауны/визиты/one-shot, награды-интенты, JSON; prompt/toast-оверлей.
+- **Small wonders (`f97b38b`):** 20 виньеток в космосе/хабе/на поверхности, редкости, one-shot,
+  журнал/кулдауны/JSON, панель и тосты.
+- **Unique mechanics (`19114ba`):** гравитационный slingshot, эхо-локатор и торговая интуиция —
+  детерминированные сессии/скоринг/награды/риски, JSON, панель.
+- **Rover all planets (`be6f882`):** `src/Core/Rover/Planets/**` — 9 сажаемых биомов, сцепление/
+  скорость/батарея/груз/бур/пыль/опасности/киты, `RoverPlanetTerrainLink` (якоря/LOD/чанки),
+  JSON, панель ровера.
+- **Base building (`f7127bc`):** `BasePlacement*` — сетка/повороты/коллизии/склоны/энергия/кислород/
+  лимиты/стоимость, JSON schema 1, панель строителя с ghost-превью.
+- **Alien media (`738cd5e`):** `MediaReaderModel` + панель — 16 изданий, фильтры/поиск/закладки/
+  подписки/версии/рейтинг/координаты, alien-заголовки и read-along.
+- **Photo poses/gallery (`b260b5c`):** 10 поз, рамки/стикеры/логотип, альбом 24 кадра, метаданные/
+  share-текст, overlay рамки и галерея.
+- **Touch controls (`7c23748`):** `TouchControlsLayout`/`TouchControlsOverlay` — два стика, кнопки,
+  safe-area, мультитач, инверсия/масштаб/прозрачность/мёртвые зоны, JSON настроек.
+- **Проверки:** сборка 0/0; **7037 unit + 46 integration**; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не изменился; новые модули — Phase 1 (часть панелей ещё не подключена к меню/хабу,
+  награды/сеть/сейвы — следующие фазы); подробности — `docs/ideas-wave2-phase1.md`.
 
 #### Багфиксы карты/станции/HUD/онбординга + волна ROADMAP Phase 1 — 2026-12-18
 
