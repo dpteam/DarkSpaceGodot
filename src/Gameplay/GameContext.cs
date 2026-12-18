@@ -36,8 +36,9 @@ public static partial class GameContext
     public static GameSession? Session { get; private set; }
 
     /// <summary>
-    /// План старта последней новой игры (профессия, режим/песочница, ник, бонусы) или
-    /// <see langword="null"/> для «Продолжить», сети и сессии по умолчанию.
+    /// План старта последней игры (профессия, режим/песочница, ник, бонусы), восстановленный
+    /// при «Продолжить» из <c>SaveGame.StartSetup</c>, или <see langword="null"/> для сети,
+    /// сессии по умолчанию и старых сейвов без блока старта.
     /// </summary>
     public static NewGameStartPlan? CurrentStartPlan { get; private set; }
 
@@ -254,7 +255,8 @@ public static partial class GameContext
 
     /// <summary>
     /// Создаёт новую сессию с заданным мировым сидом без выбора профессии/режима
-    /// (внутренние вызовы, сеть, «Продолжить»).
+    /// (внутренние вызовы, сеть, сессия по умолчанию). Одиночное «Продолжить» использует
+    /// <see cref="ContinueOffline"/>, который восстанавливает режим старта из сейва.
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <returns>Созданная сессия.</returns>
@@ -270,12 +272,31 @@ public static partial class GameContext
     /// <returns>Созданная сессия.</returns>
     public static GameSession StartNewWithSetup(ulong worldSeed, NewGameSetup? setup)
     {
+        NewGameStartPlan? plan = setup is null ? null : CharacterCreationService.BuildStartPlan(setup, worldSeed);
+        return BeginSession(worldSeed, plan);
+    }
+
+    /// <summary>
+    /// Создаёт новую сессию с готовым планом старта. Используется «Продолжить», когда режим
+    /// (креатив/песочница) восстанавливается из сохранения (<see cref="StartSetupPersistence"/>).
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="plan">Восстановленный план старта или <see langword="null"/> для обычной игры.</param>
+    /// <returns>Созданная сессия.</returns>
+    public static GameSession StartNewWithPlan(ulong worldSeed, NewGameStartPlan? plan)
+        => BeginSession(worldSeed, plan);
+
+    /// <summary>
+    /// Общий старт сессии: сбрасывает предрейсовое состояние хаба и применяет план старта
+    /// (новая игра или восстановленный из сейва режим).
+    /// </summary>
+    private static GameSession BeginSession(ulong worldSeed, NewGameStartPlan? plan)
+    {
         EnsureSaveDirectory();
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
         ResetQuestRewards();
         FanCompanion = new FanCompanionState();
-        NewGameStartPlan? plan = setup is null ? null : CharacterCreationService.BuildStartPlan(setup, worldSeed);
         CurrentStartPlan = plan;
         Session = new GameSession(worldSeed, SaveDirectory, SaveBackupManager.DefaultMaxBackups, plan?.Setup, plan);
         if (plan is null)
@@ -298,13 +319,26 @@ public static partial class GameContext
         return Session;
     }
 
-    /// <summary>Возвращает пилота на станцию с сохранённым кошельком и снаряжением для следующего рейса.</summary>
+    /// <summary>
+    /// Возвращает пилота на станцию с сохранённым кошельком и снаряжением для следующего рейса.
+    /// Восстанавливает и режим старта: креатив/песочница из <c>SaveGame.StartSetup</c> снова
+    /// включает права песочницы, изоляцию прогресса и креативную навигацию.
+    /// </summary>
     /// <param name="save">Локальное сохранение, проверенное при загрузке.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="save"/> равен <see langword="null"/>.</exception>
     public static void ContinueOffline(SaveGame save)
     {
-        GameSession session = StartNew(save.World.WorldSeed);
+        ArgumentNullException.ThrowIfNull(save);
+        NewGameStartPlan? plan = StartSetupPersistence.RestorePlan(save.StartSetup, save.World.WorldSeed);
+        GameSession session = StartNewWithPlan(save.World.WorldSeed, plan);
         session.RestoreProgress(save);
         HubCredits = save.Player.Credits;
+        if (plan is not null)
+        {
+            Log.Info(
+                "GameContext",
+                $"Продолжение: режим {plan.Setup.ModeInfo.Title}, песочница {(plan.IsSandbox ? "включена" : "выключена")}.");
+        }
     }
 
     /// <summary>Возвращает текущую сессию, создавая её с сидом по умолчанию при необходимости.</summary>

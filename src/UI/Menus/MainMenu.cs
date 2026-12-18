@@ -1480,6 +1480,13 @@ public partial class MainMenu : Control
                 // Одиночное «Продолжить» идёт тем же бесшовным путём, что «Новая игра»:
                 // полётная сцена открывается сразу, смена продолжается в доке станции.
                 GameContext.ContinueOffline(save);
+                if (GameContext.CurrentStartPlan is { } restored)
+                {
+                    Log.Info(
+                        "MainMenu",
+                        $"Режим восстановлен из сейва: {restored.Setup.ModeInfo.Title}, песочница: {(restored.IsSandbox ? "да" : "нет")}.");
+                }
+
                 GameContext.RequestSeamlessStart(save.World.WorldSeed);
                 if (!_warp.SwapSceneAndRelease(GameScene, WarpOverlay.DefaultRelease))
                 {
