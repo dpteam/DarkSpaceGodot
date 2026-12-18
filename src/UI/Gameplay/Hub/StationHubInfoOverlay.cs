@@ -17,6 +17,15 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// диалога/доски.
 /// </para>
 /// <para>
+/// Карточка не висит на экране вечно: через <see cref="HubHudChromePolicy.StationCardCompactAfterSeconds"/>
+/// секунд без действий игрока она сворачивается до названия и параметров станции (уровень
+/// <see cref="HubStationCardLevel.Compact"/>), а через
+/// <see cref="HubHudChromePolicy.StationCardHideAfterSeconds"/> — полностью скрывается. Любое действие
+/// (движение, взаимодействие, смена статуса/цели/контракта) возвращает полный вид. При открытой
+/// модалке, паузе, путеводителе, колесе эмоций или сцене старта карточка скрыта целиком
+/// (<see cref="SuppressedProvider"/>) и возвращается после закрытия панели.
+/// </para>
+/// <para>
 /// Всё содержимое задаётся хостом через <see cref="SetStatus"/>, <see cref="SetObjective"/> и
 /// <see cref="SetContract"/>; координаты рисуются в логической сетке 640×480 и масштабируются по
 /// фактическому размеру контрола (как в <c>HubHudOverlay</c>).
@@ -36,6 +45,7 @@ public partial class StationHubInfoOverlay : Control
     private const int SmallFont = 9;
     private static readonly float MaxCardWidth = InfoZone.Width;
 
+    private readonly HubChromeIdleTracker _idle = new();
     private string _status = string.Empty;
     private string _objective = string.Empty;
     private string _contract = string.Empty;
@@ -44,6 +54,27 @@ public partial class StationHubInfoOverlay : Control
     private string _stationDetail = string.Empty;
     private string _mapPrompt = string.Empty;
     private Color _contractColor = RunUiFormat.Green;
+    private HubStationCardLevel _level = HubStationCardLevel.Full;
+    private long _lastActivitySequence = long.MinValue;
+    private bool _wasSuppressed;
+
+    /// <summary>
+    /// Условие хоста: <see langword="true"/>, когда открыта модалка, пауза, путеводитель или
+    /// сцена старта — карточка полностью скрыта и возвращается после закрытия панели.
+    /// </summary>
+    public Func<bool>? SuppressedProvider { get; set; }
+
+    /// <summary>
+    /// Счётчик активности игрока (растёт при движении и взаимодействиях). Смена значения
+    /// сбрасывает простой, и карточка снова показывается полностью.
+    /// </summary>
+    public Func<long>? ActivityProvider { get; set; }
+
+    /// <summary>Текущий уровень карточки: полная, компактная или скрытая.</summary>
+    public HubStationCardLevel CardLevel => _level;
+
+    /// <summary>Сообщает, что игрок что-то сделал: простой сбрасывается и карточка раскрывается.</summary>
+    public void NotifyActivity() => _idle.NotifyActivity();
 
     /// <summary>Строка идентичности станции (название, тир, население) для карточки хаба.</summary>
     public string StationTitleLine => _stationTitle;
@@ -58,13 +89,60 @@ public partial class StationHubInfoOverlay : Control
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
+        // Карточка сворачивается и в паузе: отсчёт простоя не должен зависеть от дерева сцены.
+        ProcessMode = ProcessModeEnum.Always;
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
     }
 
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (Visible)
+        if (!Visible)
+        {
+            return;
+        }
+
+        long sequence = ActivityProvider?.Invoke() ?? 0L;
+        if (sequence != _lastActivitySequence)
+        {
+            _lastActivitySequence = sequence;
+            _idle.NotifyActivity();
+        }
+
+        bool suppressed = SuppressedProvider?.Invoke() ?? false;
+        if (!HubHudChromePolicy.AmbientChromeVisible(hubRoam: true, modalOpen: suppressed))
+        {
+            // Панель открыта: простой не копится, а после закрытия карточка вернётся полной.
+            _wasSuppressed = true;
+            if (_level != HubStationCardLevel.Hidden)
+            {
+                _level = HubStationCardLevel.Hidden;
+                QueueRedraw();
+            }
+
+            return;
+        }
+
+        if (_wasSuppressed)
+        {
+            _wasSuppressed = false;
+            _idle.NotifyActivity();
+        }
+        else
+        {
+            _idle.Tick(delta);
+        }
+
+        HubStationCardLevel level = HubHudChromePolicy.ResolveStationCard(ambientVisible: true, _idle.IdleSeconds);
+        if (level != _level)
+        {
+            _level = level;
+            // Переход в Hidden тоже требует перерисовки, иначе полная карточка останется на экране.
+            QueueRedraw();
+            return;
+        }
+
+        if (level != HubStationCardLevel.Hidden)
         {
             QueueRedraw();
         }
@@ -81,6 +159,7 @@ public partial class StationHubInfoOverlay : Control
         }
 
         _status = value;
+        _idle.NotifyActivity();
         QueueRedraw();
     }
 
@@ -95,6 +174,7 @@ public partial class StationHubInfoOverlay : Control
         }
 
         _objective = value;
+        _idle.NotifyActivity();
         QueueRedraw();
     }
 
@@ -111,6 +191,7 @@ public partial class StationHubInfoOverlay : Control
 
         _contract = value;
         _contractColor = color;
+        _idle.NotifyActivity();
         QueueRedraw();
     }
 
@@ -127,6 +208,7 @@ public partial class StationHubInfoOverlay : Control
         }
 
         _livingLine = value;
+        _idle.NotifyActivity();
         QueueRedraw();
     }
 
@@ -151,6 +233,7 @@ public partial class StationHubInfoOverlay : Control
         _stationTitle = title;
         _stationDetail = detail;
         _mapPrompt = prompt;
+        _idle.NotifyActivity();
         QueueRedraw();
     }
 
@@ -187,6 +270,23 @@ public partial class StationHubInfoOverlay : Control
         string objective = _objective.Length > 0 ? "ЦЕЛЬ: " + _objective : string.Empty;
         string contract = _contract;
         string living = _livingLine;
+
+        // Уровень карточки: модалка/пауза/путеводитель и долгий простой убирают подробности.
+        HubStationCardLevel level = _level;
+        if (level == HubStationCardLevel.Hidden)
+        {
+            return;
+        }
+
+        if (level == HubStationCardLevel.Compact)
+        {
+            mapPrompt = string.Empty;
+            status = string.Empty;
+            objective = string.Empty;
+            contract = string.Empty;
+            living = string.Empty;
+        }
+
         if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0
             && stationTitle.Length == 0 && stationDetail.Length == 0 && mapPrompt.Length == 0)
         {

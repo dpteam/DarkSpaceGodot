@@ -35,6 +35,13 @@ public partial class StationLifeOverlay : Control
     private string _title = "ПОКА ВАС НЕ БЫЛО";
     private string[] _lines = Array.Empty<string>();
     private float _remaining;
+    private bool _suppressedDrawn;
+
+    /// <summary>
+    /// Условие хоста: <see langword="true"/>, когда открыта модалка/пауза/путеводитель — плашка
+    /// не рисуется поверх панели и возвращается (если не истекла) после её закрытия.
+    /// </summary>
+    public Func<bool>? SuppressedProvider { get; set; }
 
     /// <summary>Показывает сводку «Пока вас не было» с автозатуханием.</summary>
     /// <param name="elapsedSeconds">Сколько игровых секунд прошло с прошлого визита (0 — не показывать).</param>
@@ -85,6 +92,7 @@ public partial class StationLifeOverlay : Control
     {
         _remaining = 0.0f;
         _lines = Array.Empty<string>();
+        _suppressedDrawn = false;
         Visible = false;
     }
 
@@ -104,6 +112,21 @@ public partial class StationLifeOverlay : Control
             return;
         }
 
+        // Под модалкой таймер стоит: карточка не «сгорает» за спиной открытой панели.
+        bool suppressed = SuppressedProvider?.Invoke() == true;
+        if (suppressed)
+        {
+            if (!_suppressedDrawn)
+            {
+                // Один кадр перерисовки нужен, чтобы стереть уже нарисованную плашку.
+                _suppressedDrawn = true;
+                QueueRedraw();
+            }
+
+            return;
+        }
+
+        _suppressedDrawn = false;
         _remaining -= (float)delta;
         if (_remaining <= 0.0f)
         {
@@ -117,7 +140,7 @@ public partial class StationLifeOverlay : Control
     /// <inheritdoc />
     public override void _Draw()
     {
-        if (!Visible || _lines.Length == 0)
+        if (!Visible || _lines.Length == 0 || SuppressedProvider?.Invoke() == true)
         {
             return;
         }

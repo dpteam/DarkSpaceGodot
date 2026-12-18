@@ -39,6 +39,15 @@ public partial class HubHudOverlay : Control
     /// <summary>Текущий режим отображения.</summary>
     public HudMode Mode { get; set; } = HudMode.None;
 
+    /// <summary>
+    /// Рисовать ли фоновые элементы прогулки (шапка станции/комнаты, подсказка управления,
+    /// контекстный промпт, тост и полоса удержания). Хаб выставляет <see langword="false"/>
+    /// при открытой модалке, паузе, путеводителе, колесе эмоций и сцене старта, чтобы фоновая
+    /// обвязка не перекрывала текст панели; затемнение/вспышка (<see cref="OverlayAlpha"/>)
+    /// продолжают работать в любом режиме.
+    /// </summary>
+    public bool AmbientVisible { get; set; } = true;
+
     /// <summary>Заголовок станции в левом верхнем углу: «СТАНЦИЯ «…»».</summary>
     public string StationCaption { get; set; } = string.Empty;
 
@@ -155,7 +164,13 @@ public partial class HubHudOverlay : Control
         switch (Mode)
         {
             case HudMode.Roam:
-                DrawRoam(font);
+                // Модалка/пауза/путеводитель уступают экран панели: не рисуем шапку, подсказки
+                // и промпт, иначе они лезут поверх текста путеводителя и карты станции.
+                if (AmbientVisible)
+                {
+                    DrawRoam(font);
+                }
+
                 break;
             case HudMode.Launch:
                 DrawLaunch(font);

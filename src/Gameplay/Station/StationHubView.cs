@@ -4,6 +4,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Guide;
@@ -249,6 +250,7 @@ public partial class StationHubView : Node3D
     private const float BannerFadeSeconds = 0.6f;
     private string _bannerText = string.Empty;
     private float _bannerTimer;
+    private long _activitySequence;
 
     // Визуал точек сохранения: «тихий угол» (крест/свеча) и светский «чёрный ящик» на той же стене.
     private Node3D? _ritualCrossRoot;
@@ -264,6 +266,15 @@ public partial class StationHubView : Node3D
 
     /// <summary>Идёт ли сейчас сцена старта корабля (после посадки в шлюз).</summary>
     public bool IsLaunching => _phase == HubPhase.Launch;
+
+    /// <summary>Открыт ли «Путеводитель» внутри хаба (панель H, отдельно от паузы интегратора).</summary>
+    public bool IsGuideOpen => _guideOpen;
+
+    /// <summary>
+    /// Счётчик действий игрока в хабе: растёт при движении, взаимодействиях и смене комнаты.
+    /// Хост сравнивает значения, чтобы сбрасывать простой и возвращать фоновым карточкам полный вид.
+    /// </summary>
+    public long ActivitySequence => _activitySequence;
 
     /// <summary>Полное время с начала прогулки, секунды (останавливается по завершении/отмене).</summary>
     public float Elapsed => _elapsed;
@@ -522,6 +533,8 @@ public partial class StationHubView : Node3D
         SetStageVisible(hub: true, launch: false);
         _hudLayer.Visible = true;
         _hud.Mode = HubHudOverlay.HudMode.Roam;
+        _hud.AmbientVisible = true;
+        _activitySequence = 0L;
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
@@ -1134,6 +1147,7 @@ public partial class StationHubView : Node3D
         _hud.OverlayAlpha = fade * fade;
 
         _hud.Mode = HubHudOverlay.HudMode.Roam;
+        _hud.AmbientVisible = IsHubAmbientChromeVisible();
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
@@ -1153,6 +1167,17 @@ public partial class StationHubView : Node3D
         _hud.PulseTime = _elapsed;
         _hud.QueueRedraw();
     }
+
+    /// <summary>
+    /// Должен ли фоновый HUD хаба (шапка, подсказка, промпт, тост) уступать экран модалке, паузе,
+    /// путеводителю, колесу эмоций, фоторежиму и сцене старта. Одна точка истины для оверлея HUD и
+    /// карточек контроллера: так подсказки не перекрывают текст путеводителя и карты станции.
+    /// </summary>
+    /// <returns><see langword="true"/> — фоновые элементы можно рисовать.</returns>
+    internal bool IsHubAmbientChromeVisible()
+        => HubHudChromePolicy.AmbientChromeVisible(
+            hubRoam: _phase == HubPhase.Roam,
+            modalOpen: _inputBlocked || _guideOpen || EmoteWheelOpen || PhotoSessionOpen);
 
     private void UpdateInteraction(float dt)
     {
@@ -1228,6 +1253,7 @@ public partial class StationHubView : Node3D
         {
             _currentRoomId = zoneId;
             _currentRoomTitle = zoneTitle;
+            _activitySequence++;
             PlayRoomTransitionCue(previousZoneId, zoneId);
             EmitSignal(SignalName.RoomChanged, zoneId);
         }
@@ -1257,6 +1283,8 @@ public partial class StationHubView : Node3D
 
     private void RaiseInteractable(HubInteractable item)
     {
+        // Любое взаимодействие — активность игрока: фоновые карточки хаба возвращаются в полный вид.
+        _activitySequence++;
         InteractableActivated?.Invoke(item);
         EmitSignal(SignalName.Interacted, item.Id);
         switch (item.Kind)
