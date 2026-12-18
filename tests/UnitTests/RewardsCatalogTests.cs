@@ -53,7 +53,9 @@ public sealed class RewardsCatalogTests
             if (definition.IsSecret)
             {
                 hasSecret = true;
-                Assert.Equal(AchievementCategory.Story, definition.Category);
+                Assert.True(
+                    definition.Category is AchievementCategory.Main or AchievementCategory.Jokes or AchievementCategory.Hardcore,
+                    $"{definition.Id}: секрет должен быть в основной, рофловой или хардкорной ветке.");
             }
         }
 
@@ -251,7 +253,7 @@ public sealed class RewardsCatalogTests
             "Описание",
             AchievementTier.Bronze,
             "★",
-            AchievementCategory.Contracts,
+            AchievementCategory.Main,
             false,
             new[] { zeroAtLeast },
             new AchievementReward(RewardKind.Record, "r", "r", "r"),

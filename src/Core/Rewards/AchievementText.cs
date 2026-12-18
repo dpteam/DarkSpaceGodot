@@ -21,6 +21,34 @@ public enum AchievementSortMode
 }
 
 /// <summary>
+/// Группа вкладки экрана достижений: объединяет одну или несколько категорий и показывает
+/// суммарный счётчик открытых/всего.
+/// </summary>
+/// <param name="Id">Стабильный идентификатор группы (для сохранений/тестов).</param>
+/// <param name="Name">Название вкладки.</param>
+/// <param name="Categories">Категории, входящие в группу.</param>
+public sealed record AchievementCategoryGroup(
+    string Id,
+    string Name,
+    IReadOnlyList<AchievementCategory> Categories)
+{
+    /// <summary>Входит ли категория в группу.</summary>
+    /// <param name="category">Проверяемая категория.</param>
+    public bool Contains(AchievementCategory category)
+    {
+        for (int i = 0; i < Categories.Count; i++)
+        {
+            if (Categories[i] == category)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
 /// Чистое форматирование и сортировка достижений для UI и тостов (детерминированно, инвариантная культура).
 /// </summary>
 /// <remarks>
@@ -35,29 +63,38 @@ public static class AchievementText
 
     private static readonly AchievementCategory[] CategoryOrder =
     {
-        AchievementCategory.Contracts,
+        AchievementCategory.Main,
+        AchievementCategory.Jokes,
+        AchievementCategory.Hardcore,
         AchievementCategory.Trade,
         AchievementCategory.Exploration,
-        AchievementCategory.Survival,
-        AchievementCategory.Cooperation,
-        AchievementCategory.Station,
-        AchievementCategory.Story,
+        AchievementCategory.Combat,
+    };
+
+    private static readonly AchievementCategoryGroup[] GroupOrder =
+    {
+        new("main", "Основные", new[] { AchievementCategory.Main }),
+        new("jokes", "Рофлы", new[] { AchievementCategory.Jokes }),
+        new("hardcore", "314ZD3C", new[] { AchievementCategory.Hardcore }),
+        new("side", "Прочее", new[] { AchievementCategory.Trade, AchievementCategory.Exploration, AchievementCategory.Combat }),
     };
 
     /// <summary>Все категории каталога в порядке отображения (вкладок).</summary>
     public static IReadOnlyList<AchievementCategory> Categories => CategoryOrder;
 
+    /// <summary>Группы вкладок экрана достижений: основные, рофлы, хардкор и побочные ветки.</summary>
+    public static IReadOnlyList<AchievementCategoryGroup> Groups => GroupOrder;
+
     /// <summary>Русское название категории для вкладок и заголовков.</summary>
     /// <param name="category">Категория достижения.</param>
     public static string CategoryName(AchievementCategory category) => category switch
     {
-        AchievementCategory.Contracts => "Контракты",
+        AchievementCategory.Main => "Основные",
+        AchievementCategory.Jokes => "Рофлы",
+        AchievementCategory.Hardcore => "314ZD3C",
         AchievementCategory.Trade => "Торговля",
         AchievementCategory.Exploration => "Исследования",
-        AchievementCategory.Survival => "Выживание",
-        AchievementCategory.Cooperation => "Кооперация",
-        AchievementCategory.Station => "Станция",
-        AchievementCategory.Story => "Сюжет",
+        AchievementCategory.Combat => "Бой",
         _ => "Прочее",
     };
 
@@ -65,13 +102,12 @@ public static class AchievementText
     /// <param name="category">Категория достижения.</param>
     public static string CategoryShortName(AchievementCategory category) => category switch
     {
-        AchievementCategory.Contracts => "Смены",
+        AchievementCategory.Main => "Основные",
+        AchievementCategory.Jokes => "Рофлы",
+        AchievementCategory.Hardcore => "314ZD3C",
         AchievementCategory.Trade => "Торговля",
         AchievementCategory.Exploration => "Изучение",
-        AchievementCategory.Survival => "Выживание",
-        AchievementCategory.Cooperation => "Кооп",
-        AchievementCategory.Station => "Станция",
-        AchievementCategory.Story => "Сюжет",
+        AchievementCategory.Combat => "Бой",
         _ => "Прочее",
     };
 
@@ -262,6 +298,31 @@ public static class AchievementText
         return filtered;
     }
 
+    /// <summary>Фильтрует строки доски по группе вкладок; <see langword="null"/> — все категории.</summary>
+    /// <param name="entries">Строки доски в порядке каталога.</param>
+    /// <param name="group">Группа вкладок или <see langword="null"/> для всех.</param>
+    public static IReadOnlyList<HonorBoardEntry> FilterByGroup(
+        IReadOnlyList<HonorBoardEntry> entries,
+        AchievementCategoryGroup? group)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (group is null)
+        {
+            return new List<HonorBoardEntry>(entries);
+        }
+
+        var filtered = new List<HonorBoardEntry>(entries.Count);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (group.Contains(entries[i].Category))
+            {
+                filtered.Add(entries[i]);
+            }
+        }
+
+        return filtered;
+    }
+
     /// <summary>Сколько достижений открыто (всего или в выбранной категории).</summary>
     /// <param name="entries">Строки доски.</param>
     /// <param name="category">Категория или <see langword="null"/> для всех.</param>
@@ -296,6 +357,45 @@ public static class AchievementText
         for (int i = 0; i < entries.Count; i++)
         {
             if (entries[i].Category == category.Value)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Сколько достижений открыто в группе вкладок.</summary>
+    /// <param name="entries">Строки доски.</param>
+    /// <param name="group">Группа вкладок.</param>
+    public static int CountUnlocked(IReadOnlyList<HonorBoardEntry> entries, AchievementCategoryGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(group);
+        int count = 0;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            HonorBoardEntry entry = entries[i];
+            if (entry.IsUnlocked && group.Contains(entry.Category))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Сколько всего достижений в группе вкладок.</summary>
+    /// <param name="entries">Строки доски.</param>
+    /// <param name="group">Группа вкладок.</param>
+    public static int CountTotal(IReadOnlyList<HonorBoardEntry> entries, AchievementCategoryGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(group);
+        int count = 0;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (group.Contains(entries[i].Category))
             {
                 count++;
             }

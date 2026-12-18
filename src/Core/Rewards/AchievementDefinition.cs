@@ -31,7 +31,11 @@ public sealed record AchievementDefinition(
     bool IsOptional = false)
 {
     /// <summary>Учитывается ли достижение в платиновой ачивке «Архитектор».</summary>
-    public bool CountsTowardPlatinum => !IsOptional;
+    /// <remarks>
+    /// Для платины нужны только основные достижения (<see cref="AchievementCategory.Main"/>).
+    /// Необязательные записи, рофлы, хардкор и побочные ветки не требуются.
+    /// </remarks>
+    public bool CountsTowardPlatinum => !IsOptional && Category == AchievementCategory.Main;
 
     /// <summary>
     /// Проверяет корректность структуры достижения (тексты, дубликаты условий, пороги).

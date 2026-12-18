@@ -62,7 +62,7 @@ public partial class AchievementPanel : Control, IUiHandTarget
 
     private HonorBoard _board = new(new List<HonorBoardEntry>(), new List<MemoryRecord>());
     private readonly List<HonorBoardEntry> _visible = new();
-    private readonly List<(AchievementCategory? Category, string Label)> _tabs = new();
+    private readonly List<(AchievementCategoryGroup? Group, string Label)> _tabs = new();
     private int _revision = -1;
     private int _tabIndex;
     private int _selected;
@@ -696,10 +696,10 @@ public partial class AchievementPanel : Control, IUiHandTarget
         }
 
         _tabs.Add((null, "Все"));
-        IReadOnlyList<AchievementCategory> categories = AchievementText.Categories;
-        for (int i = 0; i < categories.Count; i++)
+        IReadOnlyList<AchievementCategoryGroup> groups = AchievementText.Groups;
+        for (int i = 0; i < groups.Count; i++)
         {
-            _tabs.Add((categories[i], AchievementText.CategoryShortName(categories[i])));
+            _tabs.Add((groups[i], groups[i].Name));
         }
     }
 
@@ -741,16 +741,20 @@ public partial class AchievementPanel : Control, IUiHandTarget
             return string.Empty;
         }
 
-        (AchievementCategory? category, string name) = _tabs[tabIndex];
-        int unlocked = AchievementText.CountUnlocked(_board.Entries, category);
-        int total = AchievementText.CountTotal(_board.Entries, category);
+        (AchievementCategoryGroup? group, string name) = _tabs[tabIndex];
+        int unlocked = group is null
+            ? AchievementText.CountUnlocked(_board.Entries)
+            : AchievementText.CountUnlocked(_board.Entries, group);
+        int total = group is null
+            ? AchievementText.CountTotal(_board.Entries)
+            : AchievementText.CountTotal(_board.Entries, group);
         return $"{name} {unlocked}/{total}";
     }
 
     private void RebuildVisible()
     {
-        AchievementCategory? filter = _tabIndex > 0 && _tabIndex < _tabs.Count ? _tabs[_tabIndex].Category : null;
-        IReadOnlyList<HonorBoardEntry> filtered = AchievementText.FilterByCategory(_board.Entries, filter);
+        AchievementCategoryGroup? filter = _tabIndex > 0 && _tabIndex < _tabs.Count ? _tabs[_tabIndex].Group : null;
+        IReadOnlyList<HonorBoardEntry> filtered = AchievementText.FilterByGroup(_board.Entries, filter);
         IReadOnlyList<HonorBoardEntry> sorted = AchievementText.Sort(filtered, AchievementSortMode.Catalog);
         _visible.Clear();
         for (int i = 0; i < sorted.Count; i++)

@@ -84,7 +84,7 @@ public sealed class RewardsSystemTests
 
         RunSummary oneContract = RewardsTestKit.Run(status: RunStatus.QuotaMet, completed: 1, failed: 0);
         RewardsContext oneCtx = RewardsTestKit.Context(run: oneContract, gameSecond: 20);
-        Assert.Empty(system.Evaluate(oneCtx).NewlyUnlocked);
+        Assert.DoesNotContain(system.Evaluate(oneCtx).NewlyUnlocked, d => d.Id == "contract_flawless_run");
         AchievementProgress partial = system.GetProgress("contract_flawless_run", oneCtx);
         Assert.False(partial.IsCompleted);
         Assert.Equal(1, partial.Current);
@@ -158,15 +158,17 @@ public sealed class RewardsSystemTests
         Assert.Equal(JsonIds(r1.NewlyUnlocked), JsonIds(r2.NewlyUnlocked));
         Assert.Equal(first.ToJson(), second.ToJson());
         Assert.Equal(first.MemoryRecords, second.MemoryRecords);
-        Assert.Equal(2, r1.NewRecords.Count);
+        Assert.Equal(4, r1.NewRecords.Count);
 
         RewardsEvaluationResult repeated = first.Evaluate(context);
         Assert.Empty(repeated.NewlyUnlocked);
         Assert.Empty(repeated.NewRecords);
         Assert.Equal(r1.TotalUnlocked, repeated.TotalUnlocked);
-        Assert.Equal(2, first.MemoryRecords.Count);
-        Assert.Equal("record_fifty_jumps", first.MemoryRecords[0].RecordId);
-        Assert.Equal("record_generous_tips", first.MemoryRecords[1].RecordId);
+        Assert.Equal(4, first.MemoryRecords.Count);
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_fifty_jumps");
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_generous_tips");
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_first_tip");
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_jump_13");
         Assert.All(first.MemoryRecords, r => Assert.Equal(75, r.UnlockedAtSecond));
         Assert.Equal(first.ToJson(), second.ToJson());
     }
@@ -479,13 +481,14 @@ public sealed class RewardsSystemTests
         Assert.Contains(result.NewlyUnlocked, d => d.Id == "explore_jumps_50");
         Assert.Contains(result.NewlyUnlocked, d => d.Id == "station_tips_100");
         Assert.Contains(result.NewlyUnlocked, d => d.Id == "story_quiet_signal");
-        Assert.Equal(2, result.NewRecords.Count);
+        Assert.Equal(4, result.NewRecords.Count);
 
         IReadOnlyList<MemoryRecord> records = system.MemoryRecords;
-        Assert.Equal(2, records.Count);
-        Assert.Equal("record_fifty_jumps", records[0].RecordId);
-        Assert.Equal("explore_jumps_50", records[0].AchievementId);
-        Assert.Equal("record_generous_tips", records[1].RecordId);
+        Assert.Equal(4, records.Count);
+        Assert.Contains(records, r => r.RecordId == "record_fifty_jumps" && r.AchievementId == "explore_jumps_50");
+        Assert.Contains(records, r => r.RecordId == "record_generous_tips");
+        Assert.Contains(records, r => r.RecordId == "record_first_tip");
+        Assert.Contains(records, r => r.RecordId == "record_jump_13");
         Assert.All(records, r =>
         {
             Assert.False(string.IsNullOrWhiteSpace(r.Title));
@@ -497,11 +500,12 @@ public sealed class RewardsSystemTests
 
         HonorBoard board = system.BuildHonorBoard(context);
         Assert.Equal(RewardCatalog.Count, board.TotalCount);
-        Assert.Equal(3, board.UnlockedCount);
-        Assert.Equal(1, board.UnlockedByTier(AchievementTier.Bronze));
-        Assert.Equal(1, board.UnlockedByTier(AchievementTier.Silver));
+        Assert.Equal(5, board.UnlockedCount);
+        Assert.Equal(2, board.UnlockedByTier(AchievementTier.Bronze));
+        Assert.Equal(2, board.UnlockedByTier(AchievementTier.Silver));
+        Assert.Equal(0, board.UnlockedByTier(AchievementTier.Gold));
         Assert.Equal(1, board.UnlockedByTier(AchievementTier.Legendary));
-        Assert.Equal(2, board.Records.Count);
+        Assert.Equal(4, board.Records.Count);
 
         HonorBoardEntry jumps = FindEntry(board, "explore_jumps_50");
         Assert.True(jumps.IsUnlocked);
@@ -551,7 +555,9 @@ public sealed class RewardsSystemTests
         Assert.Equal("frame_bronze_shift", first.ActiveFrameId);
         Assert.Equal(10, first.GetUnlockedAtSecond("contract_first"));
         Assert.Equal(20, first.GetUnlockedAtSecond("contract_five"));
-        Assert.Single(first.MemoryRecords);
+        Assert.Equal(2, first.MemoryRecords.Count);
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_generous_tips");
+        Assert.Contains(first.MemoryRecords, r => r.RecordId == "record_first_tip");
 
         string merged = first.ToJson();
         first.Merge(second.CaptureSaveState());

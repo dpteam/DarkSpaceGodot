@@ -102,7 +102,7 @@ public sealed class RewardsPersistenceTests
             "{not json",
             "[]",
             "{\"schemaVersion\":0}",
-            "{\"schemaVersion\":2}",
+            "{\"schemaVersion\":3}",
             "{\"schemaVersion\":1,\"stats\":\"oops\"}",
             "{\"schemaVersion\":\"abc\"}",
         };
