@@ -178,8 +178,10 @@ public partial class SystemFlightView
                 ActionHint = step.ActionHint,
                 Priority = step.Priority,
                 OneShot = false,
-                CooldownSeconds = 0.0,
-                DurationSeconds = 0.0,
+                // Карточка шага больше не висит вечно: 4–6 секунд, затем пауза до повторного
+                // показа. Подробности шага всегда доступны в путеводителе (H/F1) и по F2.
+                CooldownSeconds = HudHintLifetime.ResolveRepeatCooldownSeconds(0.0),
+                DurationSeconds = HudHintLifetime.ResolveVisibleSeconds(profile.QuickTipDurationSeconds),
                 Dismissible = false,
                 GuideArticleId = step.GuideArticleId,
             });
@@ -489,8 +491,12 @@ public partial class SystemFlightView
             ActionHint = actionHint,
             Priority = priority,
             OneShot = oneShot,
-            CooldownSeconds = cooldownSeconds,
-            DurationSeconds = durationSeconds,
+            // Все советы ограничены 4–6 секундами; повторяемые — не чаще кулдауна,
+            // чтобы HUD не превращался в бесконечную ленту подсказок.
+            CooldownSeconds = cooldownSeconds > 0.0
+                ? HudHintLifetime.ResolveRepeatCooldownSeconds(cooldownSeconds)
+                : 0.0,
+            DurationSeconds = HudHintLifetime.ResolveVisibleSeconds(durationSeconds),
             Dismissible = true,
             GuideArticleId = guideArticleId,
         });

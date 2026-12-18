@@ -258,8 +258,7 @@ public partial class RunHudOverlay : Control
         DrawRect(new Rect2(rect.Position.X, rect.Position.Y, 3f, rect.Size.Y), accent);
 
         string line = "РОЗЫСК " + badge.Level.ToString(CultureInfo.InvariantCulture) + "/"
-            + badge.MaxLevel.ToString(CultureInfo.InvariantCulture) + " · "
-            + badge.Title.ToUpperInvariant()
+            + badge.MaxLevel.ToString(CultureInfo.InvariantCulture)
             + (badge.Hidden ? " · СКРЫТ" : string.Empty);
         DrawString(
             font,
@@ -471,58 +470,25 @@ public partial class RunHudOverlay : Control
             return;
         }
 
-        bool docked = snapshot.DockedStation;
-        float h = 54f;
-        DrawPanel(new Rect2(x, y, w, h));
+        // Без контракта постоянная плашка не нужна: в полёте она молчит, а на станции
+        // достаточно одной коротокой строки «где взять контракт». Список клавиш — в H/F1.
+        _feedTop = TrackerZone.Y;
+        if (!snapshot.DockedStation)
+        {
+            return;
+        }
+
+        const float height = 24f;
+        DrawPanel(new Rect2(x, y, w, height));
         DrawString(
             font,
             new Vector2(x + 8f, y + 15f),
-            "КОНТРАКТ НЕ ВЫБРАН",
+            Controls.Format("Контракта нет · {board} — доска на станции"),
             HorizontalAlignment.Left,
             -1f,
             TrackerFont,
             RunUiFormat.TextDim);
-
-        if (docked)
-        {
-            DrawString(
-                font,
-                new Vector2(x + 8f, y + 30f),
-                Controls.Format("{interact} — станция · {board} — доска · {market} — рынок"),
-                HorizontalAlignment.Left,
-                -1f,
-                TrackerFont,
-                RunUiFormat.TextMain);
-            DrawString(
-                font,
-                new Vector2(x + 8f, y + 45f),
-                RunUiFormat.FitSingleLine(font, Controls.Format("{refuel} — заправить (" + RefuelCostLabel(snapshot) + ") · {thrust_forward} — отход"), w - 16f, TrackerSmallFont),
-                HorizontalAlignment.Left,
-                -1f,
-                TrackerSmallFont,
-                RunUiFormat.Cyan);
-        }
-        else
-        {
-            DrawString(
-                font,
-                new Vector2(x + 8f, y + 30f),
-                Controls.Format("Стыкуйтесь со станцией: {dock} → {board} — доска"),
-                HorizontalAlignment.Left,
-                -1f,
-                TrackerSmallFont,
-                RunUiFormat.TextMain);
-            DrawString(
-                font,
-                new Vector2(x + 8f, y + 44f),
-                Controls.Format("{board} — доска · {refuel} — заправка (на станции)"),
-                HorizontalAlignment.Left,
-                -1f,
-                TrackerSmallFont,
-                RunUiFormat.TextDim);
-        }
-
-        _feedTop = y + h + TrackerToFeedGap;
+        _feedTop = y + height + TrackerToFeedGap;
     }
 
     private void DrawMissionTrackerActive(
@@ -626,13 +592,12 @@ public partial class RunHudOverlay : Control
         string footer;
         if (snapshot.DockedStation)
         {
-            footer = $"Награда {offer.RewardCredits} кр · L доска · R заправить ({RefuelCostLabel(snapshot)})";
+            footer = $"Награда {offer.RewardCredits} кр · {Controls.Format("{board}")} — доска";
         }
         else
         {
-            double earnedAfter = snapshot.Run.EarnedCredits + offer.RewardCredits;
-            double remainingAfter = Math.Max(0.0, snapshot.Run.QuotaCredits - earnedAfter);
-            footer = $"+{offer.RewardCredits} кр → {QuickWinUi.Int(earnedAfter)}/{QuickWinUi.Int(snapshot.Run.QuotaCredits)} (ост. {QuickWinUi.Int(remainingAfter)}) · Реп. +{offer.RewardReputation}";
+            // Квота и остаток уже в верхней строке смены: в трекере только награда и репутация.
+            footer = $"+{offer.RewardCredits} кр · Реп. +{offer.RewardReputation}";
         }
 
         DrawString(
@@ -700,7 +665,6 @@ public partial class RunHudOverlay : Control
         bool readyToReport = mission.Status == MissionStatus.ReadyToReport;
         Vector3D targetPosition;
         string targetName;
-        int targetIndex;
         if (readyToReport)
         {
             if (!Model.HasStation)
@@ -712,7 +676,6 @@ public partial class RunHudOverlay : Control
             targetName = Model.Station?.Name is { Length: > 0 } stationName
                 ? stationName
                 : string.IsNullOrEmpty(snapshot.StationName) ? "станция" : snapshot.StationName;
-            targetIndex = WorldSimulation.StationTargetIndex;
         }
         else
         {
@@ -723,7 +686,6 @@ public partial class RunHudOverlay : Control
 
             targetPosition = Model.BodyPosition(offer.TargetBodyIndex, source.SimTime);
             targetName = Model.Body(offer.TargetBodyIndex).Planet.Name;
-            targetIndex = offer.TargetBodyIndex;
         }
 
         Vector3D relative = targetPosition - source.Position;
@@ -765,8 +727,8 @@ public partial class RunHudOverlay : Control
         DrawRect(new Rect2(center.X - 1.5f, center.Y - 1.5f, 3f, 3f), accent);
 
         string title = readyToReport
-            ? $"СДАТЬ: СТАНЦИЯ · {targetName}"
-            : $"ЦЕЛЬ КОНТРАКТА · {targetName}";
+            ? "СДАТЬ: " + targetName
+            : targetName;
         DrawString(
             font,
             new Vector2(x + 38f, y + 15f),
@@ -776,13 +738,11 @@ public partial class RunHudOverlay : Control
             11,
             accent);
 
-        bool targetSelected = snapshot.TargetBodyIndex == targetIndex
-            || (readyToReport && snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex);
-        string navHint = targetSelected || snapshot.AutoNav.Active
-            ? Controls.Format(snapshot.AutoNav.Active ? "{autonav} — отмена" : "{autonav} — автонавигация")
-            : Controls.Format("{target_next} — навести · {autonav} — авто");
-        string line2 =
-            $"{FlightScaleBands.FormatDistanceAu(distanceAu)} · {sector} {bearing.ToString("000", CultureInfo.InvariantCulture)}° · {navHint}";
+        // Курс/дистанция без постоянных подсказок клавиш: когда автопилот включён, об этом
+        // говорит короткая метка «АВТО». Полные клавиши — в путеводителе (H/F1).
+        string line2 = $"{FlightScaleBands.FormatDistanceAu(distanceAu)} · {sector} "
+            + bearing.ToString("000", CultureInfo.InvariantCulture) + "°"
+            + (snapshot.AutoNav.Active ? " · АВТО" : string.Empty);
         DrawString(
             font,
             new Vector2(x + 38f, y + 31f),

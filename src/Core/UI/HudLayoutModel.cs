@@ -95,6 +95,12 @@ public readonly record struct HudRect(float X, float Y, float Width, float Heigh
 /// Нижняя полоса над приборной панелью — один главный контекстный промпт
 /// (<see cref="BottomCenterPrompt"/>) и три непересекающиеся колонки чата/субтитров/заметок.
 /// </para>
+/// <para>
+/// Минимализм: постоянная строка держит только режим и скорость, а розыск, компас, трекер,
+/// онбординг и лента рисуются лишь когда для них есть данные. Все полные списки клавиш и
+/// объяснения живут в «Путеводителе» (H/F1), а краткие подсказки — временные
+/// (<see cref="HudHintLifetime"/>): 4–6 секунд и без повторного показа в той же ситуации.
+/// </para>
 /// </remarks>
 public static class HudLayoutZones
 {
@@ -107,8 +113,12 @@ public static class HudLayoutZones
     /// <summary>Верхняя полоса смены (0..26).</summary>
     public static HudRect TopBar { get; } = new(0f, 0f, 640f, 26f);
 
-    /// <summary>Статус полёта слева под верхней полосой.</summary>
-    public static HudRect LeftStatus { get; } = new(8f, 30f, 172f, 52f);
+    /// <summary>Компактный статус полёта слева под верхней полосой (одна строка: режим и скорость).</summary>
+    public static HudRect LeftStatus { get; } = new(8f, 30f, 172f, 24f);
+
+    /// <summary>Статус автопосадки/взлёта слева: три строки вместо компактной строки полёта.</summary>
+    /// <remarks>Используется только в режиме посадки, когда остальные панели левой колонки скрыты.</remarks>
+    public static HudRect LeftLandingStatus { get; } = new(8f, 30f, 172f, 52f);
 
     /// <summary>Верхний центральный тост достижения.</summary>
     public static HudRect TopToast { get; } = new(184f, 30f, 272f, 46f);
@@ -116,17 +126,17 @@ public static class HudLayoutZones
     /// <summary>Строка цели/сообщения справа под верхней полосой.</summary>
     public static HudRect RightTarget { get; } = new(460f, 30f, 172f, 54f);
 
-    /// <summary>Компактный индикатор розыска в левой колонке.</summary>
-    public static HudRect LeftWanted { get; } = new(8f, 86f, 214f, 26f);
+    /// <summary>Компактный индикатор розыска в левой колонке (только при ненулевом розыске).</summary>
+    public static HudRect LeftWanted { get; } = new(8f, 60f, 176f, 24f);
 
-    /// <summary>Компас цели контракта в левой колонке.</summary>
-    public static HudRect LeftCompass { get; } = new(8f, 116f, 280f, 38f);
+    /// <summary>Компас цели контракта в левой колонке (только при активном контракте).</summary>
+    public static HudRect LeftCompass { get; } = new(8f, 88f, 280f, 38f);
 
     /// <summary>Панель режима скорости/топлива/автонавигации/«Каскадёра».</summary>
-    public static HudRect LeftSystems { get; } = new(8f, 158f, 280f, 88f);
+    public static HudRect LeftSystems { get; } = new(8f, 130f, 280f, 88f);
 
-    /// <summary>Компактная карточка онбординга «Что дальше?» в полёте.</summary>
-    public static HudRect LeftOnboarding { get; } = new(8f, 250f, 280f, 46f);
+    /// <summary>Компактная карточка онбординга «Что дальше?» в полёте (показывается кратко).</summary>
+    public static HudRect LeftOnboarding { get; } = new(8f, 222f, 280f, 48f);
 
     /// <summary>Трекер активного контракта в правой колонке.</summary>
     public static HudRect RightTracker { get; } = new(326f, 86f, 306f, 80f);
@@ -230,6 +240,10 @@ public static class HudLayoutZones
     public static HudRect StationLaunchCard { get; } = new(150f, 380f, 340f, 58f);
 
     /// <summary>Все зарезервированные зоны полёта (для проверки непересечения).</summary>
+    /// <remarks>
+    /// <see cref="LeftLandingStatus"/> сюда не входит: это режим-исключающая зона посадки,
+    /// а не постоянная зона обычного полёта (в посадке остальные панели левой колонки скрыты).
+    /// </remarks>
     public static IReadOnlyList<HudRect> AllFlight { get; } = new[]
     {
         TopBar, LeftStatus, TopToast, RightTarget, LeftWanted, LeftCompass, LeftSystems,
