@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.Language;
@@ -279,6 +280,61 @@ public class TtsSubtitleFormatterTests
         TtsSubtitle subtitle = TtsSubtitleFormatter.Format("суперкалифраджилистикэкспиалидоция", 10, 2);
         Assert.True(subtitle.HasText);
         Assert.All(subtitle.Lines, line => Assert.True(line.Length <= 10));
+    }
+
+    [Fact]
+    public void Format_KeepsTextWhenSingleLineCannotFitWord()
+    {
+        // Регрессия: при maxLines = 1 слово длиннее строки выбрасывалось целиком,
+        // и субтитр исчезал без признака усечения.
+        TtsSubtitle subtitle = TtsSubtitleFormatter.Format("абракадабра", 8, 1);
+        Assert.True(subtitle.Truncated);
+        Assert.Single(subtitle.Lines);
+        Assert.Equal("абракад…", subtitle.Lines[0]);
+    }
+
+    [Fact]
+    public void Format_CountsRunesAndNeverSplitsSurrogatePairs()
+    {
+        string rockets = string.Concat(Enumerable.Repeat("🚀", 5));
+        TtsSubtitle single = TtsSubtitleFormatter.Format(rockets, 8, 2);
+        Assert.False(single.Truncated);
+        Assert.Equal(rockets, single.Lines[0]);
+
+        string longRockets = string.Concat(Enumerable.Repeat("🚀", 12));
+        TtsSubtitle split = TtsSubtitleFormatter.Format(longRockets, 8, 2);
+        Assert.Equal(2, split.Lines.Length);
+        Assert.Equal(string.Concat(Enumerable.Repeat("🚀", 8)), split.Lines[0]);
+        Assert.Equal(string.Concat(Enumerable.Repeat("🚀", 4)), split.Lines[1]);
+        Assert.All(split.Lines, line => Assert.DoesNotContain(line, "\uFFFD"));
+        Assert.All(split.Lines, line =>
+        {
+            for (int i = 0; i < line.Length; i++)
+            {
+                if (char.IsHighSurrogate(line[i]))
+                {
+                    Assert.True(i + 1 < line.Length && char.IsLowSurrogate(line[i + 1]), "Пара суррогатов разрезана.");
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void Format_TruncatesEmojiLineWithoutBrokenSurrogate()
+    {
+        string rockets = string.Concat(Enumerable.Repeat("🚀", 12));
+        TtsSubtitle subtitle = TtsSubtitleFormatter.Format(rockets, 8, 1);
+        Assert.True(subtitle.Truncated);
+        Assert.Single(subtitle.Lines);
+        Assert.EndsWith("…", subtitle.Lines[0]);
+        for (int i = 0; i < subtitle.Lines[0].Length; i++)
+        {
+            char symbol = subtitle.Lines[0][i];
+            if (char.IsHighSurrogate(symbol))
+            {
+                Assert.True(i + 1 < subtitle.Lines[0].Length && char.IsLowSurrogate(subtitle.Lines[0][i + 1]));
+            }
+        }
     }
 }
 

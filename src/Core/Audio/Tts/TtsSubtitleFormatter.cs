@@ -24,6 +24,8 @@ public sealed record TtsSubtitle(string[] Lines, bool Truncated)
 /// Формат не зависит от шрифта и языка: ширина строки задаётся числом символов, поэтому
 /// unit-тесты проверяют ровно тот текст, который увидит игрок. Переводы строк исходного
 /// сообщения схлопываются в пробел — субтитр всегда занимает фиксированную полосу внизу.
+/// Длина считается в Unicode-скалярах, а не в UTF-16 code units: суррогатная пара (эмодзи)
+/// — один символ, и жёсткая резка никогда не разрывает её на половинки.
 /// </remarks>
 public static class TtsSubtitleFormatter
 {
@@ -54,6 +56,7 @@ public static class TtsSubtitleFormatter
 
         var lines = new List<string>(height);
         var current = new StringBuilder(width);
+        int currentLength = 0;
         bool truncated = false;
         int index = 0;
         while (index < normalized.Length)
@@ -67,10 +70,12 @@ public static class TtsSubtitleFormatter
                 continue;
             }
 
-            if (current.Length > 0 && current.Length + 1 + word.Length > width)
+            int wordLength = CountRunes(word);
+            if (currentLength > 0 && currentLength + 1 + wordLength > width)
             {
                 lines.Add(current.ToString());
                 current.Clear();
+                currentLength = 0;
                 if (lines.Count == height)
                 {
                     truncated = true;
@@ -78,12 +83,13 @@ public static class TtsSubtitleFormatter
                 }
             }
 
-            if (word.Length > width)
+            if (wordLength > width)
             {
-                if (current.Length > 0)
+                if (currentLength > 0)
                 {
                     lines.Add(current.ToString());
                     current.Clear();
+                    currentLength = 0;
                     if (lines.Count == height)
                     {
                         truncated = true;
@@ -92,19 +98,22 @@ public static class TtsSubtitleFormatter
                 }
 
                 int offset = 0;
-                while (offset < word.Length)
+                while (offset < wordLength)
                 {
-                    int take = Math.Min(width, word.Length - offset);
-                    bool last = offset + take >= word.Length;
+                    int take = Math.Min(width, wordLength - offset);
+                    bool last = offset + take >= wordLength;
                     if (!last && lines.Count == height - 1)
                     {
+                        // Последняя доступная строка: оставляем место под многоточие вместо
+                        // того, чтобы выбросить текст целиком (старое поведение для maxLines = 1).
+                        lines.Add(SubstringRunes(word, offset, Math.Max(1, take - 1)));
                         truncated = true;
                         break;
                     }
 
-                    lines.Add(word.Substring(offset, take));
+                    lines.Add(SubstringRunes(word, offset, take));
                     offset += take;
-                    if (offset < word.Length && lines.Count == height)
+                    if (offset < wordLength && lines.Count == height)
                     {
                         truncated = true;
                         break;
@@ -119,15 +128,17 @@ public static class TtsSubtitleFormatter
                 continue;
             }
 
-            if (current.Length > 0)
+            if (currentLength > 0)
             {
                 current.Append(' ');
+                currentLength++;
             }
 
             current.Append(word);
+            currentLength += wordLength;
         }
 
-        if (!truncated && current.Length > 0)
+        if (!truncated && currentLength > 0)
         {
             if (lines.Count < height)
             {
@@ -186,11 +197,64 @@ public static class TtsSubtitleFormatter
     private static string TrimToEllipsis(string line, int width)
     {
         string trimmed = line.TrimEnd();
-        if (trimmed.Length >= width)
+        int length = CountRunes(trimmed);
+        if (length >= width)
         {
-            return trimmed.Substring(0, Math.Max(0, width - 1)) + Ellipsis;
+            return SubstringRunes(trimmed, 0, Math.Max(0, width - 1)) + Ellipsis;
         }
 
         return trimmed + Ellipsis;
+    }
+
+    /// <summary>Число Unicode-скаляров в строке (суррогатная пара считается за один символ).</summary>
+    private static int CountRunes(string text)
+    {
+        int count = 0;
+        foreach (Rune _ in text.EnumerateRunes())
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Возвращает подстроку по номеру и количеству Unicode-скаляров: суррогатная пара
+    /// никогда не разрезается, даже если граница попадает на её середину.
+    /// </summary>
+    private static string SubstringRunes(string text, int startRune, int count)
+    {
+        if (count <= 0)
+        {
+            return string.Empty;
+        }
+
+        int start = -1;
+        int end = text.Length;
+        int runeIndex = 0;
+        int position = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (runeIndex == startRune)
+            {
+                start = position;
+            }
+
+            if (runeIndex == startRune + count)
+            {
+                end = position;
+                break;
+            }
+
+            position += rune.Utf16SequenceLength;
+            runeIndex++;
+        }
+
+        if (start < 0)
+        {
+            return string.Empty;
+        }
+
+        return text.Substring(start, end - start);
     }
 }
