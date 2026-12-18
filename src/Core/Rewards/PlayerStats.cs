@@ -412,7 +412,7 @@ public sealed class PlayerStats
         GuideArticlesRead = AddCounter(GuideArticlesRead, SanitizeInt(run.GuideArticlesRead));
         StoryMilestones = AddCounter(StoryMilestones, SanitizeInt(run.StoryMilestones));
         QuietSignalsFound = AddCounter(QuietSignalsFound, SanitizeInt(run.QuietSignalsFound));
-        TotalReputationDelta = ClampSigned(TotalReputationDelta + (long)run.ReputationDelta);
+        TotalReputationDelta = AddSigned(TotalReputationDelta, run.ReputationDelta);
     }
 
     /// <summary>
@@ -535,6 +535,30 @@ public sealed class PlayerStats
 
         long room = MaxCounter - ClampCounter(current);
         return room <= delta ? MaxCounter : current + delta;
+    }
+
+    /// <summary>
+    /// Прибавляет знаковое значение с насыщением на границах <c>[-MaxCounter, MaxCounter]</c>
+    /// без переполнения <see cref="long"/>.
+    /// </summary>
+    /// <param name="current">Текущее значение (вне диапазона зажимается).</param>
+    /// <param name="delta">Приращение (может быть любым, включая <see cref="long.MaxValue"/>).</param>
+    internal static long AddSigned(long current, long delta)
+    {
+        long safeCurrent = ClampSigned(current);
+        if (delta > 0)
+        {
+            // MaxCounter - delta не переполняется: delta <= long.MaxValue, а MaxCounter мало.
+            return safeCurrent > MaxCounter - delta ? MaxCounter : safeCurrent + delta;
+        }
+
+        if (delta < 0)
+        {
+            // -MaxCounter - safeCurrent лежит в [-2*MaxCounter, 0], поэтому сравнение безопасно.
+            return delta < -MaxCounter - safeCurrent ? -MaxCounter : safeCurrent + delta;
+        }
+
+        return safeCurrent;
     }
 
     private bool HasAnyNonZero()

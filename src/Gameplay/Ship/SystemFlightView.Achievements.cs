@@ -63,11 +63,9 @@ public partial class SystemFlightView
 
         long second = Achievements.GameSecond(LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0);
         bool planet = instance.Kind == CuriosityKind.PlanetAnomaly;
-        Achievements.Apply(svc =>
-        {
-            RewardsEvaluationResult result = svc.RecordCuriosityDiscovered(1, second);
-            return planet ? svc.RecordPlanetDiscovered(1, second) : result;
-        });
+        // Оба счётчика (диковинка и планета-аномалия) обновляются одним вызовом, чтобы новые
+        // разблокировки, тосты и немедленное сохранение не терялись при второй мутации.
+        Achievements.Apply(svc => svc.RecordCuriosityDiscovery(planet, 1, second));
         RecordRankCuriosity(planet, second);
     }
 

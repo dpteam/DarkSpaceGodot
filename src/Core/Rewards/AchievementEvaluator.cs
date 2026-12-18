@@ -157,6 +157,13 @@ public static class AchievementEvaluator
             current = target;
         }
 
+        if (!satisfied && current >= target)
+        {
+            // Дополнительные условия (AtMost/Equal) не выполнены: нельзя показывать цель
+            // достигнутой только по основному счётчику — прогресс не должен быть 100%.
+            current = target > 1 ? target - 1 : 0;
+        }
+
         double ratio = satisfied ? 1.0 : (target > 0 ? (double)current / target : 0.0);
         if (ratio < 0.0)
         {
