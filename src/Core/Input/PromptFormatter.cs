@@ -521,11 +521,11 @@ public static class PromptFormatter
         // и в краткой помощи по F2 (там же эмоции V и профиль помощи).
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [E] — действие · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
+            return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
         }
 
         return Format(
-            "{move_forward} идти · {interact} действие · {map} карта станции · {guide} путеводитель · {pause} пауза",
+            "{move_forward} идти · {interact} действие · {chat} чат · {map} карта станции · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
     }

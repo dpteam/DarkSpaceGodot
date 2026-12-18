@@ -45,7 +45,7 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// <see cref="Dispose"/> безопасен.
 /// </para>
 /// </remarks>
-public sealed class StationHubController
+public sealed partial class StationHubController
 {
     /// <summary>Слой CanvasLayer для панелей UI хаба (выше HUD хаба E1 = 10).</summary>
     public const int UiCanvasLayer = 20;
@@ -298,6 +298,8 @@ public sealed class StationHubController
         _onboarding = new HubOnboardingCompanion { Name = "HubOnboarding" };
         hub.AddChild(_onboarding);
         _onboarding.Attach(hub, OnboardingCanvasLayer);
+
+        SetupHubChat();
 
         Refresh(force: true);
         ApplyLivingStationToHub();
@@ -643,6 +645,7 @@ public sealed class StationHubController
             _megaMap.Close();
         }
 
+        CloseHubChatForTeardown();
         _disposed = true;
         _megaMap.HandleShortcut = false;
         _hub.NpcInteracted -= OnNpcInteracted;
@@ -1031,6 +1034,8 @@ public sealed class StationHubController
 
     private void OnBoardingRequested()
     {
+        // Чат закрывается молча: сцена старта уже забирает управление и прячет плашки.
+        CloseHubChatForTeardown();
         // Во время сцены старта корабля информационная плашка хаба не нужна (E1 показывает карточку рейса).
         _lifeOverlay.HideOverlay();
         _info.Visible = false;

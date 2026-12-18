@@ -211,6 +211,9 @@ public static class HudLayoutZones
     /// <summary>Плашка «Пока вас не было» слева внизу.</summary>
     public static HudRect StationLife { get; } = new(8f, 316f, 392f, 62f);
 
+    /// <summary>Компактный чат станции справа внизу (закрытая панель: канал, 2 строки, счётчик).</summary>
+    public static HudRect StationChat { get; } = new(408f, 316f, 224f, 62f);
+
     /// <summary>Полоса удержания выхода в меню.</summary>
     public static HudRect StationHold { get; } = new(200f, 382f, 240f, 20f);
 
@@ -243,7 +246,7 @@ public static class HudLayoutZones
     public static IReadOnlyList<HudRect> AllStation { get; } = new[]
     {
         StationTopBar, StationHint, StationOnboarding, StationInfo, StationBanner,
-        StationLife, StationHold, StationPrompt, StationBottomHint,
+        StationLife, StationChat, StationHold, StationPrompt, StationBottomHint,
     };
 }
 

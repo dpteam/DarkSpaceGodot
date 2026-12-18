@@ -79,6 +79,7 @@ public partial class MultiplayerLobbyPanel : Control
         MouseFilter = MouseFilterEnum.Stop;
         ProcessMode = ProcessModeEnum.Always;
         BuildUi();
+        SetupLobbyChat();
         Visible = false;
 
         NetSession? session = NetSession.Instance;
@@ -115,6 +116,7 @@ public partial class MultiplayerLobbyPanel : Control
         _readyButton.Disabled = false;
         _freeAccessToggle.Disabled = false;
         _open = true;
+        NotifyLobbyChatOpened();
         UiPortalTransition.Run(this, () =>
         {
             if (!_open)
@@ -140,6 +142,13 @@ public partial class MultiplayerLobbyPanel : Control
     public override void _Process(double delta)
     {
         if (!Visible)
+        {
+            _touch.Reset();
+            return;
+        }
+
+        // Пока открыт чат, лобби не должно реагировать на удержания/жесты под панелью.
+        if (_chat is { IsOpen: true })
         {
             _touch.Reset();
             return;
@@ -172,6 +181,12 @@ public partial class MultiplayerLobbyPanel : Control
     public override void _Input(InputEvent @event)
     {
         if (!_open || !Visible)
+        {
+            return;
+        }
+
+        // Открытый чат забирает клавиши/клики: роли, готовность и выход ждут Esc после чата.
+        if (_chat is { IsOpen: true })
         {
             return;
         }
@@ -410,6 +425,7 @@ public partial class MultiplayerLobbyPanel : Control
         }
 
         _lastError = message;
+        _chat?.AbandonChat();
         _errorLabel.Text = message + " Нажмите Esc или «Выйти», чтобы вернуться в меню.";
         _startButton.Disabled = true;
         _readyButton.Disabled = true;
@@ -846,6 +862,7 @@ public partial class MultiplayerLobbyPanel : Control
     /// </summary>
     public void HideForGameStart()
     {
+        _chat?.AbandonChat();
         _open = false;
         _leaving = true;
         Visible = false;
@@ -861,6 +878,7 @@ public partial class MultiplayerLobbyPanel : Control
 
         _open = false;
         _leaving = true;
+        _chat?.AbandonChat();
         string? error = _lastError.Length > 0 ? _lastError : null;
         UiPortalTransition.ReleaseFocusInside(this);
         NetSession.Instance?.Leave();
