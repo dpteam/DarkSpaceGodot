@@ -188,6 +188,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $godot = $env:GODOT
+          # Clean staging: a reused workspace must not feed an old export or an old
+          # archive into the package ("zip in zip").
+          foreach ($stale in @('build', 'artifacts')) {
+            if (Test-Path $stale) { Remove-Item $stale -Recurse -Force }
+          }
           New-Item -ItemType Directory -Force -Path 'build/windows' | Out-Null
           & $godot --headless --path . --import --quit
           if ($LASTEXITCODE -ne 0) { throw "Godot import failed with exit code $LASTEXITCODE" }
@@ -219,8 +224,41 @@ jobs:
           # process working directory, not the PowerShell location.
           $outDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          Compress-Archive -Path 'build/windows/*' -DestinationPath (Join-Path $outDir 'DarkSpace-client-windows-x64.zip') -Force
-          Compress-Archive -Path 'build/servers/*' -DestinationPath (Join-Path $outDir 'DarkSpace-servers-win-x64.zip') -Force
+          # Same builder/verifier as the local tools/package-build.ps1.
+          . (Join-Path $env:GITHUB_WORKSPACE 'tools/package-archive.ps1')
+
+          $clientZip = Join-Path $outDir 'DarkSpace-client-windows-x64.zip'
+          $serversZip = Join-Path $outDir 'DarkSpace-servers-win-x64.zip'
+
+          # Flat archives: exported game files (client) and published servers
+          # (servers) sit at the archive root. The helper fails the build on a
+          # nested .zip or on dist/servers/build leftovers in the staging tree
+          # instead of shipping another archive inside the release zip.
+          $clientArchive = New-DarkSpaceArchive -SourceDirectory 'build/windows' -DestinationPath $clientZip `
+            -ForbiddenRootNames @('dist', 'artifacts', 'build', 'servers', 'windows', '.git') `
+            -RequiredEntries @('DarkSpace.exe', 'README.txt') -Label 'client'
+          Write-DarkSpaceArchiveSummary -Archive $clientArchive -Label 'client'
+          $serversArchive = New-DarkSpaceArchive -SourceDirectory 'build/servers' -DestinationPath $serversZip `
+            -ForbiddenRootNames @('dist', 'artifacts', 'build', 'windows', '.git') `
+            -RequiredEntries @('DarkSpace.Servers.exe', 'README.md') -Label 'servers'
+          Write-DarkSpaceArchiveSummary -Archive $serversArchive -Label 'servers'
+
+          # The two payloads stay separate: no servers files in the client zip and
+          # no client export in the servers zip.
+          if (@($clientArchive.Entries | Where-Object { $_ -like 'DarkSpace.Servers*' }).Count -gt 0) {
+            throw 'Client zip contains the servers payload.'
+          }
+          if (@($serversArchive.Entries | Where-Object { ($_ -eq 'DarkSpace.exe') -or ($_ -like 'data_DarkSpace_*') }).Count -gt 0) {
+            throw 'Servers zip contains the client export.'
+          }
+
+          # Only these two archives are release assets; a stray zip in artifacts/
+          # would otherwise land in SHA256SUMS.txt and break `sha256sum -c`.
+          $expectedZips = @($clientZip, $serversZip)
+          $extraZips = @(Get-ChildItem -LiteralPath $outDir -Filter '*.zip' -File | Where-Object { $expectedZips -notcontains $_.FullName })
+          if ($extraZips.Count -gt 0) {
+            throw ("Unexpected archives in artifacts/: " + (($extraZips | ForEach-Object { $_.Name }) -join ', '))
+          }
 
           $version = 'dev'
           $versionFile = 'src/Core/Versioning/GameVersion.cs'
@@ -231,9 +269,9 @@ jobs:
           $commit = (git rev-parse HEAD).Trim()
 
           $hashLines = @()
-          foreach ($zip in Get-ChildItem $outDir -Filter '*.zip') {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $zip.FullName).Hash.ToLowerInvariant()
-            $hashLines += "$hash  $($zip.Name)"
+          foreach ($zipPath in $expectedZips) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+            $hashLines += "$hash  $(Split-Path -Leaf $zipPath)"
           }
           # LF line endings so `sha256sum -c` accepts the file.
           [System.IO.File]::WriteAllText(
@@ -291,6 +329,18 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      # `gh release view/create/edit/upload/delete-asset` resolves the repository
+      # through the local git remote, so this job must own a real checkout: without
+      # .git every gh release call dies with
+      # "failed to run git: fatal: not a git repository".
+      # fetch-depth 0 keeps tags/history available for any git-backed gh lookup;
+      # persist-credentials stays off because publishing only uses GH_TOKEN.
+      - name: Checkout (gh needs a git repository)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download packaged artifacts
         uses: actions/download-artifact@v4
         with:
@@ -308,10 +358,50 @@ jobs:
           done
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
+          # Release archives must be flat: game files at the archive root, no nested
+          # archive, no dist/servers/build leftovers, client and servers separate.
+          python3 - <<'PY'
+          import sys
+          import zipfile
+
+          def entries(path):
+              with zipfile.ZipFile(path) as archive:
+                  return [name.replace('\\', '/') for name in archive.namelist() if not name.endswith('/')]
+
+          client = entries('dist/DarkSpace-client-windows-x64.zip')
+          servers = entries('dist/DarkSpace-servers-win-x64.zip')
+          errors = []
+          nested_ext = ('.zip', '.7z', '.rar', '.tar', '.gz', '.tgz')
+          for label, names in (('client', client), ('servers', servers)):
+              nested = [n for n in names if n.lower().endswith(nested_ext)]
+              if nested:
+                  errors.append(f'{label}: nested archive(s): {", ".join(nested)}')
+              for root in ('dist', 'artifacts', 'build', 'windows', 'servers'):
+                  if any(n == root or n.startswith(root + '/') for n in names):
+                      errors.append(f'{label}: stale top-level entry: {root}/')
+          if 'DarkSpace.exe' not in client:
+              errors.append('client: missing DarkSpace.exe at the archive root')
+          if any(n.startswith('servers/') or n == 'DarkSpace.Servers.exe' for n in client):
+              errors.append('client: contains the servers payload')
+          if 'DarkSpace.Servers.exe' not in servers:
+              errors.append('servers: missing DarkSpace.Servers.exe')
+          if any(n == 'DarkSpace.exe' or n.startswith('data_DarkSpace_') for n in servers):
+              errors.append('servers: contains the client export')
+          print('client root:', sorted({n.split('/')[0] for n in client}))
+          print('servers root:', sorted({n.split('/')[0] for n in servers}))
+          if errors:
+              for message in errors:
+                  print(f'::error::{message}')
+              sys.exit(1)
+          PY
+
       - name: Create or update release and attach assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Belt and braces for the checkout above: gh then resolves the repository
+          # from GH_REPO instead of shelling out to git for the remote URL.
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           RELEASE_TITLE: ${{ needs.plan.outputs.title }}
           RELEASE_IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
