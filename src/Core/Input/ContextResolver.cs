@@ -116,7 +116,7 @@ public sealed class ContextResolver
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.UiRecaptureMouse
                         or InputAction.EmoteWheel or InputAction.OnboardingHelp or InputAction.MapToggle
-                        or InputAction.SurfaceView or InputAction.PhotoMode;
+or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.QuestJournal;
 
             case InputContext.StationLaunch:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;
@@ -126,6 +126,7 @@ public sealed class ContextResolver
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
                         or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior or InputAction.Inventory
+                        or InputAction.QuestJournal
                         or InputAction.QuickSave or InputAction.QuickLoad or InputAction.OnboardingHelp;
 
             case InputContext.ShipInterior:
@@ -174,7 +175,7 @@ public sealed class ContextResolver
         }
 
         return IsUiNavigation(action) || action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause
-            or InputAction.UiInteract or InputAction.MissionAbandon or InputAction.MarketBuy or InputAction.MarketSell
+            or InputAction.UiInteract or InputAction.QuestJournal or InputAction.MissionAbandon or InputAction.MarketBuy or InputAction.MarketSell
             or InputAction.DialogueChoice1 or InputAction.DialogueChoice2 or InputAction.DialogueChoice3
             or InputAction.DialogueChoice4 or InputAction.ComputerLoad1 or InputAction.ComputerLoad2
             or InputAction.ComputerLoad3 or InputAction.ComputerLoad4 or InputAction.ComputerRun

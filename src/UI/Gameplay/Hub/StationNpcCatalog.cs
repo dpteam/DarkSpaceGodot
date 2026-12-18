@@ -74,6 +74,9 @@ public enum StationNpcAction
 
     /// <summary>Открыть панель заказа буфета «здесь или с собой» (<c>BuffetOrderPanel</c>).</summary>
     BarOrder,
+
+    /// <summary>Открыть панель личного поручения NPC (<c>PersonalQuestOfferPanel</c>).</summary>
+    PersonalQuest,
 }
 
 /// <summary>
@@ -530,6 +533,52 @@ public sealed class StationNpcCatalog
             }
 
             nodes.Add(new StationDialogueNode(node.Id, lines, node.Choices));
+        }
+
+        return CloneWithNodes(npc, nodes);
+    }
+
+    /// <summary>
+    /// Добавляет в корневой узел диалога выбор «Есть поручение?» (<see cref="StationNpcAction.PersonalQuest"/>).
+    /// Если у узла уже нет места (<see cref="MaxChoices"/>) или выбор уже добавлен — возвращает NPC как есть.
+    /// </summary>
+    /// <param name="npc">NPC из каталога (с памятью/слухами или без).</param>
+    /// <param name="choiceText">Подпись выбора (по умолчанию «Есть поручение?»).</param>
+    /// <returns>Копия NPC с дополнительным выбором или исходный NPC.</returns>
+    public static StationNpc WithPersonalQuestChoice(StationNpc npc, string? choiceText = null)
+    {
+        ArgumentNullException.ThrowIfNull(npc);
+        StationDialogueNode? root = npc.RootNode;
+        if (root is null || root.Choices.Count >= MaxChoices)
+        {
+            return npc;
+        }
+
+        for (int i = 0; i < root.Choices.Count; i++)
+        {
+            if (root.Choices[i].Action == StationNpcAction.PersonalQuest)
+            {
+                return npc;
+            }
+        }
+
+        string text = string.IsNullOrWhiteSpace(choiceText) ? "Есть поручение?" : choiceText;
+        if (text.Length > MaxChoiceTextLength)
+        {
+            text = text[..MaxChoiceTextLength];
+        }
+
+        var choices = new List<StationDialogueChoice>(root.Choices.Count + 1);
+        choices.AddRange(root.Choices);
+        choices.Add(new StationDialogueChoice("quest.personal", text, null, StationNpcAction.PersonalQuest));
+
+        var nodes = new List<StationDialogueNode>(npc.Nodes.Count);
+        for (int i = 0; i < npc.Nodes.Count; i++)
+        {
+            StationDialogueNode node = npc.Nodes[i];
+            nodes.Add(string.Equals(node.Id, npc.RootNodeId, StringComparison.Ordinal)
+                ? new StationDialogueNode(node.Id, node.Lines, choices)
+                : node);
         }
 
         return CloneWithNodes(npc, nodes);

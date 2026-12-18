@@ -108,8 +108,11 @@ public enum InputAction
     /// <summary>Личный рюкзак, склад корабля и изготовление предметов.</summary>
     Inventory,
 
-    /// <summary>Дневник пилота: летопись, ручные заметки, поиск и сводка смены.</summary>
+/// <summary>Дневник пилота: летопись, ручные заметки, поиск и сводка смены.</summary>
     Diary,
+
+    /// <summary>Журнал заданий (открыть/закрыть) в хабе станции и в полёте.</summary>
+    QuestJournal,
 
     /// <summary>Переключение вида от первого/третьего лица в прогулке по поверхности.</summary>
     SurfaceView,
@@ -206,7 +209,8 @@ public static class InputActionNames
         InputAction.QuickLoad => "quick_load",
         InputAction.ShipInterior => "ship_interior",
         InputAction.Inventory => "inventory",
-        InputAction.Diary => "diary",
+InputAction.Diary => "diary",
+        InputAction.QuestJournal => "quest_journal",
         InputAction.SurfaceView => "surface_view",
         InputAction.SurfaceSneak => "surface_sneak",
         InputAction.SurfaceHeadBob => "surface_head_bob",

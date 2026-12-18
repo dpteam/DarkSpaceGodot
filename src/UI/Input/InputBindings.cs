@@ -224,6 +224,7 @@ public static class InputBindings
         KeyId.I => Godot.Key.I,
         KeyId.U => Godot.Key.U,
         KeyId.F2 => Godot.Key.F2,
+        KeyId.F3 => Godot.Key.F3,
         _ => Godot.Key.None,
     };
 }

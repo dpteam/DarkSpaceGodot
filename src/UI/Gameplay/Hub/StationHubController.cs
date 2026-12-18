@@ -350,6 +350,8 @@ public sealed partial class StationHubController
         SetupHubChat();
         SetupCurrencyExchange();
 
+        SetupQuests();
+
         Refresh(force: true);
         ApplyLivingStationToHub();
         Log.Info(
@@ -705,11 +707,12 @@ public sealed partial class StationHubController
         }
 
         CloseHubChatForTeardown();
-        if (_diaryHost is { IsOpen: true })
+if (_diaryHost is { IsOpen: true })
         {
             _diaryHost.Close();
         }
 
+        DisposeQuests();
         _disposed = true;
         _megaMap.HandleShortcut = false;
         _hub.DiaryRequested -= OnDiaryRequested;
@@ -1320,6 +1323,8 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
             personalized = StationNpcCatalog.WithLivingStationRumors(personalized, _livingStation.BartenderRumors);
         }
 
+        personalized = ApplyQuestDialogue(personalized);
+
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
         _lifeOverlay.HideOverlay();
@@ -1580,6 +1585,29 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
                 OpenBuffet();
                 break;
 
+            case StationNpcAction.PersonalQuest:
+                StationNpc? questNpc = _dialogue.CurrentNpc;
+                _switchingToQuestOffer = true;
+                _dialogue.Close();
+                _switchingToQuestOffer = false;
+                if (questNpc is not null)
+                {
+                    OpenPersonalQuestOffer(questNpc);
+                }
+
+                if (!_questOfferActive)
+                {
+                    // Панель не открылась — возвращаем управление хабу, чтобы не остаться в модалке.
+                    Controls.Pop(InputContext.StationModal);
+                    if (_hub.IsPlaying)
+                    {
+                        _hub.SetInputBlocked(false);
+                        _info.Visible = true;
+                    }
+                }
+
+                break;
+
             case StationNpcAction.Close:
                 AudioDirector.PlayUi(UiCue.Back, -3f);
                 break;
@@ -1592,7 +1620,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
 
     private void OnDialogueClosed()
     {
-        if (_disposed || _switchingToBoard || _switchingToBuffet)
+        if (_disposed || _switchingToBoard || _switchingToBuffet || _switchingToQuestOffer)
         {
             return;
         }

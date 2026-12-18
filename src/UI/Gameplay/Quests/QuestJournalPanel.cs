@@ -336,6 +336,7 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
         {
             case InputAction.UiBack:
             case InputAction.UiPause:
+            case InputAction.QuestJournal:
                 Close();
                 return;
             case InputAction.UiUp:
@@ -371,6 +372,7 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
         switch (key)
         {
             case Key.Escape:
+            case Key.F3:
                 Close();
                 return;
             case Key.Up:
@@ -496,7 +498,8 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
             return;
         }
 
-        if (Controls.PressedOnce(InputAction.UiBack))
+        if (Controls.PressedOnce(InputAction.UiBack)
+            || (Engine.GetProcessFrames() != _openedFrame && Controls.PressedOnce(InputAction.QuestJournal)))
         {
             Close();
             return;
@@ -628,7 +631,7 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
         if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
         {
             Key key = ResolveKey(keyEvent);
-            if (key is Key.T or Key.R or Key.X or Key.Delete or Key.Key1 or Key.Key2 or Key.Key3 or Key.Key4 or Key.Kp1 or Key.Kp2 or Key.Kp3 or Key.Kp4)
+            if (key is Key.F3 or Key.T or Key.R or Key.X or Key.Delete or Key.Key1 or Key.Key2 or Key.Key3 or Key.Key4 or Key.Kp1 or Key.Kp2 or Key.Kp3 or Key.Kp4)
             {
                 HandleKey(key);
             }
