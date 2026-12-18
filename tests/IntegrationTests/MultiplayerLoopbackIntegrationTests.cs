@@ -180,6 +180,55 @@ public sealed class MultiplayerLoopbackIntegrationTests
     }
 
     [Fact]
+    public void Server_UndocksFromStation_AndDocksAgain()
+    {
+        GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(WorldSeed, 0);
+        int stationSystemIndex = -1;
+        StarSystemModel? stationModel = null;
+        for (int systemIndex = 0; systemIndex < galaxy.StarCount && stationModel is null; systemIndex++)
+        {
+            StarSystemModel model = StarSystemModel.Create(galaxy, systemIndex);
+            if (model.HasStation)
+            {
+                stationSystemIndex = systemIndex;
+                stationModel = model;
+            }
+        }
+
+        Assert.NotNull(stationModel);
+        var server = new GameServer(WorldSeed);
+        server.SetCurrentSystem(0, stationSystemIndex);
+        server.InitializeShip(stationModel!.StationPosition(server.CurrentSnapshot.SimTime), Vector3D.Zero);
+        LoopbackTransport.CreatePair(out LoopbackTransport clientTransport, out LoopbackTransport serverTransport);
+        var client = new GameClient(clientTransport);
+        server.AddConnection(1, serverTransport);
+
+        client.Send(new DockStationCommand(1, 0));
+        server.Step(Dt);
+        Assert.True(client.Latest!.DockedStation);
+
+        // Старт из дока (посадка на корабль в хабе) идёт обычной командой через сетевой кодек.
+        client.Send(new UndockStationCommand(1, 1));
+        server.Step(Dt);
+        Assert.NotNull(client.Latest);
+        Assert.False(client.Latest!.DockedStation, "После отстыковки по сети корабль не должен считаться пристыкованным.");
+        Assert.Contains(client.Latest.Notices, notice => notice.Code == "station-undocked");
+
+        // Два отказа стыковки подряд не должны дублировать строку «Вы уже на станции».
+        client.Send(new DockStationCommand(1, 2));
+        server.Step(Dt);
+        client.Send(new DockStationCommand(1, 3));
+        server.Step(Dt);
+        Assert.True(client.Latest!.DockedStation);
+        Assert.Single(client.Latest.Notices, notice => notice.Code == "station-dock-denied");
+
+        // И снова отстыковка доступна: состояние док-флагов не «залипает» между стартами.
+        client.Send(new UndockStationCommand(1, 4));
+        server.Step(Dt);
+        Assert.False(client.Latest!.DockedStation);
+    }
+
+    [Fact]
     public void Server_HandlesTargetAndDockCommands()
     {
         var server = new GameServer(WorldSeed);

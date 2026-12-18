@@ -79,7 +79,8 @@ public partial class SystemFlightView
         bool freeAccess = _netSession.FreeAccess;
         bool flightControl = type is CommandType.Move or CommandType.Rotate or CommandType.SetSupercruise
             or CommandType.SetCascadeDrive or CommandType.SetAutoNavigate or CommandType.Dock
-            or CommandType.DockStation or CommandType.TakeOff or CommandType.Expedition or CommandType.SurfaceMove;
+            or CommandType.DockStation or CommandType.UndockStation or CommandType.TakeOff
+            or CommandType.Expedition or CommandType.SurfaceMove;
         string key = $"{role}|{freeAccess}|{(flightControl ? "flight" : "other")}";
         if (string.Equals(_roleHintKey, key, StringComparison.Ordinal))
         {

@@ -22,6 +22,7 @@ internal static class NetCommandHelper
             SetTargetCommand c => new SetTargetCommand(playerId, c.Sequence, c.BodyIndex),
             DockCommand c => new DockCommand(playerId, c.Sequence),
             DockStationCommand c => new DockStationCommand(playerId, c.Sequence),
+            UndockStationCommand c => new UndockStationCommand(playerId, c.Sequence),
             BuyCommodityCommand c => new BuyCommodityCommand(playerId, c.Sequence, c.CommodityId, c.Quantity),
             SellCommodityCommand c => new SellCommodityCommand(playerId, c.Sequence, c.CommodityId, c.Quantity),
             JumpCommand c => new JumpCommand(playerId, c.Sequence, c.TargetGalaxyIndex),

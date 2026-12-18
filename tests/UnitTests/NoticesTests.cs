@@ -32,9 +32,13 @@ public sealed class NoticesTests
         WorldSimulation sim = M0TestKit.NewInStationSystem();
         Assert.Equal(1, sim.CaptureSnapshot().Notices[0].Id);
 
+        // Одинаковые отказы больше не дублируются (их заменяет одна строка, см. UndockStationTests),
+        // поэтому ленту наполняем разными событиями: отказ стыковки содержит дистанцию до станции,
+        // и каждая попытка делается из новой детерминированной точки — буфер переполняется.
         for (int i = 0; i < 40; i++)
         {
-            sim.Enqueue(new BuyCommodityCommand(1, i, 0, 1));
+            sim.InitializeShip(new Vector3D(0.0, 0.0, 20.0 + i), Vector3D.Zero);
+            sim.Enqueue(new DockStationCommand(1, i));
             sim.Advance(M0TestKit.Dt);
         }
 
@@ -48,10 +52,10 @@ public sealed class NoticesTests
             previousId = notice.Id;
         }
 
-        // 1 брифинг + 40 отказов = 41 событие; в снимке остались последние 30 с Id 12..41.
-        Assert.Equal(41, snapshot.Notices[snapshot.Notices.Count - 1].Id);
-        Assert.Equal(12, snapshot.Notices[0].Id);
-        Assert.All(snapshot.Notices, n => Assert.Equal("trade-denied", n.Code));
+        // В ленте остались только последние отказы: первый брифинг вытеснен лимитом.
+        Assert.All(snapshot.Notices, n => Assert.Equal("station-dock-far", n.Code));
+        Assert.True(snapshot.Notices[snapshot.Notices.Count - 1].Id > WorldSimulation.MaxNotices);
+        Assert.DoesNotContain(snapshot.Notices, notice => notice.Id == 1);
     }
 
     [Fact]

@@ -53,6 +53,8 @@ public static class CommandCodec
                 break;
             case DockStationCommand:
                 break;
+            case UndockStationCommand:
+                break;
             case BuyCommodityCommand buyCommodity:
                 obj["commodityId"] = buyCommodity.CommodityId;
                 obj["quantity"] = buyCommodity.Quantity;
@@ -173,6 +175,7 @@ public static class CommandCodec
                 CommandType.SetTarget => new SetTargetCommand(playerId, sequence, (int?)obj["bodyIndex"] ?? -1),
                 CommandType.Dock => new DockCommand(playerId, sequence),
                 CommandType.DockStation => new DockStationCommand(playerId, sequence),
+                CommandType.UndockStation => new UndockStationCommand(playerId, sequence),
                 CommandType.BuyCommodity => new BuyCommodityCommand(playerId, sequence, (int?)obj["commodityId"] ?? -1, (int?)obj["quantity"] ?? 0),
                 CommandType.SellCommodity => new SellCommodityCommand(playerId, sequence, (int?)obj["commodityId"] ?? -1, (int?)obj["quantity"] ?? 0),
                 CommandType.Jump => new JumpCommand(playerId, sequence, (int?)obj["targetGalaxy"] ?? 0),
