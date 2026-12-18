@@ -57,12 +57,15 @@ public static class MediaReaderAlienText
                 continue;
             }
 
-            if (Variants.TryGetValue(symbol, out string[]? variants))
+            // Заглавные кириллические буквы ищутся по строчному ключу: иначе первый символ
+            // каждого слова оставался кириллическим и «инопланетное» начертание смешивало алфавиты.
+            char key = char.ToLowerInvariant(symbol);
+            if (Variants.TryGetValue(key, out string[]? variants))
             {
                 ulong hash = MediaSeeds.Mix(
                     seed
                     ^ ((ulong)(uint)position * 0x9E37_79B9_7F4A_7C15UL)
-                    ^ (ulong)symbol
+                    ^ (ulong)key
                     ^ ((ulong)(uint)language << 48));
                 string token = variants[MediaSeeds.Range(hash, 0, variants.Length)];
                 builder.Append(startOfWord ? char.ToUpperInvariant(token[0]) + token[1..] : token);

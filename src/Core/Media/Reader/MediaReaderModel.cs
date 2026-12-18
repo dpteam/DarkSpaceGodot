@@ -182,7 +182,10 @@ public sealed class MediaReaderModel
             return;
         }
 
-        SetSearchText(Filter.SearchText + symbol);
+        // Не через SetSearchText: тот обрезает края, из-за чего пробел между словами
+        // сразу исчезал и многословный запрос набрать было нельзя.
+        Filter = Filter with { SearchText = Filter.SearchText + symbol };
+        Refresh();
     }
 
     /// <summary>Удаляет последний символ поиска.</summary>
@@ -427,7 +430,11 @@ public sealed class MediaReaderModel
 
     /// <summary>Переключает приоритет подписки выбранного издания по кругу 0..3.</summary>
     /// <param name="step">Шаг (+1 / −1).</param>
-    /// <returns>Новый приоритет или −1, если издание не найдено.</returns>
+    /// <returns>
+    /// Новый приоритет или −1, если издание не найдено/на него нет подписки. Приоритет меняется
+    /// только у существующей подписки: клавиша «приоритет» не должна молча подписывать или
+    /// повторно включать отключённое издание (для этого есть <see cref="ToggleSubscription"/>).
+    /// </returns>
     public int CycleSubscriptionPriority(int step)
     {
         ulong? outletId = SelectedOutletId;
@@ -436,9 +443,14 @@ public sealed class MediaReaderModel
             return -1;
         }
 
-        int current = State.Feed.GetSubscription(outletId.Value)?.Priority ?? 0;
-        int next = ((current + step) % 4 + 4) % 4;
-        State.Feed.Subscribe(outletId.Value, next);
+        MediaSubscription? subscription = State.Feed.GetSubscription(outletId.Value);
+        if (subscription is null)
+        {
+            return -1;
+        }
+
+        int next = ((subscription.Priority + step) % 4 + 4) % 4;
+        State.Feed.SetSubscriptionPriority(outletId.Value, next);
         Refresh();
         return next;
     }
@@ -485,7 +497,10 @@ public sealed class MediaReaderModel
             }
 
             matched.Sort(CompareArticles);
-            int limit = Filter.MaxCount <= 0 ? DefaultRowLimit : Filter.MaxCount;
+            // Закладки — личный список игрока: показываем все (лимит хранения), а не окно ленты.
+            int limit = Filter.MaxCount > 0
+                ? Filter.MaxCount
+                : Tab == MediaReaderTab.Bookmarks ? MediaReaderPreferences.MaxBookmarks : DefaultRowLimit;
             int count = Math.Min(limit, matched.Count);
             int selected = Tab == MediaReaderTab.Bookmarks ? _bookmarkSelected : _feedSelected;
             selected = Clamp(selected, count);
