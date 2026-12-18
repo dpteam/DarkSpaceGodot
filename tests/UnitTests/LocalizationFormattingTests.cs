@@ -38,6 +38,12 @@ public sealed class LocalizationFormattingTests
         Assert.Equal("2.5", LocalizationFormatter.FormatCount(2.5m, GameLanguage.En));
         Assert.Equal("0", LocalizationFormatter.FormatCount(0m, GameLanguage.Pl));
 
+        // Регрессия: масштаб decimal не делает число дробным — иначе форма единственного
+        // числа печаталась как «1,0 корабль».
+        Assert.Equal("1", LocalizationFormatter.FormatCount(1.0m, GameLanguage.Ru));
+        Assert.Equal("10", LocalizationFormatter.FormatCount(10.00m, GameLanguage.En));
+        Assert.Equal("1\u00A0234", LocalizationFormatter.FormatCount(1234.0m, GameLanguage.Ru));
+
         Assert.Equal("25,6\u00A0%", LocalizationFormatter.FormatPercent(0.256m, GameLanguage.Ru, 1));
         Assert.Equal("25%", LocalizationFormatter.FormatPercent(0.25m, GameLanguage.En));
         Assert.Equal("50\u00A0%", LocalizationFormatter.FormatPercent(0.5m, GameLanguage.Pl));

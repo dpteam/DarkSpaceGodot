@@ -90,10 +90,20 @@ public static class LocalizationFormatter
     /// Форматирует число как количество (счётчик): целые — без дробной части, дробные —
     /// с числом знаков, реально присутствующих в <paramref name="count"/>.
     /// </summary>
+    /// <remarks>
+    /// Признак «целое» определяется значением, а не масштабом <see cref="decimal"/>: после
+    /// деления/умножения в экономике приходит <c>1.0m</c> или <c>10.00m</c>, и «1,0 корабль»
+    /// выглядит ошибкой рядом с формой единственного числа.
+    /// </remarks>
     /// <param name="count">Число-количество.</param>
     /// <param name="language">Язык форматирования.</param>
     public static string FormatCount(decimal count, GameLanguage language)
     {
+        if (count == decimal.Truncate(count))
+        {
+            return FormatNumber(count, language, 0);
+        }
+
         string raw = count.ToString(CultureInfo.InvariantCulture);
         int dot = raw.IndexOf('.');
         int decimals = dot < 0 ? 0 : raw.Length - dot - 1;

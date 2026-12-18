@@ -124,6 +124,16 @@ public sealed class LocalizationPluralTests
     }
 
     [Fact]
+    public void Service_GetPlural_IntegralDecimal_HasNoFractionDigits()
+    {
+        // Регрессия: 1.0m из decimal-арифметики печаталось как «1,0 корабль».
+        var service = new LocalizationService(SampleLocalizationCatalog.Create(), GameLanguage.Ru);
+        Assert.Equal("1 корабль", service.GetPlural("hud.ships_count", 1.0m));
+        Assert.Equal("10 кораблей", service.GetPlural("hud.ships_count", 10.00m));
+        Assert.Equal("1,5 корабля", service.GetPlural("hud.ships_count", 1.5m));
+    }
+
+    [Fact]
     public void Service_GetPlural_FallsBackToEnglishRules_AndOtherForm()
     {
         var builder = new LocalizationCatalogBuilder();

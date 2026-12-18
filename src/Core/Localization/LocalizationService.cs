@@ -281,7 +281,17 @@ public sealed class LocalizationService
             return prepared;
         }
 
-        return string.Format(CultureInfo.InvariantCulture, prepared, args);
+        try
+        {
+            return string.Format(CultureInfo.InvariantCulture, prepared, args);
+        }
+        catch (FormatException)
+        {
+            // Каталог переводится сообществом и грузится из JSON: лишняя/непарная скобка или
+            // {1} без аргумента не должны ронять UI во время отрисовки. Показываем шаблон
+            // как есть — плейсхолдеры видны и служат маркером ошибки перевода.
+            return prepared;
+        }
     }
 
     private string ApplyPseudo(string template)
