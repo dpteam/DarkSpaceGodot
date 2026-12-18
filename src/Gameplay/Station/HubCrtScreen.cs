@@ -32,12 +32,16 @@ public partial class HubCrtScreen : Control
 
         /// <summary>Табло «живой станции»: настроение, свежие новости и слухи рынка.</summary>
         StationNews,
+
+        /// <summary>Терминал инопланетных СМИ «Галнет»: заголовки ленты и бегущая строка.</summary>
+        Media,
     }
 
     private const float BoardWidth = 320.0f;
     private const float BoardHeight = 180.0f;
     private const float TextX = 14.0f;
     private const float JokePeriod = 2.2f;
+    private const int MaxMediaLines = 4;
 
     private static readonly Color Phosphor = new(0.49f, 0.99f, 0.0f);
     private static readonly Color PhosphorSoft = new(0.42f, 0.95f, 0.52f);
@@ -54,6 +58,8 @@ public partial class HubCrtScreen : Control
     private string[] _newsLines = Array.Empty<string>();
     private string _newsMoodLine = string.Empty;
     private StationMood _newsMood = StationMood.Calm;
+    private string[] _mediaHeadlines = Array.Empty<string>();
+    private string _mediaFooter = string.Empty;
     private string _footer = string.Empty;
     private float _time;
 
@@ -132,6 +138,21 @@ public partial class HubCrtScreen : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Задаёт терминал инопланетных СМИ (режим <see cref="ScreenMode.Media"/>): заголовки ленты
+    /// «Галнет» и бегущую строку. Строки приходят из ядра СМИ (<c>MediaText.FeedLine</c>).
+    /// </summary>
+    /// <param name="headlines">1–4 заголовка для табло.</param>
+    /// <param name="footer">Строка-подсказка, например «НАЖМИТЕ E, ЧТОБЫ ОТКРЫТЬ ЧИТАЛКУ».</param>
+    public void ConfigureMedia(string[] headlines, string footer)
+    {
+        _mode = ScreenMode.Media;
+        _mediaHeadlines = headlines is { Length: > 0 } ? headlines : new[] { "ГАЛНЕТ МОЛЧИТ. ПОПРОБУЙТЕ ПОЗЖЕ." };
+        _mediaFooter = string.IsNullOrWhiteSpace(footer) ? "E — ОТКРЫТЬ ЧИТАЛКУ ИНОПЛАНЕТНЫХ СМИ" : footer;
+        _time = 0.0f;
+        QueueRedraw();
+    }
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -175,6 +196,9 @@ public partial class HubCrtScreen : Control
                     break;
                 case ScreenMode.StationNews:
                     DrawStationNews(font);
+                    break;
+                case ScreenMode.Media:
+                    DrawMedia(font);
                     break;
             }
         }
@@ -312,6 +336,42 @@ public partial class HubCrtScreen : Control
         }
 
         DrawTypedFooter(font, 163.0f, 10, PhosphorSoft);
+    }
+
+    private void DrawMedia(Font font)
+    {
+        DrawHeader(font, "ГАЛНЕТ · ИНОПЛАНЕТНЫЕ СМИ", "LIVE");
+        float lineWidth = BoardWidth - (TextX * 2.0f);
+        int count = Math.Min(_mediaHeadlines.Length, MaxMediaLines);
+        int active = count > 0 ? ((int)(_time / 2.6f)) % count : 0;
+        for (int i = 0; i < count; i++)
+        {
+            float y = 58.0f + (i * 25.0f);
+            bool selected = i == active;
+            if (selected)
+            {
+                DrawRect(new Rect2(8.0f, y - 13.0f, 304.0f, 19.0f), new Color(0.06f, 0.20f, 0.16f, 0.72f));
+                DrawString(font, new Vector2(10.0f, y), ">", HorizontalAlignment.Left, -1.0f, 12, Phosphor);
+            }
+
+            DrawString(
+                font,
+                new Vector2(20.0f, y),
+                FitText(font, _mediaHeadlines[i], lineWidth - 8.0f, 12),
+                HorizontalAlignment.Left,
+                lineWidth - 8.0f,
+                12,
+                selected ? Cyan : PhosphorSoft);
+        }
+
+        DrawString(
+            font,
+            new Vector2(TextX, 166.0f),
+            FitText(font, _mediaFooter, lineWidth, 10),
+            HorizontalAlignment.Left,
+            lineWidth,
+            10,
+            Amber);
     }
 
     private static Color MoodColor(StationMood mood) => mood switch

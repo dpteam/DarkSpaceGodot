@@ -6,7 +6,9 @@ using DarkSpace.Core.ALife;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Factions;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Media;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
@@ -19,6 +21,7 @@ using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay.Minigames;
+using DarkSpace.UI.Gameplay.Media;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using Godot;
@@ -42,7 +45,9 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// <para>
 /// Пока открыт диалог или доска, контроллер вызывает <see cref="StationHubView.SetInputBlocked"/>(true)
 /// и скрывает информационную плашку; после закрытия возвращает управление игроку. Повторный вызов
-/// <see cref="Dispose"/> безопасен.
+/// <see cref="Dispose"/> безопасен. Терминал инопланетных СМИ «Галнет» (<c>media_terminal</c>)
+/// открывает панель чтения поверх хаба: живое состояние приходит из <c>MediaStationDesk</c>
+/// (издания региона + новости табло A-Life), закладки сохраняются в <c>user://</c>.
 /// </para>
 /// </remarks>
 public sealed partial class StationHubController
@@ -97,6 +102,8 @@ public sealed partial class StationHubController
     private readonly StationNpcCatalog _catalog;
     private readonly Dictionary<string, int> _npcVisits = new(StringComparer.Ordinal);
     private readonly LivingStationSnapshot _livingStation;
+    private readonly MediaStationDesk _mediaDesk;
+    private readonly AlienMediaHost _mediaHost;
     private HubOnboardingCompanion? _onboarding;
 
     private int _arcadeGameIndex;
@@ -188,6 +195,9 @@ public sealed partial class StationHubController
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
         _livingStation = BuildLivingStationSnapshot();
 
+        // Терминал «Галнет»: живой стол СМИ станции (издания региона + новости табло A-Life).
+        _mediaDesk = CreateMediaDesk();
+
         _uiLayer = new CanvasLayer { Name = "HubUiLayer", Layer = UiCanvasLayer };
         host.AddChild(_uiLayer);
 
@@ -239,6 +249,14 @@ public sealed partial class StationHubController
         _saveSlots.SlotActivated += OnSaveSlotActivated;
         _saveSlots.CloseRequested += OnSavePanelCloseRequested;
 
+        // Терминал инопланетных СМИ: панель на том же слое, стартует закрытой; открывается
+        // по E у «Галнета» в зале и забирает ввод через StationModal (см. OpenMediaTerminal).
+        _mediaHost = new AlienMediaHost { Name = "HubAlienMedia" };
+        _uiLayer.AddChild(_mediaHost);
+        _mediaHost.Attach(_uiLayer, _mediaDesk);
+        _mediaHost.Closed += OnMediaTerminalClosed;
+        _hub.SetMediaHeadlines(_mediaDesk.CaptureHeadlines());
+
         // Карта мега-станции по сиду локации: стартовая/текущая станция всегда получает
         // детерминированный крупный план (Grand/Megastructure), генерируется один раз на сессию
         // хаба (с кэшем) и открывается клавишей M / D-pad вправо.
@@ -272,6 +290,7 @@ public sealed partial class StationHubController
         _hub.RefuelKioskActivated += OnRefuelKiosk;
         _hub.JukeboxActivated += OnJukeboxActivated;
         _hub.ShipyardTerminalActivated += OpenShipyard;
+        _hub.MediaTerminalActivated += OpenMediaTerminal;
         _hub.BoardingRequested += OnBoardingRequested;
         _hub.InteractableActivated += OnHubInteractableActivated;
 
@@ -461,6 +480,7 @@ public sealed partial class StationHubController
             _lastRefreshTick = snapshot.Tick;
         }
 
+        SyncMediaClock(snapshot);
         _statusLine = BuildStatusLine(snapshot);
         _objective = BuildObjective(snapshot);
         bool hasActiveMission = snapshot?.Mission is not null;
@@ -653,6 +673,7 @@ public sealed partial class StationHubController
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
         _hub.JukeboxActivated -= OnJukeboxActivated;
         _hub.ShipyardTerminalActivated -= OpenShipyard;
+        _hub.MediaTerminalActivated -= OpenMediaTerminal;
         _hub.BoardingRequested -= OnBoardingRequested;
         _hub.InteractableActivated -= OnHubInteractableActivated;
         _dialogue.Closed -= OnDialogueClosed;
@@ -673,6 +694,7 @@ public sealed partial class StationHubController
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
         _megaMap.Opened -= OnMegaMapOpened;
         _megaMap.Closed -= OnMegaMapClosed;
+        _mediaHost.Closed -= OnMediaTerminalClosed;
         if (_onboarding != null && GodotObject.IsInstanceValid(_onboarding))
         {
             _onboarding.Detach();
@@ -776,6 +798,118 @@ public sealed partial class StationHubController
 
         OpenKaraoke();
     }
+
+    // ------------------------------------------------------------------ Терминал инопланетных СМИ
+
+    private MediaStationDesk CreateMediaDesk()
+    {
+        var desk = new MediaStationDesk(
+            _worldSeed,
+            0,
+            _systemIndex,
+            _model?.System.Name ?? string.Empty,
+            _stationName,
+            MediaFactionOf(_livingStation.Faction),
+            Math.Max(0L, _livingStation.TimeSeconds));
+        int published = desk.PublishNews(_livingStation.News);
+        Log.Info(
+            "StationHubUi",
+            $"Терминал «Галнет»: изданий {desk.State.Outlets.Count}, новостей табло {published}, статей в ленте {desk.State.Feed.CaptureArticles().Length}.");
+        return desk;
+    }
+
+    private static FactionId MediaFactionOf(FactionType faction) => faction switch
+    {
+        FactionType.EmpireOfDawn => FactionId.EmpireOfDawn,
+        FactionType.OrderOfKeepers => FactionId.OrderOfKeepers,
+        FactionType.FreeClans => FactionId.RustRaiders,
+        _ => FactionId.VoidSyndicate,
+    };
+
+    /// <summary>
+    /// Открывает терминал инопланетных СМИ: блокирует прогулку, входит в StationModal и
+    /// показывает панель чтения на живом состоянии станции. Повторно/поверх другой модалки
+    /// ничего не делает.
+    /// </summary>
+    public void OpenMediaTerminal()
+    {
+        if (_disposed || IsAnyHubModalOpen())
+        {
+            return;
+        }
+
+        SyncMediaClock(_dockedMode ? _dockedSnapshot?.Invoke() : null);
+        _mediaHost.Bind(_mediaDesk);
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        if (!_mediaHost.Open())
+        {
+            // Честный откат: терминал не открылся — возвращаем управление игроку.
+            if (Controls.In(InputContext.StationModal))
+            {
+                Controls.Pop(InputContext.StationModal);
+            }
+
+            if (_hub.IsPlaying)
+            {
+                _hub.SetInputBlocked(false);
+            }
+
+            _info.Visible = true;
+            return;
+        }
+
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    /// <summary>Закрывает терминал инопланетных СМИ, если он открыт (безопасно вне терминала).</summary>
+    public void CloseMediaTerminal()
+    {
+        if (!_disposed)
+        {
+            _mediaHost.Close();
+        }
+    }
+
+    private void OnMediaTerminalClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (Controls.In(InputContext.StationModal))
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+
+        if (_hub.IsPlaying && !_hub.IsLaunching)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void SyncMediaClock(SimulationSnapshot? snapshot)
+    {
+        long second = Math.Max(0L, _livingStation.TimeSeconds);
+        if (snapshot is not null)
+        {
+            second = Math.Max(second, ALifeClock.FromSimTime(snapshot.SimTime));
+        }
+
+        _mediaDesk.AdvanceTo(second);
+        _mediaHost.SyncClock(second);
+    }
+
+    private bool IsAnyHubModalOpen()
+        => _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen || _mediaHost.IsOpen;
 
     // ------------------------------------------------------------------ Верфь и гараж
 

@@ -67,6 +67,8 @@ public partial class StationHubView
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
     private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
     private static readonly Vector3 ShipyardInteractPoint = new(12.86f, 0.0f, 10.35f);
+    // Терминал «Галнет» на северной стене зала справа от окна (плоскость стены z = −7.0).
+    private static readonly Vector3 MediaInteractPoint = new(4.55f, 0.0f, -5.90f);
 
     // Точки сохранения: «тихий угол» в храме, терминал в зале, койка в кубрике. Подписи и визуал
     // зависят от крестика пилота (см. SaveSitePolicy и ApplySaveSiteLabels).
@@ -132,6 +134,7 @@ public partial class StationHubView
     private HubCrtScreen _crtContracts = null!;
     private HubCrtScreen _crtMenu = null!;
     private HubCrtScreen _crtKiosk = null!;
+    private HubCrtScreen _crtMedia = null!;
     private MeshInstance3D _boardRecLight = null!;
     private LivingStationSnapshot? _livingStation;
 
@@ -1016,6 +1019,8 @@ public partial class StationHubView
 
         // Плакаты и настенный терминал на простенке под окном.
         BuildConcoursePosters(hall, wall);
+        // Терминал инопланетных СМИ «Галнет» на северной стене справа от окна.
+        BuildMediaTerminal(hall);
         AddPoster(hall, "PosterEast", new Vector3(5.825f, 2.05f, 2.6f), -90.0f, 1.6f, 0.55f, new Color(0.04f, 0.075f, 0.18f), ColSteel, "ТИШИНА —", "ЭТО ТОЖЕ МОЛИТВА", ColCyanBright, ColAmber);
         AddPoster(hall, "PosterWest", new Vector3(-5.825f, 2.05f, 3.1f), 90.0f, 1.6f, 0.55f, new Color(0.035f, 0.085f, 0.15f), ColSteel, "НЕ ЗАБУДЬТЕ", "ЗАКРЫТЬ ЛЮК", ColAmber, ColCyanBright);
 
@@ -1205,6 +1210,52 @@ public partial class StationHubView
         AddBox(hall, "StationWallPlateFrameBottom", new Vector3(-5.2f, 1.87f, pz + 0.035f), new Vector3(1.40f, 0.035f, 0.03f), Lit(ColSteel));
         AddLabel(hall, "StationWallPlate", new Vector3(-5.2f, 2.15f, pz + 0.04f), "ДЕПАРТАЦИЯ\nДАЛЬНИХ РЕЙСОВ", 34, 0.003f, new Color(0.55f, 0.72f, 0.92f), HorizontalAlignment.Center);
         _ = wallDark;
+    }
+
+    private void BuildMediaTerminal(Node3D hall)
+    {
+        // Северная стена зала: плоскость z = −7.0, корпус толщиной 0.12 прижат к ней,
+        // экран на 3 см впереди корпуса. Экран смотрит в зал (+Z), как настенный терминал рядом.
+        var root = new Node3D { Name = "MediaTerminal", Position = new Vector3(4.55f, 1.55f, -6.94f) };
+        hall.AddChild(root);
+        AddBox(root, "Casing", new Vector3(0.0f, 0.0f, -0.04f), new Vector3(1.42f, 0.86f, 0.12f), Lit(new Color(0.10f, 0.10f, 0.17f)));
+        AddBox(root, "CasingTop", new Vector3(0.0f, 0.455f, -0.01f), new Vector3(1.46f, 0.05f, 0.16f), Lit(ColSteelLight));
+        AddBox(root, "CasingBottom", new Vector3(0.0f, -0.455f, -0.01f), new Vector3(1.46f, 0.05f, 0.16f), Lit(ColSteelDark));
+        AddBox(root, "Keyboard", new Vector3(0.0f, -0.55f, 0.06f), new Vector3(0.86f, 0.06f, 0.26f), Lit(ColSteelDark));
+        AddBox(root, "KeyboardLed", new Vector3(0.34f, -0.55f, 0.20f), new Vector3(0.10f, 0.03f, 0.02f), Unshaded(ColCyanBright));
+        AddLabel(root, "MediaLabel", new Vector3(0.0f, 0.62f, 0.05f), "ГАЛНЕТ", 46, 0.0034f, ColCyanBright, HorizontalAlignment.Center, 0.0f);
+        _crtMedia = CreateCrt(root, "MediaCrt", new Vector3(0.0f, 0.0f, 0.03f), new Vector2(1.28f, 0.72f), 320, 180, out _);
+        _crtMedia.ConfigureMedia(Array.Empty<string>(), "E — ОТКРЫТЬ ЧИТАЛКУ ИНОПЛАНЕТНЫХ СМИ");
+    }
+
+    /// <summary>
+    /// Задаёт заголовки на CRT-табло терминала инопланетных СМИ в зале (до четырёх строк).
+    /// Вызывается UI-контроллером хаба после публикации станционных новостей в ленту СМИ.
+    /// </summary>
+    /// <param name="headlines">Заголовки ленты; пустой список оставляет табло в режиме ожидания.</param>
+    public void SetMediaHeadlines(IReadOnlyList<string>? headlines)
+    {
+        if (_crtMedia is null)
+        {
+            return;
+        }
+
+        string[] lines;
+        if (headlines is null || headlines.Count == 0)
+        {
+            lines = Array.Empty<string>();
+        }
+        else
+        {
+            int count = Math.Min(headlines.Count, MediaCrtLineCount);
+            lines = new string[count];
+            for (int i = 0; i < count; i++)
+            {
+                lines[i] = headlines[i] ?? string.Empty;
+            }
+        }
+
+        _crtMedia.ConfigureMedia(lines, "E — ОТКРЫТЬ ЧИТАЛКУ ИНОПЛАНЕТНЫХ СМИ");
     }
 
     private void BuildConfessionBooth(Node3D hall)
@@ -1689,6 +1740,15 @@ public partial class StationHubView
             Kind = HubInteractableKind.ShipyardTerminal,
             Label = "Терминал верфи: купить или собрать корабль",
             Position = ShipyardInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        // «Галнет»: читалка инопланетных СМИ на северной стене зала (см. BuildMediaTerminal).
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "media_terminal",
+            Kind = HubInteractableKind.MediaTerminal,
+            Label = "Терминал инопланетных СМИ «Галнет»",
+            Position = MediaInteractPoint,
             Radius = DefaultInteractRange,
         });
         // Точки сохранения: одно взаимодействие = панель слотов (см. docs/save-rituals.md).

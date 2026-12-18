@@ -173,7 +173,8 @@ public sealed class MediaReaderUiTests
             Assert.DoesNotContain(token, code, StringComparison.Ordinal);
         }
 
-        // Панель автономна: единственное упоминание — её собственный файл (как AlienLanguagePanel).
+        // Панель автономна: единственное упоминание вне её собственного файла — адаптер
+        // терминала инопланетных СМИ (AlienMediaHost), который включает её в хаб/компьютер.
         var references = new List<string>();
         string sourceRoot = Path.Combine(root, "src");
         foreach (string file in Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories))
@@ -185,11 +186,13 @@ public sealed class MediaReaderUiTests
 
             if (File.ReadAllText(file).Contains("AlienMediaPanel", StringComparison.Ordinal))
             {
-                references.Add(file);
+                references.Add(Path.GetFullPath(file));
             }
         }
 
-        Assert.Empty(references);
+        string expectedAdapter = Path.GetFullPath(Path.Combine(root, "src", "UI", "Gameplay", "Media", "AlienMediaHost.cs"));
+        Assert.Single(references);
+        Assert.Equal(expectedAdapter, references[0], ignoreCase: true);
     }
 
     [Fact]
