@@ -39,7 +39,18 @@ public sealed record SeamlessGenerationBatch(
     int UsedChunks,
     int UsedTriangles,
     long UsedMemoryBytes,
-    int RemainingCount);
+    int RemainingCount)
+{
+    /// <summary>
+    /// Оставшиеся в очереди задачи в том же детерминированном порядке, что и <see cref="Started"/>.
+    /// </summary>
+    /// <remarks>
+    /// Заполняется <see cref="SeamlessGenerationQueue.Drain"/> из уже отсортированной копии очереди,
+    /// поэтому потребителю не нужно повторно копировать и сортировать очередь ради снимка
+    /// <c>Pending</c> (на планировщике это второй полный <see cref="List{T}.Sort()"/> за кадр).
+    /// </remarks>
+    public IReadOnlyList<SeamlessGenerationTask> RemainingTasks { get; init; } = Array.Empty<SeamlessGenerationTask>();
+}
 
 /// <summary>
 /// Детерминированная очередь генерации по приоритету с лимитами на кадр.
@@ -60,6 +71,11 @@ public sealed record SeamlessGenerationBatch(
 public sealed class SeamlessGenerationQueue
 {
     private readonly List<SeamlessGenerationTask> _pending = new();
+
+    // Индекс «якорь → позиция в _pending». Без него Enqueue/Cancel/Contains/TryGetPending
+    // линейно сканируют очередь, а PlanFrame вызывает их для каждой цели каждый план
+    // (O(цели × очередь)). Индекс поддерживается синхронно с _pending.
+    private readonly Dictionary<WorldAnchorId, int> _index = new();
 
     /// <summary>Число ожидающих задач в очереди.</summary>
     public int Count => _pending.Count;
@@ -83,22 +99,13 @@ public sealed class SeamlessGenerationQueue
     public bool Enqueue(SeamlessGenerationTask task)
     {
         ValidateTask(task);
-        int existingIndex = -1;
-        for (int i = 0; i < _pending.Count; i++)
-        {
-            if (_pending[i].AnchorId == task.AnchorId)
-            {
-                existingIndex = i;
-                break;
-            }
-        }
-
-        if (existingIndex >= 0)
+        if (_index.TryGetValue(task.AnchorId, out int existingIndex))
         {
             _pending[existingIndex] = task;
             return false;
         }
 
+        _index[task.AnchorId] = _pending.Count;
         _pending.Add(task);
         return true;
     }
@@ -108,51 +115,34 @@ public sealed class SeamlessGenerationQueue
     /// <returns>Сколько задач отменено.</returns>
     public int Cancel(WorldAnchorId anchorId)
     {
-        if (anchorId.IsNone)
+        if (anchorId.IsNone || !_index.TryGetValue(anchorId, out int removedIndex))
         {
             return 0;
         }
 
-        int removed = 0;
-        for (int i = _pending.Count - 1; i >= 0; i--)
+        _pending.RemoveAt(removedIndex);
+        _index.Remove(anchorId);
+        for (int i = removedIndex; i < _pending.Count; i++)
         {
-            if (_pending[i].AnchorId == anchorId)
-            {
-                _pending.RemoveAt(i);
-                removed++;
-            }
+            _index[_pending[i].AnchorId] = i;
         }
 
-        return removed;
+        return 1;
     }
 
     /// <summary>Проверяет, есть ли ожидающая задача для якоря.</summary>
     /// <param name="anchorId">Идентификатор якоря.</param>
-    public bool Contains(WorldAnchorId anchorId)
-    {
-        for (int i = 0; i < _pending.Count; i++)
-        {
-            if (_pending[i].AnchorId == anchorId)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public bool Contains(WorldAnchorId anchorId) => !anchorId.IsNone && _index.ContainsKey(anchorId);
 
     /// <summary>Пытается получить ожидающую задачу якоря.</summary>
     /// <param name="anchorId">Идентификатор якоря.</param>
     /// <param name="task">Найденная задача.</param>
     public bool TryGetPending(WorldAnchorId anchorId, out SeamlessGenerationTask task)
     {
-        for (int i = 0; i < _pending.Count; i++)
+        if (!anchorId.IsNone && _index.TryGetValue(anchorId, out int index))
         {
-            if (_pending[i].AnchorId == anchorId)
-            {
-                task = _pending[i];
-                return true;
-            }
+            task = _pending[index];
+            return true;
         }
 
         task = default;
@@ -160,7 +150,11 @@ public sealed class SeamlessGenerationQueue
     }
 
     /// <summary>Очищает очередь.</summary>
-    public void Clear() => _pending.Clear();
+    public void Clear()
+    {
+        _pending.Clear();
+        _index.Clear();
+    }
 
     /// <summary>
     /// Выбирает задачи к генерации на кадр в пределах бюджета (с учётом множителя скорости).
@@ -183,6 +177,7 @@ public sealed class SeamlessGenerationQueue
         sorted.Sort(CompareTasks);
 
         var started = new List<SeamlessGenerationTask>();
+        var drained = new bool[_pending.Count];
         int usedChunks = 0;
         int usedTriangles = 0;
         long usedMemory = 0;
@@ -210,11 +205,31 @@ public sealed class SeamlessGenerationQueue
                 continue;
             }
 
-            _pending.Remove(task);
-            started.Add(task);
-            usedChunks += task.ChunkCount;
-            usedTriangles += task.Triangles;
-            usedMemory += task.MemoryBytes;
+            // Удаление по позиции из индекса, а не List.Remove(значение): не зависит от
+            // равенства всех полей задачи и не сдвигает список на каждой взятой задаче.
+            if (_index.TryGetValue(task.AnchorId, out int pendingIndex))
+            {
+                drained[pendingIndex] = true;
+                started.Add(task);
+                usedChunks += task.ChunkCount;
+                usedTriangles += task.Triangles;
+                usedMemory += task.MemoryBytes;
+            }
+        }
+
+        if (started.Count > 0)
+        {
+            CompactLocked(drained);
+        }
+
+        // Оставшиеся задачи уже лежат в отсортированной копии — не сортируем очередь второй раз.
+        var remaining = new List<SeamlessGenerationTask>(_pending.Count);
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            if (_index.ContainsKey(sorted[i].AnchorId))
+            {
+                remaining.Add(sorted[i]);
+            }
         }
 
         return new SeamlessGenerationBatch(
@@ -224,7 +239,45 @@ public sealed class SeamlessGenerationQueue
             usedChunks,
             usedTriangles,
             usedMemory,
-            _pending.Count);
+            _pending.Count)
+        {
+            RemainingTasks = remaining,
+        };
+    }
+
+    private void CompactLocked(bool[] drained)
+    {
+        int write = 0;
+        for (int read = 0; read < _pending.Count; read++)
+        {
+            if (drained[read])
+            {
+                continue;
+            }
+
+            if (write != read)
+            {
+                _pending[write] = _pending[read];
+            }
+
+            write++;
+        }
+
+        if (write < _pending.Count)
+        {
+            _pending.RemoveRange(write, _pending.Count - write);
+        }
+
+        RebuildIndexLocked();
+    }
+
+    private void RebuildIndexLocked()
+    {
+        _index.Clear();
+        for (int i = 0; i < _pending.Count; i++)
+        {
+            _index[_pending[i].AnchorId] = i;
+        }
     }
 
     private static void ValidateTask(SeamlessGenerationTask task)

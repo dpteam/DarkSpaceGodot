@@ -402,7 +402,8 @@ public sealed class SeamlessStreamingPlanner
 
         updates.Sort(CompareUpdates);
         cancelled.Sort();
-        unload.Sort((a, b) => a.AnchorId.CompareTo(b.AnchorId));
+        unload.Sort(CompareUnload);
+        DeduplicateUnload(unload);
 
         _cacheHits += frameHits;
         _cacheMisses += frameMisses;
@@ -416,7 +417,7 @@ public sealed class SeamlessStreamingPlanner
             updates,
             unload,
             cancelled,
-            _queue.Pending,
+            batch.RemainingTasks,
             batch.UsedObjects,
             batch.UsedChunks,
             batch.UsedTriangles,
@@ -425,64 +426,131 @@ public sealed class SeamlessStreamingPlanner
             frameMisses);
     }
 
-    private void TrimCacheToLimits(SeamlessStreamingBudget budget, List<SeamlessResidentEntry> unload)
+    /// <summary>
+    /// Порядок записей выгрузки: якорь, затем давность использования, полоса и кадр генерации.
+    /// Ключ полностью определяет порядок, поэтому сортировка не зависит от устойчивости <see cref="List{T}.Sort()"/>.
+    /// </summary>
+    private static int CompareUnload(SeamlessResidentEntry a, SeamlessResidentEntry b)
     {
-        while (_resident.Count > 0)
+        int anchor = a.AnchorId.CompareTo(b.AnchorId);
+        if (anchor != 0)
         {
-            int count = 0;
-            long chunks = 0;
-            long triangles = 0;
-            long memory = 0;
-            foreach (SeamlessResidentEntry entry in _resident.Values)
+            return anchor;
+        }
+
+        int used = a.LastUsedFrame.CompareTo(b.LastUsedFrame);
+        if (used != 0)
+        {
+            return used;
+        }
+
+        int band = a.LodBand.CompareTo(b.LodBand);
+        return band != 0 ? band : a.FrameGenerated.CompareTo(b.FrameGenerated);
+    }
+
+    /// <summary>
+    /// Убирает повторные записи одного якоря: смена полосы LOD добавляет старую запись в выгрузку,
+    /// а кеш в том же кадре может вытеснить и только что сгенерированную — потребитель, освобождающий
+    /// ресурсы по идентификатору якоря, не должен освободить один и тот же якорь дважды.
+    /// </summary>
+    private static void DeduplicateUnload(List<SeamlessResidentEntry> unload)
+    {
+        int write = 0;
+        for (int read = 0; read < unload.Count; read++)
+        {
+            if (write > 0 && unload[write - 1].AnchorId == unload[read].AnchorId)
             {
-                count++;
-                chunks += entry.ChunkCount;
-                triangles += entry.Triangles;
-                memory += entry.MemoryBytes;
+                // Оставляем более позднюю (актуальную) запись вытеснения.
+                unload[write - 1] = unload[read];
+                continue;
             }
 
-            bool overLimit = count > budget.MaxCachedObjects
-                || chunks > budget.MaxCachedChunks
-                || triangles > budget.MaxCachedTriangles
-                || memory > budget.MaxCachedMemoryBytes;
-            if (!overLimit)
-            {
-                break;
-            }
+            unload[write] = unload[read];
+            write++;
+        }
 
-            SeamlessResidentEntry? victim = null;
-            foreach (SeamlessResidentEntry entry in _resident.Values)
-            {
-                if (victim is null || IsBetterEvictionCandidate(entry, victim))
-                {
-                    victim = entry;
-                }
-            }
-
-            if (victim is null)
-            {
-                break;
-            }
-
-            _resident.Remove(victim.AnchorId);
-            unload.Add(victim);
-            _totalEvictions++;
+        if (write < unload.Count)
+        {
+            unload.RemoveRange(write, unload.Count - write);
         }
     }
 
-    private static bool IsBetterEvictionCandidate(SeamlessResidentEntry candidate, SeamlessResidentEntry current)
+    private void TrimCacheToLimits(SeamlessStreamingBudget budget, List<SeamlessResidentEntry> unload)
     {
-        if (candidate.LastUsedFrame != current.LastUsedFrame)
+        if (_resident.Count == 0)
         {
-            return candidate.LastUsedFrame < current.LastUsedFrame;
+            return;
         }
 
-        if (candidate.Priority != current.Priority)
+        int count = 0;
+        long chunks = 0;
+        long triangles = 0;
+        long memory = 0;
+        foreach (SeamlessResidentEntry entry in _resident.Values)
         {
-            return candidate.Priority < current.Priority;
+            count++;
+            chunks += entry.ChunkCount;
+            triangles += entry.Triangles;
+            memory += entry.MemoryBytes;
         }
 
-        return candidate.AnchorId.CompareTo(current.AnchorId) < 0;
+        if (!IsOverCacheLimits(budget, count, chunks, triangles, memory))
+        {
+            return;
+        }
+
+        // Порядок вытеснения не зависит от остальных записей, поэтому однократная сортировка
+        // кандидатов даёт ту же последовательность жертв, что и повторный поиск минимума на
+        // каждой итерации, но без O(n²) пересчёта сумм и повторного сканирования кеша.
+        var candidates = new List<SeamlessResidentEntry>(_resident.Values);
+        candidates.Sort(CompareEvictionOrder);
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            SeamlessResidentEntry victim = candidates[i];
+            if (!_resident.Remove(victim.AnchorId))
+            {
+                continue;
+            }
+
+            unload.Add(victim);
+            _totalEvictions++;
+            count--;
+            chunks -= victim.ChunkCount;
+            triangles -= victim.Triangles;
+            memory -= victim.MemoryBytes;
+
+            if (!IsOverCacheLimits(budget, count, chunks, triangles, memory))
+            {
+                return;
+            }
+        }
+    }
+
+    private static bool IsOverCacheLimits(SeamlessStreamingBudget budget, int count, long chunks, long triangles, long memory)
+        => count > budget.MaxCachedObjects
+            || chunks > budget.MaxCachedChunks
+            || triangles > budget.MaxCachedTriangles
+            || memory > budget.MaxCachedMemoryBytes;
+
+    /// <summary>
+    /// Порядок вытеснения: сначала давно не использованные, затем низкоприоритетные,
+    /// затем меньший якорь (детерминированный тай-брейк).
+    /// </summary>
+    private static int CompareEvictionOrder(SeamlessResidentEntry a, SeamlessResidentEntry b)
+    {
+        if (a.LastUsedFrame != b.LastUsedFrame)
+        {
+            return a.LastUsedFrame.CompareTo(b.LastUsedFrame);
+        }
+
+        int priority = a.Priority.CompareTo(b.Priority);
+        if (priority != 0)
+        {
+            return priority;
+        }
+
+        return a.AnchorId.CompareTo(b.AnchorId);
     }
 
     private static SeamlessGenerationTask CreateTask(DesiredState state, int frame)
