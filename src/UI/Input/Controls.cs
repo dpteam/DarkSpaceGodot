@@ -653,10 +653,14 @@ public partial class Controls : Node
     public static string ChatHint() => PromptFormatter.ChatHint(HintDevice, Ascii);
 
     /// <summary>Подсказка станции.</summary>
-    public static string StationHint() => HintOrEmpty(PromptFormatter.StationHint(HintDevice, Ascii));
+    /// <param name="firstPerson">Включён ли вид от первого лица (Z / R3).</param>
+    public static string StationHint(bool firstPerson = false) =>
+        HintOrEmpty(PromptFormatter.StationHint(HintDevice, Ascii, firstPerson));
 
     /// <summary>Подсказка прогулки внутри корабля.</summary>
-    public static string ShipInteriorHint() => HintOrEmpty(PromptFormatter.ShipInteriorHint(HintDevice, Ascii));
+    /// <param name="firstPerson">Включён ли вид от первого лица (Z / R3).</param>
+    public static string ShipInteriorHint(bool firstPerson = false) =>
+        HintOrEmpty(PromptFormatter.ShipInteriorHint(HintDevice, Ascii, firstPerson));
 
     /// <summary>Подсказка информационной панели интерьера корабля.</summary>
     public static string ShipInteriorPanelHint() => PromptFormatter.ShipInteriorPanelHint(HintDevice, Ascii);

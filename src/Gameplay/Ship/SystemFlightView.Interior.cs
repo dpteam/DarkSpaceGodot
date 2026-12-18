@@ -547,6 +547,13 @@ public partial class SystemFlightView
         {
             view.QueueJump();
         }
+
+        // Z / R3: плавный переход 1-е ↔ 3-е лицо (как на поверхности и в хабе станции).
+        if (Controls.PressedOnce(InputAction.SurfaceView) && view.ToggleView())
+        {
+            _interiorModel.ShowToast(view.IsFirstPerson ? "Вид: первое лицо" : "Вид: третье лицо");
+            AudioDirector.PlayUi(UiCue.Click, -8f);
+        }
     }
 
     /// <summary>Ввод открытой информационной панели: прокрутка и закрытие (клавиатура/геймпад; мышь — в <see cref="_Input"/>).</summary>
@@ -691,7 +698,7 @@ public partial class SystemFlightView
         overlay.Active = true;
         overlay.Caption = "БОРТ «УТРЕННЯЯ ЗВЕЗДА» · ПРОГУЛКА";
         overlay.RoomTitle = room?.Title ?? string.Empty;
-        overlay.HintText = panelOpen ? string.Empty : Controls.ShipInteriorHint();
+        overlay.HintText = panelOpen ? string.Empty : Controls.ShipInteriorHint(view.IsFirstPerson);
         overlay.PromptText = target is null
             ? string.Empty
             : target.Kind == ShipInteriorInteractableKind.Airlock
@@ -787,6 +794,20 @@ public partial class SystemFlightView
         {
             _interiorView?.AddLook(motion.Relative);
             GetViewport()?.SetInputAsHandled();
+        }
+        else if (@event is InputEventScreenDrag drag)
+        {
+            // Тач: палец по экрану вращает камеру, двойной тап переключает вид (Z/R3).
+            _interiorView?.AddTouchLook(drag.Relative);
+            GetViewport()?.SetInputAsHandled();
+        }
+        else if (@event is InputEventScreenTouch touch && touch.Pressed)
+        {
+            if (_interiorView is not null && _interiorView.RegisterTouchTap())
+            {
+                _interiorModel.ShowToast(_interiorView.IsFirstPerson ? "Вид: первое лицо" : "Вид: третье лицо");
+                GetViewport()?.SetInputAsHandled();
+            }
         }
         else if (@event is InputEventMouseButton mouseButton && mouseButton.Pressed && mouseButton.ButtonIndex == MouseButton.Left)
         {

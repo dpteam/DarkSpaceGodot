@@ -115,7 +115,8 @@ public sealed class ContextResolver
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.UiRecaptureMouse
-                        or InputAction.EmoteWheel or InputAction.OnboardingHelp or InputAction.MapToggle;
+                        or InputAction.EmoteWheel or InputAction.OnboardingHelp or InputAction.MapToggle
+                        or InputAction.SurfaceView;
 
             case InputContext.StationLaunch:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;
@@ -130,7 +131,8 @@ public sealed class ContextResolver
             case InputContext.ShipInterior:
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
-                        or InputAction.UiRecaptureMouse or InputAction.ShipInterior or InputAction.OnboardingHelp;
+                        or InputAction.UiRecaptureMouse or InputAction.ShipInterior or InputAction.OnboardingHelp
+                        or InputAction.SurfaceView;
 
             case InputContext.FlightLanding:
                 return action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen

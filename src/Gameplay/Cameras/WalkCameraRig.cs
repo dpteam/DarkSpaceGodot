@@ -1,0 +1,245 @@
+using System;
+using DarkSpace.Core.Cameras;
+using Godot;
+
+namespace DarkSpace.Gameplay.Cameras;
+
+/// <summary>
+/// Общий контроллер камеры пешей прогулки (станция, интерьер корабля): рыскание/наклон, плавный
+/// переход третье→первое лицо, безопасная дистанция до стен и скрытие модели игрока в первом лице.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Вся математика кадра — в чистой модели <see cref="WalkCameraModel"/> (детерминированная, без
+/// Godot); этот класс — тонкий адаптер: читает ввод (мышь, геймпад, тач), ставит
+/// <see cref="Camera3D"/> и делает луч из плеча, чтобы камера не проходила сквозь стены.
+/// </para>
+/// <para>
+/// Камера — ребёнок корня локации, а позиции игрока заданы в той же локальной системе, поэтому
+/// <c>Camera3D.Position</c> ставится напрямую (как в прежних <c>UpdateHubCamera</c>/
+/// <c>UpdateCamera</c>). Ничего не загружает и не меняет сцену: переключение вида — непрерывный
+/// управляемый переход без кат-сцен и телепортов (AGENT §3.2).
+/// </para>
+/// </remarks>
+public abstract class WalkCameraRig
+{
+    /// <summary>Чувствительность мыши по умолчанию, радиан на пиксель.</summary>
+    public const float MouseSensitivity = 0.0024f;
+
+    /// <summary>Чувствительность тач-перетаскивания (палец проходит больше пикселей), радиан на пиксель.</summary>
+    public const float TouchSensitivity = 0.0042f;
+
+    /// <summary>Максимальный шаг кадра для камеры, секунды.</summary>
+    public const float MaxFrameDelta = 0.1f;
+
+    /// <summary>Окно двойного тапа для переключения вида на тач-экране, секунды.</summary>
+    public const float TouchDoubleTapSeconds = 0.32f;
+
+    private readonly Camera3D _camera;
+    private readonly Node3D? _body;
+    private float _yaw;
+    private float _pitch;
+    private float _distance;
+    private float _tapTimer;
+
+    /// <summary>Создаёт камеру прогулки для профиля локации.</summary>
+    /// <param name="camera">Камера локации (ребёнок корня станции/интерьера).</param>
+    /// <param name="profile">Параметры камеры локации.</param>
+    /// <param name="body">Модель игрока, скрываемая в первом лице (или <see langword="null"/>).</param>
+    protected WalkCameraRig(Camera3D camera, WalkCameraProfile profile, Node3D? body)
+    {
+        _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        Model = new WalkCameraModel(profile);
+        _body = body;
+        _distance = (float)profile.ThirdPersonDistanceMeters;
+        _camera.Fov = (float)profile.ThirdPersonFovDegrees;
+        _camera.Near = (float)profile.ThirdPersonNearMeters;
+    }
+
+    /// <summary>Чистая модель камеры (режим, доля перехода, кадр).</summary>
+    public WalkCameraModel Model { get; }
+
+    /// <summary>Профиль камеры локации.</summary>
+    public WalkCameraProfile Profile => Model.Profile;
+
+    /// <summary>Текущий режим обзора (выбор игрока).</summary>
+    public WalkViewMode Mode => Model.Mode;
+
+    /// <summary>Выбран режим первого лица (для подсказок HUD).</summary>
+    public bool IsFirstPerson => Model.IsFirstPerson;
+
+    /// <summary>Текущее рыскание камеры, радианы.</summary>
+    public float Yaw => _yaw;
+
+    /// <summary>Текущий наклон камеры, радианы.</summary>
+    public float Pitch => _pitch;
+
+    /// <summary>Задаёт рыскание и наклон камеры (спавн, телепорт, отладка).</summary>
+    /// <param name="yawRadians">Рыскание, радианы.</param>
+    /// <param name="pitchRadians">Наклон, радианы (клампится в пределы профиля).</param>
+    public void SetLook(float yawRadians, float pitchRadians)
+    {
+        if (float.IsFinite(yawRadians))
+        {
+            _yaw = yawRadians;
+        }
+
+        _pitch = (float)Model.ClampPitch(pitchRadians);
+    }
+
+    /// <summary>Задаёт только рыскание камеры (оставляя наклон).</summary>
+    /// <param name="yawRadians">Рыскание, радианы.</param>
+    public void SetYaw(float yawRadians)
+    {
+        if (float.IsFinite(yawRadians))
+        {
+            _yaw = yawRadians;
+        }
+    }
+
+    /// <summary>Добавляет смещение мыши к обзору.</summary>
+    /// <param name="relative">Смещение мыши в пикселях за кадр.</param>
+    /// <param name="sensitivityScale">Множитель из настроек (1 — по умолчанию).</param>
+    /// <param name="invertY">Инвертировать вертикаль (настройка игрока).</param>
+    public void ApplyMouseLook(Vector2 relative, float sensitivityScale, bool invertY) =>
+        ApplyLook(relative, MouseSensitivity * Scale(sensitivityScale), invertY);
+
+    /// <summary>Добавляет смещение пальца к обзору (тач-экран).</summary>
+    /// <param name="relative">Смещение касания в пикселях за кадр.</param>
+    /// <param name="sensitivityScale">Множитель из настроек (1 — по умолчанию).</param>
+    /// <param name="invertY">Инвертировать вертикаль (настройка игрока).</param>
+    public void ApplyTouchLook(Vector2 relative, float sensitivityScale, bool invertY) =>
+        ApplyLook(relative, TouchSensitivity * Scale(sensitivityScale), invertY);
+
+    /// <summary>Применяет обзор правым стиком (скорости уже с учётом чувствительности и инверсии).</summary>
+    /// <param name="yawRate">Скорость рыскания, радиан в секунду.</param>
+    /// <param name="pitchRate">Скорость наклона, радиан в секунду.</param>
+    /// <param name="deltaSeconds">Шаг времени, секунды.</param>
+    public void ApplyGamepadLook(double yawRate, double pitchRate, float deltaSeconds)
+    {
+        if (!double.IsFinite(yawRate) || !double.IsFinite(pitchRate) || !float.IsFinite(deltaSeconds) || deltaSeconds <= 0.0f)
+        {
+            return;
+        }
+
+        float dt = Mathf.Min(deltaSeconds, MaxFrameDelta);
+        _yaw -= (float)(yawRate * dt);
+        _pitch = (float)Model.ClampPitch(_pitch - (pitchRate * dt));
+    }
+
+    /// <summary>
+    /// Регистрирует касание экрана и сообщает, было ли это вторым тапом (переключение вида).
+    /// Окно двойного тапа тикает в <see cref="Advance"/>.
+    /// </summary>
+    /// <returns><see langword="true"/>, если касание — второй тап подряд.</returns>
+    public bool RegisterTap()
+    {
+        bool secondTap = _tapTimer > 0.0f;
+        _tapTimer = secondTap ? 0.0f : TouchDoubleTapSeconds;
+        return secondTap;
+    }
+
+    /// <summary>Переключает вид (1-е ↔ 3-е лицо) плавным переходом.</summary>
+    /// <returns><see langword="true"/>, если режим изменился.</returns>
+    public bool ToggleView() => Model.ToggleView();
+
+    /// <summary>Задаёт вид явно (восстановление сохранённого выбора сессии).</summary>
+    /// <param name="mode">Нужный режим.</param>
+    /// <returns><see langword="true"/>, если режим изменился.</returns>
+    public bool SetView(WalkViewMode mode) => Model.SetView(mode);
+
+    /// <summary>Ставит переход в текущий режим мгновенно (вход в прогулку, спавн).</summary>
+    public void SnapToMode()
+    {
+        Model.SnapToMode();
+        _distance = (float)Model.Pose().DistanceMeters;
+    }
+
+    /// <summary>Продвигает переход и ставит камеру по позиции игрока.</summary>
+    /// <param name="deltaSeconds">Шаг кадра, секунды (неположительный/NaN не двигает переход).</param>
+    /// <param name="playerPosition">Позиция игрока в локальных координатах локации.</param>
+    /// <param name="snap">Мгновенно применить целевой режим и дистанцию (спавн).</param>
+    public void Advance(float deltaSeconds, Vector3 playerPosition, bool snap = false)
+    {
+        float dt = float.IsFinite(deltaSeconds) ? Mathf.Clamp(deltaSeconds, 0.0f, MaxFrameDelta) : 0.0f;
+        if (snap)
+        {
+            Model.SnapToMode();
+        }
+        else if (dt > 0.0f)
+        {
+            Model.Advance(dt);
+        }
+
+        _tapTimer = Mathf.Max(0.0f, _tapTimer - dt);
+        ApplyCamera(Model.Pose(), playerPosition, dt, snap);
+    }
+
+    private void ApplyLook(Vector2 relative, float sensitivity, bool invertY)
+    {
+        if (!float.IsFinite(relative.X) || !float.IsFinite(relative.Y) || sensitivity <= 0.0f)
+        {
+            return;
+        }
+
+        _yaw -= relative.X * sensitivity;
+        float pitchDelta = relative.Y * sensitivity * (invertY ? -1.0f : 1.0f);
+        _pitch = (float)Model.ClampPitch(_pitch + pitchDelta);
+    }
+
+    private void ApplyCamera(WalkCameraPose pose, Vector3 playerPosition, float dt, bool snap)
+    {
+        float cosPitch = Mathf.Cos(_pitch);
+        float sinPitch = Mathf.Sin(_pitch);
+        Vector3 forward = new(-Mathf.Sin(_yaw) * cosPitch, -sinPitch, -Mathf.Cos(_yaw) * cosPitch);
+        Vector3 right = new(Mathf.Cos(_yaw), 0.0f, -Mathf.Sin(_yaw));
+
+        Vector3 pivot = playerPosition + new Vector3(0.0f, (float)pose.PivotHeightMeters, 0.0f);
+        Vector3 target = pivot + (right * (float)pose.ShoulderOffsetMeters);
+        float desired = (float)pose.DistanceMeters;
+        float allowed = desired;
+        if (desired > 0.0001f)
+        {
+            Vector3 desiredPosition = target - (forward * desired);
+            World3D? world = _camera.IsInsideTree() ? _camera.GetWorld3D() : null;
+            if (world != null)
+            {
+                PhysicsDirectSpaceState3D space = world.DirectSpaceState;
+                PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(target, desiredPosition, 1u);
+                Godot.Collections.Dictionary hit = space.IntersectRay(query);
+                if (hit.Count > 0)
+                {
+                    Vector3 hitPosition = hit["position"].AsVector3();
+                    allowed = (float)WalkCameraModel.ResolveCollisionDistance(
+                        desired,
+                        target.DistanceTo(hitPosition),
+                        Profile.WallMarginMeters,
+                        Profile.MinDistanceMeters);
+                }
+            }
+        }
+
+        _distance = snap
+            ? allowed
+            : (float)WalkCameraModel.SmoothDistance(_distance, allowed, dt);
+
+        Vector3 cameraPosition = target - (forward * _distance) + (forward * (float)pose.ForwardOffsetMeters);
+        if (cameraPosition.Y < Profile.FloorClearanceMeters)
+        {
+            cameraPosition.Y = (float)Profile.FloorClearanceMeters;
+        }
+
+        _camera.Position = cameraPosition;
+        _camera.Basis = Basis.LookingAt(forward, Vector3.Up);
+        _camera.Fov = (float)pose.FovDegrees;
+        _camera.Near = (float)pose.NearPlaneMeters;
+
+        if (_body != null)
+        {
+            _body.Visible = !pose.IsFirstPersonView;
+        }
+    }
+
+    private static float Scale(float sensitivityScale) =>
+        float.IsFinite(sensitivityScale) && sensitivityScale > 0.0f ? sensitivityScale : 1.0f;
+}

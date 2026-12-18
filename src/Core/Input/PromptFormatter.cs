@@ -515,17 +515,23 @@ public static class PromptFormatter
     }
 
     /// <summary>Подсказка свободной прогулки по станции.</summary>
-    public static string StationHint(InputDeviceKind device, bool asciiOnly = false)
+    /// <param name="device">Устройство ввода.</param>
+    /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
+    /// <param name="firstPerson">Включён ли вид от первого лица (Z / R3 в хабе).</param>
+    public static string StationHint(InputDeviceKind device, bool asciiOnly = false, bool firstPerson = false)
     {
         // Короткая строка для HUD: только главные клавиши; полный список — в путеводителе (H/F1)
         // и в краткой помощи по F2 (там же эмоции V и профиль помощи).
+        string view = firstPerson ? "1-е" : "3-е";
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
+return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
+                + " [Z] · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
         }
 
         return Format(
-            "{move_forward} идти · {interact} действие · {chat} чат · {map} карта станции · {guide} путеводитель · {pause} пауза",
+            "{move_forward} идти · {interact} действие · {chat} чат · {view} вид: " + view
+            + " лицо · {map} карта станции · {guide} путеводитель · {pause} пауза",
             device,
             asciiOnly);
     }
@@ -533,15 +539,19 @@ public static class PromptFormatter
     /// <summary>Подсказка прогулки внутри корабля (HUD интерьера).</summary>
     /// <param name="device">Устройство ввода.</param>
     /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
-    public static string ShipInteriorHint(InputDeviceKind device, bool asciiOnly = false)
+    /// <param name="firstPerson">Включён ли вид от первого лица (Z / R3 в интерьере).</param>
+    public static string ShipInteriorHint(InputDeviceKind device, bool asciiOnly = false, bool firstPerson = false)
     {
+        string view = firstPerson ? "1-е" : "3-е";
         if (!IsGamepad(device))
         {
-            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — взаимодействовать · [Esc] — пауза · [K] — в кокпит";
+            return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — действие · вид " + view
+                + " [Z] · [Esc] — пауза · [K] — в кокпит";
         }
 
         return Format(
-            "{move_forward} идти · {interact} взаимодействовать · {sprint} бег · {pause} — пауза · {interior} — в кокпит",
+            "{move_forward} идти · {interact} действие · {sprint} бег · {view} вид: " + view
+            + " лицо · {pause} пауза · {interior} в кокпит",
             device,
             asciiOnly);
     }

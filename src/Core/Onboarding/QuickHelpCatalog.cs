@@ -81,7 +81,7 @@ public static class QuickHelpCatalog
             Category = QuickHelpCategory.Movement,
             Title = "Как ходить по станции",
             ShortLine = "WASD — идти, Shift — бег, Space — прыжок.",
-            Detail = "Мышь или правый стик поворачивают камеру. У дверей и терминалов нажмите взаимодействие.",
+            Detail = "Мышь или правый стик поворачивают камеру. Z — вид от 1-го/3-го лица. У дверей и терминалов нажмите взаимодействие.",
             KeysTemplate = "{move_forward}{move_left}{move_back}{move_right} — идти · {sprint} — бег · {jump} — прыжок",
             GuideArticleId = "station-free-roam",
         },
