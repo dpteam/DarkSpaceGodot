@@ -125,6 +125,8 @@ internal static class QuickWinUi
         "manual-cascade" => "ручной «Каскадёр»",
         "target-changed" => "смена цели",
         "target-invalid" => "цель потеряна",
+        "brake-distance" => "тормозной путь больше дистанции",
+        "overshoot" => "перелёт — аварийное торможение",
         "dock-command" => "команда стыковки/посадки",
         "fuel-low" => "топливо на исходе",
         "fuel-empty" => "топливо закончилось",

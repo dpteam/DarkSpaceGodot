@@ -35,8 +35,19 @@ public sealed partial class WorldSimulation
     /// <summary>Допуск относительной скорости для фиксации прибытия, AU/с.</summary>
     public const double AutoNavArrivalTolerance = 3.0e-5;
 
+    /// <summary>
+    /// Доля скорости цели в активном фрейме, добавляемая к допуску прибытия: контур наведения
+    /// имеет конечное запаздывание на вращающейся цели (станция на орбите), поэтому «идеальный
+    /// ноль» относительной скорости недостижим физически. Для медленных целей работает нижний
+    /// порог <see cref="AutoNavArrivalTolerance"/>.
+    /// </summary>
+    public const double AutoNavArrivalRateFraction = 0.02;
+
     /// <summary>Доля радиуса зоны захвата станции для точки стоянки автонавигации (0.8 · 0.05 = 0.04 AU).</summary>
     public const double AutoNavStationStandoffFraction = 0.8;
+
+    /// <summary>Допуск характеристической скорости на коррекции курса/скорости за рейс, AU/с.</summary>
+    public const double AutoNavCorrectionDeltaV = 0.006;
 
     /// <summary>Минимальный запас топлива сверх оценки, доля (15 %).</summary>
     public const double AutoNavFuelSafetyFactor = 1.15;
@@ -47,11 +58,20 @@ public sealed partial class WorldSimulation
     /// <summary>Множитель радиуса локального фрейма для точки захода «в хвост» (вне фрейма прибытия).</summary>
     public const double AutoNavGateFrameFactor = 4.0;
 
-    /// <summary>Коэффициент наведения автопилота (совпадает с законом наведения тестового автопилота M0).</summary>
-    private const double AutoNavSteerGain = 14.0;
-
     /// <summary>Порог малости управляющей разницы скорости при импульсном управлении, AU/с.</summary>
     private const double AutoNavSpeedDeadband = 1.0e-6;
+
+    /// <summary>
+    /// Доля профиля сближения, ниже которой цель считается неподвижной в активном фрейме
+    /// (тогда включается предел по скорости поворота и гейт по курсу).
+    /// </summary>
+    private const double AutoNavStationaryTargetFraction = 0.25;
+
+    /// <summary>Доля радиального направления в направлении аварийного ухода (отворот наружу от касательной).</summary>
+    private const double AutoNavEscapeOutwardBias = 0.25;
+
+    /// <summary>Гистерезис фазы «Торможение» к «Приближению» (1.15 = выходим, когда запас вырос на 15 %).</summary>
+    private const double AutoNavBrakeHysteresis = 1.15;
 
     /// <summary>Порог выключения газа в суперкруизе (чтобы не жечь топливо на шум), AU/с.</summary>
     private const double AutoNavSupercruiseDeadband = 0.002;
@@ -70,6 +90,9 @@ public sealed partial class WorldSimulation
 
     /// <summary>Временно отключает мягкий лимитер подлёта на импульсном подходе (автопилот сам держит тормозной профиль).</summary>
     private bool _autoNavLimiterBypass;
+
+    /// <summary>Гистерезис фазы: автопилот уже в режиме торможения к точке стоянки.</summary>
+    private bool _autoNavBraking;
 
     // Обход препятствия в суперкруизе (автосброс у звезды/планеты на маршруте).
     private bool _autoNavDetourActive;
@@ -281,6 +304,52 @@ public sealed partial class WorldSimulation
         }
 
         double estimateTargetSpeed = frameSpeed + targetRelSpeed;
+        double targetRadius = kind == NavigationTargetKind.Body
+            ? SystemModel.BodyRadius(firstBody)
+            : SystemModel.StationRadius;
+
+        // Физический предохранитель включения: если радиальную скорость уже нельзя погасить до
+        // поверхности (масштаб 1 SU: на 0.02 AU/с тормозной путь 0.0444 AU ≫ радиуса планеты),
+        // автопилот честно отказывает, а не изображает спасение и не врезается. Боковая скорость
+        // не считается — она уводит мимо цели.
+        Vector3D toTargetUnit = distance > 1.0e-12
+            ? (targetPos - _position) * (1.0 / distance)
+            : _orientation.Rotate(ShipAxes.Forward);
+        Vector3D frameVelocityNow = _frameBodyIndex >= 0
+            ? SystemModel.BodyVelocity(_frameBodyIndex, SimTime)
+            : Vector3D.Zero;
+        Vector3D shipVelocityActive = _orientation.Rotate(ShipAxes.Forward) * _speed;
+        double closing = Math.Max(
+            0.0,
+            Vector3D.Dot(shipVelocityActive - (targetVel - frameVelocityNow), toTargetUnit));
+        // Тяга гасит только собственную скорость корабля: встречное движение быстрой цели
+        // не отменяется тормозным профилем (от него уходят поворотом), поэтому не отказываем
+        // в автонавигации из-за чужой орбитальной скорости.
+        closing = Math.Min(closing, _speed);
+        double brakeDecel = SupercruiseActive
+            ? ScaleModelV2.SupercruiseAcceleration * AutoNavSupercruiseBrakeMargin
+            : _profile.SpeedAcceleration;
+        double surfaceClearance = distance - targetRadius;
+        double brakeClearance = SupercruiseActive
+            ? surfaceClearance - ExitClearance()
+            : surfaceClearance;
+        double stopSafety = AutoNavGuidance.CollisionMargin(targetRadius);
+        if (!AutoNavGuidance.CanStopBeforeSurface(closing, brakeDecel, brakeClearance, stopSafety))
+        {
+            _autoNavTargetKind = firstKind;
+            _autoNavTargetBodyIndex = firstBody;
+            _autoNavDistance = distance;
+            _autoNavProgress = 0.0;
+            _autoNavEta = 0.0;
+            DenyAutoNav(
+                "brake-distance",
+                "тормозной путь " + InvariantText.Distance(AutoNavGuidance.StoppingDistance(closing, brakeDecel))
+                + " больше безопасной дистанции "
+                + InvariantText.Distance(Math.Max(0.0, brakeClearance - stopSafety))
+                + " — сначала погасите скорость");
+            return;
+        }
+
         double required = EstimateAutoNavFuel(distance, standoff, estimateTargetSpeed, kind, firstBody, useSupercruise: NeedsSupercruise(distance, standoff, kind, firstBody));
         if (Fuel + 1.0e-9 < required + AutoNavFuelReserve)
         {
@@ -315,9 +384,9 @@ public sealed partial class WorldSimulation
         _autoNavDetourActive = false;
         _autoNavApproachStage = 0;
         _autoNavSideActive = false;
+        _autoNavBraking = false;
 
-        double clearanceToTarget = distance - (kind == NavigationTargetKind.Station ? SystemModel.StationRadius : SystemModel.BodyRadius(TargetBodyIndex));
-        bool far = clearanceToTarget > ExitClearance();
+        bool far = surfaceClearance > ExitClearance();
         if (far)
         {
             _autoNavPhase = SupercruiseActive ? AutoNavPhase.Cruise : AutoNavPhase.Align;
@@ -330,6 +399,7 @@ public sealed partial class WorldSimulation
             }
 
             _autoNavPhase = AutoNavPhase.Approach;
+            UpdateAutoNavBrakePhase(distance, standoff);
         }
 
         AddNotice(
@@ -347,12 +417,14 @@ public sealed partial class WorldSimulation
         _autoNavReason = reason;
         _autoNavEta = 0.0;
         _autoNavLimiterBypass = false;
+        _autoNavBraking = false;
         AddNotice(NoticeKind.Warning, "autonav-denied", "Автонавигация недоступна: " + detail + ".");
     }
 
     private void AbortAutoNav(string reason, NoticeKind kind, bool addNotice = true)
     {
         _autoNavLimiterBypass = false;
+        _autoNavBraking = false;
         if (!_autoNavActive)
         {
             return;
@@ -392,6 +464,7 @@ public sealed partial class WorldSimulation
         _autoNavApproachStage = 0;
         _autoNavSideActive = false;
         _autoNavSideDirection = Vector3D.Zero;
+        _autoNavBraking = false;
     }
 
     private static string AutoNavReasonText(string reason) => reason switch
@@ -403,6 +476,8 @@ public sealed partial class WorldSimulation
         "manual-cascade" => "ручное управление «Каскадёром»",
         "target-changed" => "смена цели",
         "target-invalid" => "цель потеряна",
+        "brake-distance" => "тормозной путь больше дистанции до цели",
+        "overshoot" => "перелёт точки торможения",
         "docked" => "корабль состыкован",
         "dock-command" => "команда стыковки/посадки",
         "landing" => "посадка или взлёт",
@@ -454,7 +529,7 @@ public sealed partial class WorldSimulation
             fuel += SupercruiseFuelRate * 0.0;
         }
 
-        double deltaV = (2.0 * AutoNavApproachSpeed) + targetWorldSpeed + 0.004;
+        double deltaV = (2.0 * AutoNavApproachSpeed) + targetWorldSpeed + AutoNavCorrectionDeltaV;
         if (!useSupercruise)
         {
             deltaV += Math.Min(_speed, _profile.MaxSpeed);
@@ -552,7 +627,7 @@ public sealed partial class WorldSimulation
                     // по направлению от ближайшего тела/станции, не сжигая топливо на упоре лимитера.
                     // Пока нос не развёрнут наружу, не разгоняемся в сторону тела; входящую скорость гасим.
                     Vector3D outward = NearestBodyOutwardDirection();
-                    SteerTowardWithDot(outward, out double outwardDot);
+                    SteerTowardDamped(outward, out double outwardDot);
                     Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
                     double radialOut = Vector3D.Dot(nose, outward);
                     double desired = Math.Min(AutoNavDepartSpeed, normalLimit);
@@ -583,7 +658,7 @@ public sealed partial class WorldSimulation
                     alignPoint = _autoNavDetourPoint;
                 }
 
-                SteerTowardWithDot(alignPoint - _position, out double dot);
+                SteerTowardDamped(alignPoint - _position, out double dot);
                 _thrustCommand = Vector3D.Zero;
                 if (dot > 0.999)
                 {
@@ -635,11 +710,16 @@ public sealed partial class WorldSimulation
                     }
                 }
 
-                SteerToward(steerPoint - _position);
+                SteerTowardDamped(steerPoint - _position, out _);
                 double exitClearance = ExitClearance();
                 double excess = Math.Max(0.0, clearanceToTarget - exitClearance);
+                double steerDistance = (steerPoint - _position).Length;
+                double trackingLimit = AutoNavGuidance.TrackingSpeed(
+                    steerDistance,
+                    _profile.MaxAngularRate * Math.Max(_profile.PitchAuthority, _profile.YawAuthority),
+                    AutoNavGuidance.TrackingRateFraction);
                 double desired = Math.Min(
-                    SupercruiseMaxSpeed,
+                    Math.Min(SupercruiseMaxSpeed, trackingLimit),
                     Math.Sqrt(
                         (AutoNavApproachSpeed * AutoNavApproachSpeed)
                         + (2.0 * SupercruiseAcceleration * AutoNavSupercruiseBrakeMargin * excess)));
@@ -683,28 +763,282 @@ public sealed partial class WorldSimulation
                 ? SystemModel.BodyVelocity(_frameBodyIndex, SimTime)
                 : Vector3D.Zero;
             Vector3D targetActiveVelocity = targetVel - frameVelocity;
-            Vector3D toTarget = targetPos - _position;
-            Vector3D u = distance > 1.0e-12 ? toTarget * (1.0 / distance) : ShipAxes.Up;
-            double remaining = Math.Max(0.0, distance - standoff);
-            double brakeProfile = Math.Sqrt(
-                2.0 * _profile.SpeedAcceleration * AutoNavBrakeMargin * remaining);
-            double vClose = Math.Min(AutoNavApproachSpeed, brakeProfile);
-            Vector3D desiredVelocity = targetActiveVelocity + (u * vClose);
-            double desiredSpeed = desiredVelocity.Length;
-            if (desiredSpeed > _profile.MaxSpeed)
-            {
-                desiredVelocity *= _profile.MaxSpeed / desiredSpeed;
-                desiredSpeed = _profile.MaxSpeed;
-            }
-
-            Vector3D desiredDirection = desiredVelocity.Length > 1.0e-12 ? desiredVelocity : u;
-            SteerToward(desiredDirection);
-            ApplyImpulseSpeedControl(desiredSpeed, deltaSeconds, bypassLimiter: true);
-
-            double brakeDistance = (AutoNavApproachSpeed * AutoNavApproachSpeed)
-                / (2.0 * _profile.SpeedAcceleration * AutoNavBrakeMargin);
-            _autoNavPhase = remaining <= brakeDistance ? AutoNavPhase.Brake : AutoNavPhase.Approach;
+            ApplyAutoNavApproachControl(
+                targetPos - _position,
+                targetActiveVelocity,
+                standoff,
+                deltaSeconds,
+                out _,
+                out _);
+            UpdateAutoNavBrakePhase(distance, standoff);
         }
+    }
+
+    /// <summary>
+    /// Единый закон импульсного подхода: тормозная кривая + предел по скорости поворота +
+    /// фактор готовности курса + предохранитель от столкновения.
+    /// </summary>
+    /// <param name="toAim">Вектор от корабля к точке прицеливания (цель или путевая точка), AU.</param>
+    /// <param name="aimVelocityActive">Скорость точки прицеливания в активном фрейме, AU/с.</param>
+    /// <param name="stopDistance">Дистанция остановки до точки прицеливания (точка стоянки), AU.</param>
+    /// <param name="deltaSeconds">Длительность тика, с.</param>
+    /// <param name="profileSpeed">Итоговая допустимая скорость профиля, AU/с (для HUD/фаз).</param>
+    /// <param name="alignment">Косинус угла между носом и желаемым направлением.</param>
+    private void ApplyAutoNavApproachControl(
+        Vector3D toAim,
+        Vector3D aimVelocityActive,
+        double stopDistance,
+        double deltaSeconds,
+        out double profileSpeed,
+        out double alignment)
+    {
+        double distance = toAim.Length;
+        Vector3D u = distance > 1.0e-12 ? toAim * (1.0 / distance) : ShipAxes.Up;
+        double remaining = Math.Max(0.0, distance - stopDistance);
+        // profileSpeed — допустимая скорость СБЛИЖЕНИЯ (не полная скорость): при подлёте извне
+        // локального фрейма цель движется по орбите, и полная скорость = скорость цели + сближение.
+        double aimSpeed = aimVelocityActive.Length;
+        double brakingLimit = AutoNavGuidance.BrakingSpeed(remaining, _profile.SpeedAcceleration, AutoNavBrakeMargin);
+        double baseProfile = Math.Min(AutoNavApproachSpeed, brakingLimit);
+
+        // Предел по скорости поворота нужен только для почти неподвижной в активном фрейме цели
+        // (внутри её локального фрейма). Когда цель сама летит по орбите (v_цели сопоставима с
+        // профилем), сближение задаётся крошечным наклоном носа относительно скорости цели, и
+        // ограничивать его по |v| нельзя: у точки захода наклон уходит в мёртвую зону руля,
+        // и корабль зависает рядом с планетой навсегда.
+        bool stationaryInFrame = aimSpeed <= baseProfile * AutoNavStationaryTargetFraction;
+        profileSpeed = stationaryInFrame
+            ? Math.Min(
+                baseProfile,
+                AutoNavGuidance.PathSpeed(
+                    remaining,
+                    distance,
+                    _profile.SpeedAcceleration,
+                    AutoNavBrakeMargin,
+                    AutoNavTurnRate(),
+                    AutoNavGuidance.TrackingRateFraction))
+            : baseProfile;
+
+        Vector3D desiredVelocity = aimVelocityActive + (u * profileSpeed);
+        double desiredSpeed = desiredVelocity.Length;
+        if (desiredSpeed > _profile.MaxSpeed)
+        {
+            desiredVelocity *= _profile.MaxSpeed / desiredSpeed;
+        }
+
+        Vector3D desiredDirection = desiredVelocity.Length > 1.0e-12 ? desiredVelocity.Normalized() : u;
+        SteerTowardDamped(desiredDirection, out alignment);
+
+        // Предохранитель: если радиальную скорость уже не погасить до поверхности ближайшего тела,
+        // уводим нос в касательную и тормозим. Штатно сюда не попадаем (отказ при включении +
+        // тормозной профиль), но на границе локального фрейма скорость пересчитывается, а станция
+        // движется по орбите — это последний шанс не проткнуть планету на масштабе 1 SU.
+        if (TryAutoNavCollisionGuard(deltaSeconds))
+        {
+            alignment = 0.0;
+            return;
+        }
+
+        if (_autoNavReason == "overshoot")
+        {
+            _autoNavReason = "engaged";
+        }
+
+        // Снижаем скорость сближения, пока нос смотрит мимо, только для почти неподвижной цели:
+        // иначе сближение задаётся наклоном носа к скорости цели, и гейт запирает автопилот.
+        double closingCommand = profileSpeed;
+        if (stationaryInFrame)
+        {
+            closingCommand = profileSpeed * AutoNavGuidance.AlignmentSpeedFactor(alignment);
+        }
+
+        Vector3D commandedVelocity = aimVelocityActive + (u * closingCommand);
+        double commandedSpeed = commandedVelocity.Length;
+        if (commandedSpeed > _profile.MaxSpeed)
+        {
+            commandedVelocity *= _profile.MaxSpeed / commandedSpeed;
+            commandedSpeed = _profile.MaxSpeed;
+        }
+
+        if (closingCommand < profileSpeed && commandedVelocity.Length > 1.0e-12)
+        {
+            SteerTowardDamped(commandedVelocity, out alignment);
+        }
+
+        ApplyImpulseSpeedControl(commandedSpeed, deltaSeconds, bypassLimiter: true);
+    }
+
+    /// <summary>
+    /// Проверяет, успевает ли корабль затормозить до поверхности ближайшего тела, и при
+    /// необходимости включает аварийный уход в касательную.
+    /// </summary>
+    /// <param name="deltaSeconds">Длительность тика, с.</param>
+    /// <returns><see langword="true"/>, если включён режим ухода (обычное наведение пропускается).</returns>
+    private bool TryAutoNavCollisionGuard(double deltaSeconds)
+    {
+        double bestClearance = _position.Length - SystemModel.StarRadius;
+        double bestRadius = SystemModel.StarRadius;
+        Vector3D bestNormal = _position.Length > 1.0e-12 ? _position.Normalized() : ShipAxes.Up;
+        Vector3D bestBodyVelocity = Vector3D.Zero;
+        for (int i = 0; i < SystemModel.BodyCount; i++)
+        {
+            Vector3D relative = _position - SystemModel.BodyPosition(i, SimTime);
+            double radius = SystemModel.BodyRadius(i);
+            double clearance = relative.Length - radius;
+            if (clearance < bestClearance)
+            {
+                bestClearance = clearance;
+                bestRadius = radius;
+                bestNormal = relative.Length > 1.0e-12 ? relative.Normalized() : ShipAxes.Up;
+                bestBodyVelocity = SystemModel.BodyVelocity(i, SimTime);
+            }
+        }
+
+        if (SystemModel.HasStation)
+        {
+            Vector3D relative = _position - SystemModel.StationPosition(SimTime);
+            double clearance = relative.Length - SystemModel.StationRadius;
+            if (clearance < bestClearance)
+            {
+                bestClearance = clearance;
+                bestRadius = SystemModel.StationRadius;
+                bestNormal = relative.Length > 1.0e-12 ? relative.Normalized() : ShipAxes.Up;
+                bestBodyVelocity = SystemModel.StationVelocity(SimTime);
+            }
+        }
+
+        // Скорость сближения — относительно самого тела: корабль может лететь вместе с планетой
+        // по орбите на 0.015 AU/с и всё равно сближаться с ней всего на 0.001 AU/с.
+        Vector3D frameVelocity = _frameBodyIndex >= 0
+            ? SystemModel.BodyVelocity(_frameBodyIndex, SimTime)
+            : Vector3D.Zero;
+        Vector3D shipVelocityWorld = (_orientation.Rotate(ShipAxes.Forward) * _speed) + frameVelocity;
+        Vector3D relativeVelocity = shipVelocityWorld - bestBodyVelocity;
+        double relativeSpeed = relativeVelocity.Length;
+        if (relativeSpeed <= 1.0e-12)
+        {
+            return false;
+        }
+
+        // Охрана срабатывает только на реальном курсе столкновения: если при текущей
+        // относительной скорости траектория проходит мимо тела, тормозить не нужно — корабль
+        // штатно пролетает мимо (иначе автопилот «шарахается» от каждой планеты на маршруте).
+        Vector3D relativePosition = bestNormal * (bestClearance + bestRadius);
+        Vector3D direction = relativeVelocity * (1.0 / relativeSpeed);
+        double approach = -Vector3D.Dot(relativePosition, direction);
+        if (approach <= 0.0)
+        {
+            return false;
+        }
+
+        double missDistance = (relativePosition + (direction * approach)).Length;
+        if (missDistance > bestRadius + AutoNavGuidance.CollisionMargin(bestRadius))
+        {
+            return false;
+        }
+
+        // Тяга гасит только собственную скорость корабля в активном фрейме: встречное движение
+        // тела (например, планеты на быстрой орбите) тормозным профилем не отменяется, от него
+        // уходят поворотом. Иначе охрана ложно срабатывает на сходе с суперкруиза у быстрой цели.
+        double closing = Math.Min(relativeSpeed, _speed);
+        if (AutoNavGuidance.CanStopBeforeSurface(
+                closing,
+                _profile.SpeedAcceleration,
+                bestClearance,
+                AutoNavGuidance.CollisionMargin(bestRadius)))
+        {
+            return false;
+        }
+
+        SteerTowardDamped(AutoNavEscapeDirection(bestNormal), out _);
+        ApplyImpulseSpeedControl(0.0, deltaSeconds, bypassLimiter: true);
+        SetAutoNavOvershoot(closing, bestClearance - AutoNavGuidance.CollisionMargin(bestRadius));
+        return true;
+    }
+
+    /// <summary>Обновляет фазу «Приближение ↔ Торможение» с гистерезисом (без мигания HUD).</summary>
+    /// <param name="distance">Дистанция до центра цели, AU.</param>
+    /// <param name="standoff">Дистанция точки стоянки, AU.</param>
+    private void UpdateAutoNavBrakePhase(double distance, double standoff)
+    {
+        double remaining = Math.Max(0.0, distance - standoff);
+        double brakeProfile = AutoNavGuidance.BrakingSpeed(
+            remaining,
+            _profile.SpeedAcceleration,
+            AutoNavBrakeMargin);
+        bool insertBraking = brakeProfile < AutoNavApproachSpeed
+            || _speed > brakeProfile * AutoNavBrakeHysteresis;
+        if (!_autoNavBraking && insertBraking)
+        {
+            _autoNavBraking = true;
+        }
+        else if (_autoNavBraking
+            && brakeProfile >= AutoNavApproachSpeed * AutoNavBrakeHysteresis
+            && _speed <= brakeProfile)
+        {
+            _autoNavBraking = false;
+        }
+
+        _autoNavPhase = _autoNavBraking ? AutoNavPhase.Brake : AutoNavPhase.Approach;
+    }
+
+    /// <summary>Помечает активный перелёт точки торможения (аварийное торможение) один раз за эпизод.</summary>
+    /// <param name="closing">Скорость сближения с ближайшим телом, AU/с.</param>
+    /// <param name="clearance">Зазор до поверхности ближайшего тела, AU.</param>
+    private void SetAutoNavOvershoot(double closing, double clearance)
+    {
+        if (_autoNavReason == "overshoot")
+        {
+            return;
+        }
+
+        _autoNavReason = "overshoot";
+        _autoNavBraking = true;
+        _autoNavPhase = AutoNavPhase.Brake;
+        AddNotice(
+            NoticeKind.Warning,
+            "autonav-overshoot",
+            "Автонавигация: тормозной путь "
+            + InvariantText.Distance(AutoNavGuidance.StoppingDistance(closing, _profile.SpeedAcceleration))
+            + " больше зазора " + InvariantText.Distance(Math.Max(0.0, clearance))
+            + " — аварийное торможение.");
+    }
+
+    /// <summary>Направление ухода в касательную (в сторону текущего движения, с малым отворотом наружу).</summary>
+    /// <param name="radial">Единичное направление от цели к кораблю.</param>
+    private Vector3D AutoNavEscapeDirection(Vector3D radial)
+    {
+        Vector3D velocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
+        Vector3D tangent = velocity - (radial * Vector3D.Dot(velocity, radial));
+        if (tangent.Length <= 1.0e-9)
+        {
+            Vector3D fallback = Math.Abs(radial.Z) < 0.9 ? new Vector3D(0.0, 0.0, 1.0) : new Vector3D(1.0, 0.0, 0.0);
+            tangent = Vector3D.Cross(radial, fallback);
+            if (tangent.Length <= 1.0e-9)
+            {
+                tangent = Vector3D.Cross(radial, ShipAxes.Right);
+            }
+        }
+
+        Vector3D escape = tangent.Length > 1.0e-9 ? tangent.Normalized() : ShipAxes.Up;
+        escape += radial * AutoNavEscapeOutwardBias;
+        return escape.Length > 1.0e-9 ? escape.Normalized() : radial;
+    }
+
+    /// <summary>Максимальная угловая скорость, на которую автопилот рассчитывает при слежении.</summary>
+    private double AutoNavTurnRate()
+    {
+        double pitch = _profile.MaxAngularRate * _profile.PitchAuthority;
+        double yaw = _profile.MaxAngularRate * _profile.YawAuthority;
+        if (pitch <= 0.0 || yaw <= 0.0)
+        {
+            double fallback = Math.Max(pitch, yaw);
+            return fallback > 0.0 ? fallback : 0.05 * _profile.MaxAngularRate;
+        }
+
+        // Среднее геометрическое осей: оптимум разворота обычно диагональный (тангаж быстрее
+        // рыскания), а чистый минимум (рыскание 0.63 рад/с) делал бы подлёт неоправданно долгим.
+        return Math.Sqrt(pitch * yaw);
     }
 
     private Vector3D ComputeAutoNavDetourPoint()
@@ -795,13 +1129,11 @@ public sealed partial class WorldSimulation
                 arrivalFrameBody,
                 gateDistance,
                 SimTime + gateDerivativeEpsilon);
-            Vector3D gateVelocityActive = ((nextGate - waypointPosition) * (1.0 / gateDerivativeEpsilon)) - frameVelocity;
-            waypointVelocityActive = gateVelocityActive;
+            waypointVelocityActive = ((nextGate - waypointPosition) * (1.0 / gateDerivativeEpsilon)) - frameVelocity;
         }
 
         Vector3D toWaypoint = waypointPosition - _position;
         double waypointDistance = toWaypoint.Length;
-        Vector3D uWaypoint = waypointDistance > 1.0e-12 ? toWaypoint * (1.0 / waypointDistance) : ShipAxes.Up;
         Vector3D shipActiveVelocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
         double relativeWaypointSpeed = (shipActiveVelocity - waypointVelocityActive).Length;
         double distanceTolerance = Math.Max(4.0e-5, 0.05 * gateDistance);
@@ -822,20 +1154,13 @@ public sealed partial class WorldSimulation
             return true;
         }
 
-        double vClose = Math.Min(
-            AutoNavApproachSpeed,
-            Math.Sqrt(2.0 * _profile.SpeedAcceleration * AutoNavBrakeMargin * Math.Max(0.0, waypointDistance)));
-        Vector3D desiredVelocity = waypointVelocityActive + (uWaypoint * vClose);
-        double desiredSpeed = desiredVelocity.Length;
-        if (desiredSpeed > _profile.MaxSpeed)
-        {
-            desiredVelocity *= _profile.MaxSpeed / desiredSpeed;
-            desiredSpeed = _profile.MaxSpeed;
-        }
-
-        Vector3D desiredDirection = desiredVelocity.Length > 1.0e-12 ? desiredVelocity : uWaypoint;
-        SteerToward(desiredDirection);
-        ApplyImpulseSpeedControl(desiredSpeed, deltaSeconds, bypassLimiter: true);
+        ApplyAutoNavApproachControl(
+            toWaypoint,
+            waypointVelocityActive,
+            0.0,
+            deltaSeconds,
+            out _,
+            out _);
         return true;
     }
 
@@ -967,7 +1292,10 @@ public sealed partial class WorldSimulation
         Vector3D targetActiveVelocity = targetVelocityWorld - frameVelocity;
         Vector3D shipActiveVelocity = _orientation.Rotate(ShipAxes.Forward) * _speed;
         relativeSpeed = (shipActiveVelocity - targetActiveVelocity).Length;
-        return relativeSpeed <= AutoNavArrivalTolerance;
+        double tolerance = Math.Max(
+            AutoNavArrivalTolerance,
+            AutoNavArrivalRateFraction * targetActiveVelocity.Length);
+        return relativeSpeed <= tolerance;
     }
 
     private void MarkAutoNavArrived(double distance)
@@ -1035,34 +1363,27 @@ public sealed partial class WorldSimulation
         return Math.Min(9999.0, Math.Max(0.0, eta));
     }
 
-    private void SteerToward(Vector3D worldDirection)
+    /// <summary>
+    /// Демпфированное наведение на направление: команды тангажа/рыскания из
+    /// <see cref="AutoNavGuidance.HeadingCommand"/> (без перерегулирования и без дрожания руля).
+    /// </summary>
+    /// <param name="worldDirection">Желаемое направление носа (мировые оси).</param>
+    /// <param name="alignment">Косинус угла между текущим носом и желаемым направлением.</param>
+    private void SteerTowardDamped(Vector3D worldDirection, out double alignment)
     {
         Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
         Vector3D desired = worldDirection.Length > 1.0e-12 ? worldDirection.Normalized() : nose;
-        (double f, double r, double u) = ShipAxes.WorldToLocal(_orientation, desired);
-        double yaw = Math.Clamp(AutoNavSteerGain * r, -1.0, 1.0);
-        double pitch = Math.Clamp(AutoNavSteerGain * u, -1.0, 1.0);
-        if (f < 0.0 && Math.Abs(r) + Math.Abs(u) < 0.1)
-        {
-            yaw = 1.0;
-        }
-
-        _rotationCommand = new Vector3D(pitch, yaw, 0.0);
-    }
-
-    private void SteerTowardWithDot(Vector3D worldDirection, out double dot)
-    {
-        Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
-        Vector3D desired = worldDirection.Length > 1.0e-12 ? worldDirection.Normalized() : nose;
-        dot = Vector3D.Dot(nose, desired);
-        (double _, double r, double u) = ShipAxes.WorldToLocal(_orientation, desired);
-        double yaw = Math.Clamp(AutoNavSteerGain * r, -1.0, 1.0);
-        double pitch = Math.Clamp(AutoNavSteerGain * u, -1.0, 1.0);
-        if (dot < 0.0 && Math.Abs(r) + Math.Abs(u) < 0.1)
-        {
-            yaw = 1.0;
-        }
-
+        alignment = Math.Clamp(Vector3D.Dot(nose, desired), -1.0, 1.0);
+        (double forward, double strafe, double lift) = ShipAxes.WorldToLocal(_orientation, desired);
+        (double _, double rightRate, double upRate) = ShipAxes.WorldToLocal(_orientation, _angularVelocity);
+        (double pitch, double yaw) = AutoNavGuidance.HeadingCommand(
+            forward,
+            strafe,
+            lift,
+            rightRate,
+            upRate,
+            _profile.MaxAngularRate * _profile.PitchAuthority,
+            _profile.MaxAngularRate * _profile.YawAuthority);
         _rotationCommand = new Vector3D(pitch, yaw, 0.0);
     }
 
