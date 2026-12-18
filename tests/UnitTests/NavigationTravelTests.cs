@@ -474,7 +474,7 @@ public sealed class NavigationTravelTests
     }
 
     [Fact]
-    public void CreativeTravel_LocalTarget_HasAlignThenInstant_AndSameLocationStillDenied()
+    public void CreativeTravel_LocalTarget_HasAlignThenInstant_AndSameLocationIsFreeReposition()
     {
         var map = new UniverseMapModel(Seed);
         NavigationTarget planet = NavigationTarget.FromPlanet(0, 0, 2, "Локальная");
@@ -492,6 +492,8 @@ public sealed class NavigationTravelTests
         Assert.Equal(TravelStepKind.CreativeInstant, local.Steps[1].Kind);
         Assert.Equal("/tp planet 0 0 2", local.SandboxCommand);
 
+        // Креатив не отказывает «цель совпадает с текущим положением»: это бесплатная
+        // перестановка к точке прибытия в той же системе.
         UniverseNode system = map.GetSystem(0, 0)!;
         TravelPlan same = TravelPlanner.Plan(map, new MapTravelOrder
         {
@@ -501,7 +503,11 @@ public sealed class NavigationTravelTests
             SystemIndex = 0,
             Creative = true,
         });
-        Assert.Equal(NavigationDenialReason.SameLocation, same.DenialReason);
+        Assert.True(same.IsFeasible, same.Message);
+        Assert.Equal(NavigationDenialReason.None, same.DenialReason);
+        Assert.True(same.IsReposition);
+        Assert.Equal(0, same.ArrivalGalaxyIndex);
+        Assert.Equal(0, same.ArrivalSystemIndex);
 
         TravelPlan bad = TravelPlanner.Plan(map, new MapTravelOrder
         {

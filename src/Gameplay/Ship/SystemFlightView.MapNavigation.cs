@@ -272,7 +272,7 @@ public partial class SystemFlightView
             return;
         }
 
-        if (local.IsLocal && local.HasConcreteTarget && latest is not null && !latest.Destroyed)
+        if (local.IsLocal && local.HasConcreteTarget && !plan.IsReposition && latest is not null && !latest.Destroyed)
         {
             ApplyLocalTargetSelection(local, latest, engageAutoPilot: intent.AutoPilot);
         }
@@ -303,9 +303,12 @@ public partial class SystemFlightView
             {
                 _runHud.PushLocalToast(
                     NoticeKind.Success,
-                    outcome == CreativeTravelOutcome.Switched
-                        ? "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + intent.Target.Name + "»"
-                        : "КРЕАТИВ: КУРС «" + intent.Target.Name + "»");
+                    outcome switch
+                    {
+                        CreativeTravelOutcome.Switched => "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + intent.Target.Name + "»",
+                        CreativeTravelOutcome.Repositioned => "КРЕАТИВ: ПЕРЕСТАНОВКА · «" + intent.Target.Name + "»",
+                        _ => "КРЕАТИВ: ЦЕЛЬ УЖЕ ЗДЕСЬ · «" + intent.Target.Name + "»",
+                    });
                 AudioDirector.PlayUi(UiCue.Confirm);
             }
         }

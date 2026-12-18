@@ -38,6 +38,9 @@ public sealed record CreativeTravelTransition(
 /// (<see cref="SandboxCommandName"/>) и конкретной системой прибытия
 /// (<see cref="CreativeTransitionPlanner"/>); применяет его хост/песочница через существующие
 /// sandbox-команды/состояние (без новых сцен, загрузок и телепортов-сцен).
+/// В креативе нет отказа «цель совпадает с текущим положением»: система/узел/координаты в текущей
+/// системе дают бесплатную перестановку к точке прибытия (<see cref="TravelPlan.IsReposition"/>),
+/// а планета/тело/станция — обычный локальный выбор цели.
 /// </summary>
 public static class CreativeTravel
 {
@@ -74,20 +77,12 @@ public static class CreativeTravel
                 true);
         }
 
-        // Та же система для системы/узла — не переход: подсказка «выберите цель в системе» (как раньше).
-        if (target.Kind is NavigationTargetKind.MapNode or NavigationTargetKind.System
-            && target.GalaxyIndex >= 0 && target.SystemIndex >= 0
-            && target.GalaxyIndex == order.GalaxyIndex && target.SystemIndex == order.SystemIndex)
-        {
-            return TravelPlanner.Deny(
-                target,
-                ResolveShipNodeId(map, order) ?? string.Empty,
-                NavigationDenialReason.SameLocation,
-                "цель совпадает с текущим узлом: «" + target.Name + "»",
-                true);
-        }
-
         bool local = transition.Kind == CreativeTransitionKind.Local;
+
+        // В креативе «цель совпадает с текущим положением» — не отказ: система/узел/координаты
+        // в текущей системе дают бесплатную перестановку к точке прибытия, а планета/тело/станция
+        // остаются локальным выбором цели. Песочница не обязана ничего запрещать.
+        bool reposition = local && IsRepositionTarget(target);
         string anchor = target.StableKey();
         string command = BuildSandboxCommand(target);
         string arrival = transition.ArrivalText;
@@ -95,15 +90,24 @@ public static class CreativeTravel
             ? VectorDistance(order.ShipPositionLy, target.CoordinatesLy)
             : 0.0;
         var steps = new List<TravelStep>(2);
-        if (local)
+        if (reposition)
+        {
+            steps.Add(new TravelStep(0, TravelStepKind.CreativeInstant,
+                "Перестановка в системе «" + target.Name + "»",
+                "точка прибытия: безопасная точка текущей системы · без топлива, технологий и гейтов · "
+                + "якорь " + anchor,
+                string.Empty, target.Id, 0.0, 0.0, 0.0, 0.0,
+                "КРЕАТИВ: перестановка на месте", true, 0));
+        }
+        else if (local)
         {
             steps.Add(new TravelStep(0, TravelStepKind.Align, "Наведение на цель «" + target.Name + "»",
                 "креатив: без топлива и ограничений", string.Empty, target.Id, 0.0, 0.0, 0.0, 0.0,
                 "ЖМИ N — автопилот (без топлива)", true, 0));
             steps.Add(new TravelStep(1, TravelStepKind.CreativeInstant, "Мгновенно к цели «" + target.Name + "»",
-                "контракт " + SandboxCommandName + ": " + command + " · якорь " + anchor,
+                "цель в текущей системе: без топлива, технологий и гейтов · " + command + " · якорь " + anchor,
                 string.Empty, target.Id, 0.0, 0.0, 0.0, 0.0,
-                "КРЕАТИВ: переход по контракту песочницы", true, 0));
+                "КРЕАТИВ: цель в текущей системе (N — автопилот)", true, 0));
         }
         else
         {
@@ -119,14 +123,19 @@ public static class CreativeTravel
                 "КРЕАТИВ: смена системы на месте (sandbox-команда/состояние)", true, 0));
         }
 
+        string message = reposition
+            ? "КРЕАТИВ: «" + target.Name + "» — вы уже здесь · свободная перестановка к точке прибытия"
+                + " · прибытие " + arrival
+            : "КРЕАТИВ: к цели «" + target.Name + "» · бесплатно и мгновенно · " + SandboxCommandName
+                + " · прибытие " + arrival;
+
         return new TravelPlan
         {
             Target = target,
             FromNodeId = ResolveShipNodeId(map, order) ?? string.Empty,
             IsFeasible = true,
             DenialReason = NavigationDenialReason.None,
-            Message = "КРЕАТИВ: к цели «" + target.Name + "» · бесплатно и мгновенно · " + SandboxCommandName
-                + " · прибытие " + arrival,
+            Message = message,
             DenialHint = string.Empty,
             Steps = steps,
             WaypointIds = Array.Empty<string>(),
@@ -138,6 +147,7 @@ public static class CreativeTravel
             RequiredTech = JumpTech.Standard,
             IsCreative = true,
             IsInstant = true,
+            IsReposition = reposition,
             AnchorKey = anchor,
             SandboxCommand = command,
             TransitionKind = transition.Kind,
@@ -145,6 +155,20 @@ public static class CreativeTravel
             ArrivalSystemIndex = transition.SystemIndex,
             ArrivalSystemName = transition.SystemName,
         };
+    }
+
+    /// <summary>
+    /// Цель, для которой креатив делает перестановку внутри текущей системы: у системы/узла карты
+    /// и у свободных координат нет конкретного тела для выбора, поэтому единственное осмысленное
+    /// действие — бесплатно поставить корабль в точку прибытия (станция/безопасная точка).
+    /// </summary>
+    /// <param name="target">Цель навигации.</param>
+    /// <returns><see langword="true"/>, если в текущей системе нужна перестановка, а не выбор тела.</returns>
+    public static bool IsRepositionTarget(NavigationTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return target.Kind is NavigationTargetKind.MapNode or NavigationTargetKind.System
+            or NavigationTargetKind.Coordinates;
     }
 
     /// <summary>Строит контракт креативного перехода к цели по заказу.</summary>
