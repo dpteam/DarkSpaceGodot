@@ -47,43 +47,7 @@ public static class NetTextSanitizer
     /// <param name="raw">Исходная строка (может быть <see langword="null"/>).</param>
     /// <returns>Очищенное имя (возможно, пустое).</returns>
     public static string SanitizeName(string? raw)
-    {
-        if (string.IsNullOrEmpty(raw))
-        {
-            return string.Empty;
-        }
-
-        var builder = new StringBuilder(Math.Min(raw.Length, NetDefaults.MaxNameLength));
-        bool lastSpace = false;
-        foreach (char c in raw)
-        {
-            if (char.IsControl(c))
-            {
-                continue;
-            }
-
-            if (char.IsWhiteSpace(c))
-            {
-                if (builder.Length > 0 && !lastSpace)
-                {
-                    builder.Append(' ');
-                    lastSpace = true;
-                }
-
-                continue;
-            }
-
-            if (builder.Length >= NetDefaults.MaxNameLength)
-            {
-                break;
-            }
-
-            builder.Append(c);
-            lastSpace = false;
-        }
-
-        return builder.ToString().Trim();
-    }
+        => SanitizeCore(raw, NetDefaults.MaxNameLength, controlBecomesSpace: false);
 
     /// <summary>
     /// Очищает текст чата: удаляет управляющие символы/переводы строк, схлопывает пробелы,
@@ -92,19 +56,54 @@ public static class NetTextSanitizer
     /// <param name="raw">Исходная строка (может быть <see langword="null"/>).</param>
     /// <returns>Очищенный текст (возможно, пустой).</returns>
     public static string SanitizeChat(string? raw)
+        => SanitizeCore(raw, NetDefaults.MaxChatLength, controlBecomesSpace: true);
+
+    /// <summary>
+    /// Общая нормализация пользовательского текста для сетевого слоя.
+    /// </summary>
+    /// <remarks>
+    /// Суррогатная пара (эмодзи и прочая астральная плоскость) — один видимый символ: она
+    /// добавляется только целиком, поэтому обрезка по лимиту не оставляет «половину» символа.
+    /// Непарный суррогат отбрасывается: такой текст нельзя закодировать в UTF-8, и раньше он
+    /// ронял кодирование кадра у всего лобби (<c>EncoderFallbackException</c>).
+    /// Длина результата не превышает <paramref name="maxLength"/> UTF-16 единиц — UI-лимиты
+    /// и лимиты протокола остаются в силе.
+    /// </remarks>
+    private static string SanitizeCore(string? raw, int maxLength, bool controlBecomesSpace)
     {
         if (string.IsNullOrEmpty(raw))
         {
             return string.Empty;
         }
 
-        var builder = new StringBuilder(Math.Min(raw.Length, NetDefaults.MaxChatLength));
+        var builder = new StringBuilder(Math.Min(raw.Length, maxLength));
         bool lastSpace = false;
-        foreach (char c in raw)
+        for (int i = 0; i < raw.Length; i++)
         {
+            char c = raw[i];
+
+            if (char.IsHighSurrogate(c) && i + 1 < raw.Length && char.IsLowSurrogate(raw[i + 1]))
+            {
+                if (builder.Length + 2 > maxLength)
+                {
+                    break;
+                }
+
+                builder.Append(c).Append(raw[i + 1]);
+                lastSpace = false;
+                i++;
+                continue;
+            }
+
+            if (char.IsSurrogate(c))
+            {
+                // Непарный суррогат: битый символ из чужого JSON, в UTF-8 он не кодируется.
+                continue;
+            }
+
             if (char.IsControl(c))
             {
-                if (builder.Length > 0 && !lastSpace)
+                if (controlBecomesSpace && builder.Length > 0 && !lastSpace)
                 {
                     builder.Append(' ');
                     lastSpace = true;
@@ -124,7 +123,7 @@ public static class NetTextSanitizer
                 continue;
             }
 
-            if (builder.Length >= NetDefaults.MaxChatLength)
+            if (builder.Length >= maxLength)
             {
                 break;
             }
@@ -133,12 +132,7 @@ public static class NetTextSanitizer
             lastSpace = false;
         }
 
-        string result = builder.ToString().Trim();
-        if (result.Length > NetDefaults.MaxChatLength)
-        {
-            result = result.Substring(0, NetDefaults.MaxChatLength).Trim();
-        }
-
-        return result;
+        // Trim срезает только пробелы по краям, поэтому не может разорвать суррогатную пару.
+        return builder.ToString().Trim();
     }
 }
