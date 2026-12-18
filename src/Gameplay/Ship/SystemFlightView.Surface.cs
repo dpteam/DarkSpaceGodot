@@ -361,6 +361,7 @@ public partial class SystemFlightView
 
         _flightInputSuppressed = false;
         ReleaseFlightControls();
+        TouchControlsHost.ReportSurfaceWalking(true);
         _surfaceLookDelta = Vector2.Zero;
         _surfaceFootsteps.Reset();
         _surfaceStealth.Reset();
@@ -437,6 +438,7 @@ public partial class SystemFlightView
         _surfaceToast = string.Empty;
         _surfaceToastTimer = 0.0;
         _surfaceSneaking = false;
+        TouchControlsHost.ReportSurfaceWalking(false);
         _surfaceWorld?.SetPlayerVisible(false);
         _surfaceWorld?.StopSurfaceAudio();
         if (_surfaceHud is not null)

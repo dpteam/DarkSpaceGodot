@@ -116,6 +116,14 @@ public sealed class GameSettings
     /// </summary>
     public VisualEffectsSettings VisualEffects { get; set; } = new();
 
+    /// <summary>
+    /// Настройки экранного тач-оверлея (масштаб, прозрачность, мёртвая зона, левая рука, видимость
+    /// кнопок). <see langword="null"/> — секция <c>touchControls</c> в файле отсутствует, и оверлей
+    /// берёт авто-значение по платформе: на тач-устройстве включён, на ПК выключен. Как только
+    /// пользователь трогает переключатель, секция появляется и хранит его выбор.
+    /// </summary>
+    public TouchControlsSettings? TouchControls { get; set; }
+
     /// <summary>Возвращает копию настроек.</summary>
     public GameSettings Clone() => new()
     {
@@ -135,6 +143,7 @@ public sealed class GameSettings
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
         Tts = Tts?.Clone() ?? new TtsSettings(),
         VisualEffects = VisualEffects?.Clone() ?? new VisualEffectsSettings(),
+        TouchControls = TouchControls?.Clone(),
     };
 
     /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
@@ -155,6 +164,7 @@ public sealed class GameSettings
         Tts.Normalize();
         VisualEffects ??= new VisualEffectsSettings();
         VisualEffects.Normalize();
+        TouchControls?.Normalize();
     }
 
     /// <summary>Громкость указанной группы (0..1).</summary>

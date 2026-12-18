@@ -1168,6 +1168,11 @@ theme_override_font_sizes/font_size = 11
 button_pressed = true
 text = "Показывать подсказки"
 
+[node name="TouchControlsToggle" type="CheckButton" parent="Center/Frame/Content/Pages/ControlsPage/ControlsLeft"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Экранные стики (тач, на ПК — по желанию)"
+
 [node name="ResetControlsButton" type="Button" parent="Center/Frame/Content/Pages/ControlsPage/ControlsLeft"]
 custom_minimum_size = Vector2(0, 24)
 layout_mode = 2

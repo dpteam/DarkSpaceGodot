@@ -143,6 +143,7 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _holdConfirmToggle = null!;
     private CheckButton _holdExitToggle = null!;
     private CheckButton _showHintsToggle = null!;
+    private CheckButton _touchControlsToggle = null!;
     private Button _resetControlsButton = null!;
 
     // Вкладка «Голос»
@@ -305,6 +306,7 @@ public partial class SettingsPanel : PanelContainer
         _holdConfirmToggle = GetNode<CheckButton>($"{controls}/HoldConfirmToggle");
         _holdExitToggle = GetNode<CheckButton>($"{controls}/HoldExitToggle");
         _showHintsToggle = GetNode<CheckButton>($"{controls}/ShowHintsToggle");
+        _touchControlsToggle = GetNode<CheckButton>($"{controls}/TouchControlsToggle");
         _resetControlsButton = GetNode<Button>($"{controls}/ResetControlsButton");
 
         const string voice = pages + "/VoicePage";
@@ -463,6 +465,7 @@ public partial class SettingsPanel : PanelContainer
         _pageFocusables[3].Add(_holdConfirmToggle);
         _pageFocusables[3].Add(_holdExitToggle);
         _pageFocusables[3].Add(_showHintsToggle);
+        _pageFocusables[3].Add(_touchControlsToggle);
         _pageFocusables[3].Add(_resetControlsButton);
 
         _pageFocusables[4].Add(_voiceEnabledToggle);
@@ -919,6 +922,7 @@ public partial class SettingsPanel : PanelContainer
         _holdConfirmToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.HoldToConfirm = v, pressed);
         _holdExitToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.HoldToExitKeyboard = v, pressed);
         _showHintsToggle.Toggled += pressed => OnControlToggleChanged((s, v) => s.ShowHints = v, pressed);
+        _touchControlsToggle.Toggled += OnTouchControlsToggled;
         _resetControlsButton.Pressed += OnResetControlsPressed;
 
         _worldPresetSlider.ValueChanged += OnWorldPresetChanged;
@@ -1120,6 +1124,7 @@ public partial class SettingsPanel : PanelContainer
             _holdConfirmToggle.SetPressedNoSignal(controls.HoldToConfirm);
             _holdExitToggle.SetPressedNoSignal(controls.HoldToExitKeyboard);
             _showHintsToggle.SetPressedNoSignal(controls.ShowHints);
+            _touchControlsToggle.SetPressedNoSignal(TouchControlsHost.ForUi().Enabled);
         }
         finally
         {
@@ -1585,10 +1590,33 @@ public partial class SettingsPanel : PanelContainer
         AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
     }
 
+    /// <summary>
+    /// Переключатель экранного тач-оверлея: на тач-устройстве он включён по умолчанию, на ПК его
+    /// можно включить вручную. Значение живёт в секции <c>touchControls</c> настроек.
+    /// </summary>
+    private void OnTouchControlsToggled(bool pressed)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        TouchControlsSettings touch = SettingsStore.Current.TouchControls ??= TouchControlsHost.ForUi();
+        touch.Enabled = pressed;
+        touch.Normalize();
+        TouchControlsHost.NotifySettingsChanged();
+        SettingsStore.MarkDirty();
+        AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
+    }
+
     private void OnResetControlsPressed()
     {
         AudioDirector.PlayUi(UiCue.Click);
         SettingsStore.Current.Controls.ResetToDefaults();
+
+        // Сброс возвращает тач-оверлей к авто-значению платформы (на тач-устройстве — включён).
+        SettingsStore.Current.TouchControls = null;
+        TouchControlsHost.NotifySettingsChanged();
         SyncControlsFromSettings();
         Controls.ReloadBindings();
         SettingsStore.MarkDirty();
