@@ -446,10 +446,21 @@ public partial class StationHubView : Node3D
                 StationMegaIntegration.StartingStationIndex,
                 StationMegaIntegration.ConfigFor(PlatformProfile.LowSpec));
             _megaStation = StationMegaIntegration.BuildSummary(megaPlan);
+            try
+            {
+                // Отсеки строятся в той же сцене до первого кадра прогулки: проёмы уже проходимы.
+                BuildMegaHubAnnexes(megaPlan);
+            }
+            catch (Exception annexEx)
+            {
+                ClearMegaHubAnnexes();
+                Log.Warning("StationHub", $"Не удалось построить отсеки мега-палубы: {annexEx.Message}");
+            }
         }
         catch (Exception ex)
         {
             _megaStation = null;
+            ClearMegaHubAnnexes();
             Log.Warning("StationHub", $"Не удалось построить мега-план станции: {ex.Message}");
         }
 
@@ -1138,6 +1149,13 @@ public partial class StationHubView : Node3D
             }
         }
 
+        // Процедурные отсеки мега-палубы: своя зона/заголовок для HUD и события смены комнаты.
+        if (zoneId.Length == 0 && TryResolveMegaHubZone(playerPos, out string megaZoneId, out string megaZoneTitle))
+        {
+            zoneId = megaZoneId;
+            zoneTitle = megaZoneTitle;
+        }
+
         if (zoneId.Length > 0 && zoneId != _currentRoomId)
         {
             _currentRoomId = zoneId;
@@ -1198,6 +1216,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();
+                break;
+            case HubInteractableKind.MegaTerminal:
+                OnMegaTerminalActivated(item);
                 break;
         }
     }

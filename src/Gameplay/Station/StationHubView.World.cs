@@ -1284,7 +1284,9 @@ public partial class StationHubView
         Color lampGlow,
         Color lightColor,
         bool alongX,
-        int salt)
+        int salt,
+        WallOpening[]? wallAOpenings = null,
+        WallOpening[]? wallBOpenings = null)
     {
         var group = new Node3D { Name = name };
         _world.AddChild(group);
@@ -1294,8 +1296,8 @@ public partial class StationHubView
         float cz = (z0 + z1) * 0.5f;
         if (alongX)
         {
-            BuildWallX(group, name + "_WallA", z0, x0, x1, height, wallColor, trimColor, accentColor);
-            BuildWallX(group, name + "_WallB", z1, x0, x1, height, wallColor, trimColor, accentColor);
+            BuildWallX(group, name + "_WallA", z0, x0, x1, height, wallColor, trimColor, accentColor, wallAOpenings ?? Array.Empty<WallOpening>());
+            BuildWallX(group, name + "_WallB", z1, x0, x1, height, wallColor, trimColor, accentColor, wallBOpenings ?? Array.Empty<WallOpening>());
             AddBox(group, "PipeA", new Vector3(cx, height - 0.22f, z0 + 0.14f), new Vector3(x1 - x0, 0.09f, 0.09f), Lit(ColSteel));
             AddBox(group, "PipeB", new Vector3(cx, height - 0.22f, z1 - 0.14f), new Vector3(x1 - x0, 0.09f, 0.09f), Lit(ColSteelDark));
             AddCeilingTubeLamp(group, new Vector3(cx, height - 0.16f, cz), 90.0f, lampGlow, Mathf.Min(1.8f, (x1 - x0) - 1.0f));
@@ -1309,8 +1311,8 @@ public partial class StationHubView
         }
         else
         {
-            BuildWallZ(group, name + "_WallA", x0, z0, z1, height, wallColor, trimColor, accentColor);
-            BuildWallZ(group, name + "_WallB", x1, z0, z1, height, wallColor, trimColor, accentColor);
+            BuildWallZ(group, name + "_WallA", x0, z0, z1, height, wallColor, trimColor, accentColor, wallAOpenings ?? Array.Empty<WallOpening>());
+            BuildWallZ(group, name + "_WallB", x1, z0, z1, height, wallColor, trimColor, accentColor, wallBOpenings ?? Array.Empty<WallOpening>());
             AddBox(group, "PipeA", new Vector3(x0 + 0.14f, height - 0.22f, cz), new Vector3(0.09f, 0.09f, z1 - z0), Lit(ColSteel));
             AddBox(group, "PipeB", new Vector3(x1 - 0.14f, height - 0.22f, cz), new Vector3(0.09f, 0.09f, z1 - z0), Lit(ColSteelDark));
             AddCeilingTubeLamp(group, new Vector3(cx, height - 0.16f, cz), 0.0f, lampGlow, Mathf.Min(1.8f, (z1 - z0) - 1.0f));
@@ -1331,8 +1333,10 @@ public partial class StationHubView
             "CorridorWest", -9.5f, -6.0f, -1.1f, 0.9f, 2.7f,
             new Color(0.07f, 0.11f, 0.23f), ColSteel, new Color(0.16f, 0.72f, 0.86f),
             new Color(0.07f, 0.11f, 0.22f), new Color(0.09f, 0.14f, 0.27f),
-            new Color(0.80f, 0.95f, 1.0f), new Color(0.78f, 0.89f, 1.0f), alongX: true, salt: 31);
-        AddPoster(_world.GetNode<Node3D>("CorridorWest"), "CorridorPoster", new Vector3(-7.75f, 1.6f, 0.725f), 180.0f, 1.2f, 0.42f, new Color(0.04f, 0.07f, 0.16f), ColSteel, "КОНТРАКТЫ ЖДУТ", "ВАС. ДАЖЕ НОЧЬЮ.", ColAmber, ColCyanBright);
+            new Color(0.80f, 0.95f, 1.0f), new Color(0.78f, 0.89f, 1.0f), alongX: true, salt: 31,
+            wallAOpenings: new[] { new WallOpening(-9.1f, -7.9f, MegaHubDoorTop) },
+            wallBOpenings: new[] { new WallOpening(-9.1f, -7.9f, MegaHubDoorTop) });
+        AddPoster(_world.GetNode<Node3D>("CorridorWest"), "CorridorPoster", new Vector3(-7.0f, 1.6f, 0.725f), 180.0f, 1.2f, 0.42f, new Color(0.04f, 0.07f, 0.16f), ColSteel, "КОНТРАКТЫ ЖДУТ", "ВАС. ДАЖЕ НОЧЬЮ.", ColAmber, ColCyanBright);
         AddFloorGuide(_world.GetNode<Node3D>("CorridorWest"), new Vector3(-6.05f, 0.0f, -0.1f), new Vector3(-9.45f, 0.0f, -0.1f), ColAmber, 0.7f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1342,9 +1346,11 @@ public partial class StationHubView
             "CorridorChapel", -5.3f, -3.3f, 5.0f, 8.2f, 2.6f,
             new Color(0.10f, 0.075f, 0.17f), new Color(0.42f, 0.30f, 0.22f), new Color(0.62f, 0.42f, 0.86f),
             new Color(0.085f, 0.07f, 0.14f), new Color(0.105f, 0.085f, 0.165f),
-            new Color(0.95f, 0.78f, 0.55f), new Color(0.90f, 0.72f, 0.58f), alongX: false, salt: 37);
+            new Color(0.95f, 0.78f, 0.55f), new Color(0.90f, 0.72f, 0.58f), alongX: false, salt: 37,
+            wallAOpenings: new[] { new WallOpening(5.5f, 6.7f, MegaHubDoorTop) },
+            wallBOpenings: new[] { new WallOpening(5.5f, 6.7f, MegaHubDoorTop) });
         Node3D group = _world.GetNode<Node3D>("CorridorChapel");
-        AddPoster(group, "CorridorPoster", new Vector3(-3.475f, 1.55f, 6.7f), -90.0f, 1.25f, 0.44f, new Color(0.07f, 0.04f, 0.12f), new Color(0.42f, 0.30f, 0.22f), "ИСПОВЕДЬ — ЭТО", "УДАЛЕНИЕ ЛОГОВ", new Color(0.86f, 0.70f, 1.0f), ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(-3.475f, 1.55f, 7.4f), -90.0f, 1.25f, 0.44f, new Color(0.07f, 0.04f, 0.12f), new Color(0.42f, 0.30f, 0.22f), "ИСПОВЕДЬ — ЭТО", "УДАЛЕНИЕ ЛОГОВ", new Color(0.86f, 0.70f, 1.0f), ColAmber);
         AddFloorGuide(group, new Vector3(-4.3f, 0.0f, 5.1f), new Vector3(-4.3f, 0.0f, 8.1f), new Color(0.74f, 0.55f, 0.95f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1354,9 +1360,11 @@ public partial class StationHubView
             "CorridorBar", 3.4f, 5.6f, 5.0f, 8.0f, 2.7f,
             new Color(0.18f, 0.10f, 0.09f), new Color(0.46f, 0.30f, 0.20f), new Color(0.90f, 0.58f, 0.26f),
             new Color(0.115f, 0.085f, 0.075f), new Color(0.14f, 0.10f, 0.085f),
-            new Color(1.0f, 0.84f, 0.60f), new Color(1.0f, 0.76f, 0.52f), alongX: false, salt: 41);
+            new Color(1.0f, 0.84f, 0.60f), new Color(1.0f, 0.76f, 0.52f), alongX: false, salt: 41,
+            wallAOpenings: new[] { new WallOpening(5.5f, 6.7f, MegaHubDoorTop) },
+            wallBOpenings: new[] { new WallOpening(5.5f, 6.7f, MegaHubDoorTop) });
         Node3D group = _world.GetNode<Node3D>("CorridorBar");
-        AddPoster(group, "CorridorPoster", new Vector3(3.575f, 1.55f, 6.6f), 90.0f, 1.25f, 0.44f, new Color(0.14f, 0.07f, 0.06f), new Color(0.46f, 0.30f, 0.20f), "БОРЩ «ОРБИТА»", "СЕГОДНЯ ЕСТЬ", ColAmber, new Color(0.95f, 0.80f, 0.55f));
+        AddPoster(group, "CorridorPoster", new Vector3(3.575f, 1.55f, 7.35f), 90.0f, 1.25f, 0.44f, new Color(0.14f, 0.07f, 0.06f), new Color(0.46f, 0.30f, 0.20f), "БОРЩ «ОРБИТА»", "СЕГОДНЯ ЕСТЬ", ColAmber, new Color(0.95f, 0.80f, 0.55f));
         AddFloorGuide(group, new Vector3(4.5f, 0.0f, 5.1f), new Vector3(4.5f, 0.0f, 7.9f), new Color(0.95f, 0.55f, 0.25f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
@@ -1366,9 +1374,11 @@ public partial class StationHubView
             "CorridorEast", 6.0f, 9.0f, -2.1f, -0.1f, 2.8f,
             new Color(0.08f, 0.115f, 0.21f), ColSteel, new Color(0.20f, 0.78f, 0.90f),
             new Color(0.075f, 0.105f, 0.19f), new Color(0.095f, 0.135f, 0.235f),
-            new Color(0.78f, 0.95f, 1.0f), new Color(0.76f, 0.88f, 1.0f), alongX: true, salt: 43);
+            new Color(0.78f, 0.95f, 1.0f), new Color(0.76f, 0.88f, 1.0f), alongX: true, salt: 43,
+            wallAOpenings: new[] { new WallOpening(7.15f, 8.35f, MegaHubDoorTop) },
+            wallBOpenings: new[] { new WallOpening(7.15f, 8.35f, MegaHubDoorTop) });
         Node3D group = _world.GetNode<Node3D>("CorridorEast");
-        AddPoster(group, "CorridorPoster", new Vector3(7.5f, 1.65f, -1.925f), 0.0f, 1.4f, 0.42f, new Color(0.035f, 0.065f, 0.14f), ColSteel, "ШЛЮЗ 3 · ПОСАДКА", "ПО РАСПИСАНИЮ", ColCyanBright, ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(6.55f, 1.65f, -1.925f), 0.0f, 0.9f, 0.42f, new Color(0.035f, 0.065f, 0.14f), ColSteel, "ШЛЮЗ 3 · ПОСАДКА", "ПО РАСПИСАНИЮ", ColCyanBright, ColAmber);
         AddFloorGuide(group, new Vector3(6.05f, 0.0f, -1.1f), new Vector3(8.95f, -0.0f, -1.1f), ColOrange, 0.7f, 0.08f, 0.32f, 0.2f, 0.2f);
         AddBox(group, "HazardStripeA", new Vector3(7.5f, 0.013f, -1.95f), new Vector3(2.6f, 0.02f, 0.10f), Unshaded(ColOrange));
         AddBox(group, "HazardStripeB", new Vector3(7.5f, 0.013f, -0.25f), new Vector3(2.6f, 0.02f, 0.10f), Unshaded(ColOrange));
@@ -1380,9 +1390,11 @@ public partial class StationHubView
             "CorridorCrew", 12.0f, 14.0f, 2.6f, 5.6f, 2.6f,
             new Color(0.065f, 0.135f, 0.15f), new Color(0.22f, 0.42f, 0.44f), new Color(0.23f, 0.78f, 0.62f),
             new Color(0.07f, 0.105f, 0.115f), new Color(0.085f, 0.125f, 0.135f),
-            new Color(0.76f, 0.98f, 0.90f), new Color(0.72f, 0.94f, 0.86f), alongX: false, salt: 47);
+            new Color(0.76f, 0.98f, 0.90f), new Color(0.72f, 0.94f, 0.86f), alongX: false, salt: 47,
+            wallAOpenings: new[] { new WallOpening(3.0f, 4.2f, MegaHubDoorTop) },
+            wallBOpenings: new[] { new WallOpening(3.0f, 4.2f, MegaHubDoorTop) });
         Node3D group = _world.GetNode<Node3D>("CorridorCrew");
-        AddPoster(group, "CorridorPoster", new Vector3(13.825f, 1.55f, 4.1f), -90.0f, 1.25f, 0.44f, new Color(0.035f, 0.085f, 0.085f), new Color(0.22f, 0.42f, 0.44f), "КУБРИК ЭКИПАЖА", "ЗАПРАВКА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), ColAmber);
+        AddPoster(group, "CorridorPoster", new Vector3(13.825f, 1.55f, 4.95f), -90.0f, 0.9f, 0.44f, new Color(0.035f, 0.085f, 0.085f), new Color(0.22f, 0.42f, 0.44f), "КУБРИК ЭКИПАЖА", "ЗАПРАВКА · СКЛАД", new Color(0.70f, 0.95f, 0.85f), ColAmber);
         AddFloorGuide(group, new Vector3(13.0f, 0.0f, 2.7f), new Vector3(13.0f, 0.0f, 5.5f), new Color(0.35f, 0.85f, 0.62f), 0.72f, 0.075f, 0.30f, 0.2f, 0.2f);
     }
 
