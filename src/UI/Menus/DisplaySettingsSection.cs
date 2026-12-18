@@ -94,14 +94,14 @@ public partial class DisplaySettingsSection : VBoxContainer
             _stretchButton.Text = StretchModeLabel(display.StretchMode);
             _scaleModeButton.Text = ScaleModeLabel(display.ScaleMode);
             _scaleModeButton.TooltipText =
-                "Режим экрана: ВПИСАТЬ — кадр 640×480 целиком с полосами; РАСТЯНУТЬ — залить весь экран "
-                + "по выбранной оси; ПИКСЕЛЬ-ПЕРФЕКТ — целый масштаб и чёрные поля (PS1); ВРУЧНУЮ — аспект и "
-                + "пиксели ниже. Сейчас: " + ScaleModeHint(display.ScaleMode) + ".";
+                "Режим экрана: ВПИСАТЬ — кадр 640×480 целиком с полосами; РАСТЯНУТЬ — залить окно "
+                + "целиком (без чёрных полей); ПИКСЕЛЬ-ПЕРФЕКТ — целый масштаб и чёрные поля (PS1); ВРУЧНУЮ — "
+                + "аспект и пиксели ниже. Сейчас: " + ScaleModeHint(display.ScaleMode) + ".";
             _axisButton.Text = AxisLabel(display.StretchAxis);
             _axisButton.Disabled = display.ScaleMode != DisplayScaleMode.Stretch;
             _axisButton.TooltipText = display.ScaleMode == DisplayScaleMode.Stretch
-                ? "Ось растяжения: АВТО — залить экран целиком (лишнее обрезается); ШИРИНА/ВЫСОТА — точно по оси; "
-                    + "БЕЗ ПРОПОРЦИЙ — искажение на весь экран."
+                ? "Ось растяжения: АВТО/БЕЗ ПРОПОРЦИЙ — кадр заливает окно целиком (пропорции кадра растягиваются); "
+                    + "ШИРИНА/ВЫСОТА — сохранить пропорции кадра, вписать по оси (возможны чёрные поля)."
                 : "Ось растяжения доступна в режиме РАСТЯНУТЬ.";
             _aspectButton.Text = AspectLabel(display.ResolveAspect(windowWidth, windowHeight));
             _aspectButton.TooltipText = display.ScaleMode == DisplayScaleMode.Custom
@@ -443,7 +443,7 @@ public partial class DisplaySettingsSection : VBoxContainer
 
     private static string ScaleModeHint(DisplayScaleMode mode) => mode switch
     {
-        DisplayScaleMode.Stretch => "кадр заполняет экран целиком, лишнее обрезается",
+        DisplayScaleMode.Stretch => "кадр заполняет окно целиком, без чёрных полей",
         DisplayScaleMode.Fit => "кадр вписан целиком, полосы по краям",
         DisplayScaleMode.Custom => "аспект и пиксели заданы вручную",
         _ => "целый масштаб 640×480 и чёрные поля",

@@ -14,10 +14,14 @@ public sealed class HudLayoutModelTests
 {
     public static IEnumerable<object[]> ScreenSizes()
     {
+        // Логический viewport, который видят Control-ы: кадр не растягивается больше 1:1,
+        // а «лишнее» место расширенного viewport (Expand) остаётся миру.
         yield return new object[] { 640f, 480f, 1f, 0f, 0f };
-        yield return new object[] { 1280f, 960f, 2f, 0f, 0f };
-        yield return new object[] { 1920f, 1080f, 2.25f, 240f, 0f };
-        yield return new object[] { 480f, 800f, 0.75f, 0f, 220f };
+        yield return new object[] { 1280f, 960f, 1f, 320f, 240f };
+        yield return new object[] { 853f, 480f, 1f, 106f, 0f };
+        yield return new object[] { 1146f, 480f, 1f, 253f, 0f };
+        yield return new object[] { 640f, 512f, 1f, 0f, 16f };
+        yield return new object[] { 1920f, 1080f, 1f, 640f, 300f };
         yield return new object[] { 320f, 240f, 0.5f, 0f, 0f };
     }
 
@@ -137,6 +141,39 @@ public sealed class HudLayoutModelTests
         Assert.Equal(0f, transform.OffsetX);
         Assert.Equal(0f, transform.OffsetY);
         Assert.Equal((640f, 480f), transform.ToScreen(640f, 480f));
+    }
+
+    [Fact]
+    public void ComputeTransform_ExpandedViewport_CentersFrameAndKeepsClicksAligned()
+    {
+        // 21:9 при Expand: логический viewport 1146×480, кадр 640×480 по центру.
+        HudViewportTransform transform = HudLayoutModel.ComputeTransform(1146f, 480f);
+
+        Assert.Equal(1f, transform.Scale, 4);
+        Assert.Equal(253f, transform.OffsetX, 3);
+        Assert.Equal(0f, transform.OffsetY, 3);
+
+        // Центр кадра совпадает с центром viewport — карта/панели не «съезжают» влево.
+        (float cx, float cy) = transform.ToScreen(320f, 240f);
+        Assert.Equal(573f, cx, 3);
+        Assert.Equal(240f, cy, 3);
+
+        // Клик в правый верхний угол кадра попадает в кадр, а не в пустоту справа.
+        (float lx, float ly) = transform.ToLogical(253f + 639f, 479f);
+        Assert.Equal(639f, lx, 3);
+        Assert.Equal(479f, ly, 3);
+
+        // Левее кадра — отрицательные координаты (там мир, а не UI).
+        (float outsideX, float _) = transform.ToLogical(0f, 240f);
+        Assert.True(outsideX < 0f);
+    }
+
+    [Fact]
+    public void DesignOffset_MatchesTransformOffsets()
+    {
+        Assert.Equal((0f, 0f), HudLayoutModel.DesignOffset(640f, 480f));
+        Assert.Equal((106f, 0f), HudLayoutModel.DesignOffset(853f, 480f));
+        Assert.Equal((0f, 16f), HudLayoutModel.DesignOffset(640f, 512f));
     }
 
     [Fact]

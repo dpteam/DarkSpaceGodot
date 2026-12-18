@@ -5,6 +5,7 @@ using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -98,7 +99,12 @@ public partial class ShipHud : Control
     private static readonly Color DimGreen = new(0.2f, 0.5f, 0.2f, 0.8f);
 
     /// <inheritdoc />
-    public override void _Process(double delta) => QueueRedraw();
+    public override void _Process(double delta)
+    {
+        // HUD рисуется в координатах кадра 640×480: держим кадр по центру логического viewport.
+        UiDesignFrame.Apply(this);
+        QueueRedraw();
+    }
 
     /// <inheritdoc />
     public override void _Draw()

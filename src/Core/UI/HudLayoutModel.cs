@@ -311,11 +311,19 @@ public readonly record struct HudViewportTransform(
 /// Чистые правила раскладки HUD: преобразование координат, посадка прямоугольников в
 /// безопасные зоны и приоритет/подавление оверлеев (кто владеет главным промптом).
 /// </summary>
+/// <remarks>
+/// <see cref="ComputeTransform"/> работает с <b>логическим</b> размером viewport (то, что Control
+/// видит в <c>Size</c>): кадр 640×480 никогда не растягивается больше 1:1 и только ужимается,
+/// если логический viewport меньше кадра (масштаб UI &gt; 100% или режим 1:1). Так панели,
+/// рисующие себя в координатах кадра, остаются в центре «растянутого» (Expand) viewport и не
+/// уезжают за край при обрезке — раньше здесь был letterbox-«fit», который на 16:9/21:9 ужимал
+/// UI и сдвигал его вправо, имитируя чёрную полосу справа.
+/// </remarks>
 public static class HudLayoutModel
 {
-    /// <summary>Строит letterbox-преобразование для размера вьюпорта.</summary>
-    /// <param name="viewportWidth">Ширина вьюпорта.</param>
-    /// <param name="viewportHeight">Высота вьюпорта.</param>
+    /// <summary>Строит преобразование кадра 640×480 в логический viewport (центр, масштаб ≤ 1).</summary>
+    /// <param name="viewportWidth">Логическая ширина viewport (как её видит Control).</param>
+    /// <param name="viewportHeight">Логическая высота viewport.</param>
     /// <returns>Преобразование; для неположительного размера возвращает масштаб 1 без отступа.</returns>
     public static HudViewportTransform ComputeTransform(float viewportWidth, float viewportHeight)
     {
@@ -324,10 +332,24 @@ public static class HudLayoutModel
             return new HudViewportTransform(1f, 0f, 0f, HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
         }
 
-        float scale = Math.Min(viewportWidth / HudLayoutZones.DesignWidth, viewportHeight / HudLayoutZones.DesignHeight);
+        // Больше 1 не растягиваем: «лишнее» место расширенного viewport должен занимать мир,
+        // а не раздутый интерфейс. Меньше 1 — только если кадр физически не влезает.
+        float fitX = viewportWidth / HudLayoutZones.DesignWidth;
+        float fitY = viewportHeight / HudLayoutZones.DesignHeight;
+        float scale = Math.Min(1f, Math.Min(fitX, fitY));
         float offsetX = MathF.Round((viewportWidth - (HudLayoutZones.DesignWidth * scale)) * 0.5f);
         float offsetY = MathF.Round((viewportHeight - (HudLayoutZones.DesignHeight * scale)) * 0.5f);
         return new HudViewportTransform(scale, offsetX, offsetY, viewportWidth, viewportHeight);
+    }
+
+    /// <summary>Смещение кадра 640×480 внутри логического viewport (центрирование).</summary>
+    /// <param name="viewportWidth">Логическая ширина viewport.</param>
+    /// <param name="viewportHeight">Логическая высота viewport.</param>
+    /// <returns>Пара (X, Y) левого верхнего угла кадра.</returns>
+    public static (float X, float Y) DesignOffset(float viewportWidth, float viewportHeight)
+    {
+        HudViewportTransform transform = ComputeTransform(viewportWidth, viewportHeight);
+        return (transform.OffsetX, transform.OffsetY);
     }
 
     /// <summary>Переводит логический прямоугольник в пиксели вьюпорта.</summary>

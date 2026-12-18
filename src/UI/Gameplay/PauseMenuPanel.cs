@@ -547,6 +547,9 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        // Панель паузы рисуется в кадре 640×480: при Expand/масштабе UI кадр центрируется.
+        UiDesignFrame.Apply(this);
+
         if (!_open || !Visible)
         {
             _touch.Reset();

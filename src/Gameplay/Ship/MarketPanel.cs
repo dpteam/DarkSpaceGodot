@@ -259,7 +259,12 @@ public partial class MarketPanel : Control, IUiHandTarget
     }
 
     /// <inheritdoc />
-    public override void _Process(double delta) => QueueRedraw();
+    public override void _Process(double delta)
+    {
+        // Рынок — панель кадра 640×480: при Expand/масштабе UI кадр центрируется.
+        UiDesignFrame.Apply(this);
+        QueueRedraw();
+    }
 
     /// <inheritdoc />
     public override void _GuiInput(InputEvent @event)
