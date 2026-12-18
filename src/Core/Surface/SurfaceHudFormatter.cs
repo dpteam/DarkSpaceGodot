@@ -32,14 +32,19 @@ public static class SurfaceHudFormatter
         => "Находки " + Math.Clamp(collected, 0, Math.Max(0, total)).ToString(CultureInfo.InvariantCulture)
             + "/" + Math.Max(0, total).ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>Потолок отображаемого остатка, секунды (защита от переполнения счётчика).</summary>
+    public const double MaxDisplaySeconds = 99_999_999.0;
+
     /// <summary>Форматирует оставшееся время смены: «07:42» (часы сворачиваются в минуты).</summary>
-    /// <param name="remainingSeconds">Остаток, секунды.</param>
+    /// <param name="remainingSeconds">Остаток, секунды (огромные значения ограничиваются потолком).</param>
     public static string TimeRemaining(double remainingSeconds)
     {
-        double value = double.IsFinite(remainingSeconds) ? Math.Max(0.0, remainingSeconds) : 0.0;
-        int totalSeconds = (int)Math.Floor(value);
-        int minutes = totalSeconds / 60;
-        int seconds = totalSeconds % 60;
+        // NaN/∞ уже отсечены; приведение к int переполнялось на больших остатках (уходило в минус),
+        // поэтому считаем в long по значению, ограниченному разумным потолком отображения.
+        double value = double.IsFinite(remainingSeconds) ? Math.Clamp(remainingSeconds, 0.0, MaxDisplaySeconds) : 0.0;
+        long totalSeconds = (long)Math.Floor(value);
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
         return minutes.ToString("00", CultureInfo.InvariantCulture) + ":"
             + seconds.ToString("00", CultureInfo.InvariantCulture);
     }
