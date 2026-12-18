@@ -107,7 +107,16 @@ public partial class AudioDirector : Node
 
     private sealed class BakedClip
     {
-        public BakedClip(string key, bool loop, int sampleRate, int channels, int frames, byte[] pcm, string? error)
+        public BakedClip(
+            string key,
+            bool loop,
+            int sampleRate,
+            int channels,
+            int frames,
+            byte[] pcm,
+            string? error,
+            int profileGeneration = 0,
+            bool profileScoped = false)
         {
             Key = key;
             Loop = loop;
@@ -116,6 +125,8 @@ public partial class AudioDirector : Node
             Frames = frames;
             Pcm = pcm;
             Error = error;
+            ProfileGeneration = profileGeneration;
+            ProfileScoped = profileScoped;
         }
 
         public string Key { get; }
@@ -131,6 +142,12 @@ public partial class AudioDirector : Node
         public byte[] Pcm { get; }
 
         public string? Error { get; }
+
+        /// <summary>Поколение профиля на момент запуска бейка (для отсева устаревших клипов).</summary>
+        public int ProfileGeneration { get; }
+
+        /// <summary>true — клип зависит от профиля звука и устаревает при его смене.</summary>
+        public bool ProfileScoped { get; }
     }
 
     private sealed class FadeChannel
@@ -179,6 +196,7 @@ public partial class AudioDirector : Node
     private readonly FadeChannel[] _musicChannels = new FadeChannel[MusicChannelCount];
 
     private GameSettings _settings = new();
+    private SoundProfile _profile = SoundProfileCatalog.Default;
     private WarpOverlay? _warp;
 
     private AudioStreamPlayer _portalAbsorbPlayer = null!;
@@ -225,6 +243,7 @@ public partial class AudioDirector : Node
     private int _uiPoolIndex;
     private int _sfxPoolIndex;
     private int _spatialPoolIndex;
+    private int _bakeGeneration;
     private bool _portalActive;
     private bool _cancelFadeActive;
     private float _cancelFadeRemaining;
@@ -279,6 +298,7 @@ public partial class AudioDirector : Node
         Log.AddSink(new GodotLogSink());
         SettingsStore.EnsureLoaded();
         _settings = SettingsStore.Current;
+        _profile = SoundProfileCatalog.FromKey(_settings.SoundProfile);
 
         ProbeEnvironment();
         IsAvailable = ComputeAudioEnabled(out string reason);
@@ -299,7 +319,7 @@ public partial class AudioDirector : Node
             EnqueueBake(PortalHoldKey, true, () => AudioBank.RenderPortalHold());
             EnqueueBake(PortalImpactKey, false, () => AudioBank.RenderPortalImpact());
             EnqueueBake(PortalReleaseKey, false, () => AudioBank.RenderPortalRelease());
-            Log.Info("Audio", $"UI-банк готов: {StartupUiCues.Length + UiSynth.TypeVariantCount} клипов за {_startupBakeUiMs:0.0} мс; портал — в фоновом бейке.");
+            Log.Info("Audio", $"UI-банк готов: {StartupUiCues.Length + UiSynth.TypeVariantCount} клипов за {_startupBakeUiMs:0.0} мс (профиль {_profile.Key}); портал — в фоновом бейке.");
             SubscribeWarpEvents();
             SyncMusicFromSettings();
         }
@@ -312,7 +332,8 @@ public partial class AudioDirector : Node
             "Audio",
             $"настройки: master={_settings.MasterVolume:0.00} music={_settings.MusicVolume:0.00} " +
             $"ambience={_settings.AmbienceVolume:0.00} effects={_settings.EffectsVolume:0.00} " +
-            $"ui={_settings.UiVolume:0.00} muted={_settings.Muted} spacePlasma={_settings.SpacePlasma} path={SettingsStore.DefaultPath}");
+            $"ui={_settings.UiVolume:0.00} muted={_settings.Muted} spacePlasma={_settings.SpacePlasma} " +
+            $"soundProfile={_profile.Key} path={SettingsStore.DefaultPath}");
 
         SetProcess(true);
     }
@@ -733,6 +754,40 @@ public partial class AudioDirector : Node
         Instance?.HandleRefreshFromSettings();
     }
 
+    /// <summary>Текущий звуковой профиль (по настройкам, если autoload ещё не проснулся).</summary>
+    public static SoundProfile CurrentSoundProfile
+        => Instance?._profile ?? SoundProfileCatalog.FromKey(SettingsStore.Current.SoundProfile);
+
+    /// <summary>
+    /// Переключает звуковой профиль (<see cref="SoundProfileCatalog"/>), сохраняет выбор в настройках
+    /// и пересчитывает короткие кью под новый тембр. Профиль выключен в headless — настройка всё
+    /// равно запоминается.
+    /// </summary>
+    /// <param name="id">Идентификатор профиля.</param>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void SetSoundProfile(SoundProfileId id, bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        SettingsStore.Current.SoundProfile = SoundProfileCatalog.KeyOf(id);
+        if (save)
+        {
+            SettingsStore.MarkDirty();
+        }
+
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>
+    /// Следующий несекретный профиль по кругу; из секретного профиля всегда выходит на «Классику».
+    /// </summary>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void CycleSoundProfile(bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        SoundProfileId current = SoundProfileCatalog.ParseId(SettingsStore.Current.SoundProfile);
+        SetSoundProfile(SoundProfileCatalog.Next(current), save);
+    }
+
     /// <summary>Немедленно сохраняет настройки, если есть несохранённые изменения.</summary>
     public static void FlushSettings()
     {
@@ -1029,17 +1084,21 @@ public partial class AudioDirector : Node
     private void BakeStartupUi()
     {
         var sw = Stopwatch.StartNew();
+        SoundProfile profile = _profile;
         foreach (UiCue cue in StartupUiCues)
         {
             UiCue captured = cue;
             string key = "ui_" + captured.ToString().ToLowerInvariant();
-            _uiStreams[(int)captured] = BakeSyncStream(key, false, () => AudioBank.RenderUi(captured));
+            _uiStreams[(int)captured] = BakeSyncStream(key, false, () => SoundProfileSynth.RenderUi(profile, captured));
         }
 
         for (int variant = 0; variant < UiSynth.TypeVariantCount; variant++)
         {
             int captured = variant;
-            _typeStreams[variant] = BakeSyncStream($"ui_type_{variant}", false, () => AudioBank.RenderUi(UiCue.Type, captured));
+            _typeStreams[variant] = BakeSyncStream(
+                $"ui_type_{variant}",
+                false,
+                () => SoundProfileSynth.RenderUi(profile, UiCue.Type, captured));
         }
 
         sw.Stop();
@@ -1076,13 +1135,14 @@ public partial class AudioDirector : Node
         return stream;
     }
 
-    private void EnqueueBake(string key, bool loop, Func<PcmBuffer> factory)
+    private void EnqueueBake(string key, bool loop, Func<PcmBuffer> factory, bool profileScoped = false)
     {
         if (!IsAvailable || _streams.ContainsKey(key) || _pending.Contains(key))
         {
             return;
         }
 
+        int generation = _bakeGeneration;
         _pending.Add(key);
         Task.Run(() =>
         {
@@ -1090,11 +1150,29 @@ public partial class AudioDirector : Node
             {
                 PcmBuffer buffer = factory();
                 byte[] pcm = PcmEncoder.Encode16Le(buffer);
-                _bakedQueue.Enqueue(new BakedClip(key, loop, buffer.SampleRate, buffer.Channels, buffer.Frames, pcm, null));
+                _bakedQueue.Enqueue(new BakedClip(
+                    key,
+                    loop,
+                    buffer.SampleRate,
+                    buffer.Channels,
+                    buffer.Frames,
+                    pcm,
+                    null,
+                    generation,
+                    profileScoped));
             }
             catch (Exception ex)
             {
-                _bakedQueue.Enqueue(new BakedClip(key, loop, 0, 0, 0, Array.Empty<byte>(), ex.Message));
+                _bakedQueue.Enqueue(new BakedClip(
+                    key,
+                    loop,
+                    0,
+                    0,
+                    0,
+                    Array.Empty<byte>(),
+                    ex.Message,
+                    generation,
+                    profileScoped));
             }
         });
     }
@@ -1104,6 +1182,12 @@ public partial class AudioDirector : Node
         while (_bakedQueue.TryDequeue(out BakedClip? job))
         {
             _pending.Remove(job.Key);
+            if (job.ProfileScoped && job.ProfileGeneration != _bakeGeneration)
+            {
+                // Профиль сменился, пока клип считался: результат устарел, досчитаем по требованию.
+                continue;
+            }
+
             if (job.Error != null)
             {
                 Log.Warning("Audio", $"Фоновый бейк «{job.Key}» не удался: {job.Error}");
@@ -1239,7 +1323,12 @@ public partial class AudioDirector : Node
                 int capturedCue = cue;
                 int capturedVariant = variant;
                 string key = SpaceEventKey((SfxCue)cue, capturedVariant);
-                EnqueueBake(key, false, () => AudioBank.RenderSpaceEvent((SfxCue)capturedCue, capturedVariant));
+                SoundProfile profile = _profile;
+                EnqueueBake(
+                    key,
+                    false,
+                    () => SoundProfileSynth.RenderSpaceEvent(profile, (SfxCue)capturedCue, capturedVariant),
+                    profileScoped: true);
             }
         }
     }
@@ -1275,7 +1364,8 @@ public partial class AudioDirector : Node
         }
 
         // Короткие события (< 10 мс) досчитываем синхронно, если фоновый бейк ещё не успел.
-        stream = BakeSyncStream(key, false, () => AudioBank.RenderSpaceEvent(cue, v));
+        SoundProfile profile = _profile;
+        stream = BakeSyncStream(key, false, () => SoundProfileSynth.RenderSpaceEvent(profile, cue, v));
         _spaceEvents[cueIndex, v] = stream;
         return stream;
     }
@@ -1467,7 +1557,11 @@ public partial class AudioDirector : Node
             if (_typeStreams[v] == null)
             {
                 int captured = v;
-                _typeStreams[v] = BakeSyncStream($"ui_type_{v}", false, () => AudioBank.RenderUi(UiCue.Type, captured));
+                SoundProfile profile = _profile;
+                _typeStreams[v] = BakeSyncStream(
+                    $"ui_type_{v}",
+                    false,
+                    () => SoundProfileSynth.RenderUi(profile, UiCue.Type, captured));
             }
 
             return _typeStreams[v];
@@ -1480,7 +1574,8 @@ public partial class AudioDirector : Node
         }
 
         string key = "ui_" + cue.ToString().ToLowerInvariant();
-        stream = BakeSyncStream(key, false, () => AudioBank.RenderUi(cue));
+        SoundProfile cueProfile = _profile;
+        stream = BakeSyncStream(key, false, () => SoundProfileSynth.RenderUi(cueProfile, cue));
         _uiStreams[(int)cue] = stream;
         return stream;
     }
@@ -1632,7 +1727,7 @@ public partial class AudioDirector : Node
         AudioStreamWav stream = BakeSyncStream(
             $"ui_voice_{kind.ToString().ToLowerInvariant()}_{v}",
             false,
-            () => AudioBank.RenderVoiceBlip(kind, v));
+            () => SoundProfileSynth.RenderVoiceBlip(_profile, kind, v));
         _voiceStreams[ki, v] = stream;
         return stream;
     }
@@ -1870,10 +1965,11 @@ public partial class AudioDirector : Node
         {
             int capturedCue = cueIndex;
             int capturedVariant = v;
+            SoundProfile profile = _profile;
             stream = BakeSyncStream(
                 $"hub_{cue.ToString().ToLowerInvariant()}_{v}",
                 false,
-                () => AudioBank.RenderHub((HubCue)capturedCue, capturedVariant));
+                () => SoundProfileSynth.RenderHub(profile, (HubCue)capturedCue, capturedVariant));
             _hubStreams[cueIndex, v] = stream;
         }
 
@@ -2665,6 +2761,7 @@ public partial class AudioDirector : Node
     private void HandleRefreshFromSettings()
     {
         _settings = SettingsStore.Current;
+        SyncSoundProfile();
         if (!IsAvailable)
         {
             return;
@@ -2672,6 +2769,68 @@ public partial class AudioDirector : Node
 
         ApplyAllBuses();
         SyncMusicFromSettings();
+    }
+
+    /// <summary>
+    /// Сверяет профиль из настроек с текущим и при смене пересчитывает короткие кью
+    /// (UI, голос NPC, хаб, космические SFX) под новый тембр.
+    /// </summary>
+    private void SyncSoundProfile()
+    {
+        SoundProfile profile = SoundProfileCatalog.FromKey(_settings.SoundProfile);
+        if (profile.Id == _profile.Id)
+        {
+            return;
+        }
+
+        _profile = profile;
+        Log.Info(
+            "Audio",
+            $"профиль звука: {profile.Title} ({profile.Key}), буквенный={profile.LetterVoice}");
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        InvalidateProfileBakedClips();
+        BakeStartupUi();
+    }
+
+    /// <summary>
+    /// Сбрасывает клипы, зависящие от профиля: клавиши <c>ui_*</c>/<c>hub_*</c>/<c>plasma_*</c>
+    /// и кэш HRTF. Лупы меню/космоса/кабины/портала не трогаются — они от профиля не зависят.
+    /// </summary>
+    private void InvalidateProfileBakedClips()
+    {
+        List<string>? stale = null;
+        foreach (string key in _streams.Keys)
+        {
+            if (key.StartsWith("ui_", StringComparison.Ordinal)
+                || key.StartsWith("hub_", StringComparison.Ordinal)
+                || key.StartsWith("plasma_", StringComparison.Ordinal))
+            {
+                (stale ??= new List<string>()).Add(key);
+            }
+        }
+
+        if (stale != null)
+        {
+            foreach (string key in stale)
+            {
+                _streams.Remove(key);
+            }
+        }
+
+        Array.Clear(_uiStreams, 0, _uiStreams.Length);
+        Array.Clear(_typeStreams, 0, _typeStreams.Length);
+        Array.Clear(_voiceStreams, 0, _voiceStreams.Length);
+        Array.Clear(_hubStreams, 0, _hubStreams.Length);
+        Array.Clear(_spaceEvents, 0, _spaceEvents.Length);
+        Array.Clear(_hullSpaceEvents, 0, _hullSpaceEvents.Length);
+        _spatialCache.Clear();
+
+        // Устаревшие фоновые бейки, зависящие от профиля, будут отброшены при разборе очереди.
+        _bakeGeneration++;
     }
 
     private void ApplyAllBuses()

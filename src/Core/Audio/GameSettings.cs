@@ -98,6 +98,17 @@ public sealed class GameSettings
     }
 
     /// <summary>
+    /// Ключ звукового профиля (<see cref="SoundProfileCatalog"/>): <c>classic</c>, <c>retro</c>,
+    /// <c>8bit</c>, <c>quiet</c> либо секретный <c>secretTts</c> («все звуки — TTS-буквы»).
+    /// </summary>
+    /// <remarks>
+    /// В JSON пишется строкой, а не числом enum: файл остаётся читаемым и правка ключа вручную
+    /// включает профиль без читов. Старый <c>settings.json</c> без поля получает «Классику»,
+    /// неизвестное значение нормализуется в <c>classic</c>.
+    /// </remarks>
+    public string SoundProfile { get; set; } = SoundProfileCatalog.DefaultKey;
+
+    /// <summary>
     /// «Режим СДВГ» — отключаемое ведение за ручки (подсказки «куда идти / куда лететь»,
     /// стрелки и следующий шаг в хабе и полёте). По умолчанию включён; старые <c>settings.json</c>
     /// без поля получают <see langword="true"/>.
@@ -169,7 +180,8 @@ public sealed class GameSettings
         UiVolume = UiVolume,
         Muted = Muted,
         SpacePlasma = SpacePlasma,
-        Music = _music?.Clone() ?? new MusicSettings(),
+Music = _music?.Clone() ?? new MusicSettings(),
+        SoundProfile = SoundProfile,
         AdhdMode = AdhdMode,
         Controls = Controls?.Clone() ?? new ControlsSettings(),
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
@@ -194,6 +206,7 @@ public sealed class GameSettings
         Controls.Normalize();
         WorldQuality ??= new WorldQualitySettings();
         WorldQuality.Normalize();
+        SoundProfile = SoundProfileCatalog.Canonicalize(SoundProfile);
         Tts ??= new TtsSettings();
         Tts.Normalize();
         VisualEffects ??= new VisualEffectsSettings();
