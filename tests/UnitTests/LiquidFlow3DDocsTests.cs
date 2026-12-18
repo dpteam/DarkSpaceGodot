@@ -38,8 +38,8 @@ public sealed class LiquidFlow3DDocsTests
             "## 3. Адаптация 2D → 3D",
             "## 4. Типы жидкостей",
             "## 5. Океаны и endless-разливы",
-            "## 6. Испарение и конденсация",
-            "## 7. Блокообразование и фазовые переходы",
+            "## 6. Испарение и старение",
+            "## 7. Блокообразование и реакции",
             "## 8. Детерминизм и сид",
             "## 9. Производительность",
             "## 10. Интеграция с процедурной поверхностью",
@@ -65,19 +65,19 @@ public sealed class LiquidFlow3DDocsTests
         Assert.True(tableRows >= 10, $"Документ должен оставаться табличным: найдено {tableRows} таблиц.");
     }
 
-    /// <summary>Формулы перетоков, давления и уровней задокументированы явно.</summary>
+    /// <summary>Формулы тика, пороги уровней и перевод в метры задокументированы.</summary>
     [Fact]
     public void DocDocumentsFlowPressureAndLevelFormulas()
     {
         string docs = ReadDocs();
 
-        Assert.Contains("eta = base + level", docs, StringComparison.Ordinal);
-        Assert.Contains("flow = clamp(diff · Rate", docs, StringComparison.Ordinal);
-        Assert.Contains("p = rho · g · level", docs, StringComparison.Ordinal);
-        Assert.Contains("H_i    = floor_i + h_i", docs, StringComparison.Ordinal);
-        Assert.Contains("q      = k_fluid · (H_a − H_b) / n_open · A", docs, StringComparison.Ordinal);
-        Assert.Contains("V = A · h", docs, StringComparison.Ordinal);
-        Assert.Contains("k_fluid ≤ 1 / n_open", docs, StringComparison.Ordinal);
+        Assert.Contains("0 <= Trivial < Full <= OverflowFull <= Max", docs, StringComparison.Ordinal);
+        Assert.Contains("flow = min(Level, room, DownUnits)", docs, StringComparison.Ordinal);
+        Assert.Contains("head = 1 + (Level − OverflowFull − 1) · PressurePerLevel", docs, StringComparison.Ordinal);
+        Assert.Contains("flow = min(head, room, UpUnits)", docs, StringComparison.Ordinal);
+        Assert.Contains("flow = min((Level − LevelSide) / 2, SideUnits, room)", docs, StringComparison.Ordinal);
+        Assert.Contains("height_meters = lerp(0, cellHeight, Level / Full)", docs, StringComparison.Ordinal);
+        Assert.Contains("src/Core/Liquids", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Числа бюджета LowSpec в документе совпадают с профилем качества ядра.</summary>
@@ -95,7 +95,7 @@ public sealed class LiquidFlow3DDocsTests
         AssertDocNumber(docs, "MaxConcurrentGenerations", lowSpec.MaxConcurrentGenerations);
     }
 
-    /// <summary>Все типы <see cref="SurfaceLiquid"/> описаны в документе как жидкости.</summary>
+    /// <summary>Все типы <see cref="SurfaceLiquid"/> упомянуты, нефть описана как расширение каталога.</summary>
     [Fact]
     public void DocCoversEverySurfaceLiquidKind()
     {
@@ -103,12 +103,15 @@ public sealed class LiquidFlow3DDocsTests
 
         foreach (string name in Enum.GetNames<SurfaceLiquid>())
         {
-            Assert.Contains("`" + name + "`", docs, StringComparison.Ordinal);
+            Assert.Matches("\\b" + name + "\\b", docs);
         }
 
-        // Нефть пока не входит в SurfaceLiquid и описана как жидкость фазы 2.
-        Assert.Contains("Нефть `Oil`", docs, StringComparison.Ordinal);
-        Assert.Contains("Phase 2", docs, StringComparison.Ordinal);
+        Assert.Contains("`SurfaceLiquid`", docs, StringComparison.Ordinal);
+        Assert.Contains("`LiquidId`", docs, StringComparison.Ordinal);
+
+        // Нефть пока не входит в SurfaceLiquid и описана как жидкость фазы P4.4.
+        Assert.Contains("Нефть", docs, StringComparison.Ordinal);
+        Assert.Contains("LiquidId = 4", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Детерминизм и запрет недетерминированных API зафиксированы в тексте.</summary>
@@ -118,11 +121,12 @@ public sealed class LiquidFlow3DDocsTests
         string docs = ReadDocs();
 
         Assert.Contains("DeterministicRandom", docs, StringComparison.Ordinal);
-        Assert.Contains("SeedHelper.Combine", docs, StringComparison.Ordinal);
+        Assert.Contains("SeedHelper", docs, StringComparison.Ordinal);
         Assert.Contains("`System.Random`", docs, StringComparison.Ordinal);
         Assert.Contains("`GetHashCode`", docs, StringComparison.Ordinal);
         Assert.Contains("`DateTime`", docs, StringComparison.Ordinal);
-        Assert.Contains("LiquidFieldDigest", docs, StringComparison.Ordinal);
+        Assert.Contains("LiquidRegionDigest", docs, StringComparison.Ordinal);
+        Assert.Contains("LiquidGridSnapshot", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Снимок мира не меняется: схема, golden и отсутствие жидкости в снимке.</summary>
@@ -158,10 +162,30 @@ public sealed class LiquidFlow3DDocsTests
     {
         string docs = ReadDocs();
 
-        Assert.Contains("Реплицируются только видимые чанки", docs, StringComparison.Ordinal);
-        Assert.Contains("LiquidChunkDelta", docs, StringComparison.Ordinal);
+        Assert.Contains("Реплицируются только видимые регионы", docs, StringComparison.Ordinal);
+        Assert.Contains("LiquidRegionDelta", docs, StringComparison.Ordinal);
         Assert.Contains("Тик полёта | не меняется", docs, StringComparison.Ordinal);
         Assert.Contains("LiquidReplicationVisibleOnlyTests", docs, StringComparison.Ordinal);
+    }
+
+    /// <summary>Документ сверен с реализованным ядром и картой прототипа, а не с черновиком.</summary>
+    [Fact]
+    public void DocMatchesImplementedCoreAndPrototypeMap()
+    {
+        string docs = ReadDocs();
+
+        Assert.Contains("30c79ed", docs, StringComparison.Ordinal);
+        Assert.Contains("liquid3d-core.md", docs, StringComparison.Ordinal);
+        Assert.Contains("prototype-mapping.md", docs, StringComparison.Ordinal);
+        Assert.Contains("`LiquidGrid3D`", docs, StringComparison.Ordinal);
+        Assert.Contains("`LiquidFlowSolver`", docs, StringComparison.Ordinal);
+        Assert.Contains("`LiquidCell`", docs, StringComparison.Ordinal);
+        Assert.Contains("`LiquidCatalog`", docs, StringComparison.Ordinal);
+        Assert.Contains("`ILiquidWorldSink`", docs, StringComparison.Ordinal);
+        Assert.Contains("`CellBudgetPerTick`", docs, StringComparison.Ordinal);
+        Assert.Contains("DefaultCellBudgetPerTick = 4096", docs, StringComparison.Ordinal);
+        Assert.Contains("LiquidFlow3DTests", docs, StringComparison.Ordinal);
+        Assert.Contains("P4.0", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Каждое число бюджета из блока документа совпадает с ожидаемым значением.</summary>
