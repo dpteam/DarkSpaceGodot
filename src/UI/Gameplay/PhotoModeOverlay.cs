@@ -2,8 +2,10 @@ using System;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Photo;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay.Hub;
+using DarkSpace.UI.Gameplay.Photo;
 using DarkSpace.UI.Input;
 using Godot;
 using GodotInput = Godot.Input;
@@ -21,6 +23,8 @@ namespace DarkSpace.UI.Gameplay;
 /// мышь — обзор (относительное движение), WASD/стрелки/левый стик — обзор, колесо/Q/E/триггеры —
 /// зум/FOV, F/Tab/RB/LB — фильтр, V/X — кабина/внешний вид, G/Back — сетка третей,
 /// H/Y — скрыть панель для чистого кадра, Enter/ЛКМ/Space/A — скриншот, Esc/F10/B/Start — выход.
+/// Стиль кадра: P — поза, R — рамка, T — стикер, L — логотип, K — штамп позы; O (клавиатура) или
+/// R3 (геймпад) — галерея кадров, которая получает ввод через <see cref="GalleryPanel"/>.
 /// </para>
 /// <para>
 /// Как и у колеса эмоций, <see cref="Control.MouseFilter"/> = <see cref="Control.MouseFilterEnum.Ignore"/>:
@@ -35,12 +39,23 @@ public partial class PhotoModeOverlay : Control
     private const float StickDeadzone = 0.18f;
 
     private readonly PhotoModeModel _model = new();
+    private readonly PhotoStyleState _style = new();
+    private readonly PhotoGalleryModel _album = new();
     private bool _open;
     private bool _captureHidden;
     private float _openAnim;
 
     /// <summary>Чистая модель состояния фоторежима (обзор, FOV, фильтр, точка съёмки, таймеры).</summary>
     public PhotoModeModel Model => _model;
+
+    /// <summary>Стиль кадра: поза, рамка, стикер, логотип и штамп позы (общий с слоем оформления).</summary>
+    public PhotoStyleState Style => _style;
+
+    /// <summary>Альбом кадров сессии (общий с панелью галереи).</summary>
+    public PhotoGalleryModel Album => _album;
+
+    /// <summary>Панель галереи, которой оверлей передаёт ввод; назначается владельцем слоя.</summary>
+    public PhotoGalleryPanel? GalleryPanel { get; set; }
 
     /// <summary>Открыт ли фоторежим.</summary>
     public bool IsOpen => _open;
@@ -73,6 +88,7 @@ public partial class PhotoModeOverlay : Control
     public void Open(float initialFov, bool networked)
     {
         _model.Open(initialFov, networked);
+        _album.Close();
         _open = true;
         _captureHidden = false;
         _openAnim = 0f;
@@ -94,6 +110,7 @@ public partial class PhotoModeOverlay : Control
         _open = false;
         _captureHidden = false;
         _model.Close();
+        _album.Close();
         Visible = false;
         if (playSound)
         {
@@ -109,6 +126,7 @@ public partial class PhotoModeOverlay : Control
         _open = false;
         _captureHidden = false;
         _model.Close();
+        _album.Close();
         Visible = false;
         QueueRedraw();
     }
@@ -121,6 +139,7 @@ public partial class PhotoModeOverlay : Control
             return;
         }
 
+        _album.Close();
         _captureHidden = true;
         Visible = false;
     }
@@ -148,6 +167,18 @@ public partial class PhotoModeOverlay : Control
     {
         if (!_open || _captureHidden)
         {
+            return;
+        }
+
+        if (_album.IsOpen)
+        {
+            // Галерея — модальная панель внутри фоторежима: весь ввод уходит ей, чтобы
+            // навигация по альбому не крутила камеру и не меняла фильтр.
+            if (GalleryPanel is not null && GalleryPanel.HandleInput(@event))
+            {
+                GetViewport()?.SetInputAsHandled();
+            }
+
             return;
         }
 
@@ -232,6 +263,42 @@ public partial class PhotoModeOverlay : Control
                 AudioDirector.PlayUi(UiCue.Confirm, -6f);
                 QueueRedraw();
                 return;
+
+            case Key.P:
+                _style.CyclePose(shift ? -1 : 1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                return;
+
+            case Key.R:
+                _style.CycleFrame(shift ? -1 : 1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                return;
+
+            case Key.T:
+                _style.CycleSticker(shift ? -1 : 1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                return;
+
+            case Key.L:
+                _style.CycleLogo(shift ? -1 : 1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                return;
+
+            case Key.K:
+                _style.TogglePoseStamp();
+                AudioDirector.PlayUi(UiCue.ToggleOff, -8f);
+                QueueRedraw();
+                return;
+
+            case Key.O:
+                _album.Open();
+                AudioDirector.PlayUi(UiCue.PanelOpen, -6f);
+                QueueRedraw();
+                return;
         }
     }
 
@@ -289,6 +356,30 @@ public partial class PhotoModeOverlay : Control
                 AudioDirector.PlayUi(UiCue.Hover, -8f);
                 QueueRedraw();
                 break;
+
+            case JoyButton.DpadLeft:
+                _style.CyclePose(-1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                break;
+
+            case JoyButton.DpadRight:
+                _style.CyclePose(1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                break;
+
+            case JoyButton.LeftStick:
+                _style.CycleFrame(1);
+                AudioDirector.PlayUi(UiCue.ToggleOn, -8f);
+                QueueRedraw();
+                break;
+
+            case JoyButton.RightStick:
+                _album.Open();
+                AudioDirector.PlayUi(UiCue.PanelOpen, -6f);
+                QueueRedraw();
+                break;
         }
     }
 
@@ -301,7 +392,7 @@ public partial class PhotoModeOverlay : Control
         }
 
         float dt = (float)Math.Max(0.0, delta);
-        if (!_captureHidden)
+        if (!_captureHidden && !_album.IsOpen)
         {
             float lookX = (GodotInput.IsPhysicalKeyPressed(Key.D) || GodotInput.IsPhysicalKeyPressed(Key.Right) ? 1f : 0f)
                 - (GodotInput.IsPhysicalKeyPressed(Key.A) || GodotInput.IsPhysicalKeyPressed(Key.Left) ? 1f : 0f);
@@ -363,8 +454,9 @@ public partial class PhotoModeOverlay : Control
     /// <inheritdoc />
     public override void _Draw()
     {
-        if (!_open)
+        if (!_open || _album.IsOpen)
         {
+            // Открытая галерея рисует собственный непрозрачный фон и подсказки.
             return;
         }
 
@@ -431,28 +523,40 @@ public partial class PhotoModeOverlay : Control
         string info = $"ФИЛЬТР: {PhotoModeCatalog.FilterTitle(_model.Filter)}  ·  FOV {Mathf.RoundToInt(_model.Fov)}\u00B0  ·  "
             + PhotoModeCatalog.ViewTitle(_model.CameraView);
         DrawString(font, new Vector2(size.X - 18f - 360f, 24f), info, HorizontalAlignment.Right, 360f, 9, new Color(0.86f, 0.96f, 1f, alpha));
-        string sub = _model.ShowGrid ? "СЕТКА ТРЕТЕЙ: ВКЛ" : "СЕТКА ТРЕТЕЙ: ВЫКЛ";
+        string sub = $"ПОЗА: {PhotoPoseCatalog.Title(_style.Pose).ToUpperInvariant()}  ·  РАМКА: "
+            + $"{PhotoFrameCatalog.FrameTitle(_style.Frame).ToUpperInvariant()}  ·  {_album.Count}/{_album.Capacity} КАДРОВ";
         DrawString(font, new Vector2(size.X - 18f - 360f, 37f), sub, HorizontalAlignment.Right, 360f, 8, new Color(0.55f, 0.70f, 0.80f, alpha));
+        DrawString(
+            font,
+            new Vector2(18f, 50f),
+            _model.ShowGrid ? "СЕТКА ТРЕТЕЙ: ВКЛ" : "СЕТКА ТРЕТЕЙ: ВЫКЛ",
+            HorizontalAlignment.Left,
+            -1f,
+            7,
+            new Color(0.50f, 0.64f, 0.74f, alpha));
 
         // Нижняя панель подсказок.
-        const float panelH = 58f;
+        const float panelH = 70f;
         float panelTop = size.Y - panelH;
         DrawRect(new Rect2(0f, panelTop, size.X, panelH), new Color(0.012f, 0.018f, 0.034f, 0.88f * alpha));
         DrawRect(new Rect2(0f, panelTop, size.X, 1f), new Color(0.30f, 0.72f, 0.86f, 0.6f * alpha));
 
         bool pad = Controls.HintDevice != InputDeviceKind.KeyboardMouse;
         string hint = pad
-            ? "D-pad/стик — обзор · RT/LT — зум · X — вид · RB/LB — фильтр · Y — панель\nA — скриншот · B — выход · Start — выход"
-            : "WASD/стрелки/мышь — обзор · колесо/Q/E — зум · V — вид · F/Tab — фильтр · G — сетка\n"
-                + "Enter/ЛКМ/Space — скриншот · H — скрыть панель · Esc/F10 — выход";
+            ? "D-pad/стик — обзор · RT/LT — зум · X — вид · RB/LB — фильтр · Y — панель\n"
+                + "D-pad ←/→ — поза · L3 — рамка · R3 — галерея · Back — сетка\n"
+                + "A — скриншот · B/Start — выход"
+            : "WASD/мышь — обзор · колесо/Q/E — зум · V — вид · F/Tab — фильтр · G — сетка\n"
+                + "P — поза · R — рамка · T — стикер · L — логотип · K — штамп позы · H — панель\n"
+                + "Enter/ЛКМ/Space — скриншот · O — галерея · Esc/F10 — выход";
         DrawMultilineString(
             font,
-            new Vector2(16f, panelTop + 20f),
+            new Vector2(16f, panelTop + 17f),
             hint,
             HorizontalAlignment.Left,
             size.X - 32f,
-            9,
-            2,
+            8,
+            3,
             new Color(0.82f, 0.92f, 0.98f, alpha));
     }
 
@@ -464,7 +568,7 @@ public partial class PhotoModeOverlay : Control
         float width = Mathf.Clamp(textSize.X + 32f, 220f, size.X - 40f);
         const float height = 34f;
         float x = (size.X - width) * 0.5f;
-        float y = _model.ShowPanel ? size.Y - 106f : size.Y - 54f;
+        float y = _model.ShowPanel ? size.Y - 118f : size.Y - 54f;
         var box = new Rect2(x, y, width, height);
         Color accent = _model.ToastSuccess ? new Color(0.49f, 0.99f, 0.30f) : new Color(1f, 0.45f, 0.38f);
         DrawRect(box, new Color(0.015f, 0.022f, 0.04f, 0.94f * fade));
