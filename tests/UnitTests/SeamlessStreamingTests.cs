@@ -344,6 +344,142 @@ public sealed class SeamlessStreamingTests
     }
 
     [Fact]
+    public void GenerationQueue_DrainCompactsInOnePass_AndKeepsSortedPendingSnapshot()
+    {
+        // Регресс: Drain удалял задачи через List.Remove(значение) — O(k·n) и опирался на
+        // полное равенство полей record struct. Теперь удаление идёт по индексу якоря,
+        // а оставшиеся задачи отдаются уже отсортированными (без второго Sort на плане).
+        var queue = new SeamlessGenerationQueue();
+        for (int i = 1; i <= 60; i++)
+        {
+            queue.Enqueue(MakeTask((ulong)i, 1.0 - (i * 0.005), chunks: 1, triangles: 10, memory: 10));
+        }
+
+        var budget = new SeamlessStreamingBudget
+        {
+            MaxObjectsPerFrame = 12,
+            MaxChunksPerFrame = 100,
+            MaxTrianglesPerFrame = 1_000,
+            MaxMemoryBytesPerFrame = 1_000,
+        };
+        SeamlessGenerationBatch batch = queue.Drain(budget, 3);
+
+        Assert.Equal(12, batch.UsedObjects);
+        Assert.Equal(48, batch.RemainingCount);
+        Assert.Equal(queue.Count, batch.RemainingCount);
+        Assert.Equal(queue.Pending.Count, batch.RemainingTasks.Count);
+        Assert.Equal(Anchors(queue.Pending), Anchors(batch.RemainingTasks));
+
+        // Взятые задачи ушли из очереди, оставшиеся по-прежнему находятся по индексу якоря.
+        Assert.False(queue.Contains(new WorldAnchorId(1)));
+        Assert.True(queue.Contains(new WorldAnchorId(60)));
+        Assert.True(queue.TryGetPending(new WorldAnchorId(60), out SeamlessGenerationTask last));
+        Assert.Equal(60UL, last.AnchorId.Value);
+
+        // Повторный слив продолжает с того же места и не теряет порядок приоритета.
+        SeamlessGenerationBatch second = queue.Drain(budget, 4);
+        Assert.Equal(12, second.UsedObjects);
+        Assert.Equal(Anchors(batch.RemainingTasks).GetRange(0, 12), Anchors(second.Started));
+
+        // Отмена и замена задачи продолжают работать после компакции индекса.
+        Assert.Equal(1, queue.Cancel(new WorldAnchorId(60)));
+        Assert.Equal(0, queue.Cancel(new WorldAnchorId(60)));
+        Assert.False(queue.TryGetPending(new WorldAnchorId(60), out _));
+        Assert.True(queue.Enqueue(MakeTask(60, 0.99, chunks: 1, triangles: 10, memory: 10)));
+        Assert.Equal(0.99, queue.Pending[0].Priority);
+    }
+
+    [Fact]
+    public void PlanFrame_EvictsOverLimitCacheInDeterministicEvictionOrder()
+    {
+        // Регресс: TrimCacheToLimits пересчитывал суммы и искал жертву заново на каждой
+        // итерации (O(n²)). Порядок вытеснения остаётся прежним: давность → приоритет → якорь.
+        WorldAnchorGraph BuildGraph(out WorldAnchorId camera, out WorldAnchorId[] anchors)
+        {
+            WorldAnchorGraph graph = NewCameraGraph(out camera);
+            anchors = new[] { new WorldAnchorId(10), new WorldAnchorId(20), new WorldAnchorId(30), new WorldAnchorId(40), new WorldAnchorId(50), new WorldAnchorId(60) };
+            for (int i = 0; i < anchors.Length; i++)
+            {
+                graph.AddAnchor(
+                    anchors[i],
+                    AnchorKind.Planet,
+                    null,
+                    WorldTransform.FromPosition(new Vector3D(0.001, 0, 0), SeamlessDistanceUnit.AstronomicalUnit));
+            }
+
+            return graph;
+        }
+
+        static string Run(WorldAnchorGraph graph, WorldAnchorId camera, WorldAnchorId[] anchors)
+        {
+            var planner = new SeamlessStreamingPlanner(graph);
+            for (int i = 0; i < anchors.Length; i++)
+            {
+                planner.RegisterTarget(new SeamlessStreamTarget(
+                    anchors[i],
+                    SeamlessLodClass.Planet,
+                    EarthRadiusAu,
+                    Importance: 0.1 + (0.1 * i),
+                    ChunkCount: 1,
+                    Triangles: 1_000,
+                    MemoryBytes: 50_000));
+            }
+
+            SeamlessStreamingBudget budget = OneObjectBudget() with
+            {
+                MaxObjectsPerFrame = 6,
+                MaxCachedObjects = 2,
+            };
+            SeamlessFramePlan plan = planner.PlanFrame(camera, 0, budget);
+            Assert.Equal(6, plan.ToGenerate.Count);
+            Assert.Equal(2, planner.ResidentCount);
+            return $"unload={Join(Anchors(plan.ToUnload))};updates={Join(Anchors(plan.ToUpdate))}";
+        }
+
+        WorldAnchorGraph firstGraph = BuildGraph(out WorldAnchorId firstCamera, out WorldAnchorId[] firstAnchors);
+        string first = Run(firstGraph, firstCamera, firstAnchors);
+        WorldAnchorGraph secondGraph = BuildGraph(out WorldAnchorId secondCamera, out WorldAnchorId[] secondAnchors);
+        string second = Run(secondGraph, secondCamera, secondAnchors);
+
+        Assert.Equal(first, second);
+        Assert.Equal("unload=10,20,30,40;updates=60,50", first);
+    }
+
+    [Fact]
+    public void PlanFrame_BandChangeWithTinyCache_UnloadsAnchorOnlyOnce()
+    {
+        // Регресс: смена полосы LOD добавляла старую резиденцию в выгрузку, а кеш в том же
+        // кадре вытеснял только что сгенерированную запись — якорь попадал в ToUnload дважды.
+        var graph = new WorldAnchorGraph();
+        var camera = new WorldAnchorId(100);
+        var planet = new WorldAnchorId(10);
+        graph.AddAnchor(camera, AnchorKind.Ship, null, WorldTransform.Identity);
+        graph.AddAnchor(planet, AnchorKind.Planet, null, WorldTransform.FromPosition(new Vector3D(0.001, 0, 0), SeamlessDistanceUnit.AstronomicalUnit));
+        var planner = new SeamlessStreamingPlanner(graph);
+        planner.RegisterTarget(new SeamlessStreamTarget(planet, SeamlessLodClass.Planet, EarthRadiusAu));
+
+        SeamlessFramePlan filled = planner.PlanFrame(camera, 0, OneObjectBudget());
+        Assert.Single(filled.ToGenerate);
+        Assert.Empty(filled.ToUnload);
+        int filledBand = filled.ToGenerate[0].LodBand;
+
+        // Смена полосы: старая запись выгружается, новая генерируется и сразу вытесняется кешем.
+        graph.SetLocalTransform(camera, WorldTransform.FromPosition(new Vector3D(-0.02, 0, 0), SeamlessDistanceUnit.AstronomicalUnit));
+        SeamlessStreamingBudget tinyCache = OneObjectBudget() with { MaxCachedMemoryBytes = 1 };
+        SeamlessFramePlan plan = planner.PlanFrame(camera, 0, tinyCache);
+
+        Assert.Single(plan.ToUnload);
+        Assert.Equal(planet, plan.ToUnload[0].AnchorId);
+        Assert.Equal(0, planner.ResidentCount);
+        SeamlessGenerationTask generated = Assert.Single(plan.ToGenerate);
+        Assert.NotEqual(filledBand, generated.LodBand);
+
+        // Оставлена более поздняя запись (последний кадр использования/новая полоса) — выбор детерминирован.
+        Assert.Equal(generated.LodBand, plan.ToUnload[0].LodBand);
+        Assert.Equal(generated.FrameEnqueued, plan.ToUnload[0].LastUsedFrame);
+    }
+
+    [Fact]
     public void PlanFrame_SpeedMultiplierScalesWork_AndLandLodFeedsBudget()
     {
         // Множитель скорости: 3 цели, лимит 4 объекта/кадр.

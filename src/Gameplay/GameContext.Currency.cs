@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Economy.Currencies;
+using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 
 namespace DarkSpace.Gameplay;
@@ -103,6 +104,10 @@ public static partial class GameContext
 
     /// <summary>Пишет журнал кошелька, реестр Архикоина и историю курсов в файл сессии.</summary>
     /// <returns><see langword="true"/>, если файл записан.</returns>
+    /// <remarks>
+    /// Запись атомарна (<c>.tmp</c> + замена): прерванная запись не должна оставить обрезанный
+    /// JSON, иначе при следующем запуске кошелёк молча начнётся с нуля и потеряет журнал.
+    /// </remarks>
     public static bool SaveCurrencyWallet()
     {
         if (_currencySession is null)
@@ -113,8 +118,13 @@ public static partial class GameContext
         try
         {
             EnsureSaveDirectory();
-            File.WriteAllText(CurrencyWalletPath(_currencySession.WorldSeed), _currencySession.ToJson());
-            return true;
+            if (AtomicJsonFile.TryWrite(CurrencyWalletPath(_currencySession.WorldSeed), _currencySession.ToJson(), out Exception? error))
+            {
+                return true;
+            }
+
+            Log.Warning(CurrencyLogCategory, $"Не удалось записать кошелёк хаба: {error?.Message}");
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {

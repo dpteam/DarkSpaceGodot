@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Data.Save;
 
@@ -124,9 +125,9 @@ public sealed class SaveManager
             {
                 if (await TryLoadFileAsync(backup).ConfigureAwait(false) is { } recovered)
                 {
-                    // Восстанавливаем основной файл из рабочего бэкапа — тоже атомарно,
-                    // иначе падение посреди записи снова оставило бы «полуфайл».
-                    await WriteAtomicallyAsync(SavePath, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
+// Восстанавливаем основной файл из рабочего бэкапа так же атомарно, как и обычное
+                    // сохранение: обрыв записи не должен превратить восстановление в новый обрезанный файл.
+                    await WriteAtomicAsync(SavePath, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
                     return new SaveLoadResult(SaveLoadStatus.Recovered, recovered, backup, null);
                 }
             }
@@ -241,7 +242,7 @@ public sealed class SaveManager
             {
                 if (await TryLoadFileAsync(backup).ConfigureAwait(false) is { } recovered)
                 {
-                    await WriteAtomicallyAsync(path, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
+await WriteAtomicAsync(path, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
                     return new SaveLoadResult(SaveLoadStatus.Recovered, recovered, backup, null);
                 }
             }
@@ -282,13 +283,13 @@ public sealed class SaveManager
     }
 
     /// <summary>
-    /// Атомарно перезаписывает файл сохранения: временный файл рядом, затем замена.
+/// Атомарно пишет JSON в файл сохранения/слота: временный файл рядом, затем замена.
     /// </summary>
-    /// <param name="path">Путь конечного файла.</param>
-    /// <param name="json">Содержимое.</param>
-    private static async Task WriteAtomicallyAsync(string path, string json)
+    /// <param name="path">Полный путь к целевому файлу.</param>
+    /// <param name="json">Содержимое сохранения.</param>
+    private static async Task WriteAtomicAsync(string path, string json)
     {
-        string tempPath = path + ".tmp";
+        string tempPath = AtomicJsonFile.TempPath(path);
         await File.WriteAllTextAsync(tempPath, json).ConfigureAwait(false);
         File.Move(tempPath, path, overwrite: true);
     }

@@ -507,6 +507,36 @@ Assert.Equal("0 / " + service.TotalCount, AchievementText.FormatCategoryCounter(
     }
 
     [Fact]
+    public void FileStore_FailedSaveLeavesNoTempFile()
+    {
+        // Регресс: при ошибке записи .tmp оставался на диске (следующая запись могла его подхватить).
+        string dir = Path.Combine(Path.GetTempPath(), "darkspace-ach-tmp-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+
+            // Целевой путь занят каталогом — атомарная замена невозможна.
+            string blockedPath = Path.Combine(dir, "achievements.json");
+            Directory.CreateDirectory(blockedPath);
+            var store = new AchievementFileStore(blockedPath);
+            store.Service.RecordCuriosityDiscovered(1, 15);
+            store.MarkDirty();
+
+            Assert.False(store.SaveNow());
+            Assert.True(store.Dirty);
+            Assert.Equal(0, store.SavedCount);
+            Assert.False(File.Exists(blockedPath + ".tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void RewardsSource_HasNoGodotWallClockRandomOrConsole()
     {
         string root = FindRepositoryRoot();

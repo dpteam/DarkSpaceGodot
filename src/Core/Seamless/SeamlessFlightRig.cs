@@ -349,8 +349,19 @@ public sealed class SeamlessFlightRig
     /// <summary>Синхронизирует якоря, перебазирует origin, оценивает LOD и (по интервалу) планирует стриминг.</summary>
     /// <param name="input">Состояние кадра полёта.</param>
     /// <returns><see langword="true"/>, если кадр принят; <see langword="false"/> при неконечных данных (состояние сохранено).</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Полоса масштаба <see cref="SeamlessScaleBand"/> вне диапазона.</exception>
     public bool Update(in SeamlessFlightFrameInput input)
     {
+        if (!Enum.IsDefined(typeof(SeamlessScaleBand), input.Band))
+        {
+            // Значение полосы приходит из данных/сериализации: без проверки индекс _origins
+            // выбросил бы IndexOutOfRangeException глубоко внутри кадра.
+            throw new ArgumentOutOfRangeException(
+                nameof(input),
+                input.Band,
+                "Неизвестная полоса масштаба бесшовного мира.");
+        }
+
         if (!IsInputFinite(in input))
         {
             SkippedNonFinite = true;

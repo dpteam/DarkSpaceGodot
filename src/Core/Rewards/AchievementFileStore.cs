@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 
 namespace DarkSpace.Core.Rewards;
@@ -26,7 +27,6 @@ public sealed class AchievementFileStore
     public const float DefaultDebounceSeconds = 0.35f;
 
     private const string LogCategory = "Achievements";
-    private const string TempSuffix = ".tmp";
 
     private float _dirtyAge;
 
@@ -157,6 +157,7 @@ public sealed class AchievementFileStore
     /// <returns><see langword="true"/>, если запись удалась.</returns>
     public bool SaveNow()
     {
+        string tempPath = AtomicJsonFile.TempPath(FilePath);
         try
         {
             string? directory = Path.GetDirectoryName(FilePath);
@@ -165,10 +166,8 @@ public sealed class AchievementFileStore
                 Directory.CreateDirectory(directory);
             }
 
-            string tempPath = FilePath + TempSuffix;
             string json = Service.ToJson();
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, FilePath, overwrite: true);
+            AtomicJsonFile.Write(FilePath, json);
             SavedCount++;
             Dirty = false;
             _dirtyAge = 0f;
@@ -177,6 +176,21 @@ public sealed class AchievementFileStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             Log.Warning(LogCategory, $"Не удалось сохранить достижения ({ex.Message}).");
+
+            // Временный файл не должен остаться на диске: иначе следующая запись может
+            // подхватить обрезанный JSON (атомарная запись чистит его сама, здесь — страховка).
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                // Очистка временного файла не должна маскировать исходную ошибку сохранения.
+            }
+
             return false;
         }
     }
