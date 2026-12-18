@@ -27,6 +27,12 @@ namespace DarkSpace.Gameplay.Landing;
 /// а оверлей лишь проявляет/рассеивает дымку цвета палитры ровно в момент стыка слоёв
 /// (см. <see cref="LandingTransitionPolicy"/>).
 /// </para>
+/// <para>
+/// Шторки здесь нет: прозрачность дымки ограничена
+/// <see cref="LandingTransitionPolicy.MaxHazeOpacity"/> &lt; 1, поэтому 3D-мир виден в каждом кадре,
+/// а непрерывность неба на стыке обеспечивает <c>SurfaceWorldView</c>
+/// (<see cref="LandingTransitionFrame.SkySpaceBlend01"/> → uniform <c>space_amount</c>).
+/// </para>
 /// </remarks>
 public partial class LandingOverlay : CanvasLayer
 {
@@ -40,15 +46,6 @@ public partial class LandingOverlay : CanvasLayer
     private ColorRect _heatRect = null!;
     private string _visualKey = string.Empty;
     private LandingVisualIdentity? _identity;
-
-    /// <summary>
-    /// Полностью ли дымка перекрывает экран в данный момент (3D-сцену под ней можно не рисовать).
-    /// Вне пика дымки 3D-вид всегда остаётся позади.
-    /// </summary>
-    /// <param name="phase">Фаза посадки/взлёта.</param>
-    /// <param name="progress">Прогресс последовательности [0, 1].</param>
-    public static bool IsOverlayOpaque(LandingPhase phase, double progress)
-        => LandingTransitionPolicy.Evaluate(phase, progress).OverlayOpaque;
 
     /// <summary>
     /// Должна ли быть видна 3D-сцена поверхности: от входа в атмосферу (<see cref="LandingTransitionPolicy.DescentHandoffProgress"/>)

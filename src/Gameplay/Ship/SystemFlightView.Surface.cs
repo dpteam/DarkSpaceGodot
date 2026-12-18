@@ -28,7 +28,6 @@ public partial class SystemFlightView
     private const float SurfaceMouseSensitivity = 0.0024f;
     private const float SurfaceGamepadLookRate = 2.4f;
     private const double SurfaceToastSeconds = 4.0;
-    private const double SurfaceDescentPrebuildProgress = 0.85;
 
     private SurfaceWorldView? _surfaceWorld;
     private LandingHudOverlay? _landingHud;
@@ -53,9 +52,10 @@ public partial class SystemFlightView
     private double _surfaceGravityG;
     private LandingVisualIdentity? _surfaceVisual;
     private LandingVisualIdentity? _landingFlightVisual;
-    private bool _flightLightOverridden;
     private int _flightPlanetMaterialIndex = -1;
-    private Color _flightPlanetStarLightColor = Colors.White;
+    private double _landingLightBlend;
+    private Color _landingSunLightColor = Colors.White;
+    private float _landingSunLightEnergy = 1.0f;
     private Vector2 _surfaceLookDelta;
     private string _surfaceToast = string.Empty;
     private double _surfaceToastTimer;
@@ -65,6 +65,14 @@ public partial class SystemFlightView
 
     /// <summary>Идёт ли сейчас прогулка колобка по поверхности (вне кокпита).</summary>
     private bool _surfaceWalking => _surfacePresence.IsWalking;
+
+    /// <summary>
+    /// Ведёт ли сейчас свет сцены полёта солнце площадки (<see cref="SyncLandingFlightLight"/>):
+    /// пока да, космическое освещение не перебивает цвет/энергию направленного света и uniform
+    /// <c>light_color</c> материала планеты. Доля &gt; 0 держится и после выхода на орбиту, пока
+    /// свет плавно возвращается к свету звезды.
+    /// </summary>
+    private bool LandingLightOverridden => _landingLightBlend > 1e-4;
 
     /// <summary>Создаёт оверлеи посадки/поверхности и 3D-сцену участка (вызывается из <c>_Ready</c>).</summary>
     private void SetupSurfaceUi()
@@ -171,11 +179,15 @@ public partial class SystemFlightView
         _surfaceWorld.Visible = true;
         _surfaceWorld.SetPlayerVisible(false);
         _surfaceWorld.Advance(snapshot.SimTime, delta);
-        // Единый кадр перехода: высота посадочной камеры, видимость корабля и атмосферная дымка
-        // 3D-площадки на всём пути снижение → касание → поверхность → ранний взлёт.
+        // Единый кадр перехода: высота посадочной камеры, видимость корабля, атмосферная дымка
+        // 3D-площадки и доля «космоса» в небе на всём пути снижение → касание → поверхность → ранний взлёт.
         _surfaceWorld.ApplyTransition(LandingTransitionPolicy.Evaluate(snapshot.Landing));
-        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        if (_flightEnvironment is not null
+            && _surfaceWorld.Environment is not null
+            && !ReferenceEquals(_flightEnvironment.Environment, _surfaceWorld.Environment))
         {
+            // Окружение меняется один раз за заход: к этому кадру небо площадки уже «космическое»
+            // (SkySpaceBlend01 = 1), поэтому подмены окружения не видно.
             _flightEnvironment.Environment = _surfaceWorld.Environment;
         }
     }
@@ -191,20 +203,27 @@ public partial class SystemFlightView
         RestoreFlightSpaceEnvironment();
     }
 
-    /// <summary>Возвращает окружение орбитального/планетарного полёта.</summary>
+    /// <summary>Возвращает окружение орбитального/планетарного полёта (только если оно сейчас не стоит).</summary>
     private void RestoreFlightSpaceEnvironment()
     {
-        if (_flightEnvironment is not null && _flightSpaceEnvironment is not null)
+        if (_flightEnvironment is not null
+            && _flightSpaceEnvironment is not null
+            && !ReferenceEquals(_flightEnvironment.Environment, _flightSpaceEnvironment))
         {
             _flightEnvironment.Environment = _flightSpaceEnvironment;
         }
     }
 
-    /// <summary>Предсборка сцены поверхности во время шторки снижения (чтобы касание было без рывка).</summary>
+    /// <summary>
+    /// Стриминг посадочного участка: 3D-сцена поверхности строится заранее — с первого кадра
+    /// захода (<see cref="LandingStreaming.ShouldPrebuildSurface"/>), пока камера ещё в 3D-мире
+    /// полёта. Поэтому стык слоёв не требует ни плотной шторки, ни кадра генерации: участок уже
+    /// существует к первому кадру, где он виден.
+    /// </summary>
     /// <param name="landing">Снимок посадки.</param>
-    private void PrebuildSurfaceDuringDescent(LandingSnapshot landing)
+    private void PrebuildLandingSurface(LandingSnapshot landing)
     {
-        if (landing.Phase != LandingPhase.Descent || landing.Progress < SurfaceDescentPrebuildProgress)
+        if (!LandingStreaming.ShouldPrebuildSurface(landing.Phase))
         {
             return;
         }
@@ -214,7 +233,8 @@ public partial class SystemFlightView
 
     /// <summary>Отслеживает переходы фаз посадки: плавное появление поверхности, сброс исследования, закрытие прогулки.</summary>
     /// <param name="present">Презентационный снимок текущего кадра.</param>
-    private void HandleLandingPhaseTransitions(SimulationSnapshot present)
+    /// <param name="delta">Шаг кадра, секунды.</param>
+    private void HandleLandingPhaseTransitions(SimulationSnapshot present, double delta)
     {
         LandingPhase phase = present.Landing.Phase;
         if (phase == LandingPhase.Landed && _lastSeenLandingPhase != LandingPhase.Landed)
@@ -249,19 +269,28 @@ public partial class SystemFlightView
             ExitSurfaceWalk();
         }
 
-        SyncLandingFlightLight(present);
+        // Участок готов уже в начале захода — стык «полёт ↔ площадка» не строит мир на кадре.
+        PrebuildLandingSurface(present.Landing);
+        SyncLandingFlightLight(present, delta);
         _lastSeenLandingPhase = phase;
         UpdateSkyEvents(present);
     }
 
     /// <summary>
-    /// Согласует освещение 3D-мира полёта на заходе и выходе на орбиту с солнцем площадки
-    /// (<see cref="LandingSurfaceLook.SunLightColor"/>/<see cref="LandingSurfaceLook.SunLightEnergy"/>):
+    /// Согласует освещение 3D-мира полёта на заходе, поверхности и выходе на орбиту с солнцем
+    /// площадки (<see cref="LandingSurfaceLook.SunLightColor"/>/<see cref="LandingSurfaceLook.SunLightEnergy"/>):
     /// сфера планеты в полосе P освещена тем же солнцем, что и 3D-площадка, и не выглядит «другой
-    /// планетой» (например, ледяной мир под оранжевым светом M-карлика). Вне посадки возвращает свет звезды.
+    /// планетой» (например, ледяной мир под оранжевым светом M-карлика).
     /// </summary>
+    /// <remarks>
+    /// Возврат к свету звезды — плавный (<see cref="LandingTransitionPolicy.SunBlendSeconds"/>, шаг
+    /// <see cref="LandingTransitionPolicy.Step"/>), а не кадром «щёлк» после выхода на орбиту:
+    /// раньше в момент <see cref="LandingPhase.None"/> цвет/энергия солнца и uniform
+    /// <c>light_color</c> материала планеты менялись мгновенно, и орбита выглядела «другим светом».
+    /// </remarks>
     /// <param name="present">Презентационный снимок текущего кадра.</param>
-    private void SyncLandingFlightLight(SimulationSnapshot present)
+    /// <param name="delta">Шаг кадра, секунды.</param>
+    private void SyncLandingFlightLight(SimulationSnapshot present, double delta)
     {
         if (_sunLight is null)
         {
@@ -269,68 +298,83 @@ public partial class SystemFlightView
         }
 
         LandingSnapshot landing = present.Landing;
-        bool landingView = landing.Phase is LandingPhase.Descent or LandingPhase.Takeoff or LandingPhase.Landed;
-        if (landingView && landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount)
+        if (landing.Phase is LandingPhase.Descent or LandingPhase.Takeoff or LandingPhase.Landed
+            && landing.BodyIndex >= 0 && landing.BodyIndex < _model.BodyCount)
         {
-            SystemBody body = _model.Body(landing.BodyIndex);
-            LandingVisualIdentity? visual = _surfaceVisual;
-            if (visual is null
-                || visual.BodyIndex != landing.BodyIndex
-                || visual.SiteSeed != landing.SiteSeed
-                || visual.Type != body.Planet.Type)
+            LandingVisualIdentity? visual = ResolveLandingVisual(landing);
+            if (visual is not null)
             {
-                visual = _landingFlightVisual;
-            }
-
-            if (visual is null
-                || visual.BodyIndex != landing.BodyIndex
-                || visual.SiteSeed != landing.SiteSeed
-                || visual.Type != body.Planet.Type)
-            {
-                double simTime = _lastPresentSnapshot?.SimTime ?? LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0;
-                Vector3D bodyPosition = _model.BodyPosition(landing.BodyIndex, simTime);
-                SurfaceAnchor anchor = SurfaceAnchor.Create(landing.BodyIndex, body, bodyPosition, landing);
-                Vector3D worldToSun = bodyPosition.Length > 1e-12 ? bodyPosition * -1.0 : new Vector3D(0.0, 0.0, 1.0);
-                visual = LandingVisualIdentity.Create(body.Planet, landing, worldToSun, anchor);
-                _landingFlightVisual = visual;
-            }
-
-            _sunLight.LightColor = PlanetVisuals.ToColor(visual.Look.SunLightColor);
-            _sunLight.LightEnergy = visual.Look.SunLightEnergy;
-            _flightLightOverridden = true;
-
-            // Самосветящиеся шейдеры сферы (earthlike_ocean, barren_planet и др.) берут цвет солнца
-            // из uniform light_color, поэтому его тоже согласуем с солнцем площадки.
-            int bodyIndex = landing.BodyIndex;
-            if (bodyIndex < _planetMaterials.Count)
-            {
-                if (_flightPlanetMaterialIndex != bodyIndex)
+                _landingSunLightColor = PlanetVisuals.ToColor(visual.Look.SunLightColor);
+                _landingSunLightEnergy = visual.Look.SunLightEnergy;
+                if (landing.BodyIndex < _planetMaterials.Count)
                 {
-                    _flightPlanetStarLightColor = PlanetVisuals.Star(_model.System.Star).Color.Lightened(0.2f);
-                    _flightPlanetMaterialIndex = bodyIndex;
+                    _flightPlanetMaterialIndex = landing.BodyIndex;
                 }
-
-                _planetMaterials[bodyIndex].SetShaderParameter("light_color", PlanetVisuals.ToColor(visual.Look.SunLightColor));
             }
-
-            return;
         }
 
-        if (!_flightLightOverridden)
-        {
-            return;
-        }
-
+        LandingTransitionFrame frame = LandingTransitionPolicy.Evaluate(landing);
+        _landingLightBlend = LandingTransitionPolicy.Step(
+            _landingLightBlend,
+            frame.SunBlend01,
+            delta,
+            LandingTransitionPolicy.SunBlendSeconds);
+        float blend = (float)_landingLightBlend;
         (Color starColor, float starEnergy) = PlanetVisuals.Star(_model.System.Star);
-        _sunLight.LightColor = starColor;
-        _sunLight.LightEnergy = starEnergy;
+        _sunLight.LightColor = starColor.Lerp(_landingSunLightColor, blend);
+        _sunLight.LightEnergy = Mathf.Lerp(starEnergy, _landingSunLightEnergy, blend);
+
+        // Самосветящиеся шейдеры сферы (earthlike_ocean, barren_planet и др.) берут цвет солнца
+        // из uniform light_color, поэтому его тоже ведём тем же плавным блендом.
         if (_flightPlanetMaterialIndex >= 0 && _flightPlanetMaterialIndex < _planetMaterials.Count)
         {
-            _planetMaterials[_flightPlanetMaterialIndex].SetShaderParameter("light_color", _flightPlanetStarLightColor);
+            _planetMaterials[_flightPlanetMaterialIndex].SetShaderParameter(
+                "light_color",
+                starColor.Lightened(0.2f).Lerp(_landingSunLightColor, blend));
+            if (blend <= 1e-4)
+            {
+                _flightPlanetMaterialIndex = -1;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Паспорт визуала текущей посадки для сцены полёта: сначала берётся уже построенная площадка
+    /// (<see cref="_surfaceVisual"/>), затем кэш прошлого захода, иначе паспорт строится заново тем
+    /// же детерминированным способом (палитра/сид/сторона дня).
+    /// </summary>
+    /// <param name="landing">Снимок посадки.</param>
+    private LandingVisualIdentity? ResolveLandingVisual(LandingSnapshot landing)
+    {
+        if (landing.BodyIndex < 0 || landing.BodyIndex >= _model.BodyCount)
+        {
+            return null;
         }
 
-        _flightPlanetMaterialIndex = -1;
-        _flightLightOverridden = false;
+        SystemBody body = _model.Body(landing.BodyIndex);
+        if (IsSameLandingVisual(_surfaceVisual))
+        {
+            return _surfaceVisual;
+        }
+
+        if (IsSameLandingVisual(_landingFlightVisual))
+        {
+            return _landingFlightVisual;
+        }
+
+        double simTime = _lastPresentSnapshot?.SimTime ?? LatestSnapshot?.SimTime ?? _currSnapshot?.SimTime ?? 0.0;
+        Vector3D bodyPosition = _model.BodyPosition(landing.BodyIndex, simTime);
+        SurfaceAnchor anchor = SurfaceAnchor.Create(landing.BodyIndex, body, bodyPosition, landing);
+        Vector3D worldToSun = bodyPosition.Length > 1e-12 ? bodyPosition * -1.0 : new Vector3D(0.0, 0.0, 1.0);
+        LandingVisualIdentity created = LandingVisualIdentity.Create(body.Planet, landing, worldToSun, anchor);
+        _landingFlightVisual = created;
+        return created;
+
+        bool IsSameLandingVisual(LandingVisualIdentity? visual)
+            => visual is not null
+                && visual.BodyIndex == landing.BodyIndex
+                && visual.SiteSeed == landing.SiteSeed
+                && visual.Type == body.Planet.Type;
     }
 
     /// <summary>Вход в прогулку по поверхности из кокпита (клавиша E / контекстная кнопка геймпада).</summary>
@@ -394,7 +438,9 @@ public partial class SystemFlightView
 
         _surfaceWorld.SetPlayerVisible(true);
         _surfaceWorld.Advance(latest.SimTime, 0.0);
-        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        if (_flightEnvironment is not null
+            && _surfaceWorld.Environment is not null
+            && !ReferenceEquals(_flightEnvironment.Environment, _surfaceWorld.Environment))
         {
             _flightEnvironment.Environment = _surfaceWorld.Environment;
         }
@@ -713,7 +759,9 @@ public partial class SystemFlightView
             _surfacePresence.CameraPitch,
             pose,
             delta);
-        if (_flightEnvironment is not null && _surfaceWorld.Environment is not null)
+        if (_flightEnvironment is not null
+            && _surfaceWorld.Environment is not null
+            && !ReferenceEquals(_flightEnvironment.Environment, _surfaceWorld.Environment))
         {
             _flightEnvironment.Environment = _surfaceWorld.Environment;
         }
