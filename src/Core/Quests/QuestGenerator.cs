@@ -460,6 +460,10 @@ public static class QuestGenerator
             definition.Marker.LocalZ = QuestSeeds.Range(QuestSeeds.Mix(anchor ^ 0x2222UL), -900, 901);
         }
 
+        // Срок масштабируется типом, сложностью и числом целей в одном месте (QuestDeadline),
+        // а не остаётся авторским «120–900 с» из каталога.
+        definition.DeadlineSeconds = QuestDeadline.Scale(definition);
+
         ulong idHash = QuestSeeds.For(root, idPurpose, key, epoch, slot);
         ulong rareHash = QuestSeeds.For(root, QuestSeedPurpose.Jitter, key, epoch, slot * 97 + 13);
         var offer = new QuestOffer

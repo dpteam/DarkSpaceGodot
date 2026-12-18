@@ -449,7 +449,10 @@ public partial class PersonalQuestOfferPanel : Control, IUiHandTarget
         }
 
         line += 2f;
-        DrawString(font, new Vector2(left, line), "ЦЕЛИ:", HorizontalAlignment.Left, -1f, SmallFont, RunUiFormat.Cyan);
+        string objectivesHeader = definition.DeadlineSeconds > 0.0
+            ? "ЦЕЛИ · срок " + QuestDeadline.FormatSpan(definition.DeadlineSeconds) + ":"
+            : "ЦЕЛИ:";
+        DrawString(font, new Vector2(left, line), objectivesHeader, HorizontalAlignment.Left, -1f, SmallFont, RunUiFormat.Cyan);
         line += 12f;
         int shown = 0;
         if (definition.Objectives is not null)

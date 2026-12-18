@@ -228,6 +228,12 @@ HudSettingsAccess.ApplyOpacity(this);
         {
             second = "◆ " + waypoint.Title
                 + (string.IsNullOrEmpty(waypoint.ObjectiveText) ? string.Empty : ": " + waypoint.ObjectiveText);
+            double remaining = _runtime.TrackedDeadlineRemaining();
+            if (remaining > 0.0)
+            {
+                // Срок виден прямо в трекере: не нужно открывать журнал, чтобы понять, успеваешь ли.
+                second += " · " + QuestDeadline.Format(remaining);
+            }
         }
         else
         {
