@@ -91,6 +91,23 @@ public partial class ShipHud : Control
     /// <summary>Уровень опасности события неба 0..3 (цвет строки).</summary>
     public int SkyEventDanger;
 
+    /// <summary>
+    /// Непрозрачность процедурной рамы кокпита 0..1: 1 — вид из кабины, 0 — внешний вид.
+    /// Плавно ведёт <see cref="DarkSpace.Core.Cameras.FlightViewCameraModel"/> через вид полёта.
+    /// </summary>
+    public float CockpitFrameOpacity;
+
+    // Геометрия рамы кокпита пересобирается только при смене размера кадра (без аллокаций в _Draw).
+    private Vector2 _cockpitFrameSize = Vector2.Zero;
+    private readonly Vector2[] _cockpitLeftPillar = new Vector2[5];
+    private readonly Vector2[] _cockpitRightPillar = new Vector2[5];
+    private Vector2 _cockpitLeftEdgeA;
+    private Vector2 _cockpitLeftEdgeB;
+    private Vector2 _cockpitLeftEdgeC;
+    private Vector2 _cockpitRightEdgeA;
+    private Vector2 _cockpitRightEdgeB;
+    private Vector2 _cockpitRightEdgeC;
+
     private const float DashboardHeight = 104f;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
     private static readonly Color Cyan = new(0.0f, 0.9f, 0.9f);
@@ -110,10 +127,88 @@ public partial class ShipHud : Control
     public override void _Draw()
     {
         Vector2 size = Size;
+        DrawCockpitFrame(size);
         DrawSkyMarkers();
         DrawSkyEventLine(size);
         DrawCrosshair(size);
         DrawDashboard(size);
+    }
+
+    /// <summary>
+    /// Процедурная рама кокпита (PS1): верхняя балка, скошенные лобовые пилоны и приборная
+    /// панель снизу. Внешних моделей и текстур нет — только плоские полигоны и линии. Рама
+    /// плавно гаснет при переходе в внешний вид (<see cref="CockpitFrameOpacity"/>).
+    /// </summary>
+    /// <param name="size">Логический размер кадра 640×480.</param>
+    private void DrawCockpitFrame(Vector2 size)
+    {
+        float opacity = Mathf.Clamp(CockpitFrameOpacity, 0f, 1f);
+        if (opacity <= 0.01f || size.X <= 0f || size.Y <= 0f)
+        {
+            return;
+        }
+
+        // Полигоны пересобираются только при смене размера кадра: в _Draw нельзя аллоцировать каждый кадр.
+        if (!Mathf.IsEqualApprox(size.X, _cockpitFrameSize.X) || !Mathf.IsEqualApprox(size.Y, _cockpitFrameSize.Y))
+        {
+            BuildCockpitFrameGeometry(size);
+        }
+
+        Color body = new(0.008f, 0.012f, 0.022f, 0.92f * opacity);
+        Color shade = new(0.02f, 0.03f, 0.05f, 0.72f * opacity);
+        Color edge = new(0.18f, 0.46f, 0.40f, 0.55f * opacity);
+        float bottom = Mathf.Max(size.Y * 0.5f, size.Y - DashboardHeight);
+
+        // Верхняя балка фонаря: тёмная полоса с тонкой кромкой — кадр «в кабине», а не в космосе.
+        float topHeight = Mathf.Min(20f, size.Y * 0.06f);
+        DrawRect(new Rect2(0f, 0f, size.X, topHeight), body);
+        DrawLine(new Vector2(0f, topHeight), new Vector2(size.X, topHeight), edge, 1f);
+
+        // Скошенные лобовые пилоны: широкие у верха, уже у приборной панели.
+        DrawColoredPolygon(_cockpitLeftPillar, body);
+        DrawColoredPolygon(_cockpitRightPillar, body);
+
+        // Внутренние кромки: один пиксель в цвет приборки — читается как металл рамы.
+        DrawLine(_cockpitLeftEdgeA, _cockpitLeftEdgeB, edge, 1f);
+        DrawLine(_cockpitLeftEdgeB, _cockpitLeftEdgeC, edge, 1f);
+        DrawLine(_cockpitRightEdgeA, _cockpitRightEdgeB, edge, 1f);
+        DrawLine(_cockpitRightEdgeB, _cockpitRightEdgeC, edge, 1f);
+
+        // Козырёк над панелью: тонкая тень, отделяющая стекло от приборов.
+        float visor = Mathf.Min(14f, size.Y * 0.04f);
+        DrawRect(new Rect2(0f, bottom - visor, size.X, visor), shade);
+        DrawLine(new Vector2(0f, bottom - visor), new Vector2(size.X, bottom - visor), edge, 1f);
+    }
+
+    /// <summary>Пересобирает полигоны рамы кокпита под текущий логический размер кадра.</summary>
+    /// <param name="size">Размер кадра (640×480 в дизайн-фрейме).</param>
+    private void BuildCockpitFrameGeometry(Vector2 size)
+    {
+        _cockpitFrameSize = size;
+        float bottom = Mathf.Max(size.Y * 0.5f, size.Y - DashboardHeight);
+        float pillarTop = Mathf.Min(78f, size.X * 0.13f);
+        float pillarBottom = Mathf.Min(56f, size.X * 0.09f);
+        float bendY = size.Y * 0.30f;
+        float bend = 26f;
+
+        _cockpitLeftPillar[0] = new Vector2(0f, 0f);
+        _cockpitLeftPillar[1] = new Vector2(pillarTop, 0f);
+        _cockpitLeftPillar[2] = new Vector2(pillarTop + bend, bendY);
+        _cockpitLeftPillar[3] = new Vector2(pillarBottom, bottom);
+        _cockpitLeftPillar[4] = new Vector2(0f, bottom);
+
+        _cockpitRightPillar[0] = new Vector2(size.X, 0f);
+        _cockpitRightPillar[1] = new Vector2(size.X - pillarTop, 0f);
+        _cockpitRightPillar[2] = new Vector2(size.X - pillarTop - bend, bendY);
+        _cockpitRightPillar[3] = new Vector2(size.X - pillarBottom, bottom);
+        _cockpitRightPillar[4] = new Vector2(size.X, bottom);
+
+        _cockpitLeftEdgeA = _cockpitLeftPillar[1];
+        _cockpitLeftEdgeB = _cockpitLeftPillar[2];
+        _cockpitLeftEdgeC = _cockpitLeftPillar[3];
+        _cockpitRightEdgeA = _cockpitRightPillar[1];
+        _cockpitRightEdgeB = _cockpitRightPillar[2];
+        _cockpitRightEdgeC = _cockpitRightPillar[3];
     }
 
     private void DrawSkyEventLine(Vector2 size)

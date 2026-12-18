@@ -44,6 +44,7 @@ public partial class Controls : Node
         InputAction.SurfaceSneak,
         InputAction.SurfaceHeadBob,
         InputAction.OnboardingHelp,
+        InputAction.FlightView,
     };
 
     private readonly ContextResolver _resolver = new();

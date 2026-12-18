@@ -128,7 +128,8 @@ public sealed class ContextResolver
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
                         or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior
                         or InputAction.Inventory or InputAction.QuestJournal or InputAction.Diary
-                        or InputAction.QuickSave or InputAction.QuickLoad or InputAction.OnboardingHelp;
+                        or InputAction.QuickSave or InputAction.QuickLoad or InputAction.OnboardingHelp
+                        or InputAction.FlightView;
 
             case InputContext.ShipInterior:
                 return IsStationAction(action) || IsUiNavigation(action)

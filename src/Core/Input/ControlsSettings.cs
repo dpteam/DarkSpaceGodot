@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Cameras;
 
 namespace DarkSpace.Core.Input;
 
@@ -68,6 +69,12 @@ public sealed class ControlsSettings
     /// <summary>Переопределения привязок (ключ — имя действия; пусто по умолчанию).</summary>
     public Dictionary<string, Binding[]> Bindings { get; set; } = new();
 
+    /// <summary>
+    /// Выбранный вид корабля в полёте (кабина/снаружи). Сохраняется в <c>settings.json</c>, чтобы
+    /// выбор игрока пережил перезапуск; на снимки симуляции и golden-хеш не влияет.
+    /// </summary>
+    public FlightViewMode FlightView { get; set; } = FlightViewMode.Cockpit;
+
     /// <summary>Возвращает глубокую копию настроек управления.</summary>
     public ControlsSettings Clone()
     {
@@ -87,6 +94,7 @@ public sealed class ControlsSettings
             HoldToExitKeyboard = HoldToExitKeyboard,
             ShowHints = ShowHints,
             StickLayout = StickLayout,
+            FlightView = FlightView,
             Bindings = new Dictionary<string, Binding[]>(StringComparer.OrdinalIgnoreCase),
         };
 
@@ -125,6 +133,7 @@ public sealed class ControlsSettings
         HoldToExitKeyboard = false;
         ShowHints = true;
         StickLayout = FlightStickLayout.PitchYawRoll;
+        FlightView = FlightViewMode.Cockpit;
         Bindings.Clear();
     }
 
@@ -144,6 +153,11 @@ public sealed class ControlsSettings
         if (!Enum.IsDefined(StickLayout))
         {
             StickLayout = FlightStickLayout.PitchYawRoll;
+        }
+
+        if (!Enum.IsDefined(FlightView))
+        {
+            FlightView = FlightViewMode.Cockpit;
         }
 
         MouseSensitivity = ClampFloat(MouseSensitivity, DefaultMouseSensitivity, MinSensitivity, MaxSensitivity);

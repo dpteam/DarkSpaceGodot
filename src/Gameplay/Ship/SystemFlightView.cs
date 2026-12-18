@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Computers;
 using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
@@ -291,6 +292,8 @@ public partial class SystemFlightView : Node3D
         SetupSeamlessWorld();
         BuildScene();
         BuildStardust();
+        // Вид корабля — представление поверх той же сцены: модель-«Утренняя Звезда» и выбор из настроек.
+        SetupFlightView();
         ApplyFlightQuality(_flightQuality, rebuildGeometry: false, announce: false);
         SetupCosmicLighting();
         SetupCuriosities();
@@ -1389,6 +1392,7 @@ ConfigureDiary(worldSeed);
         {
             // Одиночная игра: кадр мира заморожен (как в полётном фоторежиме), камера/HUD живут
             // в слое фотосессии; в сети симуляция обязана продолжаться.
+            HideFlightChaseShip();
             return;
         }
 
@@ -1398,6 +1402,7 @@ ConfigureDiary(worldSeed);
             _exitHold.Reset();
             DismissEmoteWheel();
             DismissPingWheel();
+            HideFlightChaseShip();
             ProcessDockedHub(delta);
             return;
         }
@@ -1408,6 +1413,7 @@ ConfigureDiary(worldSeed);
             _exitHold.Reset();
             DismissEmoteWheel();
             DismissPingWheel();
+            HideFlightChaseShip();
             ProcessShipInterior(delta);
             return;
         }
@@ -1683,11 +1689,13 @@ ConfigureDiary(worldSeed);
             if (_outsidePhotoOpen)
             {
                 // Фоторежим поверхности: сцена/симуляция заморожены, камеру и HUD ведёт слой фотосессии.
+                HideFlightChaseShip();
                 return;
             }
 
             // Прогулка по поверхности: симуляция/смена продолжают идти (в соло и у хоста),
             // но полётный ввод уже отключён; камера, мир и HUD принадлежат SurfaceWorldView/SurfaceHudOverlay.
+            HideFlightChaseShip();
             UpdateSurfaceWalking(present, currentSnapshot, delta);
             UpdateOnboarding(present, currentSnapshot);
             SyncHudPrimaryPrompt();
@@ -3034,6 +3042,9 @@ onBoardShip: CloseDockedHubAfterBoarding,
             HandleSurfaceCommands(latest);
             return;
         }
+
+        // Вид корабля (Z/Share): кабина/снаружи. В посадке и доке внешняя камера недоступна.
+        HandleFlightViewInput(latest, landingActive);
 
         if (!landingActive && Controls.PressedOnce(InputAction.MapToggle))
         {
@@ -4681,6 +4692,8 @@ onBoardShip: CloseDockedHubAfterBoarding,
 
     private void UpdateCamera(SimulationSnapshot s, double delta)
     {
+        // Переход «кабина ↔ снаружи» живёт по кадровому времени и не трогает симуляцию.
+        AdvanceFlightView(delta);
         Vector3 shipForward = ToGodot(s.Orientation.Rotate(ShipAxes.Forward));
         Vector3 up = ToGodot(s.Orientation.Rotate(ShipAxes.Up));
         bool landing = s.Landing.Phase != LandingPhase.None;
@@ -4690,6 +4703,9 @@ onBoardShip: CloseDockedHubAfterBoarding,
         if (!_surfaceWalking && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress))
         {
             _surfaceWorld?.ApplyCockpitCamera(_camera);
+            // На поверхности рама кокпита полётного вида не рисуется: там своя камера/оверлей.
+            _hud.CockpitFrameOpacity = 0f;
+            HideFlightChaseShip();
             return;
         }
 
@@ -4724,9 +4740,14 @@ onBoardShip: CloseDockedHubAfterBoarding,
 
         UpdateCameraClipping(s);
 
+        // Вид корабля: в кабине камера в носу, снаружи — за кормой (дистанция от near/полосы).
+        double nearUnits = _camera.Near;
+        FlightViewPose viewPose = ResolveFlightViewPose(s, nearUnits, dockedView);
+
         // Фоторежим: своя камера (свободный обзор из кабины или внешняя орбита вокруг корабля).
         if (TryApplyPhotoCamera(s, shipForward, up, forward))
         {
+            HideFlightChaseShip();
             return;
         }
 
@@ -4735,7 +4756,10 @@ onBoardShip: CloseDockedHubAfterBoarding,
             ? 0.0f
             : (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
         float targetFov = BaseFov + (SpeedFovKick * speedFraction * speedFraction);
-        _camera.Fov = Mathf.Lerp(_camera.Fov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
+        // База FOV копится отдельно от добавки внешнего вида: иначе lerp считывал бы уже
+        // увеличенное значение и FOV уползал бы вверх на +7° каждый кадр (регрессия headless).
+        _flightViewBaseFov = Mathf.Lerp(_flightViewBaseFov, targetFov, (float)(1.0 - Math.Exp(-6.0 * delta)));
+        _camera.Fov = Mathf.Clamp(_flightViewBaseFov + (float)viewPose.FovKickDegrees, 1f, 179f);
 
         // Камера в носу корабля (корабль в начале координат), смотрит вперёд — вид от первого лица.
         // Смещение глаза — в единицах полосы (O: 0, P: 0.02 км); никакого трансляционного jitter.
@@ -4743,7 +4767,21 @@ onBoardShip: CloseDockedHubAfterBoarding,
         float eyeOffset = _currentBand == FlightRenderBand.Planet ? FlightScaleBands.PlanetEyeOffsetKm : 0.0f;
         // basis.Z — направление «назад» камеры (−forward): отходим от станции, не меняя ракурс.
         Vector3 eye = (up * eyeOffset) + (basis.Z * (DockCameraBackoffKm * _dockCameraBlend));
+        Vector3 look = forward;
+        if (viewPose.Blend01 > 0.0001)
+        {
+            // Внешний вид: глаз уходит за корму/вверх, взгляд наклоняется к кораблю.
+            look = (forward * (float)Math.Cos(viewPose.LookPitchRadians))
+                + (up * (float)Math.Sin(viewPose.LookPitchRadians));
+            basis = CameraBasis(look, up);
+            eye += (-forward * (float)viewPose.BackOffsetUnits) + (up * (float)viewPose.UpOffsetUnits);
+        }
+
         _camera.GlobalTransform = new Transform3D(basis, eye);
+        // Рама кокпита гаснет ровно на столько, на сколько камера ушла наружу. В доке камера
+        // смотрит на станцию с отходом — это не вид из кабины, поэтому рама тоже гаснет.
+        _hud.CockpitFrameOpacity = (float)((1.0 - viewPose.Blend01) * (1.0 - _dockCameraBlend));
+        UpdateFlightChaseShip(s, shipForward, up, viewPose, nearUnits, viewPose.Blend01 > 0.0001);
     }
 
     /// <summary>Выставляет Near/Far камеры по таблице полос масштаба (Compatibility/ANGLE, 24-bit depth).</summary>
