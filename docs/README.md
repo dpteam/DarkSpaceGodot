@@ -14,6 +14,7 @@
 | [`architecture.md`](architecture.md) | Ядро, слои, поток данных, PS1-рендер |
 | [`versioning.md`](versioning.md) | SemVer 2.0.0, теги, схемы снимка/сейва/протокола, чек-лист релиза |
 | [`simulation-replay.md`](simulation-replay.md) | Input replay, канонический snapshot digest и golden-регрессия |
+| [`shader-presets.md`](shader-presets.md) | Serious-пресеты материалов → Godot: 18 id, blend/cull/depth, uniform'ы, LowSpec-лимиты, как добавить пресет |
 | [`multiplayer-servers.md`](multiplayer-servers.md) | Мастер, relay, порты и протокол |
 | [`guide-update-2026-12.md`](guide-update-2026-12.md) | Внутриигровой путеводитель: 9 разделов, 70 статей |
 | [`../tools/README.md`](../tools/README.md) | Скрипты разработки и путь к Godot |
