@@ -210,9 +210,15 @@ public sealed class GameSettings
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 
     /// <summary>Разбирает JSON настроек; при ошибке возвращает false и настройки по умолчанию.</summary>
+    /// <remarks>
+    /// Даже если файл повреждён (например, строка вместо числа в громкости), секция
+    /// <c>display</c> восстанавливается отдельно терпимым разбором
+    /// <see cref="DisplaySettingsMigration"/>: иначе одно битое поле сбрасывало бы окно
+    /// на дефолты при каждом запуске.
+    /// </remarks>
     /// <param name="json">Текст JSON.</param>
     /// <param name="settings">Результат (нормализованный) либо новые настройки по умолчанию при ошибке.</param>
-    /// <returns><see langword="true"/>, если JSON успешно разобран.</returns>
+    /// <returns><see langword="true"/>, если JSON успешно разобран целиком.</returns>
     public static bool TryFromJson(string? json, out GameSettings settings)
     {
         settings = new GameSettings();
@@ -226,6 +232,7 @@ public sealed class GameSettings
             GameSettings? parsed = JsonSerializer.Deserialize<GameSettings>(json, JsonOptions);
             if (parsed == null)
             {
+                settings = CreateWithSalvagedDisplay(json);
                 return false;
             }
 
@@ -235,12 +242,24 @@ public sealed class GameSettings
         }
         catch (JsonException)
         {
+            settings = CreateWithSalvagedDisplay(json);
             return false;
         }
         catch (NotSupportedException)
         {
+            settings = CreateWithSalvagedDisplay(json);
             return false;
         }
+    }
+
+    private static GameSettings CreateWithSalvagedDisplay(string json)
+    {
+        var settings = new GameSettings
+        {
+            Display = DisplaySettingsMigration.FromSettingsJson(json),
+        };
+        settings.Normalize();
+        return settings;
     }
 
     private static float ClampVolume(float value, float fallback)

@@ -164,6 +164,11 @@ public static class DisplayResolutions
 /// Старые файлы хранили только <c>fullscreen: true|false</c>; <c>GameSettings.Fullscreen</c>
 /// остаётся совместимым фасадом и переписывает <see cref="WindowMode"/>.
 /// </para>
+/// <para>
+/// Размер окна — часть пользовательского выбора, а не только значение из каталога:
+/// <see cref="CaptureWindowedSize"/> запоминает реальный размер оконного режима (перетаскивание
+/// рамки, maximize средствами ОС), чтобы возврат в меню не откатывал окно к старому значению.
+/// </para>
 /// </remarks>
 public sealed class DisplaySettings
 {
@@ -273,6 +278,53 @@ public sealed class DisplaySettings
     [JsonIgnore]
     public float ContentScaleFactor => Math.Clamp(UiScale, MinUiScale, MaxUiScale) / 100f;
 
+    /// <summary>
+    /// true, если все поля совпадают со значениями по умолчанию (версия схемы не учитывается).
+    /// Нужно, чтобы отличить настоящий пользовательский выбор от случайного сброса в памяти.
+    /// </summary>
+    [JsonIgnore]
+    public bool MatchesDefaults
+        => WindowMode == DisplayWindowMode.Windowed
+            && WindowWidth == DefaultWindowWidth
+            && WindowHeight == DefaultWindowHeight
+            && StretchMode == DisplayStretchMode.CanvasItems
+            && Aspect == DisplayStretchAspect.Keep
+            && PixelPerfect
+            && VSync
+            && UiScale == DefaultUiScale;
+
+    /// <summary>
+    /// Запоминает реальный размер окна в оконном режиме: перетаскивание рамки, maximize или
+    /// изменение размера оконным менеджером. Полноэкранные режимы и минимизированное окно
+    /// (нулевой/крошечный размер) игнорируются — иначе размер монитора затёр бы выбор игрока.
+    /// </summary>
+    /// <param name="width">Ширина окна, px (как сообщает движок).</param>
+    /// <param name="height">Высота окна, px (как сообщает движок).</param>
+    /// <returns><see langword="true"/>, если сохранённый размер изменился.</returns>
+    public bool CaptureWindowedSize(int width, int height)
+    {
+        if (WindowMode != DisplayWindowMode.Windowed)
+        {
+            return false;
+        }
+
+        if (width < DisplayResolutions.MinWidth || height < DisplayResolutions.MinHeight)
+        {
+            return false;
+        }
+
+        int clampedWidth = Math.Clamp(width, DisplayResolutions.MinWidth, DisplayResolutions.MaxWidth);
+        int clampedHeight = Math.Clamp(height, DisplayResolutions.MinHeight, DisplayResolutions.MaxHeight);
+        if (clampedWidth == WindowWidth && clampedHeight == WindowHeight)
+        {
+            return false;
+        }
+
+        WindowWidth = clampedWidth;
+        WindowHeight = clampedHeight;
+        return true;
+    }
+
     /// <summary>Возвращает глубокую копию настроек экрана.</summary>
     public DisplaySettings Clone() => new()
     {
@@ -378,38 +430,16 @@ public sealed class DisplaySettings
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 
     /// <summary>Разбирает JSON настроек экрана; при ошибке возвращает false и настройки по умолчанию.</summary>
+    /// <remarks>
+    /// Разбор терпимый: строки вместо чисел, имена enum вместо номеров и прочие вольности
+    /// читаются, а диапазоны зажимает <see cref="Normalize"/>. Логика — в
+    /// <see cref="DisplaySettingsMigration"/>, чтобы то же спасение работало внутри <c>settings.json</c>.
+    /// </remarks>
     /// <param name="json">Текст JSON.</param>
     /// <param name="settings">Результат (нормализованный) либо новые настройки при ошибке.</param>
     /// <returns><see langword="true"/>, если JSON успешно разобран.</returns>
     public static bool TryFromJson(string? json, out DisplaySettings settings)
-    {
-        settings = new DisplaySettings();
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return false;
-        }
-
-        try
-        {
-            DisplaySettings? parsed = JsonSerializer.Deserialize<DisplaySettings>(json, JsonOptions);
-            if (parsed == null)
-            {
-                return false;
-            }
-
-            parsed.Normalize();
-            settings = parsed;
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-    }
+        => DisplaySettingsMigration.TryFromDisplayJson(json, out settings);
 
     private static TEnum Cycle<TEnum>(IReadOnlyList<TEnum> cycle, TEnum current, int step, TEnum fallback)
         where TEnum : struct, Enum

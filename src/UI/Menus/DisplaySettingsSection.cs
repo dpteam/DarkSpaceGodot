@@ -14,9 +14,10 @@ namespace DarkSpace.UI.Menus;
 /// </summary>
 /// <remarks>
 /// Строится кодом, чтобы не раздувать <c>SettingsPanel.tscn</c> и не плодить ручные узлы.
-/// Все изменения сразу применяются через <see cref="DisplayManager"/> и сохраняются в
-/// <c>user://settings.json</c> тем же дебаунсом, что и остальные настройки. Секция занимает
-/// две строки, чтобы панель 616×444 оставалась в пределах базовых 640×480.
+/// Все изменения сразу применяются через <see cref="DisplayManager"/> и сразу же пишутся в
+/// <c>user://settings.json</c> (<see cref="SettingsStore.SaveNow"/>), поэтому выход в меню или
+/// закрытие игры не откатывает окно к прежним значениям. Секция занимает две строки, чтобы
+/// панель 616×444 оставалась в пределах базовых 640×480.
 /// </remarks>
 public partial class DisplaySettingsSection : VBoxContainer
 {
@@ -72,7 +73,10 @@ public partial class DisplaySettingsSection : VBoxContainer
     public void SyncFromSettings()
     {
         EnsureBuilt();
-        SettingsStore.EnsureLoaded();
+        SettingsStore.EnsureDisplayLoaded();
+
+        // Если игрок только что тянул рамку окна, показываем реальный размер, а не старое значение.
+        DisplayManager.SyncFromWindow();
         DisplaySettings display = SettingsStore.Current.Display;
         _syncing = true;
         try
@@ -254,7 +258,10 @@ public partial class DisplaySettingsSection : VBoxContainer
         DisplaySettings display = SettingsStore.Current.Display;
         display.Normalize();
         DisplayManager.Apply(display);
-        SettingsStore.MarkDirty();
+
+        // Экран пишем сразу, без дебаунса: выход в меню/закрытие игры в пределах 0.35 с
+        // не должен возвращать старый режим или размер окна с диска.
+        SettingsStore.SaveNow();
         AudioDirector.PlayUi(UiCue.ToggleOn);
     }
 

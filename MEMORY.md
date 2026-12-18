@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **7514 unit + 48 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **7523 unit + 48 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,18 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Экран: режим и размер окна больше не сбрасываются — 2026-12-18
+
+- **display persist:** `DisplaySettings` получил `CaptureWindowedSize` (реальный размер оконного
+  режима — перетаскивание рамки/maximize) и `MatchesDefaults`; новый чистый
+  `DisplaySettingsMigration` терпимо читает секцию `display` (строковые enum, числа в строках,
+  миграция `fullscreen`, безопасные дефолты), `GameSettings.TryFromJson` восстанавливает экран
+  даже из повреждённого файла, `SettingsStore.EnsureDisplayLoaded` сверяет память с диском и не
+  даёт откатиться на дефолты. Экран пишется **сразу** при изменении (`SettingsStore.SaveNow` в
+  секции «ЭКРАН», переключателе полноэкранного режима и F11/Alt+Enter), `DisplayManager` применяет
+  сохранённое до показа меню (`ApplyPersisted`) и flush-ит настройки при закрытии окна; 9 новых
+  тестов (`DisplayPersistenceTests`), `docs/display-settings.md`. Golden v9 не тронут.
 
 #### Раунд багфиксов и UX-полировки (wave 3) — 2026-12-18
 
@@ -1790,6 +1802,7 @@ changelog ниже сохраняются как история и не счит
 | TECH-003 | Техдолг | Мультиплеер: нет реального сокет-транспорта (ENet/WebSocket), нет предсказания и лаг-компенсации. | `src/Core/Network` | Средний | Открыт (Этап 4) |
 | TECH-004 | Техдолг | Физика симуляции переведена на 3D (тяга/гравитация/стыковка); нет столкновений, посадки на поверхность и топливной экономики полёта. | `src/Core/Simulation/WorldSimulation.cs` | Средний | Открыт (Этап 3) |
 | TECH-005 | Техдолг | Станция обращается вокруг планеты кинематически (`T = 2πR/v`, скорость 0.002..0.008 SU/с), а не по Кеплеру от μ планеты; в будущем — `μ_host = v²·R_орб` или гравитация планеты. | `src/Core/Generation/StationGenerator.cs` | Низкий | Открыт |
+| UI-002 | Техдолг | VSync настраивается дважды: `display.vsync` (секция «ЭКРАН») и `visualEffects.vsyncEnabled` (панель «Графика и эффекты»); выигрывает последняя применённая панель. Нужен один выключатель в модели. | `src/Core/UI/DisplaySettings.cs`, `src/Core/UI/VisualEffectsSettings.cs`, `src/UI/Video/VisualEffectsApplier.cs` | Низкий | Открыт |
 
 ### ENV-001 — Краш Forward+ (Vulkan) под RDP
 
