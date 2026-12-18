@@ -46,6 +46,39 @@ changelog ниже сохраняются как история и не счит
 
 ### [Unreleased]
 
+#### Бесшовная посадка/взлёт: без шторки, непрерывное небо и свет — 2026-12-18
+
+- **`f82e29e` — переход «полёт ↔ поверхность» без шторки:** причина жалобы «посадка — отдельная сцена»
+  была в том, что стык слоёв прятался за **полностью непрозрачной** дымкой (`HazeOpacity01 = 1`,
+  `OverlayOpaque`), а свет после выхода на орбиту менялся одним кадром.
+  - `LandingTransitionPolicy.MaxHazeOpacity = 0.78`: дымка — атмосферная пелена цвета палитры, а не
+    заслонка; `OverlayOpaque` не выполняется никогда (инвариант на 4000 шагах × 2 фазы), ветка
+    «3D-мир полностью скрыт» в `SystemFlightView.UpdateScene` удалена.
+  - Небо непрерывно: `LandingTransitionFrame.SkySpaceBlend01 = 1 − AtmosphereBlend01`; на стыке
+    (Descent 0.25 / Takeoff 0.625) оно ещё «космическое», и только потом набирает атмосферу
+    (новый uniform `space_blend` в `assets/shaders/surface_sky.gdshader`: тёмный зенит, плотнее
+    звёзды, гашение облаков). `AtmosphereBlend01` привязан к стыкам: `SmoothStep(0.25, 0.345)` на
+    снижении и `1 − SmoothStep(0.50, 0.625)` на взлёте (`TakeoffAtmosphereStart`), поэтому подмена
+    `Environment` ровно один раз за заход не видна по небу.
+  - Свет: `LandingTransitionFrame.SunBlend01` + чистый `LandingTransitionPolicy.Step(current, target,
+    delta, duration)` (`SunBlendSeconds = 1.1`); `SyncLandingFlightLight` ведёт `_sunLight` и
+    `light_color` материала планеты к свету звезды плавно, `LandingLightOverridden` (= доля > 0)
+    запрещает космическому освещению перебивать свет площадки.
+  - Стриминг: новый чистый `LandingStreaming` (`SurfacePrebuildProgress = 0`) — участок строится с
+    первого кадра `Descent`, а не под шторкой при `progress ≥ 0.85`; `Environment` переназначается
+    только на стыке (сравнение по ссылке).
+  - Тесты: `LandingArchitectureTests` (непрерывность неба/дымки через оба стыка, `Step`, отсутствие
+    непрозрачных кадров, `LandingStreaming`) + `LandingSequenceSmokeTests` — headless-прогон полной
+    последовательности через настоящее ядро (480 + 240 тиков 60 Гц, каждый тик: ровно один мир,
+    непрерывные небо/дымка/камера, плавный уход света, детерминированный реплей).
+- **Проверки:** сборка 0/0; **7519 unit + 48 integration**; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) и `SimulationSnapshot` не менялись; headless smoke меню — exit 0; shader-check
+  (`surface_sky.gdshader` c `space_blend` 0 и 1, gl_compatibility/ANGLE) — без ошибок.
+- **Остаток (осознанно):** масштаб сцены по-прежнему переключается дискретно (км полёта → метры
+  площадки) — совпадают небо и свет, но геометрия (сфера планеты ↔ участок ±1.6 км) меняется в одном
+  кадре. План вытеснения — §14.3 `docs/landing-surface-phase1.md`: участок в иерархии якорей +
+  `SeamlessTerrainLodPolicy` и LOD-переход «сфера → участок», затем свободный полёт в атмосфере.
+
 #### Раунд багфиксов и UX-полировки (wave 3) — 2026-12-18
 
 - **`0de2996` — GitHub CI/Release:** `.github/workflows/release.yml` разделён на
