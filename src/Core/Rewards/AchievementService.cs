@@ -253,6 +253,12 @@ public sealed class AchievementService
     public RewardsEvaluationResult RecordQuietSignal(int count = 1, long gameSecond = 0)
         => Mutate(s => s.QuietSignalsFound = PlayerStats.AddCounter(s.QuietSignalsFound, PlayerStats.SanitizeInt(count)), gameSecond);
 
+    /// <summary>Учитывает попытку тарана чёрной дыры на полной скорости.</summary>
+    /// <param name="count">Сколько попыток засчитано (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordBlackHoleRamTrick(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.BlackHoleRamTricks = PlayerStats.AddCounter(s.BlackHoleRamTricks, PlayerStats.SanitizeInt(count)), gameSecond);
+
     /// <summary>
     /// Закрывает смену: проверяет рейсовые условия и обновляет историю смен (серии, дальние рейсы, кооп).
     /// </summary>

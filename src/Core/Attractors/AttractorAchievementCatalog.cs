@@ -20,7 +20,7 @@ public readonly record struct AttractorAchievementState(string Id, bool Unlocked
 /// <summary>
 /// Дополнительные ачивки Аттракторов. Все они помечены <see cref="AchievementDefinition.IsOptional"/>
 /// и <b>не входят</b> в платиновую ачивку «Архитектор — получить все основные ачивки».
-/// Каталог отдельный от основного <c>AchievementCatalog</c> (43 основные записи не меняются).
+/// Каталог отдельный от основного <c>AchievementCatalog</c> (44 основные записи не меняются).
 /// </summary>
 public static class AttractorAchievementCatalog
 {

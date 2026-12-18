@@ -210,6 +210,21 @@ public sealed class RoomHost : IDisposable
     /// <summary>Игроки комнаты (хост первым, затем по слоту).</summary>
     public IReadOnlyList<LobbyPlayerDto> Players => Lobby.Players;
 
+    /// <summary>
+    /// Счётчик попыток тарана чёрной дыры на полной скорости у авторитарной симуляции хоста
+    /// (для достижения «Бонус за безумный трюк»); до старта игры — ноль.
+    /// </summary>
+    public int BlackHoleRamAttempts
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _simulation?.BlackHoleRamAttempts ?? 0;
+            }
+        }
+    }
+
     /// <summary>Режим полёта общего корабля. Выбирается в лобби, по умолчанию EliteAligned.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Неизвестный режим полёта.</exception>
     /// <exception cref="InvalidOperationException">Попытка сменить режим после старта.</exception>

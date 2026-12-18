@@ -585,8 +585,8 @@ public sealed class AttractorsGameplayTests
         Assert.All(all, d => Assert.False(d.CountsTowardPlatinum));
         Assert.All(all, d => Assert.Equal(AchievementCategory.Exploration, d.Category));
         Assert.Empty(AttractorAchievementCatalog.Validate());
-        Assert.Equal(43, AchievementCatalog.All.Count);
-        Assert.Equal(43, RewardCatalog.Count);
+        Assert.Equal(44, AchievementCatalog.All.Count);
+        Assert.Equal(44, RewardCatalog.Count);
         Assert.Empty(RewardCatalog.Validate());
         Assert.Equal(AchievementCategory.Exploration, AttractorAchievementCatalog.Find("attr_first_negative")!.Category);
         Assert.Null(AttractorAchievementCatalog.Find("nope"));
@@ -652,7 +652,7 @@ public sealed class AttractorsGameplayTests
         var errors = new List<string>();
         Assert.True(platinum.Validate(errors));
         Assert.Empty(errors);
-        Assert.Equal(43, PlatinumCompletion.RequiredDefinitions().Count);
+        Assert.Equal(44, PlatinumCompletion.RequiredDefinitions().Count);
     }
 
     [Fact]
@@ -663,8 +663,8 @@ public sealed class AttractorsGameplayTests
 
         PlatinumProgress withAllMain = PlatinumCompletion.Evaluate(allMain, AttractorAchievementCatalog.All);
         Assert.True(withAllMain.IsUnlocked);
-        Assert.Equal(43, withAllMain.RequiredCount);
-        Assert.Equal(43, withAllMain.UnlockedRequiredCount);
+        Assert.Equal(44, withAllMain.RequiredCount);
+        Assert.Equal(44, withAllMain.UnlockedRequiredCount);
         Assert.Empty(withAllMain.MissingIds);
         Assert.Equal(AttractorAchievementCatalog.Count, withAllMain.OptionalIgnoredCount);
         Assert.True(PlatinumCompletion.IsComplete(allMain, AttractorAchievementCatalog.All));
@@ -675,7 +675,7 @@ public sealed class AttractorsGameplayTests
         string[] missingOne = allMain.Where(id => id != "contract_first").ToArray();
         PlatinumProgress withoutOne = PlatinumCompletion.Evaluate(missingOne, AttractorAchievementCatalog.All);
         Assert.False(withoutOne.IsUnlocked);
-        Assert.Equal(42, withoutOne.UnlockedRequiredCount);
+        Assert.Equal(43, withoutOne.UnlockedRequiredCount);
         Assert.Contains("contract_first", withoutOne.MissingIds);
         Assert.DoesNotContain(PlatinumCompletion.PlatinumAchievementId, PlatinumCompletion.WithPlatinumIfComplete(missingOne, AttractorAchievementCatalog.All));
     }
@@ -687,7 +687,7 @@ public sealed class AttractorsGameplayTests
         PlatinumProgress progress = PlatinumCompletion.Evaluate(onlyAttractors, AttractorAchievementCatalog.All);
         Assert.False(progress.IsUnlocked);
         Assert.Equal(0, progress.UnlockedRequiredCount);
-        Assert.Equal(43, progress.MissingIds.Count);
+        Assert.Equal(44, progress.MissingIds.Count);
         Assert.DoesNotContain(AttractorAchievementCatalog.All[0].Id, progress.MissingIds);
     }
 
@@ -701,7 +701,7 @@ public sealed class AttractorsGameplayTests
 
         PlatinumProgress empty = PlatinumCompletion.Evaluate(null);
         Assert.False(empty.IsUnlocked);
-        Assert.Equal(43, empty.MissingIds.Count);
+        Assert.Equal(44, empty.MissingIds.Count);
         Assert.False(PlatinumCompletion.IsComplete(Array.Empty<string>()));
         Assert.False(PlatinumCompletion.IsRequired(null));
         Assert.True(PlatinumCompletion.IsRequired(PlatinumCompletion.PlatinumDefinition));
