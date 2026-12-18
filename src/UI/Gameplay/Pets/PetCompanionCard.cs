@@ -29,11 +29,13 @@ public partial class PetCompanionCard : Control
     private string _mood = string.Empty;
     private string _mode = string.Empty;
     private string _hints = string.Empty;
+    private string _hotkeys = string.Empty;
     private string _message = string.Empty;
     private float _health01;
     private float _mood01;
     private float _special01;
     private bool _specialReady;
+    private bool _summoned;
     private int _food;
     private bool _visible;
 
@@ -53,6 +55,7 @@ public partial class PetCompanionCard : Control
     /// </summary>
     /// <param name="visible">Показывать ли карточку.</param>
     /// <param name="name">Имя питомца.</param>
+    /// <param name="summoned">Призван ли питомец (виден в мире).</param>
     /// <param name="moodLabel">Подпись настроения.</param>
     /// <param name="modeLabel">Подпись режима.</param>
     /// <param name="health01">Доля здоровья 0…1.</param>
@@ -60,11 +63,13 @@ public partial class PetCompanionCard : Control
     /// <param name="special01">Остаток кулдауна особой способности 0…1.</param>
     /// <param name="specialReady">Готова ли особая способность.</param>
     /// <param name="food">Запас еды.</param>
-    /// <param name="hints">Строка горячих клавиш.</param>
+    /// <param name="hotkeys">Строка горячих клавиш под текущее устройство.</param>
+    /// <param name="hints">Строка подсказки призыва (показывается, если нет сообщения).</param>
     /// <param name="message">Последнее сообщение команды (может быть пустым).</param>
     public void Present(
         bool visible,
         string name,
+        bool summoned,
         string moodLabel,
         string modeLabel,
         double health01,
@@ -72,12 +77,13 @@ public partial class PetCompanionCard : Control
         double special01,
         bool specialReady,
         int food,
+        string hotkeys,
         string hints,
         string message)
     {
         string signature = string.Create(
             CultureInfo.InvariantCulture,
-            $"{visible}|{name}|{moodLabel}|{modeLabel}|{health01:0.000}|{mood01:0.000}|{special01:0.000}|{specialReady}|{food}|{hints}|{message}");
+            $"{visible}|{name}|{summoned}|{moodLabel}|{modeLabel}|{health01:0.000}|{mood01:0.000}|{special01:0.000}|{specialReady}|{food}|{hotkeys}|{hints}|{message}");
         if (signature == _signature && Visible == visible)
         {
             return;
@@ -86,6 +92,7 @@ public partial class PetCompanionCard : Control
         _signature = signature;
         _visible = visible;
         _name = name;
+        _summoned = summoned;
         _mood = moodLabel;
         _mode = modeLabel;
         _health01 = (float)Math.Clamp(double.IsFinite(health01) ? health01 : 0.0, 0.0, 1.0);
@@ -93,6 +100,7 @@ public partial class PetCompanionCard : Control
         _special01 = (float)Math.Clamp(double.IsFinite(special01) ? special01 : 0.0, 0.0, 1.0);
         _specialReady = specialReady;
         _food = Math.Max(0, food);
+        _hotkeys = hotkeys ?? string.Empty;
         _hints = hints ?? string.Empty;
         _message = message ?? string.Empty;
         Visible = visible;
@@ -150,8 +158,12 @@ public partial class PetCompanionCard : Control
 
         float x = CardX + 9.0f;
         float w = CardW - 16.0f;
-        string title = StationHubUiTheme.FitSingleLine(font, "◆ " + _name, w - 88.0f, TitleFont);
-        DrawString(font, new Vector2(x, CardY + 14.0f), title, HorizontalAlignment.Left, w - 88.0f, TitleFont, StationHubUiTheme.Green);
+        string title = StationHubUiTheme.FitSingleLine(
+            font,
+            (_summoned ? "◆ " : "◇ ") + _name,
+            w - 88.0f,
+            TitleFont);
+        DrawString(font, new Vector2(x, CardY + 14.0f), title, HorizontalAlignment.Left, w - 88.0f, TitleFont, _summoned ? StationHubUiTheme.Green : StationHubUiTheme.TextDim);
         string mood = StationHubUiTheme.FitSingleLine(font, _mood, 84.0f, BodyFont);
         DrawString(
             font,
@@ -173,7 +185,7 @@ public partial class PetCompanionCard : Control
             : string.Create(CultureInfo.InvariantCulture, $"ОСОБАЯ: {_special01 * 100.0f:0}%");
         string status = string.Create(
             CultureInfo.InvariantCulture,
-            $"{special} · ЕДА {_food} · F11 питомник · F10 команда");
+            $"{special} · ЕДА {_food} · {_hotkeys}");
         DrawString(
             font,
             new Vector2(x, CardY + 47.0f),

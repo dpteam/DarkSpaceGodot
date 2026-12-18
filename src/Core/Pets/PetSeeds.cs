@@ -22,6 +22,21 @@ public enum PetSeedPurpose : ulong
 
     /// <summary>Вариация внешности экземпляра.</summary>
     AppearanceRoll = 6,
+
+    /// <summary>Количество предложений станционного питомника (2–3).</summary>
+    ShopOfferCount = 7,
+
+    /// <summary>Выбор редкости предложения питомника.</summary>
+    ShopRarity = 8,
+
+    /// <summary>Выбор вида в предложении питомника.</summary>
+    ShopDefinition = 9,
+
+    /// <summary>Выбор имени питомца в предложении питомника.</summary>
+    ShopName = 10,
+
+    /// <summary>Сид экземпляра, который выдаётся при покупке предложения.</summary>
+    ShopInstanceSeed = 11,
 }
 
 /// <summary>
