@@ -279,6 +279,43 @@ public sealed class DiaryStoreTests
     }
 
     [Fact]
+    public void IdsNearUlongMax_DoNotWrapAndReserveFreeId()
+    {
+        var store = new DiaryStore();
+        store.Add(Manual(ulong.MaxValue, "Максимальный id", 10));
+
+        ulong reserved = store.ReserveId();
+        Assert.NotEqual(0UL, reserved);
+        Assert.Null(store.Get(reserved));
+
+        DiaryEntry stored = store.Add(Manual(reserved, "Следующая", 11));
+        Assert.Equal(reserved, stored.Id);
+        Assert.Equal(2, store.Count);
+    }
+
+    [Fact]
+    public void Restore_WithMaxAndSmallIds_ReservesUnusedIdForNewNotes()
+    {
+        DiaryEntry[] entries =
+        {
+            Manual(ulong.MaxValue, "Максимальный id", 10),
+            Manual(1, "Первый id", 11),
+        };
+
+        DiaryStore store = DiaryStore.Restore(entries, 64, nextId: 0UL, addedTotal: 2, droppedTotal: 0);
+        Assert.Equal(2, store.Count);
+        Assert.Equal(2UL, store.NextId);
+
+        ulong reserved = store.ReserveId();
+        Assert.NotEqual(0UL, reserved);
+        Assert.Null(store.Get(reserved));
+
+        DiaryEntry stored = store.Add(Manual(reserved, "После восстановления", 12));
+        Assert.Equal(reserved, stored.Id);
+        Assert.Equal(3, store.Count);
+    }
+
+    [Fact]
     public void CaptureEntries_ReturnsIndependentSnapshot()
     {
         var store = new DiaryStore();

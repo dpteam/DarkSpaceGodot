@@ -69,6 +69,28 @@ public sealed class AchievementService
     public RewardsEvaluationResult RecordCuriosityDiscovered(int count = 1, long gameSecond = 0)
         => Mutate(s => s.CuriositiesDiscovered = PlayerStats.AddCounter(s.CuriositiesDiscovered, PlayerStats.SanitizeInt(count)), gameSecond);
 
+    /// <summary>
+    /// Учитывает находку диковинки одним событием: всегда открывает диковинку и, для планеты-аномалии,
+    /// дополнительно планету. Оба счётчика и все новые разблокировки возвращаются одним результатом.
+    /// </summary>
+    /// <param name="planetAnomaly">Диковинка является планетой-аномалией.</param>
+    /// <param name="count">Сколько находок за событие (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordCuriosityDiscovery(bool planetAnomaly, int count = 1, long gameSecond = 0)
+    {
+        long safe = PlayerStats.SanitizeInt(count);
+        return Mutate(
+            s =>
+            {
+                s.CuriositiesDiscovered = PlayerStats.AddCounter(s.CuriositiesDiscovered, safe);
+                if (planetAnomaly)
+                {
+                    s.PlanetsDiscovered = PlayerStats.AddCounter(s.PlanetsDiscovered, safe);
+                }
+            },
+            gameSecond);
+    }
+
     /// <summary>Учитывает открытие планеты.</summary>
     /// <param name="count">Сколько планет открыто (не меньше нуля).</param>
     /// <param name="gameSecond">Игровая секунда события.</param>
@@ -161,7 +183,7 @@ public sealed class AchievementService
     /// <param name="delta">Изменение репутации.</param>
     /// <param name="gameSecond">Игровая секунда события.</param>
     public RewardsEvaluationResult RecordReputationDelta(long delta, long gameSecond = 0)
-        => Mutate(s => s.TotalReputationDelta = PlayerStats.ClampSigned(s.TotalReputationDelta + delta), gameSecond);
+        => Mutate(s => s.TotalReputationDelta = PlayerStats.AddSigned(s.TotalReputationDelta, delta), gameSecond);
 
     /// <summary>Учитывает пережитое бедствие или станционное событие.</summary>
     /// <param name="count">Сколько событий пережито (не меньше нуля).</param>

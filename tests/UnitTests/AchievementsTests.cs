@@ -239,6 +239,56 @@ public sealed class AchievementsTests
     }
 
     [Fact]
+    public void Service_ReputationDeltaSaturatesWithoutLongOverflow()
+    {
+        var service = new AchievementService();
+        service.RecordReputationDelta(long.MaxValue, 1);
+        Assert.Equal(PlayerStats.MaxCounter, service.Stats.TotalReputationDelta);
+
+        // Повтор большого приращения раньше переполнял long и переворачивал знак статистики.
+        service.RecordReputationDelta(long.MaxValue, 2);
+        Assert.Equal(PlayerStats.MaxCounter, service.Stats.TotalReputationDelta);
+
+        service.RecordReputationDelta(long.MinValue, 3);
+        Assert.Equal(-PlayerStats.MaxCounter, service.Stats.TotalReputationDelta);
+
+        service.RecordReputationDelta(long.MinValue, 4);
+        Assert.Equal(-PlayerStats.MaxCounter, service.Stats.TotalReputationDelta);
+
+        var normal = new AchievementService();
+        normal.RecordReputationDelta(3, 5);
+        normal.RecordReputationDelta(-5, 6);
+        Assert.Equal(-2, normal.Stats.TotalReputationDelta);
+    }
+
+    [Fact]
+    public void RecordCuriosityDiscovery_UpdatesBothCountersAndReturnsAllUnlocksTogether()
+    {
+        var service = new AchievementService();
+        for (int i = 0; i < 9; i++)
+        {
+            service.RecordPlanetDiscovered(1, i);
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            service.RecordCuriosityDiscovered(1, 10 + i);
+        }
+
+        RewardsEvaluationResult result = service.RecordCuriosityDiscovery(planetAnomaly: true, 1, 20);
+        Assert.Contains(result.NewlyUnlocked, d => d.Id == "explore_curiosities_5");
+        Assert.Contains(result.NewlyUnlocked, d => d.Id == "explore_planets_10");
+        Assert.Contains(result.NewRecords, r => r.AchievementId == "explore_planets_10");
+        Assert.Equal(5, service.Stats.CuriositiesDiscovered);
+        Assert.Equal(10, service.Stats.PlanetsDiscovered);
+
+        var shipOnly = new AchievementService();
+        shipOnly.RecordCuriosityDiscovery(planetAnomaly: false, 1, 30);
+        Assert.Equal(1, shipOnly.Stats.CuriositiesDiscovered);
+        Assert.Equal(0, shipOnly.Stats.PlanetsDiscovered);
+    }
+
+    [Fact]
     public void TextFormatting_IsDeterministicAndInvariant()
     {
         CultureInfo original = CultureInfo.CurrentCulture;

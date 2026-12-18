@@ -103,6 +103,42 @@ public sealed class RewardsSystemTests
     }
 
     [Fact]
+    public void Evaluate_MultiClauseProgressNeverReachesTargetWhileUnsatisfied()
+    {
+        var system = new RewardsSystem();
+        RunSummary dirtyRun = RewardsTestKit.Run(
+            status: RunStatus.QuotaMet,
+            elapsed: 900.0,
+            completed: 10,
+            failed: 1);
+        AchievementProgress sweep = system.GetProgress(
+            "hc_clean_sweep_10",
+            RewardsTestKit.Context(run: dirtyRun));
+
+        // 10 контрактов есть, но один провал не выполняет AtMost-условие: прогресс не 10/10.
+        Assert.False(sweep.IsSatisfied);
+        Assert.Equal(9, sweep.Current);
+        Assert.Equal(10, sweep.Target);
+        Assert.True(sweep.Ratio < 1.0);
+        Assert.Equal(1, sweep.Remaining);
+
+        RunSummary slowRun = RewardsTestKit.Run(
+            status: RunStatus.QuotaMet,
+            elapsed: 900.0,
+            completed: 1,
+            failed: 0);
+        AchievementProgress sprint = system.GetProgress(
+            "hc_sprint_quota_300",
+            RewardsTestKit.Context(run: slowRun));
+
+        // Квота выполнена, но смена длилась дольше 300 с: условие AtMost нарушено.
+        Assert.False(sprint.IsSatisfied);
+        Assert.Equal(0, sprint.Current);
+        Assert.Equal(1, sprint.Target);
+        Assert.Equal(0.0, sprint.Ratio);
+    }
+
+    [Fact]
     public void Evaluate_RunThresholdsAndNonFiniteValues_AreSafe()
     {
         var below = new RewardsSystem();

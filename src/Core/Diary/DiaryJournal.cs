@@ -95,7 +95,7 @@ public sealed class DiaryJournal
         return status;
     }
 
-    /// <summary>Начинает пустую летопись для текущего мира, сохраняя настройки автозаписи.</summary>
+    /// <summary>Начинает пустую летопись для текущего мира, сохраняя настройки автозаписи и тон.</summary>
     public void Reset()
     {
         DiaryAutoWriterConfig config = new()
@@ -108,7 +108,11 @@ public sealed class DiaryJournal
             CooldownOverrides = _state.Writer.Config.CooldownOverrides,
         };
         int capacity = _state.Store.Capacity;
-        _state = new DiaryState(WorldSeed, config, capacity);
+        DiaryTone tone = _state.Tone;
+        _state = new DiaryState(WorldSeed, config, capacity)
+        {
+            Tone = tone,
+        };
         _hooks = new DiaryEventHooks(_state);
         _dirty = false;
         _lastSaveSecond = 0L;

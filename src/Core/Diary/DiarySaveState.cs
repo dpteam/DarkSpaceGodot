@@ -489,7 +489,7 @@ public sealed class DiarySaveState
             result.Entries.Add(DiaryEntryData.FromEntry(entries[i]));
         }
 
-        result.NextEntryId = Math.Max(Math.Max(1UL, NextEntryId), maxId + 1UL);
+        result.NextEntryId = Math.Max(Math.Max(1UL, NextEntryId), maxId == ulong.MaxValue ? 1UL : maxId + 1UL);
 
         IReadOnlyList<DiaryEventKind> kinds = RecentKinds ?? (IReadOnlyList<DiaryEventKind>)Array.Empty<DiaryEventKind>();
         for (int i = 0; i < kinds.Count && result.RecentKinds.Count < DiaryMarkovModel.MaxHistory; i++)

@@ -100,6 +100,26 @@ public sealed class DiaryJournalTests : IDisposable
     }
 
     [Fact]
+    public void ForeignWorldLoad_KeepsDiaryToneAndVerbosity()
+    {
+        var otherWorld = new DiaryJournal(WorldSeed + 1UL);
+        Assert.True(otherWorld.PlanetVisited("sol-3", "Земля", 500, Place()).Written);
+
+        var journal = new DiaryJournal(
+            WorldSeed,
+            new DiaryAutoWriterConfig { Verbosity = DiaryVerbosity.Gossipy });
+        journal.State.Tone = DiaryTone.Pirate;
+
+        DiaryLoadStatus status = journal.Load(otherWorld.ToJson());
+
+        Assert.Equal(DiaryLoadStatus.Empty, status);
+        Assert.True(journal.LoadedOtherWorld);
+        Assert.Empty(journal.State.Store.CaptureEntries());
+        Assert.Equal(DiaryTone.Pirate, journal.State.Tone);
+        Assert.Equal(DiaryVerbosity.Gossipy, journal.State.Verbosity);
+    }
+
+    [Fact]
     public void AutoSave_UsesGameSecondsAndDirtyFlag()
     {
         var journal = new DiaryJournal(WorldSeed);
