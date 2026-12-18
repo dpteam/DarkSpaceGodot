@@ -102,6 +102,8 @@ public partial class SettingsPanel : PanelContainer
     private Button _copyDiagnosticsButton = null!;
     private Button _effectsButton = null!;
     private VisualEffectsPanel _effectsPanel = null!;
+    private Button _musicButton = null!;
+    private MusicPlayerPanel _musicPanel = null!;
     private Ps1Overlay? _ps1Overlay;
     private bool _fullscreenAvailable;
     private bool _open;
@@ -367,6 +369,8 @@ public partial class SettingsPanel : PanelContainer
         WireButtons();
         SetupEffectsRow();
         SetupEffectsPanel();
+        SetupMusicRow();
+        SetupMusicPanel();
         SetupPs1Row();
         SetupFullscreenRow();
         SetupPageFocusables();
@@ -411,6 +415,7 @@ public partial class SettingsPanel : PanelContainer
 
         _pageFocusables[0].Add(_muteToggle);
         _pageFocusables[0].Add(_spacePlasmaToggle);
+        _pageFocusables[0].Add(_musicButton);
         _pageFocusables[0].Add(_copyDiagnosticsButton);
 
         if (_spinToggle.Visible)
@@ -644,6 +649,7 @@ public partial class SettingsPanel : PanelContainer
         StopChatter();
         _ttsAdvanced?.CloseImmediate();
         _effectsPanel?.CloseImmediate();
+        _musicPanel?.CloseImmediate();
         SyncFromSettings();
         SyncControlsFromSettings();
         SyncWorldFromSettings();
@@ -675,6 +681,7 @@ public partial class SettingsPanel : PanelContainer
         }
 
         _effectsPanel?.CloseImmediate();
+        _musicPanel?.CloseImmediate();
 
         if (!_open)
         {
@@ -709,7 +716,8 @@ public partial class SettingsPanel : PanelContainer
             || !Visible
             || _syncing
             || _ttsAdvanced is { IsOpen: true }
-            || _effectsPanel is { IsOpen: true })
+            || _effectsPanel is { IsOpen: true }
+            || _musicPanel is { IsOpen: true })
         {
             return;
         }
@@ -738,6 +746,7 @@ public partial class SettingsPanel : PanelContainer
             || !Visible
             || _ttsAdvanced is { IsOpen: true }
             || _effectsPanel is { IsOpen: true }
+            || _musicPanel is { IsOpen: true }
             || !@event.IsActionPressed("ui_cancel"))
         {
             return;
@@ -1037,6 +1046,56 @@ public partial class SettingsPanel : PanelContainer
         SyncVoiceFromSettings();
         VisualEffectsApplier.ApplyAll(SettingsStore.Current);
         _effectsButton.CallDeferred(Control.MethodName.GrabFocus);
+    }
+
+    /// <summary>
+    /// Добавляет на вкладку «ЗВУК» кнопку «МУЗЫКА · ПРОИГРЫВАТЕЛЬ» (открывает <see cref="MusicPlayerPanel"/>).
+    /// Кнопка создаётся кодом, чтобы не менять разметку сцены из-за одной строки.
+    /// </summary>
+    private void SetupMusicRow()
+    {
+        _musicButton = new Button
+        {
+            Name = "MusicPlayerButton",
+            Text = "МУЗЫКА · ПРОИГРЫВАТЕЛЬ ▸",
+            TooltipText = "Выбор процедурного трека, play/pause, next/prev, громкость и кроссфейд.",
+            CustomMinimumSize = new Vector2(0, 24),
+        };
+        _musicButton.AddThemeFontSizeOverride("font_size", 12);
+        _musicButton.Pressed += OnMusicPressed;
+        _pages[0].AddChild(_musicButton);
+        _pages[0].MoveChild(_musicButton, _soundHint.GetIndex());
+    }
+
+    private void SetupMusicPanel()
+    {
+        _musicPanel = new MusicPlayerPanel { Name = "MusicPlayerPanel", Visible = false };
+        AddChild(_musicPanel);
+        _musicPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _musicPanel.CloseRequested += OnMusicCloseRequested;
+    }
+
+    private void OnMusicPressed()
+    {
+        if (_musicPanel is null || _musicPanel.IsOpen)
+        {
+            return;
+        }
+
+        StopChatter();
+        UiPortalTransition.ReleaseFocusInside(this);
+        _musicPanel.Open();
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnMusicCloseRequested()
+    {
+        _musicPanel?.CloseImmediate();
+        SettingsStore.SaveNowIfDirty();
+        SyncFromSettings();
+        AudioDirector.RefreshMusic();
+        AudioDirector.PlayUi(UiCue.PanelClose);
+        _musicButton.CallDeferred(Control.MethodName.GrabFocus);
     }
 
     private void SetupFullscreenRow()

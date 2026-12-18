@@ -44,6 +44,8 @@ public partial class AudioDirector : Node
     private const string SpaceLoopKey = "space_loop";
     private const string CockpitKey = "cockpit_hum";
     private const string EngineKey = "engine_thrust";
+    private const string MusicKeyPrefix = "music_";
+    private const int MusicChannelCount = 2;
     private const string PortalAbsorbKey = "portal_absorb";
     private const string PortalHoldKey = "portal_hold";
     private const string PortalImpactKey = "portal_impact";
@@ -174,6 +176,7 @@ public partial class AudioDirector : Node
     private readonly AudioStreamWav?[] _karaokeLoops = new AudioStreamWav?[KaraokeCatalog.SongCount];
     private readonly HrtfSpatializer _hrtf = new(PlatformProfile.LowSpec ? HrtfSettings.LowSpec : HrtfSettings.Headphones);
     private readonly List<AudioStreamPlayer> _allPlayers = new();
+    private readonly FadeChannel[] _musicChannels = new FadeChannel[MusicChannelCount];
 
     private GameSettings _settings = new();
     private WarpOverlay? _warp;
@@ -228,6 +231,9 @@ public partial class AudioDirector : Node
     private float _cancelFadeDuration = CancellationFadeSeconds;
     private bool _isHeadless;
     private bool _isMovie;
+    private MusicTrackId? _musicActiveTrack;
+    private MusicTrackId? _musicRequestedTrack;
+    private int _musicActiveChannel = -1;
 
     private string _driverName = string.Empty;
     private float _mixRate;
@@ -295,6 +301,7 @@ public partial class AudioDirector : Node
             EnqueueBake(PortalReleaseKey, false, () => AudioBank.RenderPortalRelease());
             Log.Info("Audio", $"UI-банк готов: {StartupUiCues.Length + UiSynth.TypeVariantCount} клипов за {_startupBakeUiMs:0.0} мс; портал — в фоновом бейке.");
             SubscribeWarpEvents();
+            SyncMusicFromSettings();
         }
         else
         {
@@ -542,6 +549,115 @@ public partial class AudioDirector : Node
     public static void SetState(AudioState state, ulong seed = 0UL, float fadeSeconds = -1f)
     {
         Instance?.HandleSetState(state, seed, fadeSeconds);
+    }
+
+    /// <summary>
+    /// Включает/выключает встроенный музыкальный проигрыватель. Когда он выключен, в меню
+    /// снова звучит штатный процедурный эмбиент.
+    /// </summary>
+    /// <param name="enabled">true — проигрыватель владеет музыкой, false — штатный эмбиент.</param>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void SetMusicEnabled(bool enabled, bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        if (model.SetEnabled(enabled) && save)
+        {
+            SettingsStore.MarkDirty();
+        }
+
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>Выбирает трек вручную (авто-режим по контексту выключается).</summary>
+    /// <param name="track">Трек каталога.</param>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void SetMusicTrack(MusicTrackId track, bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        model.Select(track);
+        if (save)
+        {
+            SettingsStore.MarkDirty();
+        }
+
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>Включает/выключает авто-выбор трека по контексту (меню/хаб/полёт).</summary>
+    /// <param name="autoByContext">true — трек следует за состоянием мира.</param>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void SetMusicAutoByContext(bool autoByContext, bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        if (model.SetAutoByContext(autoByContext) && save)
+        {
+            SettingsStore.MarkDirty();
+        }
+
+        if (Instance is { } instance)
+        {
+            if (autoByContext)
+            {
+                instance.ApplyMusicContext(instance.State);
+            }
+
+            instance.HandleRefreshFromSettings();
+        }
+    }
+
+    /// <summary>Переключает play/pause проигрывателя (состояние сохраняется).</summary>
+    /// <param name="playing">true — играть, false — пауза.</param>
+    /// <param name="save">Пометить настройки изменёнными для сохранения.</param>
+    public static void SetMusicPlaying(bool playing, bool save = true)
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        if (model.SetPlaying(playing) && save)
+        {
+            SettingsStore.MarkDirty();
+        }
+
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>Переключает play/pause проигрывателя. Возвращает новое состояние.</summary>
+    public static bool ToggleMusicPlayback()
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        bool playing = model.TogglePlayback();
+        SettingsStore.MarkDirty();
+        Instance?.HandleRefreshFromSettings();
+        return playing;
+    }
+
+    /// <summary>Следующий трек каталога (ручной выбор).</summary>
+    public static void NextMusicTrack()
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        model.Next();
+        SettingsStore.MarkDirty();
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>Предыдущий трек каталога (ручной выбор).</summary>
+    public static void PreviousMusicTrack()
+    {
+        SettingsStore.EnsureLoaded();
+        var model = new MusicPlayerModel(SettingsStore.Current.Music);
+        model.Previous();
+        SettingsStore.MarkDirty();
+        Instance?.HandleRefreshFromSettings();
+    }
+
+    /// <summary>Заново применяет настройки проигрывателя (трек, громкость, кроссфейд).</summary>
+    public static void RefreshMusic()
+    {
+        Instance?.HandleRefreshFromSettings();
     }
 
     /// <summary>Меняет пользовательскую громкость группы (обновляет настройки, шины и сохраняет их).</summary>
@@ -825,9 +941,15 @@ public partial class AudioDirector : Node
         _spaceChannel = new FadeChannel(CreatePlayer("SpaceLoop", "Space"));
         _cockpitChannel = new FadeChannel(CreatePlayer("CockpitLoop", "Flight"));
         _engineChannel = new FadeChannel(CreatePlayer("EngineLoop", "Flight"));
+        for (int i = 0; i < MusicChannelCount; i++)
+        {
+            _musicChannels[i] = new FadeChannel(CreatePlayer($"MusicLoop{i}", "Menu"));
+        }
+
         _fadeChannels = new[]
         {
             _portalHold, _menuChannel, _menuPreviewChannel, _spaceChannel, _cockpitChannel, _engineChannel,
+            _musicChannels[0], _musicChannels[1],
         };
     }
 
@@ -1003,6 +1125,17 @@ public partial class AudioDirector : Node
 
     private void OnStreamReady(string key, AudioStreamWav stream)
     {
+        if (TryParseMusicKey(key, out MusicTrackId musicTrack))
+        {
+            if (_musicRequestedTrack == musicTrack
+                && _settings.Music is { Enabled: true, Playing: true })
+            {
+                StartMusicStream(musicTrack, stream, _settings.Music.CrossfadeSeconds);
+            }
+
+            return;
+        }
+
         switch (key)
         {
             case PortalAbsorbKey:
@@ -1979,6 +2112,17 @@ public partial class AudioDirector : Node
             return;
         }
 
+        // Встроенный проигрыватель владеет меню-музыкой: штатный эмбиент уступает ему,
+        // чтобы два пэда не наслаивались. Когда игрок выключен, ниже запускается прежний луп.
+        if (_settings.Music.Enabled)
+        {
+            StopLoop(_menuChannel, _menuFadeSeconds);
+            StopLoop(_menuPreviewChannel, _menuFadeSeconds);
+            ApplyMusicContext(AudioState.Menu);
+            SyncMusicFromSettings();
+            return;
+        }
+
         if (_streams.TryGetValue(MenuLoopKey, out AudioStreamWav? stream))
         {
             if (!_menuChannel.Player.Playing || _menuChannel.Target <= 0f)
@@ -2016,6 +2160,156 @@ public partial class AudioDirector : Node
         }
 
         EnqueueBake(MenuLoopKey, true, () => AudioBank.RenderMenuAmbience(_menuSeed));
+    }
+
+    // ------------------------------------------------------------------ Музыкальный проигрыватель
+
+    private static string MusicKey(MusicTrackId track) => MusicKeyPrefix + track.ToString().ToLowerInvariant();
+
+    private static bool TryParseMusicKey(string key, out MusicTrackId track)
+    {
+        track = MusicTrackId.Menu;
+        return key.StartsWith(MusicKeyPrefix, StringComparison.Ordinal)
+            && Enum.TryParse(key[MusicKeyPrefix.Length..], ignoreCase: true, out track)
+            && MusicCatalog.IsDefined(track);
+    }
+
+    /// <summary>
+    /// Синхронизирует каналы музыки с настройками: включает/выключает, ставит на паузу,
+    /// запускает выбранный трек (бейк — в фоне) и кроссфейдит между треками.
+    /// </summary>
+    private void SyncMusicFromSettings()
+    {
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        MusicSettings music = _settings.Music;
+        float fade = music.CrossfadeSeconds;
+        if (!music.Enabled)
+        {
+            StopMusic(fade);
+            if (_menuWanted)
+            {
+                // Возвращаем штатный эмбиент меню: проигрыватель только что уступил ему.
+                HandleSetMenuAmbience(true, _menuSeed, _menuFadeSeconds);
+            }
+
+            return;
+        }
+
+        if (!music.Playing)
+        {
+            PauseMusic();
+            return;
+        }
+
+        ResumeMusic();
+        if (_musicActiveTrack == music.Track
+            && _musicActiveChannel >= 0
+            && _musicActiveChannel < MusicChannelCount
+            && _musicChannels[_musicActiveChannel].Player.Playing)
+        {
+            return;
+        }
+
+        _musicRequestedTrack = music.Track;
+        string key = MusicKey(music.Track);
+        if (_streams.TryGetValue(key, out AudioStreamWav? stream))
+        {
+            StartMusicStream(music.Track, stream, fade);
+            return;
+        }
+
+        MusicTrackId captured = music.Track;
+        EnqueueBake(key, true, () => AudioBank.RenderMusic(captured));
+    }
+
+    private void StartMusicStream(MusicTrackId track, AudioStreamWav stream, float fadeSeconds)
+    {
+        int next = _musicActiveChannel < 0 ? 0 : 1 - _musicActiveChannel;
+        FadeChannel incoming = _musicChannels[next];
+        FadeChannel? outgoing = _musicActiveChannel >= 0 && _musicActiveChannel < MusicChannelCount
+            ? _musicChannels[_musicActiveChannel]
+            : null;
+
+        // Новый трек всегда стартует с чистого канала: секунды старого лупа не протекают.
+        incoming.Player.Stop();
+        incoming.Player.StreamPaused = false;
+        incoming.Fade = 0f;
+        incoming.Target = 1f;
+        FadeInLoop(incoming, stream, fadeSeconds);
+        if (outgoing != null && !ReferenceEquals(outgoing, incoming))
+        {
+            StopLoop(outgoing, fadeSeconds);
+        }
+
+        _musicActiveChannel = next;
+        _musicActiveTrack = track;
+        _musicRequestedTrack = null;
+        Log.Info("Audio", $"музыка: трек «{MusicCatalog.Get(track).Title}» запущен (fade {fadeSeconds:0.0} с).");
+    }
+
+    private void PauseMusic()
+    {
+        if (_musicActiveChannel < 0 || _musicActiveChannel >= MusicChannelCount)
+        {
+            return;
+        }
+
+        AudioStreamPlayer player = _musicChannels[_musicActiveChannel].Player;
+        if (player.Playing)
+        {
+            player.StreamPaused = true;
+        }
+    }
+
+    private void ResumeMusic()
+    {
+        if (_musicActiveChannel < 0 || _musicActiveChannel >= MusicChannelCount)
+        {
+            return;
+        }
+
+        AudioStreamPlayer player = _musicChannels[_musicActiveChannel].Player;
+        if (player.Playing)
+        {
+            player.StreamPaused = false;
+        }
+    }
+
+    private void StopMusic(float fadeSeconds)
+    {
+        foreach (FadeChannel channel in _musicChannels)
+        {
+            channel.Player.StreamPaused = false;
+            StopLoop(channel, fadeSeconds);
+        }
+
+        _musicActiveChannel = -1;
+        _musicActiveTrack = null;
+        _musicRequestedTrack = null;
+    }
+
+    /// <summary>Применяет контекстный трек в авто-режиме (меню/хаб/полёт).</summary>
+    private void ApplyMusicContext(AudioState state)
+    {
+        MusicSettings music = _settings.Music;
+        if (!music.Enabled || !music.AutoByContext)
+        {
+            return;
+        }
+
+        MusicTrackId target = MusicCatalog.ForState(state);
+        if (music.Track == target)
+        {
+            return;
+        }
+
+        music.Track = target;
+        SettingsStore.MarkDirty();
+        SyncMusicFromSettings();
     }
 
     private void HandleSetSpaceAmbience(bool enabled, ulong seed, float fadeSeconds)
@@ -2149,6 +2443,11 @@ public partial class AudioDirector : Node
                 HandleSetSpaceAmbience(false, 0UL, fade);
                 break;
         }
+
+        if (state != AudioState.None)
+        {
+            ApplyMusicContext(state);
+        }
     }
 
     private static float DefaultFadeSeconds(AudioState state) => state switch
@@ -2234,6 +2533,7 @@ public partial class AudioDirector : Node
         StopLoop(_cockpitChannel, fade);
         StopLoop(_engineChannel, fade);
         StopLoop(_portalHold, fade);
+        StopMusic(fade);
 
         if (fadeSeconds <= 0f)
         {
@@ -2371,6 +2671,7 @@ public partial class AudioDirector : Node
         }
 
         ApplyAllBuses();
+        SyncMusicFromSettings();
     }
 
     private void ApplyAllBuses()

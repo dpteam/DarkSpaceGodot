@@ -8,8 +8,8 @@ namespace DarkSpace.Core.Audio;
 
 /// <summary>
 /// Пользовательские настройки игры (экран, звук, графика меню, PS1-постобработка и визуальные
-/// эффекты, управление, качество мира, озвучка, режим СДВГ, HUD) с культурно-независимой
-/// JSON-сериализацией (файл <c>user://settings.json</c>).
+/// эффекты, управление, качество мира, озвучка, режим СДВГ, HUD, музыкальный проигрыватель) с
+/// культурно-независимой JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
 /// Чистая модель без Godot: IO выполняет <c>SettingsStore</c> в UI-слое, а unit-тесты
@@ -84,6 +84,19 @@ public sealed class GameSettings
     /// <summary>Включены ли редкие космические плазменные события (вистлер/хор/треск).</summary>
     public bool SpacePlasma { get; set; } = true;
 
+    private MusicSettings? _music;
+
+    /// <summary>
+    /// Встроенный музыкальный проигрыватель: включён ли он, выбранный трек, play/pause,
+    /// авто-выбор по контексту и кроссфейд. Старый <c>settings.json</c> без секции <c>music</c>
+    /// получает дефолты (проигрыватель включён, играет трек меню).
+    /// </summary>
+    public MusicSettings Music
+    {
+        get => _music ??= new MusicSettings();
+        set => _music = value;
+    }
+
     /// <summary>
     /// «Режим СДВГ» — отключаемое ведение за ручки (подсказки «куда идти / куда лететь»,
     /// стрелки и следующий шаг в хабе и полёте). По умолчанию включён; старые <c>settings.json</c>
@@ -156,6 +169,7 @@ public sealed class GameSettings
         UiVolume = UiVolume,
         Muted = Muted,
         SpacePlasma = SpacePlasma,
+        Music = _music?.Clone() ?? new MusicSettings(),
         AdhdMode = AdhdMode,
         Controls = Controls?.Clone() ?? new ControlsSettings(),
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
@@ -173,6 +187,7 @@ public sealed class GameSettings
         AmbienceVolume = ClampVolume(AmbienceVolume, AudioMixMath.DefaultAmbienceVolume);
         EffectsVolume = ClampVolume(EffectsVolume, AudioMixMath.DefaultEffectsVolume);
         UiVolume = ClampVolume(UiVolume, AudioMixMath.DefaultUiVolume);
+        Music.Normalize();
         Display ??= new DisplaySettings();
         Display.Normalize();
         Controls ??= new ControlsSettings();

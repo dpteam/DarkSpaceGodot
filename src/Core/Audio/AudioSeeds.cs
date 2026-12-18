@@ -34,6 +34,15 @@ public static class AudioSeeds
     /// <param name="seed">Сид мира или планеты; 0 — корневой сид меню.</param>
     public static ulong Menu(ulong seed = 0) => SeedHelper.Combine(seed == 0 ? MenuRoot : seed, "audio.menu.ambience", 0);
 
+    /// <summary>Сид процедурного музыкального трека (каталог проигрывателя).</summary>
+    /// <param name="track">Идентификатор трека.</param>
+    /// <param name="seed">Дополнительный сид (0 — корневой сид каталога).</param>
+    public static ulong Music(MusicTrackId track, ulong seed = 0)
+        => SeedHelper.Combine(
+            SeedHelper.Combine(seed == 0 ? MusicCatalog.RootSeed : seed, "audio.music.catalog", 0),
+            track.ToString().ToLowerInvariant(),
+            0);
+
     /// <summary>Сид космического эмбиента (от сида мира; 0 — корневой).</summary>
     /// <param name="seed">Сид мира; 0 — корневой сид космоса.</param>
     public static ulong Space(ulong seed = 0) => SeedHelper.Combine(seed == 0 ? SpaceRoot : seed, "audio.space.ambience", 0);
