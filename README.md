@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-7037%20unit%20%2B%2046%20integration-brightgreen" alt="7037 unit + 46 integration"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-7196%20unit%20%2B%2048%20integration-brightgreen" alt="7196 unit + 48 integration"></a>
 </p>
 
 <p align="center">

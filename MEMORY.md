@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **7037 unit + 46 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **7196 unit + 48 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,53 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Раунд багфиксов и UX-полировки (wave 3) — 2026-12-18
+
+- **`0de2996` — GitHub CI/Release:** `.github/workflows/release.yml` разделён на
+  `plan → windows-export → publish`; убраны дубли билдов и артефактов, мёртвый
+  `darkspace-build-<sha>`; prerelease/stable определяется строгим тегом (`vX.Y.Z` — stable,
+  остальное — prerelease), `--prerelease=false` снимает старый флаг, ассеты загружаются одним
+  `gh release upload --clobber`, старые zip удаляются, `nightly` двигается только после проверки
+  head-of-main и наличия ассетов; cron self-heal, least-privilege `contents: write` только в
+  publish; `package-build.ps1 -Help`, без личных путей, LF checksums; export preset исключает
+  `servers/`, `.opencode/`, `build/`, `artifacts/`.
+- **`fa47850` — экран/fullscreen:** `DisplaySettings`/`DisplayLayout`/`DisplayManager` — Windowed/
+  Borderless/Fullscreen/Exclusive, `F11`/`Alt+Enter`, разрешение, stretch (Keep/KeepWidth/KeepHeight/
+  Expand/Ignore), pixel-perfect integer scale, VSync, UI-scale; секция «ЭКРАН» в настройках;
+  миграция старого `fullscreen`; 640×480 integer canvas.
+- **`2f9f253` — выход в меню:** `MenuExitHoldSeconds = 2.0`; если сохранять нечего — выход сразу
+  без диалога; остальные опасные подтверждения 3 с; `MenuExitPolicy`, тесты.
+- **`5ecfda4` — усы/борода:** причина — геометрия рисовалась внутри головы; общий
+  `PilotFacialHairGeometry` ставит усы/бороду на поверхность головы с учётом face patch/visor;
+  превью и игровой риг используют один план; 9 тестов.
+- **`0ac546c` — питомцы-магазин:** старт с пустой коллекцией; `PetShop` (2–3 вида на станцию,
+  цены/редкость/лимит/дубликаты), `GameContext.PetShopWallet` (HubCredits/доковый кошелёк),
+  вкладка «МАГАЗИН», `F8`/`RB`/`X` — призыв/отзыв, `summoned` в JSON; 10 тестов.
+- **`2a26a40` — минимальный HUD:** одна строка статуса, контекстный промпт 4–6 с,
+  `HudHintSchedule` с кулдауном и без вечных подсказок, полные клавиши в путеводителе,
+  компактные трекер/системы/компас/розыск; 54 HUD-теста.
+- **`fb0a51b` — настройки графики/эффектов:** `VisualEffectsSettings` schema v2 (PS1: master/
+  дизеринг/цвет/скан-линии/jitter/Z-depth/фильтрация; пост: CRT/виньетка/зерно/bloom/хроматика/
+  motion blur; камера: тряска/вспышки/виньетка урона; FOV/AA/vsync/HUD-scale/субтитры/TTS),
+  `VisualEffectsCatalog` (42 опции), панель «ГРАФИКА И ЭФФЕКТЫ», `Ps1Overlay.Apply`, миграция.
+- **`82fe910` — автопилот:** `AutoNavGuidance` (braking distance/speed, collision margin, damped PD
+  heading), predictive brake profile + turn-rate cap, brake-distance deny, collision guard,
+  overshoot/brake-distance статусы; реверсы руля 84–178 → 0–5, подходы без контакта; 14 тестов,
+  golden v9 не тронут.
+- **`0dd2b2b` — Креатив:** `CreativeTransitionPlanner` + `CreativeTravel` — любые системы/ЧД/
+  галактики/Аттракторы/координаты без топлива/технологий/гейта Архитектора; детерминированная
+  точка прибытия, in-place `SetCurrentSystem`/`RebuildSystemInPlace`, arrival в `TravelPlan`/сейве;
+  16 тестов.
+- **`7a582e2` — стартовые планеты:** `PlanetHospitability`, `StarterNeighborhood`,
+  `StartingSystemSelector`; хаб/полёт/«Продолжить» используют один профиль старта; ~71% Earth-like,
+  ~77% medium/high, Architect ~0.5%, смертельный старт ~0.5%; экстремальные биомы района смягчены
+  отдельным PRNG-потоком без сдвига golden; 14 тестов.
+- **`1b22b79` — процедурный хаб:** `MegaHubDistrictBuilder` + `StationHubView.District.cs` — U-аркада,
+  8 секций, 23 комнаты из `MegaStationPlan` (10 curated + 13 generated), 15 дверей, пандус 7.8 м на
+  второй ярус, вывески/директории/якоря/LowSpec; legacy-зоны сосуществуют; headless smoke.
+- **Проверки:** сборка 0/0; **7196 unit + 48 integration**; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не изменился; подробности — `docs/bugfix-wave3.md`.
 
 #### Волна идей issue #3 и ROADMAP: 14 модулей/интеграций — 2026-12-18
 
