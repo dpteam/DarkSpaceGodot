@@ -84,6 +84,11 @@ public partial class DrawingBoardPanel : Control, IUiHandTarget
     private int _strokeInk = 1;
     private bool _isOpen;
     private ulong _openedFrame;
+
+    // Клавиатура приходит двумя путями: сырые клавиши в _Input и действия Controls (опрос в _Process).
+    // SetInputAsHandled не отключает опрос, поэтому без флага одно нажатие E сразу включало ластик и
+    // ставило точку (UiInteract), а стрелки двигали курсор на две клетки.
+    private bool _rawKeyHandledFrame;
     private string _status = string.Empty;
     private NetSession? _net;
     private bool _netWired;
@@ -142,6 +147,7 @@ public partial class DrawingBoardPanel : Control, IUiHandTarget
         _pending.Clear();
         _isOpen = true;
         _openedFrame = Engine.GetProcessFrames();
+        _rawKeyHandledFrame = false;
         _status = string.Empty;
         LayoutRects();
         AttachNetwork();
@@ -298,6 +304,7 @@ public partial class DrawingBoardPanel : Control, IUiHandTarget
         {
             if (key.Pressed && !key.Echo)
             {
+                _rawKeyHandledFrame = true;
                 HandleKey(key.Keycode);
             }
 
@@ -810,6 +817,14 @@ public partial class DrawingBoardPanel : Control, IUiHandTarget
 
     private void HandleGamepad()
     {
+        if (_rawKeyHandledFrame)
+        {
+            // Клавиша уже обработана в _Input: Controls опрашивает InputMap независимо от
+            // SetInputAsHandled, поэтому без этого выхода шаг/переключение применились бы дважды.
+            _rawKeyHandledFrame = false;
+            return;
+        }
+
         if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
         {
             Close();

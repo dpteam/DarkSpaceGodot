@@ -6,6 +6,7 @@ using DarkSpace.Core.Station;
 using DarkSpace.Core.StationGen;
 using DarkSpace.Core.Station.Mega;
 using DarkSpace.Core.UI;
+using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -81,6 +82,11 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     private readonly List<(int RoomA, int RoomB)> _routeEdges = new();
     private readonly PointerGestureTracker _touch = new();
 
+    // Клавиатура приходит двумя путями: сырые клавиши в _Input и действия Controls (опрос в _Process).
+    // SetInputAsHandled не отключает опрос Controls, поэтому без этого флага один тап двигал бы
+    // выбор на две комнаты (а E — менял палубу и «вставал» в комнате одновременно).
+    private bool _rawKeyHandledFrame;
+
     /// <summary>Панель открыта (отображается и перехватывает ввод).</summary>
     public bool IsOpen => _isOpen;
 
@@ -149,10 +155,18 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     public void Open(MegaStationPlan plan, MegaStationState? state = null, int playerRoomId = -1, Action? onClosed = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Rooms.Count == 0)
+        {
+            // План без комнат (пустая заготовка/битый план): открывать нечего, индексировать нельзя.
+            Log.Warning("StationMegaMap", "План станции без комнат: карта не открывается.");
+            return;
+        }
+
         _plan = plan;
         _state = state ?? MegaStationState.Create(plan);
         _onClosed = onClosed;
-        _playerRoomId = playerRoomId >= 0 && playerRoomId < plan.Rooms.Count ? playerRoomId : plan.EntryRoomId;
+        int entryRoomId = plan.EntryRoomId >= 0 && plan.EntryRoomId < plan.Rooms.Count ? plan.EntryRoomId : 0;
+        _playerRoomId = playerRoomId >= 0 && playerRoomId < plan.Rooms.Count ? playerRoomId : entryRoomId;
         _state.DiscoverRoom(_playerRoomId);
         _state.MarkRoomVisited(_playerRoomId);
         _filter = null;
@@ -170,6 +184,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _hoverRoomId = -1;
         _hoverDeckIndex = -1;
         _openedFrame = Engine.GetProcessFrames();
+        _rawKeyHandledFrame = false;
         _isOpen = true;
         Visible = true;
         _touch.Reset();
@@ -443,39 +458,45 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (Controls.PressedOnce(InputAction.UiBack))
+        // Сырая клавиша уже обработана в _Input в этом кадре: не повторяем шаг через Controls.
+        bool keyboardHandled = _rawKeyHandledFrame;
+        _rawKeyHandledFrame = false;
+        if (!keyboardHandled)
         {
-            Close();
-            return;
-        }
+            if (Controls.PressedOnce(InputAction.UiBack))
+            {
+                Close();
+                return;
+            }
 
-        if (Controls.PressedOnce(InputAction.UiTabNext) || Controls.RepeatPressed(InputAction.UiPageDown))
-        {
-            ChangeDeck(1);
-        }
-        else if (Controls.PressedOnce(InputAction.UiTabPrev) || Controls.RepeatPressed(InputAction.UiPageUp))
-        {
-            ChangeDeck(-1);
-        }
-        else if (Controls.RepeatPressed(InputAction.UiLeft))
-        {
-            MoveSelection(-1, 0);
-        }
-        else if (Controls.RepeatPressed(InputAction.UiRight))
-        {
-            MoveSelection(1, 0);
-        }
-        else if (Controls.RepeatPressed(InputAction.UiUp))
-        {
-            MoveSelection(0, -1);
-        }
-        else if (Controls.RepeatPressed(InputAction.UiDown))
-        {
-            MoveSelection(0, 1);
-        }
-        else if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
-        {
-            SelectPlayerRoom();
+            if (Controls.PressedOnce(InputAction.UiTabNext) || Controls.RepeatPressed(InputAction.UiPageDown))
+            {
+                ChangeDeck(1);
+            }
+            else if (Controls.PressedOnce(InputAction.UiTabPrev) || Controls.RepeatPressed(InputAction.UiPageUp))
+            {
+                ChangeDeck(-1);
+            }
+            else if (Controls.RepeatPressed(InputAction.UiLeft))
+            {
+                MoveSelection(-1, 0);
+            }
+            else if (Controls.RepeatPressed(InputAction.UiRight))
+            {
+                MoveSelection(1, 0);
+            }
+            else if (Controls.RepeatPressed(InputAction.UiUp))
+            {
+                MoveSelection(0, -1);
+            }
+            else if (Controls.RepeatPressed(InputAction.UiDown))
+            {
+                MoveSelection(0, 1);
+            }
+            else if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.UiInteract))
+            {
+                SelectPlayerRoom();
+            }
         }
 
         if (_touch.Poll(PointerGestureTracker.NowMs) is { Kind: PointerGestureKind.LongPress })
@@ -567,6 +588,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         if (@event is InputEventKey { Pressed: true } key && !key.Echo)
         {
             Key code = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
+            _rawKeyHandledFrame = true;
             if (code == Key.M)
             {
                 // Повторное M закрывает карту (как и подсказка в шапке «M / Esc — закрыть»).
@@ -871,7 +893,10 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return -1;
         }
 
-        if (_plan.Rooms[_playerRoomId].DeckIndex == deckIndex && IsRoomSelectable(_plan.Rooms[_playerRoomId]))
+        bool playerOnDeck = _playerRoomId >= 0 && _playerRoomId < _plan.Rooms.Count
+            && _plan.Rooms[_playerRoomId].DeckIndex == deckIndex
+            && IsRoomSelectable(_plan.Rooms[_playerRoomId]);
+        if (playerOnDeck)
         {
             return _playerRoomId;
         }

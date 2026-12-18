@@ -696,7 +696,7 @@ public partial class KaraokePanel
             DrawString(
                 font,
                 new Vector2(left.Position.X, left.Position.Y + 236f),
-                "★ НОВЫЙ РЕКОРД СМЕНЫ! ★",
+                "★ НОВЫЙ РЕКОРД ПЕСНИ! ★",
                 HorizontalAlignment.Center,
                 left.Size.X,
                 9,
@@ -707,7 +707,9 @@ public partial class KaraokePanel
             DrawString(
                 font,
                 new Vector2(left.Position.X, left.Position.Y + 236f),
-                "ЛУЧШИЙ СЧЁТ СЕССИИ: " + best.ToString(CultureInfo.InvariantCulture),
+                // Рекорды ведутся по каждой песне отдельно (KaraokeRecords), поэтому подпись
+                // честно говорит про песню, а не про всю смену.
+                "РЕКОРД ПЕСНИ: " + best.ToString(CultureInfo.InvariantCulture),
                 HorizontalAlignment.Center,
                 left.Size.X,
                 9,

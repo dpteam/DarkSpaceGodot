@@ -42,6 +42,13 @@ public sealed class DrawingBoard
     /// <summary>Максимум точек в одном мазке (защита от гигантских сетевых действий).</summary>
     public const int MaxPointsPerStroke = 256;
 
+    /// <summary>
+    /// Потолок ревизии: ревизия насыщается, а не переполняется. Снимок с отрицательной ревизией
+    /// считается битым (<see cref="DrawingBoardSnapshot.IsValid"/>), поэтому переход через
+    /// <see cref="int.MaxValue"/> сделал бы состояние хоста невалидным навсегда.
+    /// </summary>
+    public const int MaxRevision = int.MaxValue;
+
     private readonly byte[] _cells;
     private readonly byte[] _baseCells;
     private readonly List<DrawingStroke> _strokes = new(MaxRetainedStrokes);
@@ -142,7 +149,7 @@ public sealed class DrawingBoard
         RasterizeInto(_cells, stroke);
         _strokes.Add(stroke);
         TrimJournal();
-        _revision++;
+        AdvanceRevision();
         error = null;
         return true;
     }
@@ -162,7 +169,7 @@ public sealed class DrawingBoard
 
         _strokes.RemoveAt(_strokes.Count - 1);
         RecalculateCells();
-        _revision++;
+        AdvanceRevision();
         error = null;
         return true;
     }
@@ -174,7 +181,7 @@ public sealed class DrawingBoard
         Array.Clear(_baseCells, 0, _baseCells.Length);
         _strokes.Clear();
         _inkedCells = 0;
-        _revision++;
+        AdvanceRevision();
     }
 
     /// <summary>Создаёт снимок текущего состояния.</summary>
@@ -239,7 +246,7 @@ public sealed class DrawingBoard
             }
         }
 
-        _revision = snapshot.Revision;
+        _revision = Math.Clamp(snapshot.Revision, 0, MaxRevision);
         error = null;
         return true;
     }
@@ -280,6 +287,18 @@ public sealed class DrawingBoard
     /// <summary>Сериализует текущее состояние в JSON-документ.</summary>
     /// <returns>JSON-строка снимка.</returns>
     public string ToJson() => Capture().ToJson();
+
+    /// <summary>
+    /// Увеличивает ревизию на единицу, насыщаясь на <see cref="MaxRevision"/>: переполнение в
+    /// отрицательное значение сделало бы снимок доски невалидным (см. <see cref="DrawingBoardSnapshot.IsValid"/>).
+    /// </summary>
+    private void AdvanceRevision()
+    {
+        if (_revision < MaxRevision)
+        {
+            _revision++;
+        }
+    }
 
     private void RecalculateCells()
     {
