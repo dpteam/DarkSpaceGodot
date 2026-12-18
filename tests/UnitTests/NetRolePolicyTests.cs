@@ -39,6 +39,7 @@ public sealed class NetRolePolicyTests
         Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.SetAutoNavigate, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.Dock, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.DockStation, false, false));
+        Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.UndockStation, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.TakeOff, false, false));
         Assert.True(RolePolicy.IsAllowed(NetRole.Pilot, CommandType.SetTarget, false, false));
 

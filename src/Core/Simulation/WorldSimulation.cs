@@ -1547,6 +1547,10 @@ public sealed partial class WorldSimulation
                 ApplyDockStation();
                 break;
 
+            case UndockStationCommand:
+                ApplyUndockStation();
+                break;
+
             case TakeOffCommand:
                 ApplyTakeOff();
                 break;
@@ -1803,6 +1807,65 @@ public sealed partial class WorldSimulation
         TargetBodyIndex = newTarget;
     }
 
+    /// <summary>
+    /// Старт из дока станции: явный детерминированный переход Undock/Launch.
+    /// Корабль остаётся в точке дока (без телепорта и смены сцены), ориентация — носом по нормали
+    /// дока от станции, скорость в локальном фрейме планеты-хозяина нулевая. После этого тика
+    /// работает обычная физика полёта и повторная стыковка (G) доступна сразу.
+    /// </summary>
+    private void ApplyUndockStation()
+    {
+        if (Destroyed || !DockedStation || IsCascadeInTransit || LandingPhase != LandingPhase.None)
+        {
+            return;
+        }
+
+        if (_expedition.Outside)
+        {
+            AddNotice(NoticeKind.Warning, "undock-denied", "Сначала вернитесь в корабль.");
+            return;
+        }
+
+        if (_autoNavActive)
+        {
+            // Автопилот не ведёт корабль из дока: снимаем его без отдельного уведомления,
+            // отстыковка и так сообщает игроку о смене состояния.
+            AbortAutoNav("undock", NoticeKind.Info, addNotice: false);
+        }
+
+        // Позиция на момент конца прошлого тика: док-точка = центр станции + смещение по нормали дока.
+        Vector3D stationPosition = SystemModel.StationPosition(SimTime);
+        Vector3D outward = _position - stationPosition;
+        if (outward.Length <= 1e-12)
+        {
+            // Смещение потеряно (старый сейв/тест): берём нормаль от планеты-хозяина, затем «вверх».
+            int hostBody = SystemModel.Station?.HostBodyIndex ?? -1;
+            outward = hostBody >= 0 ? stationPosition - SystemModel.BodyPosition(hostBody, SimTime) : Vector3D.Zero;
+            if (outward.Length <= 1e-12)
+            {
+                outward = ShipAxes.Up;
+            }
+        }
+
+        outward = outward.Normalized();
+        DockedStation = false;
+        DockedBodyIndex = -1;
+        ResetKinematics();
+        _position = stationPosition + (outward * SystemModel.StationDockRadius);
+        _orientation = Quaternion.FromToRotation(ShipAxes.Forward, outward);
+        if (_flightMode == FlightMode.EliteAligned)
+        {
+            // Нулевая скорость в локальном фрейме хозяина: без привязки первый тик дал бы
+            // скачок скорости планеты (см. CancelLanding/CompleteTakeOff).
+            AttachLocalFrameAtCurrentPosition(SimTime);
+        }
+
+        AddNotice(
+            NoticeKind.Info,
+            "station-undocked",
+            "Отстыковка: «" + StationName + "». Свободный полёт · G — стыковка.");
+    }
+
     private void ApplyDockStation()
     {
         if (Destroyed || IsCascadeInTransit)
@@ -1828,7 +1891,10 @@ public sealed partial class WorldSimulation
 
         if (DockedStation)
         {
-            AddNotice(NoticeKind.Info, "station-dock-denied", "Вы уже на станции.");
+            AddNotice(
+                NoticeKind.Info,
+                "station-dock-denied",
+                "Вы уже на станции. E — хаб · тяга вперёд — отстыковка.");
             return;
         }
 
@@ -2190,9 +2256,24 @@ public sealed partial class WorldSimulation
         _rareHurryNoticed = false;
     }
 
-    /// <summary>Добавляет уведомление с монотонным Id и ограничивает длину ленты.</summary>
+    /// <summary>
+    /// Добавляет уведомление с монотонным Id и ограничивает длину ленты.
+    /// Повторный вызов с тем же кодом и тем же текстом не дублирует строку: прошлая запись
+    /// заменяется новой (свежий Id, чтобы HUD перерисовал её, а не показал вторую копию).
+    /// Разные причины с одним кодом (например, <c>station-dock-denied</c>) остаются разными строками.
+    /// </summary>
     private void AddNotice(NoticeKind kind, string code, string text)
     {
+        for (int i = _notices.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_notices[i].Code, code, StringComparison.Ordinal)
+                && string.Equals(_notices[i].Text, text, StringComparison.Ordinal))
+            {
+                _notices.RemoveAt(i);
+                break;
+            }
+        }
+
         _noticeSeq++;
         _notices.Add(new SimulationNotice(_noticeSeq, kind, code, text));
         while (_notices.Count > MaxNotices)

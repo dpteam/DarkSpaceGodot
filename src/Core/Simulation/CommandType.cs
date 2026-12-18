@@ -83,4 +83,7 @@ public enum CommandType
 
     /// <summary>Передать клавишу в телетерминал бортового ПК (печатный ASCII или служебный код).</summary>
     ComputerKey,
+
+    /// <summary>Отстыковаться от станции и начать свободный полёт из дока.</summary>
+    UndockStation,
 }

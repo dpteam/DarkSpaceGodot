@@ -385,6 +385,17 @@ public partial class RunHudOverlay : Control
             }
 
             _lastSeenNoticeId = notice.Id;
+            // Ядро не дублирует одинаковые записи, но повтор после истечения строки приходит с новым
+            // Id: заменяем прежнюю строку с тем же текстом, чтобы в ленте она оставалась одна.
+            for (int e = _entries.Count - 1; e >= 0; e--)
+            {
+                if (string.Equals(_entries[e].Text, notice.Text, StringComparison.Ordinal))
+                {
+                    _entries.RemoveAt(e);
+                    break;
+                }
+            }
+
             _entries.Add(new NoticeEntry
             {
                 Id = notice.Id,

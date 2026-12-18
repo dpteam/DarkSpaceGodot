@@ -89,6 +89,7 @@ public static class RolePolicy
         CommandType.SetAutoNavigate,
         CommandType.Dock,
         CommandType.DockStation,
+        CommandType.UndockStation,
         CommandType.TakeOff,
         CommandType.Expedition,
         CommandType.SurfaceMove,

@@ -28,6 +28,7 @@ public sealed class CommandCodecTests
         yield return new object[] { new SetSupercruiseCommand(1, 71, false) };
         yield return new object[] { new TakeOffCommand(1, 72) };
         yield return new object[] { new DockStationCommand(1, 73) };
+        yield return new object[] { new UndockStationCommand(1, 73) };
         yield return new object[] { new AcceptMissionCommand(1, 74, 5) };
         yield return new object[] { new AbandonMissionCommand(1, 75) };
         yield return new object[] { new RefuelCommand(1, 76) };

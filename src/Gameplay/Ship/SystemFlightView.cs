@@ -101,9 +101,6 @@ public partial class SystemFlightView : Node3D
     // Выход из игры из паузы: короткий фейд аудио и задержка перед Quit (как в главном меню).
     private const float QuitFadeSeconds = 0.15f;
     private const double QuitDelaySeconds = 0.16;
-    // Крошечная тяга для снятия с дока в обходном пути приёма контракта (система станции != 0):
-    // ядро принимает AcceptMissionCommand только в доке, а док снимается любой ненулевой тягой вперёд.
-    private const double UndockKickThrust = 1.0e-5;
 
     private GameServer _server = null!;
     private GameClient _client = null!;
@@ -865,14 +862,14 @@ ConfigureDiary(worldSeed);
             // Обход ограничения ядра (система станции != 0): AcceptMissionCommand принимается только
             // в доке, а initialMissionOfferIndex конструктора действует лишь на доску системы 0.
             // В одном тике: стыкуемся (спавн и так в зоне захвата станции), принимаем контракт и
-            // микро-тягой снимаемся с дока — корабль снова в обычном стартовом положении у станции.
+            // явно отстыковываемся — корабль снова в обычном стартовом положении у станции.
             SendCommand(new DockStationCommand(1, _commandSequence++));
             SendCommand(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
-            SendCommand(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
+            SendCommand(new UndockStationCommand(1, _commandSequence++));
             _hasInitialMission = true;
             Log.Info(
                 "SystemFlightView",
-                $"Контракт из хаба передаётся в системе {systemIndex} (не 0) через DockStation + AcceptMission + снятие с дока (OfferIndex {offerIndex}).");
+                $"Контракт из хаба передаётся в системе {systemIndex} (не 0) через DockStation + AcceptMission + UndockStation (OfferIndex {offerIndex}).");
         }
     }
 
@@ -2057,7 +2054,7 @@ ConfigureDiary(worldSeed);
             stationName: stationName,
             planetType: planetType,
             crewCount: 1,
-            onBoardShip: CloseDockedHub,
+            onBoardShip: OnDockedHubBoardShip,
             onCancel: CloseDockedHub,
             systemIndex: _systemIndex,
             hostPlanetSeed: hostPlanetSeed);
@@ -2133,6 +2130,26 @@ ConfigureDiary(worldSeed);
     private void CloseDockedHub()
     {
         CloseDockedHubCore(fadeToFlight: true);
+    }
+
+    /// <summary>
+    /// Посадка на корабль из хаба станции (сцена старта завершена): явная детерминированная
+    /// отстыковка <see cref="UndockStationCommand"/> и возврат в полёт в той же сцене.
+    /// </summary>
+    /// <remarks>
+    /// Отстыковку решает мир, а не представление: корабль остаётся в точке дока (без телепорта),
+    /// получает нулевую относительную скорость и снова доступен для стыковки (G). Раньше
+    /// <c>DockedStation</c> оставался <c>true</c> до микро-тяги, и «старт» из хаба выглядел как
+    /// «Вы уже на станции» при попытке состыковаться.
+    /// </remarks>
+    private void OnDockedHubBoardShip()
+    {
+        if (LatestSnapshot?.DockedStation == true)
+        {
+            SendCommand(new UndockStationCommand(1, _commandSequence++));
+        }
+
+        CloseDockedHub();
     }
 
     private void CloseDockedHubCore(bool fadeToFlight)
