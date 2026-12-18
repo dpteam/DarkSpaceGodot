@@ -1650,6 +1650,8 @@ public partial class MainMenu : Control
 
         _hub.PauseRequested -= OnHubPauseRequested;
         _hub.RanksRequested -= OnHubRanksRequested;
+        // Пауза хаба держит ссылку на хост дневника: после Dispose контроллера она освобождена.
+        _hubPauseMenu.Diary = null;
         _hubController?.Dispose();
         _hubController = null;
         _hub.QueueFree();

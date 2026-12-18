@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.Diary;
+using DarkSpace.Core.Utils.Logging;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -44,6 +45,11 @@ public partial class DiaryHost : Control
 
     /// <summary>Журнал текущего мира или <see langword="null"/>, если хост не настроен.</summary>
     public DiaryJournal? Journal => _journal;
+
+    /// <summary>
+    /// Хост привязан к миру (<see cref="Configure"/> вызван) и может открывать панель.
+    /// </summary>
+    public bool IsConfigured => _journal is not null;
 
     /// <summary>Дневник открыт поверх текущего кадра (ввод принадлежит панели).</summary>
     public event Action? Opened;
@@ -96,6 +102,9 @@ public partial class DiaryHost : Control
         EnsurePanel();
         if (_journal is null)
         {
+            // Хост без Configure(_worldSeed) не может открыть панель: молчание здесь читалось
+            // игроком как «клавиша U не работает», поэтому причина уходит в лог.
+            Log.Warning("Diary", $"Дневник не привязан к миру ({Name}): вызовите Configure(worldSeed) при создании хоста.");
             return;
         }
 
