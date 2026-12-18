@@ -292,6 +292,14 @@ public partial class SystemFlightView
                 }
             }
 
+            if (TryBeginHyperjump(intent, plan, latest, local, out _))
+            {
+                // Панели карты закрываем сразу: оверлей гиперпрыжка перехватывает ввод,
+                // а смена системы происходит на вспышке прибытия (без загрузочного экрана).
+                CloseNavigationPanels(fromMap);
+                return;
+            }
+
             CreativeTravelOutcome outcome = ExecuteCreativeTravel(intent, plan, latest, local, out string message);
             ShowMessage(message);
             if (outcome == CreativeTravelOutcome.Denied)
@@ -736,6 +744,7 @@ public partial class SystemFlightView
 
     private void CleanupNavigationOnLeave()
     {
+        AbortHyperjump();
         _navigationSession = null;
         _visitedPlacesOpen = false;
         _visitedPlacesPanel?.Close();

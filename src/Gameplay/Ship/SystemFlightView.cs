@@ -721,6 +721,10 @@ public partial class SystemFlightView : Node3D
         _hudLayer.AddChild(_warpEffects);
         _hudLayer.MoveChild(_warpEffects, 0);
 
+        // Гиперпрыжок — тоже эффект того же слоя HUD; при старте поднимается наверх и
+        // перехватывает мышь, чтобы клики не уходили в панели под ним.
+        SetupHyperjumpUi();
+
         _systemsHud = new FlightSystemsOverlay { Name = "SystemsHud" };
         _systemsHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _hudLayer.AddChild(_systemsHud);
@@ -1355,8 +1359,18 @@ public partial class SystemFlightView : Node3D
         UpdateEmoteWheel(delta);
         UpdatePingWheel(delta);
 
+        // Гиперпрыжок: оверлей живёт поверх HUD, но мир продолжает тикать. Пропуск обрабатывается
+        // здесь же до общих команд, чтобы Esc не открывал паузу посреди коридора.
+        bool hyperjumpActive = IsHyperjumping;
+        if (hyperjumpActive)
+        {
+            AdvanceHyperjump(delta);
+            hyperjumpActive = IsHyperjumping;
+        }
+
         // Вход в прогулку по кораблю (K/L3) с корня полёта: только вне посадки/дока-хаба/паузы/фото/сводки.
-        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen && !_summaryOpen && !_dockedHubOpen && !_photoOpen
+        if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen && !_summaryOpen
+            && !_dockedHubOpen && !_photoOpen
             && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
             && Controls.AppFocused && Controls.Current == InputContext.Flight
             && Controls.PressedOnce(InputAction.ShipInterior))
@@ -1370,7 +1384,8 @@ public partial class SystemFlightView : Node3D
         }
 
         // Фоторежим (F9): вход с корня полёта; в одиночной игре мир замирает, в сети идёт дальше.
-        if (!_photoOpen && !_leaving && !_warp.IsTransitioning && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
+        if (!_photoOpen && !_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen && !_summaryOpen
+            && !_dockedHubOpen
             && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
             && Controls.AppFocused && Controls.Current == InputContext.Flight
             && Controls.PressedOnce(InputAction.PhotoMode))
@@ -1425,7 +1440,7 @@ public partial class SystemFlightView : Node3D
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
         // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
         // а на корне полёта открывают паузу (выход — только из её пунктов с подтверждением).
-        if (!_leaving && !_warp.IsTransitioning && !_pauseOpen && !_photoOpen)
+        if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen && !_photoOpen)
         {
             bool rootModalOpen = AnyModalOpen();
             if (_summaryOpen)
@@ -1463,7 +1478,8 @@ public partial class SystemFlightView : Node3D
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !WheelOpen && WheelGuardTimer <= 0f)
+        if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !hyperjumpActive
+            && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
             // Панель могла открыться в этом кадре: скрываем чат/тост/пинги до отрисовки.
@@ -1476,7 +1492,8 @@ public partial class SystemFlightView : Node3D
         }
 
         bool modalOpen = AnyModalOpen();
-        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen;
+        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
+            || hyperjumpActive;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -1562,7 +1579,8 @@ public partial class SystemFlightView : Node3D
         }
 
         modalOpen = AnyModalOpen();
-        inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen;
+        inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
+            || hyperjumpActive;
 
         // Интерполяция представления между двумя последними тиками: alpha — остаток аккумулятора.
         // present отстаёт от последнего тика на (1 − alpha)·dt (в среднем полтика) и растёт линейно

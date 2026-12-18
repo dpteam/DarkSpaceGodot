@@ -48,32 +48,8 @@ public partial class SystemFlightView
         string contract = plan.SandboxCommand.Length > 0
             ? CreativeTravel.SandboxCommandName + ": " + plan.SandboxCommand
             : CreativeTravel.SandboxCommandName;
-        int targetGalaxy;
-        int targetSystem;
-        if (plan.HasArrivalSystem)
-        {
-            // Креативный планировщик уже решил, куда прибывает корабль
-            // (точная система, порт галактики, порт Аттрактора или ближайшая к координатам система).
-            targetGalaxy = plan.ArrivalGalaxyIndex;
-            targetSystem = plan.ArrivalSystemIndex;
-        }
-        else
-        {
-            // Планы из старых сохранений/иных источников могут не нести систему прибытия:
-            // досчитываем её тем же чистым планировщиком, чтобы не осталось «только сообщение».
-            CreativeTransition transition = CreativeTransitionPlanner.Plan(_worldSeed, target, _galaxyIndex, _systemIndex);
-            if (transition.IsCrossSystem(_galaxyIndex, _systemIndex))
-            {
-                targetGalaxy = transition.GalaxyIndex;
-                targetSystem = transition.SystemIndex;
-            }
-            else
-            {
-                NavigationContextRules.TryResolveTargetSystem(target, out targetGalaxy, out targetSystem);
-            }
-        }
+        bool hasTargetSystem = TryResolveArrivalSystem(plan, target, out int targetGalaxy, out int targetSystem);
 
-        bool hasTargetSystem = targetGalaxy >= 0 && targetSystem >= 0;
         if (!hasTargetSystem || (targetGalaxy == _galaxyIndex && targetSystem == _systemIndex))
         {
             message = "КРЕАТИВ: КУРС «" + target.Name + "» · " + contract + " · якорь " + plan.AnchorKey;
@@ -155,6 +131,36 @@ public partial class SystemFlightView
         => "прибытие галактика " + plan.ArrivalGalaxyIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " · система " + plan.ArrivalSystemIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + (string.IsNullOrWhiteSpace(plan.ArrivalSystemName) ? string.Empty : " «" + plan.ArrivalSystemName + "»");
+
+    /// <summary>
+    /// Определяет систему прибытия плана: точную из креативного планировщика (система, порт
+    /// галактики/Аттрактора, ближайшая к координатам) или досчитывает её для старых сохранений.
+    /// </summary>
+    private bool TryResolveArrivalSystem(
+        TravelPlan plan,
+        NavigationTarget target,
+        out int targetGalaxy,
+        out int targetSystem)
+    {
+        if (plan.HasArrivalSystem)
+        {
+            targetGalaxy = plan.ArrivalGalaxyIndex;
+            targetSystem = plan.ArrivalSystemIndex;
+            return true;
+        }
+
+        // Планы из старых сохранений/иных источников могут не нести систему прибытия:
+        // досчитываем её тем же чистым планировщиком, чтобы не осталось «только сообщение».
+        CreativeTransition transition = CreativeTransitionPlanner.Plan(_worldSeed, target, _galaxyIndex, _systemIndex);
+        if (transition.IsCrossSystem(_galaxyIndex, _systemIndex))
+        {
+            targetGalaxy = transition.GalaxyIndex;
+            targetSystem = transition.SystemIndex;
+            return true;
+        }
+
+        return NavigationContextRules.TryResolveTargetSystem(target, out targetGalaxy, out targetSystem);
+    }
 
     private bool IsSystemIndexValid(int galaxyIndex, int systemIndex)
     {
