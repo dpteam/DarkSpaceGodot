@@ -359,7 +359,7 @@ public sealed class NpcSleepSimulation
     }
 
     /// <summary>Пытается получить запись NPC по id.</summary>
-    /// <param name="npcId">Идентификатор NPC.</param>
+    /// <param name="npcId">Идентификатор (нормализуется так же, как при регистрации).</param>
     /// <param name="record">Найденная запись или <see langword="null"/>.</param>
     public bool TryGet(string? npcId, out NpcSleepRecord? record)
     {
@@ -369,7 +369,10 @@ public sealed class NpcSleepSimulation
             return false;
         }
 
-        return _byId.TryGetValue(npcId.Trim(), out record);
+        // Id обрезается тем же правилом, что и в Register/Unregister, иначе длинный id
+        // «регистрируется», но перестаёт находиться (нельзя разбудить/найти NPC).
+        string id = NpcSleepRecord.TrimText(npcId, NpcSleepRecord.MaxIdLength);
+        return id.Length > 0 && _byId.TryGetValue(id, out record);
     }
 
     /// <summary>Проверяет наличие NPC по id.</summary>

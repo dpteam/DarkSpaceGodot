@@ -87,8 +87,14 @@ public static class PetSeeds
     /// <param name="hash">Детерминированный хеш.</param>
     /// <param name="minInclusive">Нижняя граница включительно.</param>
     /// <param name="maxExclusive">Верхняя граница исключительно.</param>
+    /// <remarks>Пустой диапазон (<paramref name="maxExclusive"/> ≤ <paramref name="minInclusive"/>) возвращает нижнюю границу.</remarks>
     public static int Range(ulong hash, int minInclusive, int maxExclusive)
     {
+        if (maxExclusive <= minInclusive)
+        {
+            return minInclusive;
+        }
+
         ulong range = (ulong)(maxExclusive - minInclusive);
         return minInclusive + (int)(hash % range);
     }

@@ -43,10 +43,12 @@ public partial class PetNurseryPanel : Control
     private const float ListW = 240.0f;
     private const float RowH = 33.0f;
     private const int VisibleRows = 10;
-    private const float CardX = 272.0f;
-    private const float CardY = 66.0f;
-    private const float CardW = 348.0f;
-    private const float CardH = 356.0f;
+    // Геометрия карточки живёт в ядре (PetNurseryLayout): раскладка проверяется юнит-тестом,
+    // чтобы чипы команд и «призвать/убрать» не наезжали друг на друга.
+    private const float CardX = PetNurseryLayout.CardX;
+    private const float CardY = PetNurseryLayout.CardY;
+    private const float CardW = PetNurseryLayout.CardW;
+    private const float CardH = PetNurseryLayout.CardH;
     private const int TitleFont = 13;
     private const int BodyFont = 10;
     private const int SmallFont = 8;
@@ -75,10 +77,10 @@ public partial class PetNurseryPanel : Control
         "ИГРА",
     };
 
-    private static readonly Rect2 ActivateChip = new(282.0f, 354.0f, 328.0f, 18.0f);
+    private static readonly Rect2 ActivateChip = ToRect2(PetNurseryLayout.ActivateChip);
 
-    /// <summary>Чип «призвать/убрать» под чипом активации (кеннел-вкладка).</summary>
-    private static readonly Rect2 SummonChip = new(282.0f, 376.0f, 328.0f, 18.0f);
+    /// <summary>Чип «призвать/убрать» в ряду над сеткой команд (не перекрывает команды).</summary>
+    private static readonly Rect2 SummonChip = ToRect2(PetNurseryLayout.SummonChip);
 
     /// <summary>Чип «купить» на вкладке магазина.</summary>
     private static readonly Rect2 BuyChip = new(282.0f, 376.0f, 328.0f, 18.0f);
@@ -1129,7 +1131,7 @@ public partial class PetNurseryPanel : Control
         DrawChip(
             font,
             ActivateChip,
-            pet.IsActive ? "АКТИВЕН · СЛЕДУЕТ ЗА ВАМИ" : "СДЕЛАТЬ АКТИВНЫМ (V)",
+            pet.IsActive ? "АКТИВЕН · СЛЕДУЕТ" : "СДЕЛАТЬ АКТИВНЫМ (V)",
             pet.IsActive,
             false,
             StationHubUiTheme.Green);
@@ -1151,7 +1153,7 @@ public partial class PetNurseryPanel : Control
         DrawChip(
             font,
             SummonChip,
-            IsSummonSlot ? "ВЫЗВАТЬ / УБРАТЬ (C) ◂" : "ВЫЗВАТЬ / УБРАТЬ (C)",
+            IsSummonSlot ? "ВЫЗВАТЬ/УБРАТЬ (C) ◂" : "ВЫЗВАТЬ/УБРАТЬ (C)",
             IsSummonSlot,
             false,
             StationHubUiTheme.Yellow);
@@ -1489,14 +1491,11 @@ public partial class PetNurseryPanel : Control
 
     private static Rect2 ActionRect(int index)
     {
-        int column = index % 4;
-        int row = index / 4;
-        return new Rect2(
-            CardX + 10.0f + (column * 82.0f),
-            CardY + 310.0f + (row * 20.0f),
-            78.0f,
-            18.0f);
+        int safe = Math.Clamp(index, 0, PetNurseryLayout.ActionChipCount - 1);
+        return ToRect2(PetNurseryLayout.ActionChip(safe));
     }
+
+    private static Rect2 ToRect2(PetLayoutRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 
     private string ActiveName()
     {
