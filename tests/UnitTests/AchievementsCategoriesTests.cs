@@ -30,7 +30,7 @@ public sealed class AchievementsCategoriesTests
         int hardcore = AchievementCatalog.All.Count(d => d.Category == AchievementCategory.Hardcore);
         int main = AchievementCatalog.All.Count(d => d.Category == AchievementCategory.Main);
 
-        Assert.Equal(43, main);
+        Assert.Equal(44, main);
         Assert.InRange(jokes, 20, 40);
         Assert.True(hardcore >= 8, $"Хардкорных достижений мало: {hardcore}.");
         Assert.True(AchievementCatalog.All.Count >= 80, $"Каталог слишком мал: {AchievementCatalog.All.Count}.");

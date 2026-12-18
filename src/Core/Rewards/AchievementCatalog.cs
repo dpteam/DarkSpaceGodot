@@ -483,8 +483,8 @@ public static partial class AchievementCatalog
                 "Вы разогнались до полной и попытались протаранить чёрную дыру. Дыра не заметила, корпус не выжил, " +
                 "а Архитектор открыл отдельную графу: «безумие, подтверждённое телеметрией».",
                 AchievementTier.Silver,
-                "☠",
-                AchievementCategory.Survival,
+                "⊘",
+                AchievementCategory.Main,
                 RecordReward(
                     "record_trick_blackhole",
                     "Таран чёрной дыры",

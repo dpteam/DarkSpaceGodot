@@ -286,7 +286,7 @@ Assert.Equal(AchievementCatalog.All.Count, board.TotalCount);
         Assert.Equal(3, board.UnlockedCount);
         Assert.Equal(AchievementCatalog.All.Count, AchievementText.CountTotal(board.Entries));
         Assert.Equal(3, AchievementText.CountUnlocked(board.Entries));
-        Assert.Equal(43, AchievementText.CountTotal(board.Entries, AchievementCategory.Main));
+        Assert.Equal(44, AchievementText.CountTotal(board.Entries, AchievementCategory.Main));
         Assert.Equal(3, AchievementText.CountUnlocked(board.Entries, AchievementCategory.Main));
 
         IReadOnlyList<HonorBoardEntry> main = AchievementText.FilterByCategory(board.Entries, AchievementCategory.Main);

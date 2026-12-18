@@ -195,7 +195,7 @@ public sealed class BlackHoleRamAchievementTests
     {
         AchievementDefinition definition = RewardCatalog.Get(AchievementId)!;
         Assert.Equal("Бонус за безумный трюк", definition.Title);
-        Assert.Equal(AchievementCategory.Survival, definition.Category);
+        Assert.Equal(AchievementCategory.Main, definition.Category);
         Assert.Equal(AchievementTier.Silver, definition.Tier);
         Assert.Equal(RewardKind.Record, definition.Reward.Kind);
         Assert.Equal("record_trick_blackhole", definition.Reward.Id);
@@ -208,7 +208,7 @@ public sealed class BlackHoleRamAchievementTests
         Assert.Equal(1, definition.Clauses[0].Threshold);
         Assert.Empty(RewardCatalog.Validate());
 
-        Assert.Equal("Выживание", AchievementText.CategoryName(definition.Category));
+        Assert.Equal("Основные", AchievementText.CategoryName(definition.Category));
         Assert.Contains("ДОСТИЖЕНИЕ: Бонус за безумный трюк", AchievementText.FormatToastTitle(definition));
         Assert.Contains("Таран чёрной дыры", AchievementText.FormatToastReward(definition));
 
