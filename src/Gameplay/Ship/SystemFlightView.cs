@@ -21,6 +21,7 @@ using DarkSpace.Core.Systems.Planets;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Core.Visuals;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.Gameplay.Landing;
@@ -1211,26 +1212,18 @@ ConfigureDiary(worldSeed);
 
         // Геометрия станции строится в километрах: в полосе P 1 единица = 1 км (радиус 2 км).
         float r = StationBuildRadiusKm;
-        var hull = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.52f, 0.56f, 0.62f),
-            Metallic = 0.75f,
-            Roughness = 0.35f,
-        };
-        var panel = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.28f, 0.32f, 0.38f),
-            Metallic = 0.6f,
-            Roughness = 0.5f,
-            EmissionEnabled = true,
-            Emission = new Color(0.10f, 0.35f, 0.5f),
-            EmissionEnergyMultiplier = 0.35f,
-        };
-        var light = new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = new Color(1.0f, 0.55f, 0.2f),
-        };
+        // Пресеты Serious-стиля (FlightMaterialCatalog): корпус — Base+Specular, панели/док —
+        // Detail, кольцо — MultiLayer+Reflection, маяки — Add. LowSpec из плана качества полёта
+        // выключает блик/отражение и мельчит текстуры; цвет и геометрия остаются прежними.
+        bool lowSpec = FlightQuality.LowSpecShaders;
+        Color hullTint = new(0.52f, 0.56f, 0.62f);
+        Color panelTint = new(0.28f, 0.32f, 0.38f);
+        Color ringTint = new(0.42f, 0.45f, 0.52f);
+        Color beaconTint = new(1.0f, 0.55f, 0.2f);
+        Material hull = FlightMaterialTheme.Create(FlightSurfaceKind.ShipHull, hullTint, lowSpec, _worldSeed);
+        Material panel = FlightMaterialTheme.Create(FlightSurfaceKind.StationPanel, panelTint, lowSpec, _worldSeed);
+        Material ringMaterial = FlightMaterialTheme.Create(FlightSurfaceKind.Ring, ringTint, lowSpec, _worldSeed);
+        Material light = FlightMaterialTheme.Create(FlightSurfaceKind.Glow, beaconTint, lowSpec, _worldSeed);
 
         // Корпус — «Кориолис»: сплющенный октаэдр из двух пирамид плюс вращающийся тор.
         _stationNode = new Node3D { Name = "Station" };
@@ -1265,7 +1258,7 @@ ConfigureDiary(worldSeed);
                 Rings = FlightQuality.StationRingRings,
                 RingSegments = FlightQuality.StationRingSegments,
             },
-            MaterialOverride = panel,
+            MaterialOverride = ringMaterial,
         };
         ring.RotateX(Mathf.Pi * 0.5f);
         _stationNode.AddChild(ring);
@@ -1300,6 +1293,17 @@ ConfigureDiary(worldSeed);
         }
 
         BuildFlightDockedShip();
+        // Пресеты запоминаются: при смене плана качества материал переприменяется без пересборки
+        // геометрии (LowSpec вкл/выкл блик и отражение). Симуляция и снимки не затрагиваются.
+        TrackThemedMesh(core, FlightSurfaceKind.ShipHull, hullTint);
+        TrackThemedMesh(lower, FlightSurfaceKind.ShipHull, hullTint);
+        TrackThemedMesh(ring, FlightSurfaceKind.Ring, ringTint);
+        TrackThemedMesh(dock, FlightSurfaceKind.StationPanel, panelTint);
+        for (int i = 0; i < _stationBeacons.Count; i++)
+        {
+            TrackThemedMesh(_stationBeacons[i], FlightSurfaceKind.Glow, beaconTint);
+        }
+
         AddChild(_stationNode);
     }
 
@@ -1361,6 +1365,9 @@ ConfigureDiary(worldSeed);
     {
         _netClock += delta;
         _qualityFrame++;
+        // Визуальные часы материалов (рябь лавы, «дыхание» маяков): только презентация,
+        // в снимки/детерминизм не попадает. Один тик на кадр для всех вложенных видов.
+        FlightMaterialTheme.Advance(delta);
         SyncFlightQuality(delta);
         TrackAchievements(LatestSnapshot ?? _currSnapshot);
         Ranks.Tick(delta);

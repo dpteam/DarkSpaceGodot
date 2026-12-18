@@ -6,6 +6,7 @@ using DarkSpace.Core.SkyEvents;
 using DarkSpace.Core.Surface;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Core.Visuals;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Gameplay;
 using Godot;
@@ -458,6 +459,9 @@ public partial class SystemFlightView
         _skyStormSheets.Clear();
         _skyTideFoam.Clear();
         bool lowSpec = PlatformProfile.LowSpec;
+        // Материалы небесных тел берут щадящий режим из плана качества полёта (LowSpec выключает
+        // блик/отражение), а геометрия — из профиля устройства, как раньше.
+        bool themeLowSpec = FlightQuality.LowSpecShaders;
 
         _skyRig = new Node3D { Name = "SkyEvents" };
         _surfaceWorld.AddChild(_skyRig);
@@ -539,13 +543,11 @@ public partial class SystemFlightView
             _skyTideFoam.Add(foam);
         }
 
-        var shipMaterial = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.55f, 0.58f, 0.62f),
-            Roughness = 0.45f,
-            Metallic = 0.5f,
-            DisableReceiveShadows = true,
-        };
+        var shipMaterial = FlightMaterialTheme.Create(
+            FlightSurfaceKind.ShipHull,
+            new Color(0.55f, 0.58f, 0.62f),
+            themeLowSpec,
+            _worldSeed);
         _skyShip = new MeshInstance3D
         {
             Name = "PassingShip",
@@ -555,22 +557,24 @@ public partial class SystemFlightView
             Visible = false,
         };
         _skyRig.AddChild(_skyShip);
+        TrackThemedMesh(_skyShip, FlightSurfaceKind.ShipHull, new Color(0.55f, 0.58f, 0.62f));
 
         _skyRock = new MeshInstance3D
         {
             Name = "PassingRock",
             Mesh = new SphereMesh { Radius = 1.0f, Height = 1.6f, RadialSegments = 6, Rings = 4 },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.36f, 0.33f, 0.30f),
-                Roughness = 0.95f,
-                DisableReceiveShadows = true,
-            },
+            // Проходящий астероид — пресет Detail: камень и грубая пыль поверх него.
+            MaterialOverride = FlightMaterialTheme.Create(
+                FlightSurfaceKind.Asteroid,
+                new Color(0.36f, 0.33f, 0.30f),
+                themeLowSpec,
+                _worldSeed),
             Scale = new Vector3(1.0f, 0.72f, 1.15f),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Visible = false,
         };
         _skyRig.AddChild(_skyRock);
+        TrackThemedMesh(_skyRock, FlightSurfaceKind.Asteroid, new Color(0.36f, 0.33f, 0.30f));
 
         _skyPoint = new MeshInstance3D
         {
@@ -586,16 +590,16 @@ public partial class SystemFlightView
         {
             Name = "DescentCapsule",
             Mesh = new CapsuleMesh { Radius = 0.5f, Height = 2.2f, RadialSegments = 8, Rings = 3 },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.72f, 0.72f, 0.70f),
-                Roughness = 0.6f,
-                DisableReceiveShadows = true,
-            },
+            MaterialOverride = FlightMaterialTheme.Create(
+                FlightSurfaceKind.ShipHull,
+                new Color(0.72f, 0.72f, 0.70f),
+                themeLowSpec,
+                _worldSeed),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Visible = false,
         };
         _skyRig.AddChild(_skyCapsule);
+        TrackThemedMesh(_skyCapsule, FlightSurfaceKind.ShipHull, new Color(0.72f, 0.72f, 0.70f));
 
         _skyDisc = new MeshInstance3D
         {

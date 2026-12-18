@@ -105,6 +105,32 @@ changelog ниже сохраняются как история и не счит
   **+ 50 integration**; golden `darkspace-snapshot-v9` (`7dcd9848…`) не менялся (геймплей не затронут).
   Headless-смоук хаба (`--headless --quit-after`) в этой сессии не запускался: в окружении нет
   бинарника Godot 4.7.1 .NET (нет `tools/godot-path.txt` и `DARKSPACE_GODOT`).
+#### Материалы полёта: Serious-пресеты (Base/Detail/MultiLayer/LavaDisplace/Add/Translucent) — 2026-12-18
+
+- **Каталог правил в ядре:** `src/Core/Visuals/FlightMaterialCatalog.cs` — поверхность → пресет
+  (корпус корабля = Base+Specular, панели станции/интерьера = Detail, астероид = Detail,
+  кольцо = MultiLayer+Reflection, лава = LavaDisplace, врата/экраны/свечение = Add,
+  портал = Translucent, служебный маркер = Invisible), флаги Serious-семантики (двусторонность,
+  полная яркость, переяркость, запись глубины) и LowSpec-редакция: блик/отражение выключаются,
+  амплитуда лавы = 0, подразбиения = 1. Правило детерминировано (без сидов/времени) и проверяется
+  unit-тестами без движка.
+- **Шейдеры:** `assets/shaders/materials/{base,detail,multilayer,lava_displace,add,translucent,invisible}.gdshader` —
+  PS1-бюджет (1–2 выборки текстуры на слой, без SCREEN/DEPTH_TEXTURE и cubemap), двусторонность через
+  `cull_disabled` + `discard` по флагу `double_sided`, анимации — только от `time_seconds`.
+  Текстуры трактуются как модуляционные маски вокруг 1.0, поэтому процедурный шум не затемняет тинт.
+- **Сборка материала:** `MaterialPresets.CreateFlightMaterial` в partial-файле
+  `src/UI/Rendering/MaterialPresets.Flight.cs` поверх общего `MaterialPresets`; если шейдера нет —
+  фолбэк `StandardMaterial3D` с той же семантикой (Add/Translucent/Invisible/полная яркость).
+- **Применение в мире (`src/Gameplay/Ship/FlightMaterialTheme.cs`):** корпус/панели/кольцо станции,
+  пристыкованный корабль, проходящие корабль/скала/капсула в событиях неба, экраны/панели/ядро
+  реактора интерьера, лава и угольки на поверхности. Текстуры — процедурный `NoiseTexture2D` от сида
+  мира/визуала; `time_seconds` крутит единственный счётчик из `SystemFlightView._Process`
+  (только визуал, в снимки/AI не попадает).
+- **LowSpec:** смена пресета качества переприменяет материалы к запомненным узлам без пересборки
+  геометрии; выход в меню сбрасывает кэш материалов и часов.
+- **Проверки:** сборка 0/0; **7754 unit** (в т.ч. +27: маппинг/флаги/quality и headless-смоук полёта
+  и посадки на вулканическом мире) + 50 integration; golden `darkspace-snapshot-v9` не менялся;
+  шейдеры скомпилированы под ANGLE/Compatibility на отдельном стенде (7 мешей, скриншот без чёрных кадров).
 
 #### Раунд бесшовности и UX-багфиксов (wave 5) — 2026-12-18
 

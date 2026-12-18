@@ -4,6 +4,7 @@ using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Start;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Core.Visuals;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
@@ -22,6 +23,13 @@ public partial class SystemFlightView
     // 0.004255 км/ед.; раньше 0.075 давало ~352 м — корабль выглядел крупнее станции/планеты.
     private static readonly float FlightDockedShipScale = (float)CosmicScale.DockedShipModelScaleKmPerUnit;
     private const float FlightDockedShipDockOffsetFactor = 1.38f;
+
+    // Меши корпуса «Утренней Звезды», которым в полёте назначается пресет Base+Specular
+    // (тинт берётся из прежнего альбедо узла, геометрия модели не меняется).
+    private static readonly string[] DockedShipHullParts =
+    {
+        "Nose", "Hull", "HullTop", "HullBelly", "Wing", "Fin", "Nacelle",
+    };
 
     private CanvasLayer? _hubPauseLayer;
     private PauseMenuPanel? _hubPauseMenu;
@@ -288,6 +296,14 @@ public partial class SystemFlightView
         // Нос модели направлен вдоль -X; поворачиваем его в -Z, чтобы holder.LookAt/базис смотрел носом в станцию.
         model.Root.RotationDegrees = new Vector3(0.0f, -90.0f, 0.0f);
         holder.AddChild(model.Root);
+        // Корпус — тот же пресет Base+Specular, что у станции: корабль в полёте и его интерьер
+        // выглядят одной машиной (бесшовный мир), а не разными моделями из разных сцен.
+        FlightMaterialTheme.ApplyToNamed(
+            model.Root,
+            DockedShipHullParts,
+            FlightSurfaceKind.ShipHull,
+            FlightQuality.LowSpecShaders,
+            _worldSeed);
         _flightDockedShip = holder;
         _flightDockedShipModel = model;
     }
