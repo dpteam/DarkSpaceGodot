@@ -32,8 +32,12 @@ public partial class SystemFlightView
     /// <summary>Создаёт хост дневника в слое HUD и связывает его с паузой.</summary>
     private void SetupDiaryUi()
     {
+        // Хост живёт на корне вида, а не в _hudLayer: доковый хаб и интерьер корабля целиком
+        // скрывают HUD, и дневник из паузы этих режимов был бы невидим. Панель внутри хоста
+        // рисуется своим CanvasLayer (DiaryHost.CanvasLayerIndex), поэтому порядок не зависит
+        // от состава HUD.
         _diaryHost = new DiaryHost { Name = "Diary" };
-        _hudLayer.AddChild(_diaryHost);
+        AddChild(_diaryHost);
         _diaryHost.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _diaryHost.Opened += OnDiaryOpened;
         _diaryHost.Closed += OnDiaryClosed;
@@ -65,11 +69,24 @@ public partial class SystemFlightView
         ReleaseFlightControls();
         _exitHold.Reset();
         SetHoldVisuals(0f, string.Empty);
+        if (_interiorOpen)
+        {
+            // Панель дневника забирает ввод, но контекст остаётся ShipInterior: без явной
+            // блокировки удержанные WASD продолжали бы идти по коридору под панелью.
+            _interiorView?.SetInputBlocked(true);
+        }
+
         SyncHudOverlayPolicy();
     }
 
     private void OnDiaryClosed()
     {
+        if (_interiorOpen && !_interiorModel.PauseOpen)
+        {
+            // Пауза интерьера сама снимает блокировку в CloseShipInteriorPause.
+            _interiorView?.SetInputBlocked(false);
+        }
+
         SyncHudOverlayPolicy();
     }
 

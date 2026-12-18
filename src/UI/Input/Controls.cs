@@ -657,6 +657,9 @@ public partial class Controls : Node
     /// <summary>Короткая подсказка полёта.</summary>
     public static string FlightHintShort() => HintOrEmpty(PromptFormatter.FlightHintShort(HintDevice, Ascii));
 
+    /// <summary>Фрагмент подсказки «дневник пилота» (« · [U] — дневник»; на геймпаде — пусто).</summary>
+    public static string DiaryHint() => HintOrEmpty(PromptFormatter.DiaryHint(HintDevice, Ascii));
+
     /// <summary>Подсказка фоторежима полёта (обзор, зум, фильтр, скриншот).</summary>
     public static string PhotoModeHint() => PromptFormatter.PhotoModeHint(HintDevice, Ascii);
 

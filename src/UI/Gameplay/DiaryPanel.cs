@@ -416,6 +416,13 @@ public partial class DiaryPanel : Control, IUiHandTarget
             ClearPendingDelete();
         }
 
+        if (key == Key.U)
+        {
+            // U — та же горячая клавиша, что открыла дневник: повторное нажатие закрывает панель.
+            RequestClose();
+            return;
+        }
+
         if (_tab == Tab.Summary)
         {
             switch (key)

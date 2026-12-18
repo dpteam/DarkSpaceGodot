@@ -620,6 +620,14 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             return;
         }
 
+        // U в самой паузе — быстрый вход в «Дневник пилота» без навигации по списку
+        // (на клавиатуре это основной путь; пункт списка остаётся для мыши/геймпада).
+        if (Controls.PressedOnce(InputAction.Diary))
+        {
+            OpenDiary();
+            return;
+        }
+
         if (Controls.RepeatPressed(InputAction.UiUp))
         {
             MoveSelection(-1);
@@ -1294,7 +1302,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
-        if (_diaryHost is not null)
+        if (_diaryHost is { IsConfigured: true })
         {
             _items.Add(PauseItem.Diary);
         }
@@ -1907,8 +1915,9 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     /// </summary>
     private void OpenDiary()
     {
-        if (_diaryHost is null)
+        if (_diaryHost is null || !_diaryHost.IsConfigured)
         {
+            AudioDirector.PlayUi(UiCue.Denied);
             return;
         }
 

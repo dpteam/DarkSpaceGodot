@@ -217,6 +217,9 @@ public sealed partial class StationHubController
             _diaryHost = new DiaryHost { Name = "HubDiary" };
             _uiLayer.AddChild(_diaryHost);
             _diaryHost.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            // Без привязки к миру хост не может открыть панель (журнал не загружен), и пункт
+            // «Дневник пилота»/клавиша U в хабе молча не работали.
+            _diaryHost.Configure(_worldSeed);
             _diaryHost.Closed += OnDiaryClosed;
         }
 

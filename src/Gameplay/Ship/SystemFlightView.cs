@@ -5258,8 +5258,9 @@ ConfigureDiary(worldSeed);
             else
             {
                 // Один раз за рейс: куда унесли подробности. Через 5 секунд HUD снова чист.
+                // Дневник добавляется отдельным фрагментом: на геймпаде отдельной кнопки нет.
                 desiredHelp = _hudHints.Present(FlightGuideHintId, FlightGuideHintContext, _hudHintClock)
-                    ? Controls.Format("{guide} — руководство · {diary} — дневник · {onboarding} — помощь")
+                    ? Controls.Format("{guide} — руководство · {onboarding} — помощь") + Controls.DiaryHint()
                     : string.Empty;
             }
         }

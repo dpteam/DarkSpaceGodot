@@ -74,7 +74,7 @@ public static class PromptFormatter
                 InputAction.QuickLoad => "F9",
                 InputAction.ShipInterior => "K",
                 InputAction.Inventory => "I",
-InputAction.Diary => "U",
+                InputAction.Diary => "U",
                 InputAction.QuestJournal => "F3",
                 InputAction.SurfaceView => "Z",
                 InputAction.SurfaceSneak => "Ctrl",
@@ -220,7 +220,7 @@ InputAction.Diary => "U",
                 InputAction.QuickLoad => "—",
                 InputAction.ShipInterior => "L3",
                 InputAction.Inventory => "—",
-                    InputAction.QuestJournal => "—",
+                InputAction.QuestJournal => "—",
                 InputAction.SurfaceView => "R3",
                 InputAction.SurfaceSneak => "D↓",
                 InputAction.SurfaceHeadBob => "—",
@@ -269,7 +269,7 @@ InputAction.Diary => "U",
             InputAction.QuickLoad => "—",
             InputAction.ShipInterior => "L3",
             InputAction.Inventory => "—",
-                    InputAction.QuestJournal => "—",
+            InputAction.QuestJournal => "—",
             InputAction.SurfaceView => "R3",
             InputAction.SurfaceSneak => "D↓",
             InputAction.SurfaceHeadBob => "—",
@@ -304,7 +304,7 @@ InputAction.Diary => "U",
         InputAction.QuickLoad => "быстрая загрузка",
         InputAction.ShipInterior => "прогулка по кораблю",
         InputAction.Inventory => "рюкзак",
-InputAction.Diary => "дневник",
+        InputAction.Diary => "дневник",
         InputAction.QuestJournal => "журнал заданий",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
@@ -407,12 +407,24 @@ InputAction.Diary => "дневник",
         return Format("{pad_v} выбор · {confirm} — выбрать · {guide} — путеводитель", device, asciiOnly);
     }
 
+    /// <summary>
+    /// Фрагмент подсказки «дневник пилота» для строк помощи (« · [U] — дневник»). На геймпаде
+    /// отдельной кнопки нет — дневник открывается через паузу, поэтому фрагмент пустой, чтобы
+    /// подсказка не обещала несуществующую кнопку.
+    /// </summary>
+    /// <param name="device">Устройство ввода.</param>
+    /// <param name="asciiOnly">Использовать ASCII-глифы для PlayStation.</param>
+    public static string DiaryHint(InputDeviceKind device, bool asciiOnly = false) =>
+        IsGamepad(device) ? string.Empty : " · " + Prompt(InputAction.Diary, device, asciiOnly) + " — дневник";
+
     /// <summary>Длинная строка помощи полёта (под HUD): 2–3 короткие строки вместо одной простыни.</summary>
     /// <remarks>
     /// На 640×480 одна длинная строка нечитаема: мелкий текст тонет в звёздной пыли. Поэтому
     /// помощь разбита на три смысловые строки (полёт/оружие навигации · цель и посадка · экраны),
     /// а полный список клавиш живёт в путеводителе. Все ключевые глаголы остаются на месте,
-    /// включая «Esc/Start — пауза».
+    /// включая «Esc/Start — пауза». Клавиша дневника живёт в компактной строке HUD
+    /// (<see cref="FlightHelpCompact"/>) и в строке-подсказке «куда унесли подробности»:
+    /// длинная помощь уже у предела читаемой длины.
     /// </remarks>
     public static string FlightHelp(InputDeviceKind device, bool asciiOnly = false, FlightMode mode = FlightMode.EliteAligned)
     {
@@ -460,7 +472,7 @@ InputAction.Diary => "дневник",
                     + "{thrust_forward}/{thrust_back} тяга/тормоз · {target_next} цель · {land}/{dock} · {chat} чат · {guide} все клавиши"
                 : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · [←↑↓→] смещение · {thrust_forward}/{thrust_back} тяга/тормоз\n"
                     + "{target_next} цель · {land}/{dock} · {photo} фото · {chat} чат · {guide} все клавиши",
-                device, asciiOnly);
+                device, asciiOnly) + DiaryHint(device, asciiOnly);
         }
 
         return Format(IsGamepad(device)
@@ -469,7 +481,7 @@ InputAction.Diary => "дневник",
             : "{pitch_up}{pitch_down}{roll_left}{roll_right}{yaw_left}{yaw_right} полёт · {thrust_forward}{thrust_back} тяга · {supercruise} круиз · {cascade} Каскадёр\n"
                 + "{target_next} цель · {autonav} авто · {land}/{dock} посадка/стыковка · {photo} фото · {interior} внутрь · {chat} чат · {guide} все клавиши",
             device,
-            asciiOnly);
+            asciiOnly) + DiaryHint(device, asciiOnly);
     }
 
     /// <summary>
@@ -560,7 +572,7 @@ InputAction.Diary => "дневник",
         if (!IsGamepad(device))
         {
             return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — действие · вид " + view
-                + " [Z] · [Esc] — пауза · [K] — в кокпит · [F10] — фото";
+                + " [Z] · [U] — дневник · [Esc] — пауза · [K] — в кокпит · [F10] — фото";
         }
 
         return Format(

@@ -106,6 +106,9 @@ public partial class SystemFlightView
         panel.ResumeRequested += OnShipInteriorPauseResumeRequested;
         panel.LeaveRequested += OnShipInteriorPauseLeaveRequested;
         panel.FinishRunRequested += OnShipInteriorPauseFinishRunRequested;
+        // Дневник общий с полётом и хабом: тот же хост, поэтому в паузе интерьера появляется
+        // пункт «Дневник пилота» (раньше его там не было вовсе).
+        panel.Diary = _diaryHost;
         _interiorPauseLayer = layer;
         _interiorPauseMenu = panel;
     }
@@ -537,9 +540,23 @@ public partial class SystemFlightView
             return;
         }
 
+        if (DiaryOpen)
+        {
+            // Дневник — модальный оверлей поверх интерьера: ходьба, обзор и взаимодействия
+            // ждут, пока панель не закроют (поведение как у паузы, без смены сцены).
+            return;
+        }
+
         if (_interiorModel.PanelOpen)
         {
             HandleShipInteriorPanelInput();
+            return;
+        }
+
+        // U — дневник пилота: тот же общий хост, что в полёте и хабе.
+        if (Controls.PressedOnce(InputAction.Diary))
+        {
+            OpenDiaryPanel();
             return;
         }
 
@@ -795,6 +812,13 @@ public partial class SystemFlightView
 
         if (!_interiorOpen)
         {
+            return;
+        }
+
+        if (DiaryOpen)
+        {
+            // Открытая панель дневника сама читает клавиатуру/мышь: камера и тач-жесты
+            // интерьера не должны вращаться под ней.
             return;
         }
 

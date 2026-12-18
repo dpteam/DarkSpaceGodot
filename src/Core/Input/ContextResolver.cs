@@ -116,7 +116,8 @@ public sealed class ContextResolver
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.UiRecaptureMouse
                         or InputAction.EmoteWheel or InputAction.OnboardingHelp or InputAction.MapToggle
-or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.QuestJournal;
+                        or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.QuestJournal
+                        or InputAction.Diary;
 
             case InputContext.StationLaunch:
                 return action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause;
@@ -125,21 +126,21 @@ or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.QuestJournal;
                 return IsFlightAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                         or InputAction.UiRecaptureMouse or InputAction.GuideToggle or InputAction.EmoteWheel
-                        or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior or InputAction.Inventory
-                        or InputAction.QuestJournal
+                        or InputAction.FlightPing or InputAction.PhotoMode or InputAction.ShipInterior
+                        or InputAction.Inventory or InputAction.QuestJournal or InputAction.Diary
                         or InputAction.QuickSave or InputAction.QuickLoad or InputAction.OnboardingHelp;
 
             case InputContext.ShipInterior:
                 return IsStationAction(action) || IsUiNavigation(action)
                     || action is InputAction.UiInteract or InputAction.UiBack or InputAction.UiPause
                         or InputAction.UiRecaptureMouse or InputAction.ShipInterior or InputAction.OnboardingHelp
-                        or InputAction.SurfaceView or InputAction.PhotoMode;
+                        or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.Diary;
 
             case InputContext.FlightLanding:
                 return action is InputAction.UiPause or InputAction.UiBack or InputAction.PaletteOpen
                     or InputAction.FlightLand or InputAction.FlightMarket or InputAction.FlightComputer
                     or InputAction.FlightGuide or InputAction.UiConfirm or InputAction.UiRecaptureMouse
-                    or InputAction.OnboardingHelp;
+                    or InputAction.OnboardingHelp or InputAction.Diary;
 
             default:
                 return false;
@@ -174,14 +175,19 @@ or InputAction.SurfaceView or InputAction.PhotoMode or InputAction.QuestJournal;
                 or InputAction.UiConfirm;
         }
 
+        // Общие модальные панели (пауза, меню, диалоги станции/полёта): дневник пилота входит
+        // в набор, потому что пункт «Дневник пилота» открывает тот же оверлей; панель дневника
+        // после открытия сама перехватывает ввод, поэтому остальные игровые действия здесь
+        // по-прежнему заблокированы.
         return IsUiNavigation(action) || action is InputAction.UiConfirm or InputAction.UiBack or InputAction.UiPause
-            or InputAction.UiInteract or InputAction.QuestJournal or InputAction.MissionAbandon or InputAction.MarketBuy or InputAction.MarketSell
+            or InputAction.UiInteract or InputAction.QuestJournal or InputAction.Diary
+            or InputAction.MissionAbandon or InputAction.MarketBuy or InputAction.MarketSell
             or InputAction.DialogueChoice1 or InputAction.DialogueChoice2 or InputAction.DialogueChoice3
             or InputAction.DialogueChoice4 or InputAction.ComputerLoad1 or InputAction.ComputerLoad2
             or InputAction.ComputerLoad3 or InputAction.ComputerLoad4 or InputAction.ComputerRun
             or InputAction.ComputerStop or InputAction.MapSetTarget or InputAction.FlightMarket
             or InputAction.FlightBoard or InputAction.FlightComputer or InputAction.FlightGuide
-            or InputAction.FlightGuide or InputAction.PaletteOpen or InputAction.MapToggle;
+            or InputAction.PaletteOpen or InputAction.MapToggle;
     }
 
     private static bool IsUiNavigation(InputAction action) => action is InputAction.UiUp or InputAction.UiDown
