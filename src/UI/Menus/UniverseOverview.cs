@@ -112,6 +112,9 @@ public partial class UniverseOverview : Control
 
         GameSession session = GameContext.GetOrCreate();
         _mapPanel.Open(session.WorldSeed, 0, 0);
+        // Карта — модальный верхний слой: кнопка «Карта мироздания» добавлена позже и иначе
+        // перехватывала бы клики по верхнему правому углу панели (зум/слои).
+        MoveChild(_mapPanel, GetChildCount() - 1);
         Log.Info("UniverseOverview", "Открыта карта мироздания (демо).");
     }
 

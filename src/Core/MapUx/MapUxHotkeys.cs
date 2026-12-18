@@ -104,7 +104,7 @@ public static class MapUxHotkeys
         new(MapUxAction.Pan, GroupNavigation, "WASD / стрелки / drag ЛКМ", "{pad_v} / LS", "панорама карты"),
         new(MapUxAction.Zoom, GroupNavigation, "+ − / PgUp PgDn / колесо", "{page_up} / {page_down}", "зум ближе / дальше"),
         new(MapUxAction.Levels, GroupNavigation, "1–6", "{tab_prev} / {tab_next}", "уровень: 1 вселенная … 6 системы"),
-        new(MapUxAction.Parent, GroupNavigation, "Backspace / ПКМ", "—", "назад по иерархии (к родителю)"),
+        new(MapUxAction.Parent, GroupNavigation, "Backspace / ПКМ", "—", "назад по иерархии и истории"),
         new(MapUxAction.Select, GroupNavigation, "ЛКМ по маркеру", "—", "выбрать узел"),
         new(MapUxAction.FocusSelected, GroupNavigation, "F / двойной клик", "R3", "сфокусироваться на выбранном"),
         new(MapUxAction.Center, GroupNavigation, "Space / кнопка ◎", "L3", "центрировать карту"),
@@ -123,7 +123,7 @@ public static class MapUxHotkeys
         new(MapUxAction.ToggleLabels, GroupLayers, "L", "—", "быстро скрыть / показать подписи"),
         new(MapUxAction.TechPreview, GroupOther, "X", "—", "прогноз технологии"),
         new(MapUxAction.Help, GroupOther, "? / H / F1", "{palette}", "справка и легенда"),
-        new(MapUxAction.Back, GroupOther, "Esc / ПКМ / <", "{back}", "назад по истории / закрыть"),
+        new(MapUxAction.Back, GroupOther, "Esc", "{back}", "закрыть слой (поиск/слои/справка), затем карту"),
     };
 
     /// <summary>Полный каталог строк справки в фиксированном порядке.</summary>
@@ -196,7 +196,7 @@ public static class MapUxHints
                     "все действия работают и на клавиатуре, и на геймпаде"),
                 _ => (
                     "{pad_v}/LS панорама · {page_up}/{page_down} зум · {tab_prev}/{tab_next} уровень",
-                    "{confirm}/{abandon} лететь · {map_target} план · {guide} слои · {palette} помощь · {back} назад"),
+                    "{confirm}/{abandon} лететь · {map_target} план · {guide} слои · {palette} помощь · {back} слой/карта"),
             };
         }
 
@@ -213,7 +213,7 @@ public static class MapUxHints
                 "легенда слева, управление справа; глифы геймпада подставлены по устройству"),
             _ => (
                 "WASD/стрелки панорама · +/−/колесо зум · 1–6 уровень · ЛКМ выбор · F/2×клик фокус · Space центр",
-                "Tab слои · Enter лететь · T план · I места · R +точка · B закладка · / поиск · X тех · Esc назад"),
+                "Tab слои · Enter лететь · T план · I места · R +точка · B закладка · / поиск · X тех · Esc слой/карта"),
         };
     }
 

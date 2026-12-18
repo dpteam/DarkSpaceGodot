@@ -140,6 +140,7 @@ public partial class SystemFlightView : Node3D
     private SystemMapOverlay _mapOverlay = null!;
     private UniverseMapPanel? _universeMap;
     private bool _universeMapOpen;
+    private bool _universeMapPushedModal;
     private RunHudOverlay _runHud = null!;
     private MissionPanel _missionPanel = null!;
     private RunSummaryPanel _summaryPanel = null!;
@@ -2434,6 +2435,7 @@ ConfigureDiary(worldSeed);
         _mapOverlay.Visible = false;
         _universeMapOpen = false;
         _universeMap?.Close();
+        ReleaseUniverseMapModal();
         CleanupNavigationOnLeave();
         _systemsHud.Visible = false;
         _warpEffects.Visible = false;
@@ -2886,15 +2888,18 @@ ConfigureDiary(worldSeed);
             return;
         }
 
-        if (_mapOpen)
+        if (_universeMapOpen || _visitedPlacesOpen)
         {
-            HandleMapCommands();
+            // Карта мироздания/посещённые места — верхний слой: они сами читают ввод и просят
+            // закрыться сигналом. Проверка обязана стоять выше `_mapOpen`: иначе Esc/Tab уходили бы
+            // в скрытую под ними карту системы, она снимала бы контекст FlightModal и после серии
+            // открытий ввод «залипал» (Esc закрывал сразу два слоя).
             return;
         }
 
-        if (_universeMapOpen || _visitedPlacesOpen)
+        if (_mapOpen)
         {
-            // Карта мироздания/посещённые места сами читают ввод и просят закрыться событием/сигналом.
+            HandleMapCommands();
             return;
         }
 
@@ -3390,6 +3395,12 @@ ConfigureDiary(worldSeed);
     /// Открывает карту мироздания поверх карты системы (Tab). Возвращает <see langword="false"/>,
     /// если панель недоступна — тогда карта системы продолжает работать как раньше.
     /// </summary>
+    /// <remarks>
+    /// Карта мироздания — модалка: она поднимает <see cref="InputContext.FlightModal"/>, если верхний
+    /// слой ниже (открытие из полёта). Когда карту системы уже держит этот контекст, второй слой не
+    /// добавляется (<see cref="Controls.Push"/> возвращает <see langword="false"/>), и при закрытии
+    /// снимается ровно один — стек управлений не растёт и не «залипает» после серий открытий.
+    /// </remarks>
     private bool OpenUniverseMap()
     {
         if (_universeMap is null || _universeMapOpen)
@@ -3400,9 +3411,22 @@ ConfigureDiary(worldSeed);
         _universeMapOpen = true;
         _mapOverlay.Visible = false;
         OpenUniverseMapWithContext();
+        _universeMapPushedModal = Controls.Push(InputContext.FlightModal);
         _hudLayer.MoveChild(_universeMap, _hudLayer.GetChildCount() - 1);
         AudioDirector.PlayUi(UiCue.PanelOpen);
         return true;
+    }
+
+    /// <summary>Снимает модальный контекст карты мироздания, если именно она его подняла.</summary>
+    private void ReleaseUniverseMapModal()
+    {
+        if (!_universeMapPushedModal)
+        {
+            return;
+        }
+
+        _universeMapPushedModal = false;
+        Controls.Pop(InputContext.FlightModal);
     }
 
     /// <summary>Закрывает карту мироздания: возврат в карту системы, если она была открыта, иначе в полёт.</summary>
@@ -3415,6 +3439,7 @@ ConfigureDiary(worldSeed);
 
         _universeMapOpen = false;
         _universeMap?.Close();
+        ReleaseUniverseMapModal();
         if (_mapOpen)
         {
             _mapOverlay.Visible = true;

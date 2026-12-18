@@ -43,6 +43,12 @@ public sealed class UniverseMapNavigator
     /// <summary>Предел числа узлов, просматриваемых при поиске (защита от полного обхода карты).</summary>
     public const int SearchNodeLimit = 384;
 
+    /// <summary>
+    /// Максимальная панорама по модулю, логические пиксели (половина области карты 372 px):
+    /// фокус не уезжает за край карты ни колесом, ни drag-ом, ни WASD.
+    /// </summary>
+    public const double DefaultMaxPanPixels = 186.0;
+
     private const int UniverseBudget = 256;
     private const int LocalStarsBudget = 96;
     private const int SystemBudget = 24;
@@ -155,6 +161,10 @@ public sealed class UniverseMapNavigator
     /// <summary>Меняет видимый радиус на заданное число шагов зуму (положительное — приближение).</summary>
     /// <param name="steps">Число шагов; 0 — без изменений.</param>
     /// <returns><see langword="true"/>, если радиус изменился.</returns>
+    /// <remarks>
+    /// Панорама масштабируется вместе с радиусом: точка мира, смещённая от центра панорамой,
+    /// остаётся на том же месте экрана (иначе после колеса «уезжал» выбранный объект).
+    /// </remarks>
     public bool Zoom(int steps)
     {
         if (steps == 0)
@@ -167,18 +177,89 @@ public sealed class UniverseMapNavigator
         return SetVisibleRadius(target);
     }
 
+    /// <summary>
+    /// Зум с якорем под указателем: точка мира под экранной точкой остаётся под ней.
+    /// </summary>
+    /// <param name="steps">Число шагов зуму (положительное — приближение).</param>
+    /// <param name="anchorX">Координата указателя X в логическом кадре, пиксели.</param>
+    /// <param name="anchorY">Координата указателя Y в логическом кадре, пиксели.</param>
+    /// <param name="centerX">Центр области карты X, пиксели.</param>
+    /// <param name="centerY">Центр области карты Y, пиксели.</param>
+    /// <returns><see langword="true"/>, если радиус или панорама изменились.</returns>
+    /// <remarks>
+    /// Колесо над конкретной звездой не «сбрасывает» её из-под курсора: панорама пересчитывается
+    /// так, чтобы расстояние в световых годах до точки под указателем сохранилось, затем
+    /// прижимается к <see cref="DefaultMaxPanPixels"/>.
+    /// </remarks>
+    public bool ZoomAt(int steps, double anchorX, double anchorY, double centerX, double centerY)
+    {
+        if (steps == 0)
+        {
+            return false;
+        }
+
+        double before = VisibleRadiusLy;
+        double after = UniverseMapLod.SanitizeRadius(before / Math.Pow(ZoomStepFactor, steps));
+        if (Math.Abs(after - before) <= 1e-9)
+        {
+            return false;
+        }
+
+        double panX = PanXPixels;
+        double panY = PanYPixels;
+        ApplyRadius(after, scalePan: false);
+
+        // Масштаб экрана растёт во столько же раз, во сколько уменьшается радиус.
+        double scale = before / after;
+        SetPan(
+            AnchoredPan(panX, anchorX - centerX, scale),
+            AnchoredPan(panY, anchorY - centerY, scale));
+        return true;
+    }
+
+    /// <summary>
+    /// Панорама после зуму с якорем: экранное смещение <paramref name="anchorOffsetPixels"/>
+    /// остаётся на месте при росте масштаба в <paramref name="scaleFactor"/> раз.
+    /// </summary>
+    /// <param name="panPixels">Панорама до зуму, пиксели.</param>
+    /// <param name="anchorOffsetPixels">Смещение указателя от центра карты, пиксели.</param>
+    /// <param name="scaleFactor">Отношение нового масштаба (пикселей на св. год) к старому.</param>
+    /// <returns>Панорама после зуму, пиксели.</returns>
+    public static double AnchoredPan(double panPixels, double anchorOffsetPixels, double scaleFactor)
+    {
+        if (double.IsNaN(panPixels) || double.IsNaN(anchorOffsetPixels) || double.IsNaN(scaleFactor))
+        {
+            return 0.0;
+        }
+
+        return anchorOffsetPixels - ((anchorOffsetPixels - panPixels) * scaleFactor);
+    }
+
     /// <summary>Задаёт видимый радиус с прижатием к допустимому диапазону.</summary>
     /// <param name="visibleRadiusLy">Новый видимый радиус, св. лет.</param>
     /// <returns><see langword="true"/>, если радиус изменился.</returns>
+    /// <remarks>Панорама масштабируется пропорционально, чтобы выбранный объект не «уезжал» на зуме.</remarks>
     public bool SetVisibleRadius(double visibleRadiusLy)
+        => ApplyRadius(UniverseMapLod.SanitizeRadius(visibleRadiusLy), scalePan: true);
+
+    private bool ApplyRadius(double radius, bool scalePan)
     {
-        double radius = UniverseMapLod.SanitizeRadius(visibleRadiusLy);
         if (Math.Abs(radius - VisibleRadiusLy) <= 1e-9)
         {
             return false;
         }
 
+        double previous = VisibleRadiusLy;
         VisibleRadiusLy = radius;
+        if (scalePan && previous > 0.0)
+        {
+            // Пикселей на св. год становится в (previous / radius) раз больше: старый сдвиг
+            // панорамы показывал бы уже другую точку мира, поэтому сдвиг масштабируется.
+            double scale = previous / radius;
+            PanXPixels = ClampPan(PanXPixels * scale);
+            PanYPixels = ClampPan(PanYPixels * scale);
+        }
+
         InvalidateVisible();
         return true;
     }
@@ -224,6 +305,7 @@ public sealed class UniverseMapNavigator
     /// <summary>Сдвигает панораму карты.</summary>
     /// <param name="deltaXPixels">Смещение по X, логические пиксели.</param>
     /// <param name="deltaYPixels">Смещение по Y, логические пиксели.</param>
+    /// <remarks>Панорама прижимается к ±<see cref="DefaultMaxPanPixels"/>: карта не уезжает из вида.</remarks>
     public void PanBy(double deltaXPixels, double deltaYPixels)
     {
         if (double.IsNaN(deltaXPixels) || double.IsNaN(deltaYPixels))
@@ -231,9 +313,32 @@ public sealed class UniverseMapNavigator
             return;
         }
 
-        PanXPixels += deltaXPixels;
-        PanYPixels += deltaYPixels;
+        SetPan(PanXPixels + deltaXPixels, PanYPixels + deltaYPixels);
     }
+
+    /// <summary>Задаёт панораму с прижатием к границам карты.</summary>
+    /// <param name="panXPixels">Смещение по X, логические пиксели.</param>
+    /// <param name="panYPixels">Смещение по Y, логические пиксели.</param>
+    /// <returns><see langword="true"/>, если панорама изменилась.</returns>
+    public bool SetPan(double panXPixels, double panYPixels)
+    {
+        double x = ClampPan(panXPixels);
+        double y = ClampPan(panYPixels);
+        if (Math.Abs(x - PanXPixels) <= 1e-9 && Math.Abs(y - PanYPixels) <= 1e-9)
+        {
+            return false;
+        }
+
+        PanXPixels = x;
+        PanYPixels = y;
+        return true;
+    }
+
+    /// <summary>Прижимает значение панорамы к ±<see cref="DefaultMaxPanPixels"/>.</summary>
+    /// <param name="pixels">Смещение, логические пиксели.</param>
+    /// <returns>Значение в допустимом диапазоне.</returns>
+    public static double ClampPan(double pixels)
+        => double.IsNaN(pixels) ? 0.0 : Math.Clamp(pixels, -DefaultMaxPanPixels, DefaultMaxPanPixels);
 
     /// <summary>Сбрасывает панораму (фокус снова в центре карты).</summary>
     public void ResetPan()
@@ -453,9 +558,10 @@ public sealed class UniverseMapNavigator
     /// <param name="x">Координата X в логическом кадре, пиксели.</param>
     /// <param name="y">Координата Y в логическом кадре, пиксели.</param>
     /// <param name="frame">Текущая проекция карты.</param>
+    /// <param name="slackPixels">Запас попадания вокруг маркера, пиксели.</param>
     /// <returns><see langword="true"/>, если под указателем есть узел и выбор изменился.</returns>
-    public bool SelectAt(double x, double y, in UniverseMapFrame frame)
-        => HitTestAt(x, y, frame) is { } id && Select(id);
+    public bool SelectAt(double x, double y, in UniverseMapFrame frame, double slackPixels = UniverseMapHitTest.HitSlackPixels)
+        => HitTestAt(x, y, frame, slackPixels) is { } id && Select(id);
 
     /// <summary>
     /// Находит узел под экранной точкой без изменения выбора (например, для подсветки наведения).
@@ -463,8 +569,9 @@ public sealed class UniverseMapNavigator
     /// <param name="x">Координата X в логическом кадре, пиксели.</param>
     /// <param name="y">Координата Y в логическом кадре, пиксели.</param>
     /// <param name="frame">Текущая проекция карты.</param>
+    /// <param name="slackPixels">Запас попадания вокруг маркера, пиксели.</param>
     /// <returns>Идентификатор узла или <see langword="null"/>, если под указателем пусто.</returns>
-    public string? HitTestAt(double x, double y, in UniverseMapFrame frame)
+    public string? HitTestAt(double x, double y, in UniverseMapFrame frame, double slackPixels = UniverseMapHitTest.HitSlackPixels)
     {
         UniverseNode viewFocus = ViewFocus;
         IReadOnlyList<UniverseNode> visible = VisibleNodes();
@@ -481,7 +588,7 @@ public sealed class UniverseMapNavigator
                 depth));
         }
 
-        int index = UniverseMapHitTest.Pick(points, x, y);
+        int index = UniverseMapHitTest.Pick(points, x, y, slackPixels);
         return index >= 0 ? points[index].NodeId : null;
     }
 
