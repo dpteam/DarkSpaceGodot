@@ -30,6 +30,12 @@ public partial class StationHubView
     private const float GamepadLookRate = 2.4f;
     private const float CompanionSnapDistance = 7.5f;
 
+    /// <summary>Перепад высоты, после которого спутник мгновенно переносится на ярус игрока, метры.</summary>
+    private const float CompanionStairSnapHeight = 1.4f;
+
+    /// <summary>Скорость подъёма/спуска спутника по пандусу, метры в секунду.</summary>
+    private const float CompanionClimbSpeed = 3.6f;
+
     private static readonly float[] CompanionPhaseOffset = { 0.0f, 1.7f, 3.1f, 4.6f };
 
     private readonly record struct SpawnPoint(string Id, Vector3 Position, float CameraYaw);
@@ -207,9 +213,13 @@ public partial class StationHubView
         float rx = Mathf.Cos(facingYaw);
         float rz = -Mathf.Sin(facingYaw);
         // Спутники фланкируют игрока (не перекрывают камеру позади): слева/справа и второй ряд.
+        // Высота берётся от игрока: на верхней галерее района спутники идут по тому же ярусу.
         float side = slot == 1 ? -0.95f : slot == 2 ? 0.95f : -0.50f;
         float behind = slot == 3 ? 1.20f : 0.35f;
-        return new Vector3(playerPosition.X + (rx * side) - (fx * behind), 0.0f, playerPosition.Z + (rz * side) - (fz * behind));
+        return new Vector3(
+            playerPosition.X + (rx * side) - (fx * behind),
+            playerPosition.Y,
+            playerPosition.Z + (rz * side) - (fz * behind));
     }
 
     private void PlaceCompanionsAtStart(Vector3 playerPosition, float facingYaw)
@@ -497,7 +507,7 @@ public partial class StationHubView
             Vector3 to = new(target.X - pos.X, 0.0f, target.Z - pos.Z);
             float dist = to.Length();
             float targetBlend = 0.0f;
-            if (dist > CompanionSnapDistance)
+            if (dist > CompanionSnapDistance || Mathf.Abs(target.Y - pos.Y) > CompanionStairSnapHeight)
             {
                 pos = target;
             }
@@ -514,7 +524,9 @@ public partial class StationHubView
             }
 
             _companionMove[k] = Mathf.Lerp(_companionMove[k], targetBlend, 1.0f - Mathf.Exp(-12.0f * dt));
-            pos.Y = 0.0f;
+
+            // Плавный подъём/спуск по пандусу: спутник не проваливается под пол верхнего яруса.
+            pos.Y = Mathf.MoveToward(pos.Y, target.Y, CompanionClimbSpeed * dt);
             _companionPositions[k] = pos;
             PoseRig(rig, pos, _companionYaw[k], t + CompanionPhaseOffset[k], _companionPhase[k], _companionMove[k], true, 0.0f);
         }

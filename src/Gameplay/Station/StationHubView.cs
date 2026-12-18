@@ -188,8 +188,17 @@ public partial class StationHubView : Node3D
     private string _planetDesignation = "X-47";
     private string _registryCode = "7K2";
 
-    // Зоны для HUD/события смены комнаты.
-    private readonly record struct RoomZone(string Id, string Title, float X0, float X1, float Z0, float Z1);
+    // Зоны для HUD/события смены комнаты. Y0/Y1 — границы яруса: у legacy-зон они «бесконечные»,
+    // у комнат верхней галереи процедурного района — от пола яруса до потолка.
+    private readonly record struct RoomZone(
+        string Id,
+        string Title,
+        float X0,
+        float X1,
+        float Z0,
+        float Z1,
+        float Y0 = -50.0f,
+        float Y1 = 50.0f);
 
     private static readonly RoomZone[] RoomZones =
     {
@@ -1108,7 +1117,9 @@ public partial class StationHubView : Node3D
             float dx = item.Position.X - playerPos.X;
             float dz = item.Position.Z - playerPos.Z;
             float dist = Mathf.Sqrt((dx * dx) + (dz * dz));
-            if (dist > item.Radius || playerPos.Y > 1.4f || playerPos.Y < -1.0f)
+            // Точки на верхнем ярусе района недоступны снизу: сравниваем и высоту.
+            float dy = Mathf.Abs(item.Position.Y - playerPos.Y);
+            if (dist > item.Radius || dy > 1.8f || playerPos.Y < -1.0f)
             {
                 continue;
             }

@@ -30,7 +30,8 @@ public partial class StationHubView
             new Color(0.028f, 0.045f, 0.09f), new Color(0.06f, 0.095f, 0.18f), beamsAlongZ: true);
 
         BuildWallZ(room, "WallEast", -9.5f, -3.4f, 2.8f, h, wall, trim, accent, new WallOpening(-1.1f, 0.9f, 2.5f));
-        BuildWallZ(room, "WallWest", -16.0f, -3.4f, 2.8f, h, wall, trim, accent);
+        // Проём в западной стене ведёт в процедурный район мега-хаба (дверь на общей стене с районом).
+        BuildWallZ(room, "WallWest", -16.0f, -3.4f, 2.8f, h, wall, trim, accent, new WallOpening(-3.3f, -2.1f, MegaHubDoorTop));
         BuildWallX(room, "WallNorth", -3.4f, -16.0f, -9.5f, h, wall, trim, accent);
         BuildWallX(room, "WallSouth", 2.8f, -16.0f, -9.5f, h, wall, trim, accent);
 
@@ -754,7 +755,8 @@ public partial class StationHubView
         BuildWallX(room, "WallNorth", 5.6f, 11.4f, 18.2f, h, wall, trim, accent, new WallOpening(12.0f, 14.0f, 2.5f));
         BuildWallX(room, "WallSouth", 11.4f, 11.4f, 18.2f, h, wall, trim, accent);
         BuildWallZ(room, "WallWest", 11.4f, 5.6f, 11.4f, h, wall, trim, accent);
-        BuildWallZ(room, "WallEast", 18.2f, 5.6f, 11.4f, h, wall, trim, accent);
+        // Проём в восточной стене ведёт в процедурный район мега-хаба (второй вход в кольцо).
+        BuildWallZ(room, "WallEast", 18.2f, 5.6f, 11.4f, h, wall, trim, accent, new WallOpening(8.3f, 9.5f, MegaHubDoorTop));
 
         AddOmni(room, "CrewLight", new Vector3(14.7f, 2.85f, 8.0f), new Color(0.78f, 0.95f, 0.90f), 1.7f, 8.5f);
         AddPendantLamp(room, new Vector3(16.1f, h, 8.5f), 0.80f, new Color(1.0f, 0.82f, 0.58f), new Color(1.0f, 0.82f, 0.60f), 0.95f, 5.0f);
