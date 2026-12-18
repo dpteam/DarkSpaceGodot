@@ -1890,14 +1890,17 @@ public partial class SettingsPanel : PanelContainer
         }
 
         SettingsStore.Current.Fullscreen = pressed;
-        SettingsStore.MarkDirty();
         AudioDirector.PlayUi(pressed ? UiCue.ToggleOn : UiCue.ToggleOff);
         if (!_fullscreenAvailable)
         {
+            SettingsStore.MarkDirty();
             return;
         }
 
         DisplayManager.Apply(SettingsStore.Current.Display);
+
+        // Экран сохраняем сразу: закрытие игры/выход в меню не должны вернуть прежний режим.
+        SettingsStore.SaveNow();
     }
 
     private void OnAdhdToggled(bool pressed)

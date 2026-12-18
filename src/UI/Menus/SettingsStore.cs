@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using Godot;
 
@@ -15,6 +16,11 @@ namespace DarkSpace.UI.Menus;
 /// Этот класс — тонкая Godot-обёртка ввода-вывода: <c>EnsureLoaded</c> вызывается рано
 /// (<c>AudioDirector._Ready</c>), <c>Tick</c> сохраняет изменения через 0.35 с после последнего,
 /// а <c>SaveNow</c> — при закрытии панели настроек и выходе.
+/// <para>
+/// Настройки экрана — исключение из дебаунса: их пишут сразу (<c>SaveNow</c>) при смене режима,
+/// разрешения или размера окна. Иначе выход в главное меню или закрытие игры в пределах 0.35 с
+/// оставляли на диске старые значения, и окно «сбрасывалось».
+/// </para>
 /// </remarks>
 public static class SettingsStore
 {
@@ -40,6 +46,7 @@ public static class SettingsStore
     public static int SavedCount { get; private set; }
 
     private static float _dirtyAge;
+    private static bool _displayChecked;
 
     /// <summary>Загружает настройки один раз за процесс; повторные вызовы ничего не делают.</summary>
     public static void EnsureLoaded()
@@ -50,6 +57,46 @@ public static class SettingsStore
         }
 
         Load(DefaultPath);
+    }
+
+    /// <summary>
+    /// Гарантирует, что настройки экрана соответствуют диску: если в памяти оказались дефолты,
+    /// а в <c>settings.json</c> лежит пользовательский выбор, секция <c>display</c> восстанавливается.
+    /// Вызывается перед применением экрана (старт, возврат в главное меню, пересоздание UI).
+    /// </summary>
+    public static void EnsureDisplayLoaded()
+    {
+        EnsureLoaded();
+        if (_displayChecked)
+        {
+            return;
+        }
+
+        _displayChecked = true;
+        string fullPath = ResolvePath(DefaultPath);
+        try
+        {
+            if (!File.Exists(fullPath))
+            {
+                return;
+            }
+
+            DisplaySettings persisted = DisplaySettingsMigration.FromSettingsJson(File.ReadAllText(fullPath));
+            if (!DisplaySettingsMigration.ShouldRestore(Current.Display, persisted))
+            {
+                return;
+            }
+
+            Current.Display = persisted.Clone();
+            MarkDirty();
+            Log.Warning(
+                LogCategory,
+                "Настройки экрана восстановлены с диска: в памяти были значения по умолчанию.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Log.Warning(LogCategory, $"Не удалось сверить настройки экрана с диском ({ex.Message}).");
+        }
     }
 
     /// <summary>Читает настройки из файла (при отсутствии/ошибке — дефолты).</summary>
@@ -63,14 +110,19 @@ public static class SettingsStore
             if (File.Exists(fullPath))
             {
                 string json = File.ReadAllText(fullPath);
-                if (GameSettings.TryFromJson(json, out GameSettings parsed))
+                bool parsedOk = GameSettings.TryFromJson(json, out GameSettings parsed);
+
+                // Секцию display разбор восстанавливает даже из повреждённого файла — не выбрасываем её.
+                settings = parsed;
+                if (parsedOk)
                 {
-                    settings = parsed;
                     Log.Info(LogCategory, $"Настройки загружены: {fullPath}");
                 }
                 else
                 {
-                    Log.Warning(LogCategory, $"Файл настроек повреждён, используются значения по умолчанию: {fullPath}");
+                    Log.Warning(
+                        LogCategory,
+                        $"Файл настроек повреждён, используются значения по умолчанию (экран сохранён): {fullPath}");
                 }
             }
         }
@@ -84,6 +136,7 @@ public static class SettingsStore
         Loaded = true;
         Dirty = false;
         _dirtyAge = 0f;
+        _displayChecked = true;
     }
 
     /// <summary>Помечает настройки изменёнными (сохранение произойдёт после дебаунса или по <see cref="SaveNowIfDirty"/>).</summary>
@@ -156,6 +209,7 @@ public static class SettingsStore
         settings.Normalize();
         Current = settings;
         Loaded = true;
+        _displayChecked = true;
         MarkDirty();
     }
 

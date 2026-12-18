@@ -523,8 +523,9 @@ public partial class MainMenu : Control
             : current;
 
     /// <summary>
-    /// Применяет сохранённые настройки, влияющие на запуск: PS1-эффект, полноэкранный режим,
-    /// громкости/Mute (последние уже применены <c>AudioDirector</c>, повторный вызов безопасен).
+    /// Применяет сохранённые настройки, влияющие на запуск: PS1-эффект, экран (режим окна,
+    /// разрешение, stretch), громкости/Mute (последние уже применены <c>AudioDirector</c>,
+    /// повторный вызов безопасен). Экран берётся из <c>settings.json</c> без сброса на дефолты.
     /// </summary>
     private void ApplyEarlySettings()
     {
@@ -537,7 +538,9 @@ public partial class MainMenu : Control
 
         if (!string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
         {
-            DisplayManager.Apply(settings.Display);
+            // Меню могло открыться после пересоздания UI: забираем живой размер окна и
+            // применяем сохранённый режим (полный экран/размер) до первого кадра.
+            DisplayManager.ApplyPersisted();
         }
 
         AudioDirector.RefreshFromSettings();
