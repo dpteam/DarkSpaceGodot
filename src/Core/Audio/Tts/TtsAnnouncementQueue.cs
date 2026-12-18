@@ -123,8 +123,8 @@ public sealed class TtsAnnouncementQueue
     /// <summary>
     /// Пытается поставить фразу в очередь. Выключенная категория и флейвор при
     /// <see cref="ImportantOnly"/> или <see cref="Overloaded"/> отбрасываются; повтор по тому же
-    /// ключу — не раньше кулдауна приоритета. При переполнении вытесняется самая старая фраза
-    /// более низкого приоритета, иначе новая отклоняется.
+    /// ключу (в очереди или раньше кулдауна приоритета) — отклоняется. При переполнении
+    /// вытесняется самая старая фраза более низкого приоритета, иначе новая отклоняется.
     /// </summary>
     /// <param name="announcement">Фраза; пустой текст отклоняется.</param>
     /// <param name="now">Монотонное время вызывающего кода, с.</param>
@@ -154,6 +154,14 @@ public sealed class TtsAnnouncementQueue
         string key = NormalizeKey(announcement.Key, announcement.Text);
         double cooldown = CooldownFor(announcement.Priority);
         if (_lastPlayed.TryGetValue(key, out double last) && now - last < cooldown)
+        {
+            RejectedCount++;
+            return false;
+        }
+
+        // Тот же код события уже ждёт в очереди: второй раз он ещё не проигран, поэтому кулдаун
+        // выше не сработал, но дубликат в очереди — это двойная озвучка одной новости.
+        if (ContainsQueuedKey(key))
         {
             RejectedCount++;
             return false;
@@ -272,6 +280,19 @@ public sealed class TtsAnnouncementQueue
         }
 
         _items.Insert(index, announcement);
+    }
+
+    private bool ContainsQueuedKey(string key)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (string.Equals(_items[i].Key, key, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private int FindLowestPriorityIndex()
