@@ -1343,6 +1343,15 @@ ConfigureDiary(worldSeed);
         SyncGuidanceVisibility();
         SyncOnboardingFrame(delta);
 
+        // F10 на поверхности/в интерьере: фотосессия поверх текущей непрерывной сцены.
+        TryOpenOutsidePhoto();
+        if (_outsidePhotoOpen && _netMode == NetSessionMode.Off)
+        {
+            // Одиночная игра: кадр мира заморожен (как в полётном фоторежиме), камера/HUD живут
+            // в слое фотосессии; в сети симуляция обязана продолжаться.
+            return;
+        }
+
         // Открыт оверлей станции в доке: ввод и Esc принадлежат хабу, полётные команды не шлём.
         if (_dockedHubOpen)
         {
@@ -1392,8 +1401,8 @@ ConfigureDiary(worldSeed);
         }
 
         // Фоторежим (F9): вход с корня полёта; в одиночной игре мир замирает, в сети идёт дальше.
-        if (!_photoOpen && !_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen && !_summaryOpen
-            && !_dockedHubOpen
+if (!_photoOpen && !_outsidePhotoOpen && !_leaving && !_warp.IsTransitioning && !hyperjumpActive
+            && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
             && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
             && Controls.AppFocused && Controls.Current == InputContext.Flight
             && Controls.PressedOnce(InputAction.PhotoMode))
@@ -1448,7 +1457,8 @@ ConfigureDiary(worldSeed);
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
         // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
         // а на корне полёта открывают паузу (выход — только из её пунктов с подтверждением).
-        if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen && !_photoOpen)
+if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen
+            && !_photoOpen && !_outsidePhotoOpen)
         {
             bool rootModalOpen = AnyModalOpen();
             if (_summaryOpen)
@@ -1486,8 +1496,8 @@ ConfigureDiary(worldSeed);
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-        if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !hyperjumpActive
-            && !WheelOpen && WheelGuardTimer <= 0f)
+if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !_outsidePhotoOpen
+            && !hyperjumpActive && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
             // Панель могла открыться в этом кадре: скрываем чат/тост/пинги до отрисовки.
@@ -1502,8 +1512,8 @@ ConfigureDiary(worldSeed);
         }
 
         bool modalOpen = AnyModalOpen();
-        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
-            || hyperjumpActive;
+bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
+            || _outsidePhotoOpen || hyperjumpActive;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
         // внутри каждого тика (ApplyTickInput), поэтому отклик не зависит от FPS.
@@ -1521,7 +1531,7 @@ ConfigureDiary(worldSeed);
         int steps = 0;
         while (_accumulator >= FixedDelta && steps < MaxSimStepsPerFrame)
         {
-            if (!inputBlocked && !_netDisconnected && !_pauseOpen && !_photoOpen)
+            if (!inputBlocked && !_netDisconnected && !_pauseOpen && !_photoOpen && !_outsidePhotoOpen)
             {
                 SimulationSnapshot? latest = LatestSnapshot;
                 bool flightBlocked = latest is not null
@@ -1630,6 +1640,12 @@ ConfigureDiary(worldSeed);
         SyncExpedition(currentSnapshot);
         if (_surfaceWalking)
         {
+            if (_outsidePhotoOpen)
+            {
+                // Фоторежим поверхности: сцена/симуляция заморожены, камеру и HUD ведёт слой фотосессии.
+                return;
+            }
+
             // Прогулка по поверхности: симуляция/смена продолжают идти (в соло и у хоста),
             // но полётный ввод уже отключён; камера, мир и HUD принадлежат SurfaceWorldView/SurfaceHudOverlay.
             UpdateSurfaceWalking(present, currentSnapshot, delta);
@@ -1706,7 +1722,7 @@ ConfigureDiary(worldSeed);
         AddOpenOverlay(HudOverlayKind.PingWheel, PingWheelOpen);
         AddOpenOverlay(HudOverlayKind.DockedHub, _dockedHubOpen);
         AddOpenOverlay(HudOverlayKind.ShipInterior, _interiorOpen);
-        AddOpenOverlay(HudOverlayKind.PhotoMode, _photoOpen);
+        AddOpenOverlay(HudOverlayKind.PhotoMode, _photoOpen || _outsidePhotoOpen);
         AddOpenOverlay(HudOverlayKind.Diagnostics, DiagnosticsOverlay.IsOpen);
         AddOpenOverlay(HudOverlayKind.Diary, DiaryOpen);
         _overlayStack.SetOpen(_overlayOpenBuffer);
@@ -2125,6 +2141,7 @@ ConfigureDiary(worldSeed);
         _dockedHub = null;
         if (hub != null)
         {
+            hub.DismissPhotoSession();
             hub.BoardingRequested -= OnDockedBoardingRequested;
             hub.PauseRequested -= OnDockedHubPauseRequested;
             _hubController?.Dispose();
@@ -2762,7 +2779,7 @@ if (HandleComputerRawInput(@event))
         }
 
         if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen || _photoOpen
-            || Controls.Current != InputContext.Flight || !Controls.AppFocused)
+            || _outsidePhotoOpen || Controls.Current != InputContext.Flight || !Controls.AppFocused)
         {
             return;
         }

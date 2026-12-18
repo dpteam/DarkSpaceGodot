@@ -534,7 +534,8 @@ public static class PromptFormatter
         if (!IsGamepad(device))
         {
 return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
-                + " [Z] · [M] — карта · [U] — дневник · [J] — ранги · [F2] — что дальше? · [H] — путеводитель";
+                + " [Z] · [M] — карта · [U] — дневник · [J] — ранги · [F2] — что дальше?"
+                + " · [H] — путеводитель · [F10] — фото";
         }
 
         return Format(
@@ -554,7 +555,7 @@ return "WASD — идти · [Shift] — бег · [E] — действие · [
         if (!IsGamepad(device))
         {
             return "WASD — идти · [Shift] — бег · [Space] — прыжок · [E] — действие · вид " + view
-                + " [Z] · [Esc] — пауза · [K] — в кокпит";
+                + " [Z] · [Esc] — пауза · [K] — в кокпит · [F10] — фото";
         }
 
         return Format(
