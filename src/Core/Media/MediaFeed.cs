@@ -311,6 +311,27 @@ public sealed class MediaFeed
     /// <param name="outletId">Идентификатор издания.</param>
     public void RemoveSubscription(ulong outletId) => _subscriptions.Remove(outletId);
 
+    /// <summary>
+    /// Меняет приоритет существующей подписки, не включая и не создавая её: включённость
+    /// управляется отдельно (<see cref="Subscribe"/>/<see cref="Unsubscribe"/>).
+    /// </summary>
+    /// <param name="outletId">Идентификатор издания.</param>
+    /// <param name="priority">Приоритет 0..3.</param>
+    /// <returns><see langword="false"/>, если подписки на издание нет.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Если приоритет вне 0..3.</exception>
+    public bool SetSubscriptionPriority(ulong outletId, int priority)
+    {
+        var candidate = new MediaSubscription(outletId, true, priority);
+        candidate.Validate();
+        if (!_subscriptions.TryGetValue(outletId, out MediaSubscription? subscription))
+        {
+            return false;
+        }
+
+        _subscriptions[outletId] = subscription with { Priority = priority };
+        return true;
+    }
+
     /// <summary>Есть ли активная подписка на издание.</summary>
     /// <param name="outletId">Идентификатор издания.</param>
     public bool IsSubscribed(ulong outletId)
