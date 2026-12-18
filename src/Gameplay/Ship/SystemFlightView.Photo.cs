@@ -6,6 +6,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network;
 using DarkSpace.Core.Network.Net;
+using DarkSpace.Core.Photo;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Run;
 using DarkSpace.Core.Systems.Orbital;
@@ -14,6 +15,7 @@ using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Gameplay;
+using DarkSpace.UI.Gameplay.Photo;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
@@ -21,10 +23,10 @@ using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
 
-// Фоторежим полёта (F9): заморозка одиночной симуляции, свободная камера из кабины или
+// Фоторежим полёта (F10): заморозка одиночной симуляции, свободная камера из кабины или
 // орбита вокруг процедурной модели корабля, экранные фильтры без внешних ассетов и
-// сохранение PNG в user://screenshots без интерфейса. Сеть не трогаем: в сети мир идёт дальше,
-// блокируется только полётный ввод.
+// сохранение PNG в user://screenshots без интерфейса, позы/рамки/галерея кадров сессии.
+// Сеть не трогаем: в сети мир идёт дальше, блокируется только полётный ввод.
 public partial class SystemFlightView
 {
     private const int PhotoLayerIndex = 40;
@@ -90,6 +92,7 @@ public partial class SystemFlightView
 
     private CanvasLayer? _photoLayer;
     private PhotoModeOverlay? _photoOverlay;
+    private PhotoFrameOverlay? _photoFrameOverlay;
     private ColorRect? _photoFilterRect;
     private ShaderMaterial? _photoFilterMaterial;
     private Node3D? _photoShipHolder;
@@ -121,11 +124,25 @@ public partial class SystemFlightView
         layer.AddChild(_photoFilterRect);
         _photoFilterRect.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        // Оформление кадра (рамка/стикер/логотип/штамп позы) — остаётся видимым на время
+        // скриншота, поэтому рисуется отдельным слоем НАД фильтром и ПОД панелью подсказок.
+        _photoFrameOverlay = new PhotoFrameOverlay { Name = "PhotoFrame" };
+        layer.AddChild(_photoFrameOverlay);
+        _photoFrameOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _photoOverlay = new PhotoModeOverlay { Name = "PhotoOverlay" };
         layer.AddChild(_photoOverlay);
         _photoOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _photoOverlay.ExitRequested += () => ClosePhotoMode();
         _photoOverlay.CaptureRequested += OnPhotoCaptureRequested;
+        _photoFrameOverlay.Bind(_photoOverlay.Style);
+
+        // Галерея кадров сессии: сетка миниатюр, метаданные, текст публикации.
+        var galleryPanel = new PhotoGalleryPanel { Name = "PhotoGallery" };
+        layer.AddChild(galleryPanel);
+        galleryPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        galleryPanel.Bind(_photoOverlay.Album);
+        _photoOverlay.GalleryPanel = galleryPanel;
         _photoLayer = layer;
 
         // Процедурная «Утренняя Звезда» для внешнего вида: в обычном полёте скрыта.
@@ -168,6 +185,11 @@ public partial class SystemFlightView
         // Игровой HUD/оверлеи скрываем целиком; фоторежим живёт на собственном CanvasLayer.
         _hudLayer.Visible = false;
         _photoOverlay.Open(_camera.Fov, _netMode != NetSessionMode.Off);
+        if (_photoFrameOverlay is not null)
+        {
+            _photoFrameOverlay.Visible = true;
+        }
+
         if (_photoFilterRect is not null)
         {
             _photoFilterRect.Visible = false;
@@ -202,6 +224,11 @@ public partial class SystemFlightView
         _photoCaptureSerial++;
         _photoOverlay?.Close(playSound);
         SyncHudOverlayPolicy();
+        if (_photoFrameOverlay is not null)
+        {
+            _photoFrameOverlay.Visible = false;
+        }
+
         if (_photoFilterRect is not null)
         {
             _photoFilterRect.Visible = false;
@@ -424,7 +451,9 @@ public partial class SystemFlightView
             {
                 string absDir = ProjectSettings.GlobalizePath(PhotoModeCatalog.ScreenshotDirectory);
                 DirAccess.MakeDirRecursiveAbsolute(absDir);
-                string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+                DateTime now = DateTime.Now;
+                string timestamp = now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+                string displayTime = now.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
                 string fileName = PhotoModeCatalog.BuildScreenshotFileName(
                     timestamp,
                     name => Godot.FileAccess.FileExists($"{PhotoModeCatalog.ScreenshotDirectory}/{name}")
@@ -436,6 +465,7 @@ public partial class SystemFlightView
                     ok = true;
                     message = $"СКРИНШОТ СОХРАНЁН: {fileName}";
                     Log.Info("PhotoMode", message);
+                    RecordPhotoAlbumEntry(fileName, displayTime, _photoFrozenSnapshot ?? LatestSnapshot ?? _currSnapshot);
                 }
                 else
                 {
@@ -462,4 +492,68 @@ public partial class SystemFlightView
     private static bool IsPhotoHeadless() =>
         string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase)
         || OS.HasFeature("headless");
+
+    /// <summary>
+    /// Добавляет успешно сохранённый кадр в альбом сессии: место, время, сид мира, поза и стиль
+    /// кадра. Метаданные живут только в памяти до выхода из полёта — PNG остаётся на диске.
+    /// </summary>
+    /// <param name="fileName">Имя сохранённого PNG.</param>
+    /// <param name="timeLabel">Человекочитаемая метка времени от UI-слоя.</param>
+    /// <param name="snapshot">Снимок мира на момент кадра.</param>
+    private void RecordPhotoAlbumEntry(string fileName, string timeLabel, SimulationSnapshot? snapshot)
+    {
+        if (_photoOverlay is null)
+        {
+            return;
+        }
+
+        PhotoStyleState style = _photoOverlay.Style;
+        var entry = new PhotoAlbumEntry(
+            fileName,
+            BuildPhotoPlace(snapshot),
+            timeLabel,
+            PhotoCaptionCatalog.Default,
+            snapshot?.WorldSeed ?? 0UL,
+            style.Pose,
+            _photoOverlay.Model.Filter,
+            style.Frame,
+            style.Sticker,
+            style.Logo,
+            style.ShowPoseStamp);
+        PhotoGalleryAddResult result = _photoOverlay.Album.TryAdd(entry);
+        if (result != PhotoGalleryAddResult.Added)
+        {
+            Log.Warning("PhotoMode", $"Кадр не добавлен в альбом: {result}.");
+        }
+    }
+
+    /// <summary>Строит место съёмки для метаданных: система и ближайший ориентир.</summary>
+    /// <param name="snapshot">Снимок мира или <see langword="null"/>.</param>
+    private string BuildPhotoPlace(SimulationSnapshot? snapshot)
+    {
+        string system = _model is not null && _model.BodyCount > 0
+            ? _model.System.Name
+            : snapshot?.SystemName ?? string.Empty;
+        if (snapshot is null)
+        {
+            return PhotoAlbumCatalog.FormatPlace(system, null);
+        }
+
+        if (snapshot.DockedStation && !string.IsNullOrWhiteSpace(snapshot.StationName))
+        {
+            return PhotoAlbumCatalog.FormatPlace(system, "станция " + snapshot.StationName);
+        }
+
+        if (snapshot.Landing.BodyIndex >= 0 && _model is not null && snapshot.Landing.BodyIndex < _model.BodyCount)
+        {
+            return PhotoAlbumCatalog.FormatPlace(system, _model.Body(snapshot.Landing.BodyIndex).Planet.Name);
+        }
+
+        if (snapshot.TargetBodyIndex >= 0 && _model is not null && snapshot.TargetBodyIndex < _model.BodyCount)
+        {
+            return PhotoAlbumCatalog.FormatPlace(system, "курс на " + _model.Body(snapshot.TargetBodyIndex).Planet.Name);
+        }
+
+        return PhotoAlbumCatalog.FormatPlace(system, "открытый космос");
+    }
 }
