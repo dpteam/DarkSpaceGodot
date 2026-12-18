@@ -5,6 +5,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Seamless;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Core.Visuals;
 using DarkSpace.UI.Menus;
 using Godot;
 
@@ -31,10 +32,15 @@ public partial class SystemFlightView
     private const int MaxPlanetShaderOctaves = 4;
     private const int MaxOceanShaderQuality = 2;
     private const int MaxCraterShaderQuality = 4;
+    // Порог чистки списка пресетов материалов: ссылки на освобождённые меши убираются пачкой.
+    private const int ThemedMeshPruneThreshold = 64;
 
     private FlightQualitySettings _flightQuality = FlightRenderQualityPlan.Legacy(PlatformProfile.LowSpec);
     private readonly List<MeshInstance3D> _stationBeacons = new();
     private readonly List<PlanetType> _planetTypes = new();
+    // Меши, которым пресеты материалов назначены явно (корпус/панели/кольцо станции, небесные
+    // тела, пристыкованный корабль): при смене LowSpec материал переприменяется, геометрия — нет.
+    private readonly List<(MeshInstance3D Node, FlightSurfaceKind Surface, Color Tint)> _themedMeshes = new();
     private ShaderMaterial? _skyMaterial;
     private double _qualityPollTimer;
     private ulong _qualityFrame;
@@ -192,6 +198,12 @@ public partial class SystemFlightView
         ApplyFlightMaterials(plan);
         ApplyFlightShadowCasting(plan);
         ApplyFlightVisibility(plan);
+        if (previous.LowSpecShaders != plan.LowSpecShaders)
+        {
+            // LowSpec выключает блик/отражение (Base+Specular, MultiLayer+Reflection) и вершинное
+            // смещение лавы: материалы пересобираются по каталогу ядра, геометрия не трогается.
+            ApplyFlightMaterialTheme(announce);
+        }
         if (rebuildGeometry)
         {
             ApplyFlightPlanetMeshes(previous, plan);
@@ -316,6 +328,74 @@ public partial class SystemFlightView
         }
     }
 
+    /// <summary>
+    /// Запоминает меш, которому назначен пресет материала: при смене плана качества
+    /// материал переприменяется (LowSpec вкл/выкл блик и отражение) без пересборки геометрии.
+    /// </summary>
+    /// <param name="node">Меш поверхности.</param>
+    /// <param name="surface">Поверхность полёта (пресет).</param>
+    /// <param name="tint">Тинт основного слоя.</param>
+    private void TrackThemedMesh(MeshInstance3D node, FlightSurfaceKind surface, Color tint)
+    {
+        // Мир пересобирается (смена системы/поверхности) — список чистим от освобождённых узлов,
+        // чтобы он не рос вместе с числом пересборок.
+        if (_themedMeshes.Count >= ThemedMeshPruneThreshold)
+        {
+            PruneThemedMeshes();
+        }
+
+        _themedMeshes.Add((node, surface, tint));
+    }
+
+    /// <summary>Убирает из списка пресетов ссылки на уже освобождённые меши.</summary>
+    private void PruneThemedMeshes()
+    {
+        for (int i = _themedMeshes.Count - 1; i >= 0; i--)
+        {
+            if (!GodotObject.IsInstanceValid(_themedMeshes[i].Node))
+            {
+                _themedMeshes.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Пересобирает материалы пресетов под текущий план качества: клик по пресету LowSpec
+    /// выключает блик/отражение и лавовое смещение, возврат на обычный план их включает обратно.
+    /// </summary>
+    /// <param name="announce">Писать строку в журнал (смена пресета из панели — да).</param>
+    private void ApplyFlightMaterialTheme(bool announce)
+    {
+        bool lowSpec = FlightQuality.LowSpecShaders;
+        int applied = 0;
+        PruneThemedMeshes();
+        for (int i = _themedMeshes.Count - 1; i >= 0; i--)
+        {
+            (MeshInstance3D node, FlightSurfaceKind surface, Color tint) = _themedMeshes[i];
+            if (FlightMaterialTheme.Apply(node, surface, tint, lowSpec, _worldSeed))
+            {
+                applied++;
+            }
+        }
+
+        if (_flightDockedShipModel is { } docked)
+        {
+            applied += FlightMaterialTheme.ApplyToNamed(
+                docked.Root,
+                DockedShipHullParts,
+                FlightSurfaceKind.ShipHull,
+                lowSpec,
+                _worldSeed);
+        }
+
+        if (announce)
+        {
+            Log.Info(
+                FlightQualityLogCategory,
+                $"Материалы полёта: пресетов применено {applied}, LowSpec {lowSpec} (блик/отражение {(!lowSpec ? "вкл" : "выкл")}).");
+        }
+    }
+
     /// <summary>Маяки станции (<c>Particles</c>) и мигающие огни пристыкованного корабля.</summary>
     /// <param name="plan">План качества полёта.</param>
     private void ApplyFlightVisibility(FlightQualitySettings plan)
@@ -419,6 +499,9 @@ public partial class SystemFlightView
         }
 
         Engine.MaxFps = 0;
+        // Материалы пресетов принадлежали этому миру: кэш и визуальные часы сбрасываются, а живые
+        // узлы всё равно освобождаются вместе со сценой — ссылок на прошлую смену не остаётся.
+        FlightMaterialTheme.Clear();
     }
 
     /// <summary>

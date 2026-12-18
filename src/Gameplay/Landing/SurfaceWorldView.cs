@@ -9,6 +9,8 @@ using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.PlanetsExtra;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Surface;
+using DarkSpace.Core.Visuals;
+using DarkSpace.Gameplay.Ship;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Widgets;
@@ -281,7 +283,7 @@ public partial class SurfaceWorldView : Node3D
 
         BuildSun(look);
         BuildTerrain(layout, identity, look);
-        BuildLiquid(layout, look);
+        BuildLiquid(layout, look, identity.VisualSeed);
         BuildCloudDeck(identity, look);
         BuildPrecipitation(look);
         BuildStormDeck(identity, look);
@@ -1422,7 +1424,7 @@ public partial class SurfaceWorldView : Node3D
         return (half * clamped) + stretch;
     }
 
-    private void BuildLiquid(SurfaceLayout layout, SurfaceLook look)
+    private void BuildLiquid(SurfaceLayout layout, SurfaceLook look, ulong visualSeed)
     {
         if (_builtRoot is null || layout.Liquid == SurfaceLiquid.None)
         {
@@ -1431,7 +1433,8 @@ public partial class SurfaceWorldView : Node3D
 
         // Цвета жидкости/лав — только из палитры планеты (Look проецирует PlanetPalette):
         // лава светится Emissive-цветом палитры, кислота — своим свечением, вода — тоном океана.
-        bool glowing = layout.Liquid is SurfaceLiquid.Lava or SurfaceLiquid.Acid;
+        bool lava = layout.Liquid == SurfaceLiquid.Lava;
+        bool glowing = lava || layout.Liquid == SurfaceLiquid.Acid;
         Color color;
         float emissionEnergy;
         switch (layout.Liquid)
@@ -1450,34 +1453,61 @@ public partial class SurfaceWorldView : Node3D
                 break;
         }
 
-        var material = new StandardMaterial3D
+        // Лава — пресет LavaDisplace: вершинная рябь от time_seconds и горящая эмиссия вместо
+        // расчёта света. На LowSpec амплитуда приходит нулевой, подразбиения — 1 (плоская
+        // светящаяся жидкость): план качества не трогает ни рельеф, ни симуляцию поверхности.
+        Material material;
+        int subdivisions;
+        if (lava)
         {
-            AlbedoColor = glowing ? color.Darkened(0.25f) : color,
-            Roughness = layout.Liquid == SurfaceLiquid.Water ? 0.22f : 0.55f,
-            Metallic = 0.0f,
-            ShadingMode = glowing ? BaseMaterial3D.ShadingModeEnum.PerPixel : BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
-        if (emissionEnergy > 0.0f)
+            FlightMaterialPlan plan = FlightMaterialCatalog.For(FlightSurfaceKind.Lava, _lowSpec);
+            subdivisions = plan.VertexSubdivisions;
+            material = FlightMaterialTheme.Create(
+                FlightSurfaceKind.Lava,
+                color,
+                _lowSpec,
+                visualSeed,
+                color.Lightened(0.35f));
+        }
+        else
         {
-            material.EmissionEnabled = true;
-            material.Emission = look.Emissive;
-            material.EmissionEnergyMultiplier = emissionEnergy;
+            subdivisions = 1;
+            var standard = new StandardMaterial3D
+            {
+                AlbedoColor = glowing ? color.Darkened(0.25f) : color,
+                Roughness = layout.Liquid == SurfaceLiquid.Water ? 0.22f : 0.55f,
+                Metallic = 0.0f,
+                ShadingMode = glowing ? BaseMaterial3D.ShadingModeEnum.PerPixel : BaseMaterial3D.ShadingModeEnum.Unshaded,
+            };
+            if (emissionEnergy > 0.0f)
+            {
+                standard.EmissionEnabled = true;
+                standard.Emission = look.Emissive;
+                standard.EmissionEnergyMultiplier = emissionEnergy;
+            }
+
+            material = standard;
         }
 
         float size = Mathf.Max((float)layout.HalfExtentMeters * 2.8f, TerrainOuterExtentMeters * 2.4f);
         var plane = new MeshInstance3D
         {
             Name = "SurfaceLiquid",
-            Mesh = new PlaneMesh { Size = new Vector2(size, size), SubdivideWidth = 1, SubdivideDepth = 1 },
+            Mesh = new PlaneMesh
+            {
+                Size = new Vector2(size, size),
+                SubdivideWidth = subdivisions,
+                SubdivideDepth = subdivisions,
+            },
             MaterialOverride = material,
             Position = new Vector3(0.0f, (float)layout.LiquidLevelMeters, 0.0f),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _builtRoot.AddChild(plane);
 
-        if (layout.Liquid == SurfaceLiquid.Lava)
+        if (lava)
         {
-            BuildLavaGlow(layout, look);
+            BuildLavaGlow(layout, look, visualSeed);
         }
     }
 
@@ -1486,7 +1516,7 @@ public partial class SurfaceWorldView : Node3D
     /// источники света (светят на скалы, площадку, корабль и скафандр) и поднимаются искры/угольки.
     /// Цвет — <see cref="PlanetPalette.EmissiveColor"/> через <see cref="LandingSurfaceLook.Emissive"/>.
     /// </summary>
-    private void BuildLavaGlow(SurfaceLayout layout, SurfaceLook look)
+    private void BuildLavaGlow(SurfaceLayout layout, SurfaceLook look, ulong visualSeed)
     {
         if (_builtRoot is null)
         {
@@ -1503,7 +1533,12 @@ public partial class SurfaceWorldView : Node3D
             return;
         }
 
-        var emberMaterial = Unshaded(look.Emissive.Lightened(0.45f));
+        // Искры/угольки — пресет Add: аддитивное свечение без расчёта света (как маяки станции).
+        Material emberMaterial = FlightMaterialTheme.Create(
+            FlightSurfaceKind.Glow,
+            look.Emissive.Lightened(0.45f),
+            _lowSpec,
+            visualSeed);
         int embersPerPool = _lowSpec ? 2 : 4;
         for (int i = 0; i < pools.Count; i++)
         {

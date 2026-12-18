@@ -7,6 +7,8 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.ShipInterior;
+using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Core.Visuals;
 using DarkSpace.Gameplay.Cameras;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
@@ -88,6 +90,18 @@ public partial class ShipInteriorView : Node3D
     }
 
     private readonly Dictionary<string, StandardMaterial3D> _materials = new();
+    // Меши, которым в интерьере назначаются пресеты полёта (экраны/панели): цвет берётся из
+    // прежнего материала, поэтому палитра отсеков не меняется, меняется только фактура.
+    private static readonly string[] InteriorScreenParts =
+    {
+        "CockpitScreenCyan", "CockpitScreenGreen", "CockpitScreenAmber",
+        "CargoTerminalScreen", "EngConsoleScreenA", "EngConsoleScreenB",
+    };
+    private static readonly string[] InteriorPanelParts =
+    {
+        "CockpitScreenBack", "CockpitConsole", "CargoTerminalBody",
+    };
+    private static readonly Color ReactorCoreTint = new(0.20f, 0.78f, 1.0f);
     private bool _built;
     private ulong _worldSeed;
     private bool _active;
@@ -448,6 +462,7 @@ public partial class ShipInteriorView : Node3D
         BuildDoorways();
         BuildFloorCollider();
 
+        ApplyMaterialTheme();
         BuildPlayerAndCamera();
         PlayerProfileStore.Changed -= OnPlayerProfileChanged;
         PlayerProfileStore.Changed += OnPlayerProfileChanged;
@@ -1437,6 +1452,42 @@ public partial class ShipInteriorView : Node3D
     // ---------------------------------------------------------------------------------------------
     // Материалы и примитивы
     // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Накладывает пресеты материалов полёта на интерьер: экраны/пульты — Add (светятся без
+    /// расчёта света), панели — Detail (швы и потёртости), ядро реактора — Glow. Каталог тот же,
+    /// что у корпуса и станции снаружи, поэтому корабль остаётся одной машиной внутри и снаружи.
+    /// </summary>
+    private void ApplyMaterialTheme()
+    {
+        if (_world is null || !GodotObject.IsInstanceValid(_world))
+        {
+            return;
+        }
+
+        bool lowSpec = PlatformProfile.LowSpec;
+        int screens = FlightMaterialTheme.ApplyToNamed(
+            _world,
+            InteriorScreenParts,
+            FlightSurfaceKind.InteriorScreen,
+            lowSpec,
+            _worldSeed);
+        int panels = FlightMaterialTheme.ApplyToNamed(
+            _world,
+            InteriorPanelParts,
+            FlightSurfaceKind.InteriorPanel,
+            lowSpec,
+            _worldSeed);
+        bool reactor = FlightMaterialTheme.Apply(
+            _reactorCore,
+            FlightSurfaceKind.Glow,
+            ReactorCoreTint,
+            lowSpec,
+            _worldSeed);
+        Log.Info(
+            "ShipInterior",
+            $"Пресеты материалов интерьера: экранов {screens}, панелей {panels}, ядро реактора {reactor}, LowSpec {lowSpec}.");
+    }
 
     private StandardMaterial3D Lit(Color color, float emission = 0.0f)
     {
