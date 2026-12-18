@@ -55,8 +55,8 @@
 
 | Переход | Как работает |
 |---|---|
-| Главное меню → «Новая игра» (станционное интро/3D-хаб) | `UiPortalTransition.Run` → на пике `GameContext.StartNew` + `StartHub`. |
-| Главное меню → «Продолжить» | Уже был портал `BeginAbsorb` (загрузка идёт под непрозрачным порталом) → `StartHub`/`SwapSceneAndRelease` или абортивный `Release`. |
+| Главное меню → «Новая игра» | `GameContext.StartNewWithSetup` + `RequestSeamlessStart` → `ChangeSceneWithWarp(SystemFlightView)`; смена начинается в доке станции, 3D-хаб — оверлей той же сцены (`docs/seamless-station-start.md`). |
+| Главное меню → «Продолжить» | Портал `BeginAbsorb` (загрузка идёт под непрозрачным порталом) → `ContinueOffline` + `RequestSeamlessStart` → `SwapSceneAndRelease` или абортивный `Release`. |
 | Главное меню → «Сетевая игра» (панель) | `UiPortalTransition.Run` скрывает логотип/кнопки/статус на пике, `MultiplayerMenuPanel.Open()` показывает панель там же. |
 | Возврат из сетевой панели | `MultiplayerMenuPanel.Close()` скрывает панель и поднимает `Closed` на пике → `MainMenu` возвращает chrome и фокус на кнопку. |
 | «Настройки» / «Путеводитель» / «Сходка недели» | `SettingsPanel.Open/Close`, `GuidePanel.Open/Close`, `WeeklyGatheringPanel.Open/Close` сами запускают портальный переход; переключение между панелями объединяется в один пик. |
@@ -64,8 +64,8 @@
 | Лобби → сетевая панель | `LeaveAndClose`: `NetSession.Leave()` сразу, скрытие лобби и `Closed` на пике → `MultiplayerMenuPanel.Open()` (на удержании портала показывается сразу под ним). |
 | Лобби → полёт | `OnNetGameStarted`: UI-пик (`HideForGameStart` + `HideForLobby`) переносится на пик сценного `ChangeSceneAbsorb`, так что лобби всасывается в портал как есть. |
 | Список комнат (`RoomBrowserPanel`) | `Open`/`HideBrowser` с порталом; вход в комнату (`JoinRequested`) выполняется после скрытия списка на пике; повторное «Обновить» — без портала. |
-| 3D-хаб станции → пауза / возврат / выход в меню | `PauseMenuPanel.OpenForStation/Close`; `OnHubCancelled` выполняет `FreeHub` + возврат меню на пике портала (вместе со скрытием паузы). |
-| Хаб → полёт (`OnHubBoardShip`) | Существующий `ChangeSceneAbsorb` (сцена). |
+| 3D-хаб станции → пауза / возврат / выход в меню | `PauseMenuPanel.OpenForStation/Close`; в доковом хабе `SystemFlightView` держит паузу и `LeaveToMenu`, без смены панелей меню. |
+| Хаб → полёт (`OnHubBoardShip`) | В доке `StationHubView` создаётся с `boardingCutscene: false`: `CloseDockedHubCore(fadeToFlight: false)` возвращает в кабину той же сцены без карточки, кат-сцены и шторки. |
 
 ### 2.2. Пауза (`PauseMenuPanel.cs`)
 

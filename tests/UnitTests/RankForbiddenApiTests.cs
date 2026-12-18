@@ -162,8 +162,16 @@ public sealed class RankForbiddenApiTests
         string hub = File.ReadAllText(Path.Combine(root, "src", "Gameplay", "Station", "StationHubView.cs"));
         Assert.Contains("RanksRequested", hub, StringComparison.Ordinal);
 
+        // Смена начинается бесшовно в доковом хабе полётной сцены: пауза/знаки рангов хаба
+        // обрабатываются SystemFlightView, а главное меню больше не хостит StationHubView.
+        string docked = File.ReadAllText(Path.Combine(root, "src", "Gameplay", "Ship", "SystemFlightView.Station.cs"));
+        Assert.Contains("OnDockedHubRanksRequested", docked, StringComparison.Ordinal);
+        Assert.Contains("RanksRequested", docked, StringComparison.Ordinal);
+        Assert.Contains("OpenRanks", docked, StringComparison.Ordinal);
+
         string menu = File.ReadAllText(Path.Combine(root, "src", "UI", "Menus", "MainMenu.cs"));
-        Assert.Contains("OnHubRanksRequested", menu, StringComparison.Ordinal);
+        Assert.DoesNotContain("StationHubView", menu, StringComparison.Ordinal);
+        Assert.Contains("RequestSeamlessStart", menu, StringComparison.Ordinal);
 
         // Новых сцен нет: панель и хост собираются кодом, бесшовный мир не разделяется экранами.
         foreach (string scene in Directory.GetFiles(root, "*.tscn", SearchOption.AllDirectories))

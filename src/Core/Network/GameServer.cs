@@ -79,6 +79,25 @@ public sealed class GameServer
     /// <summary>Текущий снимок состояния мира.</summary>
     public SimulationSnapshot CurrentSnapshot => _simulation.CaptureSnapshot();
 
+    /// <summary>
+    /// Ставит корабль в док текущей станции для бесшовного старта смены (3D-хаб станции
+    /// открывается поверх того же полёта) и рассылает подключённым игрокам доковый снимок.
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/>, если в системе есть станция и корабль стоит в доке;
+    /// <see langword="false"/>, если станции нет (старт остаётся обычным, в открытом космосе).
+    /// </returns>
+    public bool StartDockedAtStation()
+    {
+        if (!_simulation.StartDockedAtStation())
+        {
+            return false;
+        }
+
+        BroadcastSnapshot();
+        return true;
+    }
+
     /// <summary>Счётчик попыток тарана чёрной дыры на полной скорости (для достижения «Бонус за безумный трюк»).</summary>
     public int BlackHoleRamAttempts => _simulation.BlackHoleRamAttempts;
 

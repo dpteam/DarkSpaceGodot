@@ -32,8 +32,10 @@ namespace DarkSpace.Gameplay.Station;
 /// Интеграция: <c>Begin</c> запускает прогулку; UI-агент подписывается на события
 /// <see cref="MissionTerminalActivated"/>, <see cref="RefuelKioskActivated"/>, <see cref="NpcInteracted"/>,
 /// <see cref="BoardingRequested"/>, <see cref="MediaTerminalActivated"/>, <see cref="InteractableActivated"/>
-/// и вызывает <see cref="SetInputBlocked"/>, пока открыта модальная панель. Посадка на корабль запускает
-/// короткую сцену старта внутри хаба и затем вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели
+/// и вызывает <see cref="SetInputBlocked"/>, пока открыта модальная панель. Посадка на корабль вызывает
+/// <c>onBoardShip</c>: в доковом хабе (<see cref="BoardingCutsceneEnabled"/> = <see langword="false"/>)
+/// сразу, без кат-сцены, — игрок возвращается в кабину той же сцены (бесшовный мир, AGENT.md §3.2);
+/// в автономной сцене — после короткой сцены старта. <c>Esc</c> без модальной панели
 /// поднимает <see cref="PauseRequested"/> (если есть подписчик — пауза интегратора), иначе вызывает
 /// <see cref="Cancel"/>.
 /// </para>
@@ -276,7 +278,7 @@ public partial class StationHubView : Node3D
     /// <summary>Идёт ли сейчас сцена старта корабля (после посадки в шлюз).</summary>
     public bool IsLaunching => _phase == HubPhase.Launch;
 
-    /// <summary>Открыт ли «Путеводитель» внутри хаба (панель H, отдельно от паузы интегратора).</summary>
+/// <summary>Открыт ли «Путеводитель» внутри хаба (панель H, отдельно от паузы интегратора).</summary>
     public bool IsGuideOpen => _guideOpen;
 
     /// <summary>
@@ -284,6 +286,14 @@ public partial class StationHubView : Node3D
     /// Хост сравнивает значения, чтобы сбрасывать простой и возвращать фоновым карточкам полный вид.
     /// </summary>
     public long ActivitySequence => _activitySequence;
+
+    /// <summary>
+    /// Проигрывать ли кат-сцену старта (карточка «БОРТ … · СМЕНА НАЧАЛАСЬ» и подсказка «пропустить»)
+    /// после посадки на корабль. По умолчанию <see langword="true"/> — для автономной сцены хаба
+    /// и «Пролога»; доковый хаб в полёте выключает её (<see langword="false"/>), потому что посадка
+    /// там сразу возвращает игрока в кабину в той же сцене (AGENT.md §3.2).
+    /// </summary>
+    public bool BoardingCutsceneEnabled { get; private set; } = true;
 
     /// <summary>Полное время с начала прогулки, секунды (останавливается по завершении/отмене).</summary>
     public float Elapsed => _elapsed;
@@ -459,6 +469,11 @@ public partial class StationHubView : Node3D
     /// Сид планеты-хозяина из реальной модели системы (для вида планеты за окном, совпадающего с полётом).
     /// Если не задан, хаб сам вычисляет его по <paramref name="worldSeed"/> и <paramref name="systemIndex"/>.
     /// </param>
+    /// <param name="boardingCutscene">
+    /// Проигрывать ли кат-сцену старта корабля (карточка рейса + «пропустить») после посадки:
+    /// <see langword="true"/> — автономная сцена/«Пролог»; <see langword="false"/> — доковый хаб
+    /// в полёте, где посадка сразу возвращает в кабину в той же сцене без карточки и шторки.
+    /// </param>
     public void Begin(
         ulong worldSeed,
         string stationName,
@@ -467,7 +482,8 @@ public partial class StationHubView : Node3D
         Action? onBoardShip = null,
         Action? onCancel = null,
         int systemIndex = 0,
-        ulong? hostPlanetSeed = null)
+        ulong? hostPlanetSeed = null,
+        bool boardingCutscene = true)
     {
         EnsureBuilt();
 
@@ -478,6 +494,7 @@ public partial class StationHubView : Node3D
         _crewCount = Mathf.Clamp(crewCount, 1, MaxCrewCount);
         _onBoardShip = onBoardShip;
         _onCancel = onCancel;
+        BoardingCutsceneEnabled = boardingCutscene;
         _fanSystemIndex = Mathf.Max(0, systemIndex);
         _hostPlanetSeed = hostPlanetSeed ?? ResolveHostPlanetSeed(worldSeed, _fanSystemIndex);
         _elapsed = 0.0f;
@@ -723,10 +740,20 @@ public partial class StationHubView : Node3D
     /// Запускает сцену старта корабля «Утренняя Звезда» (отход от станции, ~4.5 с) и по её завершении
     /// вызывает <c>onBoardShip</c>. Событие <see cref="BoardingRequested"/> при этом не поднимается.
     /// </summary>
+    /// <remarks>
+    /// Если <see cref="BoardingCutsceneEnabled"/> = <see langword="false"/> (доковый хаб в полёте),
+    /// кат-сцена не показывается: посадка сразу завершает хаб и возвращает в кабину той же сцены.
+    /// </remarks>
     public void PlayLaunchSequence()
     {
         if (!IsPlaying || _phase != HubPhase.Roam)
         {
+            return;
+        }
+
+        if (!BoardingCutsceneEnabled)
+        {
+            CompleteBoard();
             return;
         }
 
@@ -788,7 +815,12 @@ public partial class StationHubView : Node3D
             BoardingRequested?.Invoke();
         }
 
-        PlayLaunchSequence();
+        // Подписчик мог уже завершить хаб по BoardingRequested (доковый хаб сразу возвращает
+        // в кабину): тогда кат-сцену старта не запускаем.
+        if (IsPlaying && _phase == HubPhase.Roam)
+        {
+            PlayLaunchSequence();
+        }
     }
 
     /// <summary>Телепортирует игрока в именованную точку станции (например, «start», «mission», «chapel», «bar», «crew», «gate», «save_altar», «save_terminal», «save_bunk»).</summary>
@@ -1464,7 +1496,7 @@ public partial class StationHubView : Node3D
         Action? callback = _onBoardShip;
         _onBoardShip = null;
         _onCancel = null;
-        Log.Info("StationHub", $"Посадка завершена (борт {_registryCode}); переход к полёту.");
+        Log.Info("StationHub", $"Посадка завершена (борт {_registryCode}); возврат в кабину в той же сцене.");
 
         EmitSignal(SignalName.Finished);
         callback?.Invoke();
