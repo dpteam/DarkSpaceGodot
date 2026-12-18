@@ -104,4 +104,78 @@ public sealed class WorldComputerTests
         Assert.Equal(0, simulation.CaptureSnapshot().Computer.JumpCharge);
         Assert.False(simulation.CaptureSnapshot().Computer.ChargeEnabled);
     }
+
+    [Fact]
+    public void ComputerKeyCommands_TypeInTerminal_DeterministicallyAndChangeDigest()
+    {
+        var script = new System.Collections.Generic.List<ReplayCommand>
+        {
+            new(0, new ComputerStopCommand(1, 1)),
+        };
+        long sequence = 2;
+        foreach (char symbol in "DIR")
+        {
+            script.Add(new ReplayCommand(1, new ComputerKeyCommand(1, sequence++, symbol)));
+        }
+
+        script.Add(new ReplayCommand(1, new ComputerKeyCommand(1, sequence++, Archi16Keys.Enter)));
+        script.Add(new ReplayCommand(2, new ComputerKeyCommand(1, sequence++, Archi16Keys.Help)));
+        script.Add(new ReplayCommand(3, new ComputerKeyCommand(1, sequence++, Archi16Keys.PageUp)));
+
+        ReplayCommand[] commands = script.ToArray();
+        ReplayResult first = SimulationReplay.Run(Seed, Dt, 20, commands);
+        ReplayResult second = SimulationReplay.Run(Seed, Dt, 20, commands);
+        ReplayResult stopOnly = SimulationReplay.Run(Seed, Dt, 20, new ReplayCommand[]
+        {
+            new(0, new ComputerStopCommand(1, 1)),
+        });
+
+        Assert.Equal(first.SnapshotHash, second.SnapshotHash);
+        Assert.NotEqual(stopOnly.SnapshotHash, first.SnapshotHash);
+        Assert.True(first.Snapshot.Computer.Halted);
+        Assert.Equal(WorldSimulation.DefaultComputerProgramId, first.Snapshot.Computer.LoadedProgramId);
+        string screen = string.Join("\n", first.Snapshot.Computer.ScreenLines);
+
+        // Ввод ушёл в терминал: строка статуса, эхо/справка и удержанная страница после PageUp.
+        Assert.Contains("ARCH-16", screen);
+        Assert.Contains("TERM", screen);
+        Assert.Contains("PG", screen);
+        Assert.Equal(Archi16Machine.ScreenColumns, first.Snapshot.Computer.ScreenLines[Archi16Terminal.StatusRow].Length);
+        Assert.NotEqual(
+            stopOnly.Snapshot.Computer.ScreenLines[Archi16Terminal.StatusRow],
+            first.Snapshot.Computer.ScreenLines[Archi16Terminal.StatusRow]);
+    }
+
+    [Fact]
+    public void LiveSimulation_StopThenTypeHelp_ShowsShellOnScreen()
+    {
+        var simulation = new WorldSimulation(Seed);
+        simulation.Enqueue(new ComputerStopCommand(1, 1));
+        simulation.Advance(Dt);
+
+        long sequence = 2;
+        foreach (char symbol in "HELP")
+        {
+            simulation.Enqueue(new ComputerKeyCommand(1, sequence++, symbol));
+        }
+
+        simulation.Enqueue(new ComputerKeyCommand(1, sequence++, Archi16Keys.Enter));
+        simulation.Advance(Dt);
+        simulation.Enqueue(new ComputerKeyCommand(1, sequence++, Archi16Keys.PageDown));
+        simulation.Advance(Dt);
+
+        Archi16Snapshot snapshot = simulation.CaptureSnapshot().Computer;
+        string screen = string.Join("\n", snapshot.ScreenLines);
+        Assert.Equal(Archi16TerminalMode.Shell, simulation.Computer.Terminal.Mode);
+        Assert.StartsWith(Archi16Terminal.Prompt, snapshot.ScreenLines[Archi16Terminal.PromptRow]);
+        Assert.Contains("ARCH-16", screen);
+        Assert.False(snapshot.Faulted);
+
+        // Ввод неизвестной команды поднимает звуковой хук ошибки, но не ломает мир.
+        simulation.Enqueue(new ComputerKeyCommand(1, sequence++, 'Z'));
+        simulation.Enqueue(new ComputerKeyCommand(1, sequence++, Archi16Keys.Enter));
+        simulation.Advance(Dt);
+        Assert.Equal(Archi16SoundCue.Error, simulation.Computer.Terminal.LastSound);
+        Assert.False(simulation.CaptureSnapshot().Computer.Faulted);
+    }
 }

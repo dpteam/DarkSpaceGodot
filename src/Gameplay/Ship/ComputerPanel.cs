@@ -28,7 +28,7 @@ public partial class ComputerPanel : Control
     /// </summary>
     public SimulationSnapshot? Snapshot { get; set; }
 
-    /// <summary>Выбранный слот прошивки на геймпаде (0..3): LB/RB или D-pad ←/→, A — загрузить.</summary>
+    /// <summary>Выбранный слот прошивки (0..<c>Archi16Programs.Count</c> - 1): LB/RB или D-pad ←/→, A — загрузить.</summary>
     public int SelectedProgram { get; set; }
 
     private const float BackdropAlpha = 0.72f;
@@ -49,6 +49,7 @@ public partial class ComputerPanel : Control
     private const float SubtitleBaseline = 57f;
     private const float StatusBaseline = 420f;
     private const float ControlsBaseline = 446f;
+    private const float TerminalBaseline = 470f;
     private const int TitleFontSize = 15;
     private const int SubtitleFontSize = 13;
     private const int StatusFontSize = 12;
@@ -58,8 +59,9 @@ public partial class ComputerPanel : Control
     private const int HaltedPaletteIndex = 14;
 
     private const string TitleText = "БОРТОВОЙ ПК „АРХИТЕКТОР-16“";
-    private const string SubtitleText = "Intel 4004 inside (шутка) · 2300 транзисторов · 740 кГц";
+    private const string SubtitleText = "Intel 4004 inside (шутка) · 2300 транзисторов · 740 кГц · PS/1";
     private const string ControlsText = "1-4 — прошивка · R — пуск · S — стоп · C/Esc — выход";
+    private const string TerminalHintText = "T — консоль · B — загрузка · H — help · PgUp/PgDn — страницы · Enter — команда";
     private const string NoProgramText = "не загружена";
 
     private static readonly Color BackdropColor = new(0f, 0f, 0f, BackdropAlpha);
@@ -239,6 +241,14 @@ public partial class ComputerPanel : Control
             font,
             new Vector2(left, ControlsBaseline),
             Controls.ComputerHint(SelectedProgram),
+            HorizontalAlignment.Left,
+            BezelWidth,
+            ControlsFontSize,
+            PsxMenuTheme.TextDim);
+        DrawString(
+            font,
+            new Vector2(left, TerminalBaseline),
+            TerminalHintText,
             HorizontalAlignment.Left,
             BezelWidth,
             ControlsFontSize,

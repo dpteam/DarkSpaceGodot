@@ -1512,6 +1512,10 @@ public sealed partial class WorldSimulation
                 _computer.Stop();
                 break;
 
+            case ComputerKeyCommand computerKey:
+                _computer.HandleTerminalKey(computerKey.Key);
+                break;
+
             case SetSupercruiseCommand supercruise:
                 ApplySupercruise(supercruise);
                 break;

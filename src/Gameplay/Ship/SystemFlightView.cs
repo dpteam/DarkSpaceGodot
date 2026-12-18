@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Computers;
 using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Emotes;
@@ -2708,6 +2709,11 @@ public partial class SystemFlightView : Node3D
             return;
         }
 
+        if (HandleComputerRawInput(@event))
+        {
+            return;
+        }
+
         if (AnyModalOpen() || _summaryOpen || _dockedHubOpen || _netDisconnected || _pauseOpen || _photoOpen
             || Controls.Current != InputContext.Flight || !Controls.AppFocused)
         {
@@ -3398,6 +3404,7 @@ public partial class SystemFlightView : Node3D
     {
         ReleaseFlightControls();
         _computerOpen = true;
+        _computerTyping = false;
         _computerPanel.SelectedProgram = 0;
         _computerPanel.Snapshot = latest;
         _computerPanel.Visible = true;
@@ -3414,6 +3421,7 @@ public partial class SystemFlightView : Node3D
         }
 
         _computerOpen = false;
+        _computerTyping = false;
         _computerPanel.Visible = false;
         Controls.Pop(InputContext.FlightModal);
         AudioDirector.PlayUi(UiCue.PanelClose);
@@ -3424,19 +3432,33 @@ public partial class SystemFlightView : Node3D
         if (Controls.PressedOnce(InputAction.FlightComputer) || Controls.PressedOnce(InputAction.UiBack)
             || Controls.PressedOnce(InputAction.UiPause))
         {
+            if (_computerTyping)
+            {
+                // Первый Esc выходит из строки ввода, второй — закрывает панель.
+                _computerTyping = false;
+                return;
+            }
+
             CloseComputerPanel();
+            return;
+        }
+
+        if (_computerTyping)
+        {
+            // Печатные клавиши уже ушли в терминал; горячие клавиши панели не перехватываем.
             return;
         }
 
         if (Controls.RepeatPressed(InputAction.UiLeft) || Controls.PressedOnce(InputAction.UiTabPrev))
         {
-            _computerPanel.SelectedProgram = (_computerPanel.SelectedProgram + 3) % 4;
+            _computerPanel.SelectedProgram =
+                (_computerPanel.SelectedProgram + Archi16Programs.Count - 1) % Archi16Programs.Count;
             return;
         }
 
         if (Controls.RepeatPressed(InputAction.UiRight) || Controls.PressedOnce(InputAction.UiTabNext))
         {
-            _computerPanel.SelectedProgram = (_computerPanel.SelectedProgram + 1) % 4;
+            _computerPanel.SelectedProgram = (_computerPanel.SelectedProgram + 1) % Archi16Programs.Count;
             return;
         }
 
@@ -3482,7 +3504,7 @@ public partial class SystemFlightView : Node3D
 
     private void LoadComputerProgram(int index)
     {
-        _computerPanel.SelectedProgram = Math.Clamp(index, 0, 3);
+        _computerPanel.SelectedProgram = Math.Clamp(index, 0, Archi16Programs.Count - 1);
         SendCommand(new ComputerLoadCommand(1, _commandSequence++, _computerPanel.SelectedProgram));
     }
 

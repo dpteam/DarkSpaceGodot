@@ -670,13 +670,26 @@ public sealed class Archi16Tests
     [Fact]
     public void BuiltIn_Registry_ExposesNamesAndIds()
     {
-        Assert.Equal(3, Archi16Programs.Count);
+        Assert.Equal(6, Archi16Programs.Count);
         Assert.Equal(Archi16Programs.Count, Archi16Programs.Names.Count);
+        Assert.Equal(Archi16Programs.Count, Archi16Programs.TeletextNames.Count);
         Assert.Equal("ПРП-1 Заряд", Archi16Programs.Names[0]);
         Assert.Equal("Тест экрана", Archi16Programs.Names[1]);
         Assert.Equal("Сторож", Archi16Programs.Names[2]);
+        Assert.Equal("Диагностика", Archi16Programs.Names[3]);
+        Assert.Equal("Секундомер", Archi16Programs.Names[4]);
+        Assert.Equal("Осциллограф", Archi16Programs.Names[5]);
         Assert.Equal("Сторож", Archi16Programs.GetName(2));
+        Assert.Equal("DIAG-16", Archi16Programs.GetAsciiName(3));
+        Assert.Equal("TIMER-16", Archi16Programs.GetAsciiName(4));
+        Assert.Equal("SCOPE-16", Archi16Programs.GetAsciiName(5));
+        Assert.All(Archi16Programs.TeletextNames, name =>
+        {
+            Assert.All(name, symbol => Assert.InRange(symbol, (char)32, (char)126));
+        });
         Assert.Equal(string.Empty, Archi16Programs.GetName(42));
+        Assert.Equal(string.Empty, Archi16Programs.GetAsciiName(-1));
+        Assert.Equal(string.Empty, Archi16Programs.GetAsciiName(42));
         Assert.True(Archi16Programs.TryGet(0, out Archi16Program program));
         Assert.Equal("ПРП-1 Заряд", program.Name);
         Assert.False(Archi16Programs.TryGet(42, out _));
