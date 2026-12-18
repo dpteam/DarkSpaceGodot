@@ -169,6 +169,18 @@ public sealed class NavigationSavePlan
     /// <summary>Sandbox-контракт.</summary>
     public string SandboxCommand { get; set; } = string.Empty;
 
+    /// <summary>Вид креативного прибытия.</summary>
+    public CreativeTransitionKind TransitionKind { get; set; }
+
+    /// <summary>Индекс галактики прибытия или −1.</summary>
+    public int ArrivalGalaxyIndex { get; set; } = -1;
+
+    /// <summary>Индекс системы прибытия или −1.</summary>
+    public int ArrivalSystemIndex { get; set; } = -1;
+
+    /// <summary>Имя системы прибытия.</summary>
+    public string ArrivalSystemName { get; set; } = string.Empty;
+
     /// <summary>Точки маршрута.</summary>
     public List<string> WaypointIds { get; set; } = new();
 }
@@ -377,6 +389,39 @@ public sealed class NavigationSaveState
         plan.SandboxCommand ??= string.Empty;
         plan.FromNodeId ??= string.Empty;
         plan.WaypointIds ??= new List<string>();
+        if (!Enum.IsDefined(typeof(CreativeTransitionKind), plan.TransitionKind))
+        {
+            plan.TransitionKind = CreativeTransitionKind.None;
+            fields = true;
+        }
+
+        if (plan.ArrivalGalaxyIndex < 0 || plan.ArrivalGalaxyIndex >= UniverseMapConfig.GalaxyCount)
+        {
+            if (plan.ArrivalGalaxyIndex != -1)
+            {
+                fields = true;
+            }
+
+            plan.ArrivalGalaxyIndex = -1;
+        }
+
+        if (plan.ArrivalSystemIndex < -1)
+        {
+            plan.ArrivalSystemIndex = -1;
+            fields = true;
+        }
+
+        plan.ArrivalSystemName ??= string.Empty;
+        if (plan.ArrivalGalaxyIndex < 0 || plan.ArrivalSystemIndex < 0)
+        {
+            if (plan.ArrivalSystemIndex != -1 || plan.ArrivalSystemName.Length > 0)
+            {
+                fields = true;
+            }
+
+            plan.ArrivalSystemIndex = -1;
+            plan.ArrivalSystemName = string.Empty;
+        }
 
         var steps = new List<NavigationSaveStep>();
         int droppedSteps = 0;
@@ -565,6 +610,10 @@ public sealed partial class NavigationSession
                 IsInstant = plan.IsInstant,
                 AnchorKey = plan.AnchorKey,
                 SandboxCommand = plan.SandboxCommand,
+                TransitionKind = plan.TransitionKind,
+                ArrivalGalaxyIndex = plan.ArrivalGalaxyIndex,
+                ArrivalSystemIndex = plan.ArrivalSystemIndex,
+                ArrivalSystemName = plan.ArrivalSystemName,
                 WaypointIds = new List<string>(plan.WaypointIds ?? Array.Empty<string>()),
             },
             Steps = steps,
@@ -621,6 +670,10 @@ public sealed partial class NavigationSession
             IsInstant = p.IsInstant,
             AnchorKey = p.AnchorKey,
             SandboxCommand = p.SandboxCommand,
+            TransitionKind = p.TransitionKind,
+            ArrivalGalaxyIndex = p.ArrivalGalaxyIndex,
+            ArrivalSystemIndex = p.ArrivalSystemIndex,
+            ArrivalSystemName = p.ArrivalSystemName,
         };
         var intent = new NavigationIntent
         {

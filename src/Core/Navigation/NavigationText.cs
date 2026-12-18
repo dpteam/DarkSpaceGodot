@@ -100,8 +100,12 @@ public static class NavigationText
 
         if (plan.IsCreative)
         {
+            string arrival = plan.HasArrivalSystem
+                ? " · прибытие " + plan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)
+                    + ":" + plan.ArrivalSystemIndex.ToString(CultureInfo.InvariantCulture)
+                : string.Empty;
             return "КРЕАТИВ: бесплатно и мгновенно · " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture)
-                + " шаг. · " + (plan.IsInstant ? "мгновенный переход" : "свободный маршрут");
+                + " шаг. · " + (plan.IsInstant ? "мгновенный переход" : "свободный маршрут") + arrival;
         }
 
         return (plan.JumpCount > 0 ? "прыжков " + plan.JumpCount.ToString(CultureInfo.InvariantCulture) + " · " : string.Empty)

@@ -118,6 +118,9 @@ public sealed record MapTravelOrder
 
     /// <summary>Сгенерированный узел Аттрактора (если есть) для точной оценки риска/ETA.</summary>
     public AttractorNode? AttractorNode { get; init; }
+
+    /// <summary>Мировой сид для креативного прибытия (порт-системы Аттракторов/координат).</summary>
+    public ulong WorldSeed { get; init; }
 }
 
 /// <summary>Готовый план полёта к цели: шаги, суммарные топливо/ETA/риск и причина отказа.</summary>
@@ -179,6 +182,21 @@ public sealed record TravelPlan
 
     /// <summary>Контракт sandbox-команды для мгновенного перехода (или пустая строка).</summary>
     public string SandboxCommand { get; init; } = string.Empty;
+
+    /// <summary>Вид креативного прибытия (<see cref="CreativeTransitionKind.None"/> для обычных планов).</summary>
+    public CreativeTransitionKind TransitionKind { get; init; } = CreativeTransitionKind.None;
+
+    /// <summary>Индекс галактики прибытия (креатив) или −1.</summary>
+    public int ArrivalGalaxyIndex { get; init; } = -1;
+
+    /// <summary>Индекс системы прибытия (креатив) или −1.</summary>
+    public int ArrivalSystemIndex { get; init; } = -1;
+
+    /// <summary>Имя системы прибытия (креатив) или пустая строка.</summary>
+    public string ArrivalSystemName { get; init; } = string.Empty;
+
+    /// <summary>Есть ли конкретная система прибытия (креативный переход на месте).</summary>
+    public bool HasArrivalSystem => ArrivalGalaxyIndex >= 0 && ArrivalSystemIndex >= 0;
 
     /// <summary>Отказ (план невыполним).</summary>
     public bool IsDenied => !IsFeasible;

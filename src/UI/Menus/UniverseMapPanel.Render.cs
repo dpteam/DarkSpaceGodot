@@ -1210,6 +1210,16 @@ public partial class UniverseMapPanel
             y += LineStep;
         }
 
+        if (plan.IsFeasible && plan.IsCreative && plan.HasArrivalSystem && y <= bottom)
+        {
+            string arrival = "прибытие: " + plan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)
+                + ":" + plan.ArrivalSystemIndex.ToString(CultureInfo.InvariantCulture)
+                + (string.IsNullOrWhiteSpace(plan.ArrivalSystemName) ? string.Empty : " «" + plan.ArrivalSystemName + "»")
+                + " · " + CreativeTransitionKindText(plan.TransitionKind);
+            DrawString(font, new Vector2(x, y), FitText(font, arrival, InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
+            y += LineStep;
+        }
+
         if (_creativeMode && y <= bottom)
         {
             DrawString(font, new Vector2(x, y), FitText(font, "КРЕАТИВ: бесплатно и мгновенно", InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);

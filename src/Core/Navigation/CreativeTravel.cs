@@ -15,6 +15,10 @@ namespace DarkSpace.Core.Navigation;
 /// <param name="RequiresSandbox">Требуется sandbox-состояние/команда хоста.</param>
 /// <param name="SandboxCommand">Текст sandbox-команды/контракта для UI и документации.</param>
 /// <param name="Message">Готовая строка-подсказка.</param>
+/// <param name="TransitionKind">Вид прибытия (система/порт галактики/порт Аттрактора/координаты).</param>
+/// <param name="ArrivalGalaxyIndex">Индекс галактики прибытия или −1.</param>
+/// <param name="ArrivalSystemIndex">Индекс системы прибытия или −1.</param>
+/// <param name="ArrivalSystemName">Имя системы прибытия или пустая строка.</param>
 public sealed record CreativeTravelTransition(
     string TargetId,
     NavigationTargetKind TargetKind,
@@ -22,21 +26,26 @@ public sealed record CreativeTravelTransition(
     bool IsInstant,
     bool RequiresSandbox,
     string SandboxCommand,
-    string Message);
+    string Message,
+    CreativeTransitionKind TransitionKind = CreativeTransitionKind.None,
+    int ArrivalGalaxyIndex = -1,
+    int ArrivalSystemIndex = -1,
+    string ArrivalSystemName = "");
 
 /// <summary>
-/// Креативный план полёта: бесплатный, мгновенный, игнорирует топливо/технологии/дальность.
-/// Не мутирует мир: мгновенный переход описывается контрактом песочницы
-/// (<see cref="SandboxCommandName"/>) и якорем бесшовного мира; применяет его хост/песочница
-/// через существующие sandbox-команды/состояние (без новых сцен, загрузок и телепортов-сцен).
+/// Креативный план полёта: бесплатный, мгновенный, игнорирует топливо/технологии/дальность/допуск
+/// Архитектора. Не мутирует мир: переход описывается контрактом песочницы
+/// (<see cref="SandboxCommandName"/>) и конкретной системой прибытия
+/// (<see cref="CreativeTransitionPlanner"/>); применяет его хост/песочница через существующие
+/// sandbox-команды/состояние (без новых сцен, загрузок и телепортов-сцен).
 /// </summary>
 public static class CreativeTravel
 {
     /// <summary>Имя sandbox-контракта мгновенного перехода.</summary>
     public const string SandboxCommandName = "sandbox.teleport";
 
-    /// <summary>Строит креативный план полёта (всегда бесплатный и без проверки топлива/технологий).</summary>
-    /// <param name="map">Карта мироздания (для проверки узла; может быть <see langword="null"/> для целей без карты).</param>
+    /// <summary>Строит креативный план полёта (всегда бесплатный и без проверки топлива/технологий/гейтов).</summary>
+    /// <param name="map">Карта мироздания (даёт мировой сид; может быть <see langword="null"/>).</param>
     /// <param name="order">Заказ на полёт.</param>
     /// <returns>Креативный план.</returns>
     /// <exception cref="ArgumentNullException">Если <paramref name="order"/> равен <see langword="null"/>.</exception>
@@ -49,34 +58,39 @@ public static class CreativeTravel
             return TravelPlanner.Deny(target, string.Empty, NavigationDenialReason.NoTarget, "цель не выбрана", true);
         }
 
-        if (!target.IsKnown || target.Kind == NavigationTargetKind.NegativeIndex)
+        ulong worldSeed = map?.WorldSeed ?? order.WorldSeed;
+        CreativeTransition transition = CreativeTransitionPlanner.Plan(
+            worldSeed,
+            target,
+            order.GalaxyIndex,
+            order.SystemIndex);
+        if (!transition.IsSupported)
         {
-            return TravelPlanner.Deny(target, string.Empty, NavigationDenialReason.UnknownTarget, "цель неизвестна", true);
+            return TravelPlanner.Deny(
+                target,
+                ResolveShipNodeId(map, order) ?? string.Empty,
+                NavigationDenialReason.UnknownTarget,
+                transition.Detail,
+                true);
         }
 
+        // Та же система для системы/узла — не переход: подсказка «выберите цель в системе» (как раньше).
         if (target.Kind is NavigationTargetKind.MapNode or NavigationTargetKind.System
-            or NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station)
+            && target.GalaxyIndex >= 0 && target.SystemIndex >= 0
+            && target.GalaxyIndex == order.GalaxyIndex && target.SystemIndex == order.SystemIndex)
         {
-            string? fromId = ResolveShipNodeId(map, order);
-            if (map is not null && !target.TryResolveMapNodeId(map, out string? targetNodeId))
-            {
-                return TravelPlanner.Deny(target, fromId ?? string.Empty, NavigationDenialReason.UnknownTarget,
-                    "узел цели не найден на карте мироздания", true);
-            }
-
-            if (fromId is not null && target.TryResolveMapNodeId(map!, out string? resolved)
-                && string.Equals(fromId, resolved, StringComparison.Ordinal)
-                && target.Kind is NavigationTargetKind.MapNode or NavigationTargetKind.System)
-            {
-                return TravelPlanner.Deny(target, fromId, NavigationDenialReason.SameLocation,
-                    "цель совпадает с текущим узлом: «" + target.Name + "»", true);
-            }
+            return TravelPlanner.Deny(
+                target,
+                ResolveShipNodeId(map, order) ?? string.Empty,
+                NavigationDenialReason.SameLocation,
+                "цель совпадает с текущим узлом: «" + target.Name + "»",
+                true);
         }
 
+        bool local = transition.Kind == CreativeTransitionKind.Local;
         string anchor = target.StableKey();
         string command = BuildSandboxCommand(target);
-        bool local = target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station
-            || (order.GalaxyIndex >= 0 && target.GalaxyIndex == order.GalaxyIndex && target.SystemIndex == order.SystemIndex);
+        string arrival = transition.ArrivalText;
         double distance = target.HasCoordinates
             ? VectorDistance(order.ShipPositionLy, target.CoordinatesLy)
             : 0.0;
@@ -93,14 +107,16 @@ public static class CreativeTravel
         }
         else
         {
-            steps.Add(new TravelStep(0, TravelStepKind.CreativeJump, "Креатив-прыжок к цели «" + target.Name + "»",
-                "без топлива, технологии и риска · " + command,
+            steps.Add(new TravelStep(0, TravelStepKind.CreativeJump, "Креатив-переход к цели «" + target.Name + "»",
+                "без топлива, технологии, дальности и гейтов · " + command + " · прибытие " + arrival
+                + " (" + transition.Detail + ")",
                 ResolveShipNodeId(map, order) ?? string.Empty, target.Id, distance, 0.0, 0.0, 0.0,
-                "КРЕАТИВ: бесплатный прыжок к цели", true, 1));
+                "КРЕАТИВ: бесплатный переход к цели", true, 1));
             steps.Add(new TravelStep(1, TravelStepKind.CreativeInstant, "Мгновенный переход по якорю",
-                "контракт " + SandboxCommandName + " · якорь " + anchor + " · без новых сцен",
+                "контракт " + SandboxCommandName + " · якорь " + anchor + " · без новых сцен · прибытие "
+                + arrival,
                 target.Id, target.Id, 0.0, 0.0, 0.0, 0.0,
-                "КРЕАТИВ: мгновенный переход (sandbox-команда/состояние)", true, 0));
+                "КРЕАТИВ: смена системы на месте (sandbox-команда/состояние)", true, 0));
         }
 
         return new TravelPlan
@@ -109,7 +125,8 @@ public static class CreativeTravel
             FromNodeId = ResolveShipNodeId(map, order) ?? string.Empty,
             IsFeasible = true,
             DenialReason = NavigationDenialReason.None,
-            Message = "КРЕАТИВ: к цели «" + target.Name + "» · бесплатно и мгновенно · " + SandboxCommandName,
+            Message = "КРЕАТИВ: к цели «" + target.Name + "» · бесплатно и мгновенно · " + SandboxCommandName
+                + " · прибытие " + arrival,
             DenialHint = string.Empty,
             Steps = steps,
             WaypointIds = Array.Empty<string>(),
@@ -123,6 +140,10 @@ public static class CreativeTravel
             IsInstant = true,
             AnchorKey = anchor,
             SandboxCommand = command,
+            TransitionKind = transition.Kind,
+            ArrivalGalaxyIndex = transition.GalaxyIndex,
+            ArrivalSystemIndex = transition.SystemIndex,
+            ArrivalSystemName = transition.SystemName,
         };
     }
 
@@ -135,6 +156,12 @@ public static class CreativeTravel
         ArgumentNullException.ThrowIfNull(order);
         NavigationTarget target = order.Target ?? NavigationTarget.None;
         string command = BuildSandboxCommand(target);
+        CreativeTransition transition = CreativeTransitionPlanner.Plan(
+            order.WorldSeed,
+            target,
+            order.GalaxyIndex,
+            order.SystemIndex);
+        string arrival = transition.IsSupported ? " · прибытие " + transition.ArrivalText : string.Empty;
         return new CreativeTravelTransition(
             target.Id,
             target.Kind,
@@ -143,7 +170,12 @@ public static class CreativeTravel
             true,
             command,
             "КРЕАТИВ · " + target.Name + " · " + SandboxCommandName + ": " + command
-                + " · мгновенный переход по якорю «" + target.StableKey() + "» (без новых сцен/загрузок)");
+                + " · мгновенный переход по якорю «" + target.StableKey() + "» (без новых сцен/загрузок)"
+                + arrival,
+            transition.Kind,
+            transition.GalaxyIndex,
+            transition.SystemIndex,
+            transition.SystemName);
     }
 
     /// <summary>Строит текст sandbox-команды/контракта для цели.</summary>
