@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **7727 unit + 50 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **7746 unit + 50 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -82,6 +82,29 @@ changelog ниже сохраняются как история и не счит
 - **Ограничения:** проверки файлов шейдеров включаются, когда волна шейдеров влита (сейчас
   каталог `assets/shaders/materials` пуст); имена id в тестах — единая точка, при переименовании
   синхронно правятся доки и каталог. Golden `darkspace-snapshot-v9` (`7dcd9848…`) не тронут.
+#### Пресеты Serious-стиля для материалов 3D-хаба (shader-preset-hub) — 2026-12-18
+
+- **Карта пресетов в ядре:** `src/Core/Station/HubMaterialThemeMap.cs` — чистые `HubSurfaceKind`
+  (переборка, стена/панель, пол, CRT-контент, свечение CRT, неон, голограмма, стекло, невидимый якорь),
+  `HubSurfacePreset` (Base/Add/Color/Translucent/Detail/MultiLayer/Invisible) и `HubSurfaceRecipe`
+  с флагами (full bright, двусторонность, аддитив/альфа, запись глубины, слой детализации, отражения,
+  overbright, тайлинг). Таблица без Godot — её и проверяют unit-тесты.
+- **Тема материалов хаба:** `src/Gameplay/Station/HubMaterialTheme.cs` — берёт общий шейдер пресета из
+  `res://assets/shaders/materials/` через `MaterialPresets` (если файла ещё нет — прозрачный fallback
+  на `StandardMaterial3D` с теми же флагами), кэширует материалы, строит одну процедурную текстуру зерна
+  64×64 (целочисленный хеш с фиксированной солью).
+- **Подключение точечно:** CRT-контент — Color full bright (яркость 1:1), индикатор записи и ореолы — Add;
+  неон/вывески/LED (`Unshaded`) — Color full bright; пол — Detail (вершинные цвета плитки + UV в метрах,
+  тайлинг 1/м); стены и панели отсеков (включая мега-отсеки и зал) — MultiLayer; стекло пробирок — Translucent;
+  глоу-билборды — Add; запасная сфера планеты за окном — Invisible (не рисуется, тень выключена).
+  Палитра и яркость не менялись (overbright = 1.0), новых сцен/загрузок/мешей нет.
+- **LowSpec/Compatibility:** ни один пресет хаба не тянет отражения, блик-слои, screen/depth-текстуры и
+  кубмапы; в LowSpec второй слой стен вырождается в один (−1 сэмпл текстуры), число мешей/материалов и
+  draw call'ов не меняется.
+- **Проверки:** сборка 0/0; **7746 unit** (+19: `HubMaterialThemeMapTests`, `HubMaterialThemeWiringTests`)
+  **+ 50 integration**; golden `darkspace-snapshot-v9` (`7dcd9848…`) не менялся (геймплей не затронут).
+  Headless-смоук хаба (`--headless --quit-after`) в этой сессии не запускался: в окружении нет
+  бинарника Godot 4.7.1 .NET (нет `tools/godot-path.txt` и `DARKSPACE_GODOT`).
 
 #### Раунд бесшовности и UX-багфиксов (wave 5) — 2026-12-18
 
