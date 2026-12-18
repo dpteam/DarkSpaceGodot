@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using DarkSpace.Core.CharacterCreation;
 
 namespace DarkSpace.Core.Data.Save;
 
@@ -51,6 +52,15 @@ public sealed record SaveSlotMetadata(
 {
     /// <summary>Короткое имя слота («СЛОТ 2», «АВТО 4», «БЫСТРЫЙ (F5)»).</summary>
     public string DisplayName => Slot.DisplayName;
+
+    /// <summary>
+    /// Слот записан в креативе/песочнице (<c>SaveGame.StartSetup</c> с включённой песочницей).
+    /// Старые сейвы без блока старта и обычные игры дают <see langword="false"/>.
+    /// </summary>
+    public bool Sandbox { get; init; }
+
+    /// <summary>Короткая подпись режима слота для панели сохранений.</summary>
+    public string ModeLabel => Sandbox ? "креатив" : "обычный";
 
     /// <summary>Можно ли загружать слот (файл есть, не повреждён, есть путь).</summary>
     public bool CanLoad => Exists && !Corrupted;
@@ -116,7 +126,11 @@ public sealed record SaveSlotMetadata(
             meta.Reason ?? string.Empty,
             Exists: true,
             Corrupted: false,
-            Error: null);
+            Error: null)
+        {
+            // Режим читается из блока старта, а не из метаданных: единственный источник истины — сейв.
+            Sandbox = StartSetupPersistence.IsSandbox(save.StartSetup),
+        };
     }
 
     /// <summary>Игровое время в формате «чч:мм:сс».</summary>

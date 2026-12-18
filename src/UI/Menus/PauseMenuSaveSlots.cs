@@ -798,9 +798,11 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
         string stamp = meta.SavedAtUtc == DateTimeOffset.MinValue
             ? string.Empty
             : meta.SavedAtUtc.ToLocalTime().ToString("dd.MM HH:mm", CultureInfo.InvariantCulture);
+        // Режим важен при загрузке: креатив вернётся в песочницу, поэтому он первый и не теряется при обрезке.
+        string mode = meta.Sandbox ? "КРЕАТИВ · " : string.Empty;
         return string.IsNullOrWhiteSpace(where)
-            ? $"{credits} · {shift} · {stamp}"
-            : $"{where} · {credits} · {shift} · {stamp}";
+            ? $"{mode}{credits} · {shift} · {stamp}"
+            : $"{mode}{where} · {credits} · {shift} · {stamp}";
     }
 
     private void DrawPreview(Font font, Rect2 panel)
@@ -854,8 +856,8 @@ public partial class SaveSlotsPanel : Control, IUiHandTarget
             (meta.SnapshotFormat.Length > 0 ? meta.SnapshotFormat : "снимок —") +
             (meta.ShortDigest.Length > 0 ? $" · digest {meta.ShortDigest}" : string.Empty);
         string line4 = meta.Reason.Length > 0
-            ? $"запись: {meta.Reason}"
-            : PreviewText(_mode);
+            ? $"режим: {meta.ModeLabel} · {meta.Reason}"
+            : $"режим: {meta.ModeLabel} · {PreviewText(_mode)}";
 
         DrawString(
             font,

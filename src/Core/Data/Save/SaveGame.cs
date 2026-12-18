@@ -64,6 +64,25 @@ public sealed class SaveGame
     /// </remarks>
     public ShipMarket.ShipMarketSaveState? Shipyard { get; set; }
 
+    /// <summary>
+    /// Настройки старта новой игры (режим креатив/дефолт, профессия, ник) — аддитивный блок.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Хранится JSON <see cref="DarkSpace.Core.CharacterCreation.CharacterCreationJson"/> (schema 1),
+    /// чтобы при загрузке пройти проверку версий и нормализацию настроек, а не собирать DTO сырым
+    /// десериализатором. По этому блоку <c>GameContext.ContinueOffline</c> восстанавливает
+    /// <c>NewGameStartPlan</c>: режим, права песочницы и её изоляцию.
+    /// </para>
+    /// <para>
+    /// Поле необязательное: старые сохранения его не содержат (<see langword="null"/>) и читаются
+    /// как обычная игра без песочницы. Схема <c>SaveGame</c> при этом не меняется (тот же
+    /// <see cref="CurrentVersion"/>), потому что блок появился как nullable-свойство с
+    /// игнорированием <c>null</c> в сериализаторе.
+    /// </para>
+    /// </remarks>
+    public string? StartSetup { get; set; }
+
     /// <summary>Создаёт новое сохранение с настройками по умолчанию.</summary>
     public static SaveGame CreateNew(string playerName, ulong worldSeed) => new()
     {

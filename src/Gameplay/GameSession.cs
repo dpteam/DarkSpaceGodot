@@ -37,13 +37,14 @@ public sealed class GameSession
     public bool HasProgress => _progress is not null;
 
     /// <summary>
-    /// Настройки создания персонажа для новой игры (<see langword="null"/> у «Продолжить» и сети).
+    /// Настройки создания персонажа для старта (<see langword="null"/> у сети и сессий,
+    /// созданных без выбора). У «Продолжить» заполняются из <c>SaveGame.StartSetup</c>.
     /// </summary>
     public NewGameSetup? Setup { get; }
 
     /// <summary>
-    /// План старта новой игры: профессия, режим/песочница, ник и бонусы. Для загруженных
-    /// сохранений и сетевых сессий равен <see langword="null"/>.
+    /// План старта (профессия, режим/песочница, ник и бонусы). У «Продолжить» восстанавливается
+    /// из <c>SaveGame.StartSetup</c>, поэтому креатив снова включает права песочницы и её изоляцию.
     /// </summary>
     public NewGameStartPlan? StartPlan { get; }
 
@@ -101,6 +102,8 @@ public sealed class GameSession
         save.Wanted = PendingWantedJson ?? save.Wanted;
         // Гараж верфи — аддитивный блок: снимок передаёт слой игры, старый блок не затирается пустым.
         save.Shipyard = shipyard ?? save.Shipyard;
+        // Режим старта (креатив/песочница) — аддитивный блок: без него «Продолжить» теряло креатив.
+        save.StartSetup = StartSetupPersistence.Capture(StartPlan) ?? save.StartSetup;
         save.Metadata.Credits = credits;
         patch?.Invoke(save.Metadata);
         return save;

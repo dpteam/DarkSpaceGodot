@@ -62,6 +62,10 @@ public static class SaveMigrations
             save.Shipyard = null;
         }
 
+        // Блок старта (SaveGame.StartSetup) добавлен аддитивно: старый сейв без него читается
+        // как обычная игра. Повреждённый/будущий JSON отбрасывается при восстановлении плана
+        // (StartSetupPersistence.RestorePlan), а не здесь — сейв важнее режима.
+
         save.Expedition?.Validate();
         return save;
     }
