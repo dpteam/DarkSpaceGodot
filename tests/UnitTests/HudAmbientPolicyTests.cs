@@ -36,6 +36,29 @@ public sealed class HudAmbientPolicyTests
         Assert.False(HudAmbientPolicy.ShowEmptyQuestHint(1, 0, hintWindowActive: true));
     }
 
+    [Fact]
+    public void QuestPanel_ReturnsAfterEmptyHintExpiresWhenQuestAppears()
+    {
+        // Регрессия: плашка журнала раньше считала «разрешено» через собственный Visible и,
+        // один раз скрывшись после истечения намёка, больше не показывалась даже с заданием.
+        bool hostAllowed = true;
+
+        Assert.True(HudAmbientPolicy.ShowQuestPanel(hostAllowed, 0, 0, hintWindowActive: true));
+        Assert.False(HudAmbientPolicy.ShowQuestPanel(hostAllowed, 0, 0, hintWindowActive: false));
+
+        // Игрок взял задание: хост по-прежнему разрешает плашку — она обязана вернуться.
+        Assert.True(HudAmbientPolicy.ShowQuestPanel(hostAllowed, 1, 0, hintWindowActive: false));
+        Assert.True(HudAmbientPolicy.ShowQuestPanel(hostAllowed, 0, 1, hintWindowActive: false));
+    }
+
+    [Fact]
+    public void QuestPanel_RespectsHostAndEmptyStates()
+    {
+        Assert.False(HudAmbientPolicy.ShowQuestPanel(hostAllowed: false, 3, 2, hintWindowActive: true));
+        Assert.False(HudAmbientPolicy.ShowQuestPanel(hostAllowed: true, 0, 0, hintWindowActive: false));
+        Assert.True(HudAmbientPolicy.ShowQuestPanel(hostAllowed: true, 2, 1, hintWindowActive: false));
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(-3, false)]

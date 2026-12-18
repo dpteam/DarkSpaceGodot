@@ -100,20 +100,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private const float SubtitleBaselineOffset = 55f;
     private const float SessionBaselineOffset = 71f;
     private const float HeaderLineOffset = 82f;
-    private const float ItemsTopOffset = 94f;
-    private const float ItemHeight = 30f;
-    private const float ItemGap = 4f;
     private const float ItemInsetX = 20f;
     private const float ItemLabelInsetX = 24f;
-    private const float ItemBaselineOffset = 20f;
 
-    /// <summary>Отступ строки описания от низа списка пунктов.</summary>
-    private const float DescriptionGapFromItems = 16f;
-
-    /// <summary>Резерв под линию и текст футера под строкой описания.</summary>
-    private const float FooterReserve = 70f;
-
-    private const float FooterLineFromBottom = 36f;
+    /// <summary>Резерв под строку клавиш футера под линией (высота панели считается в модели).</summary>
     private const float FooterBaselineFromBottom = 16f;
 
     private const float ConfirmBoxTopOffset = 94f;
@@ -985,8 +975,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         }
 
         DrawLine(
-            new Vector2(x + 12f, y + h - FooterLineFromBottom),
-            new Vector2(x + w - 12f, y + h - FooterLineFromBottom),
+            new Vector2(x + 12f, y + h - PauseMenuLayout.FooterLineFromBottom),
+            new Vector2(x + w - 12f, y + h - PauseMenuLayout.FooterLineFromBottom),
             RunUiFormat.DimBorder,
             1f);
         DrawString(
@@ -1142,26 +1132,18 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
 
-    /// <summary>Шаг строки списка: при 10+ пунктах уплотняется, чтобы панель влезала в 480 px.</summary>
-    private float ItemStride => _items.Count > 10 ? 25f : _items.Count > 9 ? 28f : ItemHeight + ItemGap;
+    /// <summary>Геометрия списка для текущего числа пунктов (см. <see cref="PauseMenuLayout"/>).</summary>
+    private PauseMenuMetrics Metrics => PauseMenuLayout.Compute(_items.Count);
 
-    /// <summary>Высота прямоугольника пункта (уплотняется вместе с шагом).</summary>
-    private float ItemBoxHeight => _items.Count > 10 ? 23f : _items.Count > 9 ? 25f : ItemHeight;
-
-    /// <summary>Высота списка пунктов (растёт с новыми пунктами: сохранение/загрузка).</summary>
-    private float ItemsHeight => _items.Count * ItemStride;
-
-    /// <summary>Строка описания выбранного пункта под списком.</summary>
-    private float DescriptionBaseline => ItemsTopOffset + ItemsHeight + DescriptionGapFromItems;
-
-    /// <summary>Высота панели считается по числу пунктов, чтобы ничего не вылезало за 480 px.</summary>
-    private float CurrentPanelHeight => Math.Min(DescriptionBaseline + FooterReserve, 460f);
-
-    private Rect2 GetPanelRect(Vector2 size) => new(
-        (size.X - PanelWidth) * 0.5f,
-        (size.Y - CurrentPanelHeight) * 0.5f,
-        PanelWidth,
-        CurrentPanelHeight);
+    private Rect2 GetPanelRect(Vector2 size)
+    {
+        PauseMenuMetrics metrics = Metrics;
+        return new Rect2(
+            (size.X - PanelWidth) * 0.5f,
+            (size.Y - metrics.PanelHeight) * 0.5f,
+            PanelWidth,
+            metrics.PanelHeight);
+    }
 
     private Rect2 GetItemRect(int index)
     {
@@ -1171,9 +1153,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             size = new Vector2(640f, 480f);
         }
 
+        PauseMenuMetrics metrics = Metrics;
         Rect2 panel = GetPanelRect(size);
-        float top = panel.Position.Y + ItemsTopOffset + (index * ItemStride);
-        return new Rect2(panel.Position.X + ItemInsetX, top, panel.Size.X - (ItemInsetX * 2f), ItemBoxHeight);
+        float top = panel.Position.Y + PauseMenuLayout.ItemsTopOffset + (index * metrics.ItemStride);
+        return new Rect2(panel.Position.X + ItemInsetX, top, panel.Size.X - (ItemInsetX * 2f), metrics.ItemBoxHeight);
     }
 
     private Rect2 GetConfirmRect(bool yes)
@@ -1465,6 +1448,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     private void DrawItems(Font font, Rect2 panel)
     {
+        PauseMenuMetrics metrics = Metrics;
         for (int i = 0; i < _items.Count; i++)
         {
             Rect2 rect = GetItemRect(i);
@@ -1478,7 +1462,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                     RunUiFormat.Green);
             }
 
-            float baseline = _items.Count > 9 ? 18f : ItemBaselineOffset;
+            float baseline = metrics.ItemBaseline;
             DrawString(
                 font,
                 new Vector2(rect.Position.X + 10f, rect.Position.Y + baseline),
@@ -1497,11 +1481,13 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 ItemColor(_items[i], selected));
         }
 
-        if (_selected >= 0 && _selected < _items.Count)
+        // Строка описания — необязательная: при длинном списке она не помещается над футером,
+        // и модель честно выключает её вместо наложения на строку клавиш.
+        if (metrics.ShowDescription && _selected >= 0 && _selected < _items.Count)
         {
             DrawString(
                 font,
-                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaseline),
+                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + metrics.DescriptionBaseline),
                 RunUiFormat.FitSingleLine(
                     font,
                     ItemDescription(_items[_selected]),
@@ -1598,14 +1584,20 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             ConfirmButtonFontSize,
             RunUiFormat.Cyan);
 
-        DrawString(
-            font,
-            new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + DescriptionBaseline),
-            RunUiFormat.FitSingleLine(font, ItemDescription(LeaveItemForConfirm()), panel.Size.X - (ItemInsetX * 2f), DescriptionFontSize),
-            HorizontalAlignment.Left,
-            -1f,
-            DescriptionFontSize,
-            RunUiFormat.TextDim);
+        // Описание выхода — та же необязательная строка, что и в списке: рисуем только если она
+        // помещается над футером (при полном списке из 13 пунктов места на неё нет).
+        PauseMenuMetrics metrics = Metrics;
+        if (metrics.ShowDescription)
+        {
+            DrawString(
+                font,
+                new Vector2(panel.Position.X + ItemInsetX, panel.Position.Y + metrics.DescriptionBaseline),
+                RunUiFormat.FitSingleLine(font, ItemDescription(LeaveItemForConfirm()), panel.Size.X - (ItemInsetX * 2f), DescriptionFontSize),
+                HorizontalAlignment.Left,
+                -1f,
+                DescriptionFontSize,
+                RunUiFormat.TextDim);
+        }
     }
 
     private PauseItem LeaveItemForConfirm() => _confirmKind switch

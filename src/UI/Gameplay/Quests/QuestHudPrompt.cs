@@ -128,7 +128,7 @@ public partial class QuestHudPrompt : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-HudSettingsAccess.ApplyOpacity(this);
+        HudSettingsAccess.ApplyOpacity(this);
         // Часы подсказок локальные: они не зависят от паузы симуляции и не читают системное время.
         _time += Math.Clamp(delta, 0.0, 0.25);
 
@@ -178,7 +178,7 @@ HudSettingsAccess.ApplyOpacity(this);
         int active = _runtime.ActiveCount;
         int tracked = _runtime.TrackedCount;
         bool hasTracker = HudAmbientPolicy.ShowQuestTracker(active, tracked);
-        if (!hasTracker && !HudAmbientPolicy.ShowEmptyQuestHint(active, tracked, _hintActive))
+        if (!HudAmbientPolicy.ShowQuestPanel(hostAllowed: true, active, tracked, _hintActive))
         {
             return;
         }
@@ -281,7 +281,7 @@ HudSettingsAccess.ApplyOpacity(this);
             Placement == QuestHudPlacement.Station ? "station" : "flight",
             "empty");
         _hintActive = _hints.Present(EmptyHintId, signature, _time);
-        return HudAmbientPolicy.ShowEmptyQuestHint(active, tracked, _hintActive);
+        return HudAmbientPolicy.ShowQuestPanel(hostAllowed: true, active, tracked, _hintActive);
     }
 
     private bool Allowed()
@@ -291,7 +291,7 @@ HudSettingsAccess.ApplyOpacity(this);
             return false;
         }
 
-// Настройки HUD («ИНТЕРФЕЙС / HUD»): трекер можно выключить целиком или оставить
+        // Настройки HUD («ИНТЕРФЕЙС / HUD»): трекер можно выключить целиком или оставить
         // только одну строку смены в минимальном режиме. Хост по-прежнему задаёт CanShow.
         if (!HudVisibilityPolicy.ShowQuestTracker(HudSettingsAccess.Current))
         {
@@ -303,7 +303,10 @@ HudSettingsAccess.ApplyOpacity(this);
             return false;
         }
 
-        return Visible;
+        // Здесь нельзя опираться на собственный Visible: решение считается из состояния мира и
+        // хоста, иначе плашка, один раз скрывшись, больше не показывается (видимость проверяется
+        // отдельно в ShouldShow/_Draw).
+        return true;
     }
 
     private bool ShouldShow() => Visible && Allowed();
