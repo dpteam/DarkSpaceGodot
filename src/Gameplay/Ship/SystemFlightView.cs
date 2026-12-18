@@ -791,17 +791,9 @@ public partial class SystemFlightView : Node3D
         _audioState = AudioState.None;
         ResetNetworkPresentationState();
 
-        // Ищем первую систему галактики со станцией (для наглядной демонстрации торговли).
+        // Стартовая система — та же, что выбрал хаб «Новой игры» (профиль старта по мировому сиду).
         GalaxyData galaxy = session.GetGalaxy(0);
-        int systemIndex = 0;
-        for (int s = 0; s < galaxy.StarCount; s++)
-        {
-            if (StarSystemModel.Create(galaxy, s).HasStation)
-            {
-                systemIndex = s;
-                break;
-            }
-        }
+        int systemIndex = GameContext.FindFirstStationSystemIndex(worldSeed);
 
         _systemIndex = systemIndex;
         _model = StarSystemModel.Create(galaxy, systemIndex);

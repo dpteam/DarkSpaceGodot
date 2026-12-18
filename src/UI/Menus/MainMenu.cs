@@ -1388,27 +1388,21 @@ public partial class MainMenu : Control
 
     /// <summary>
     /// Определяет станцию, планету и систему для 3D-хаба детерминированно из сида новой сессии:
-    /// первая система галактики 0 со станцией (та же, с которой стартует <c>SystemFlightView</c>).
+    /// стартовая система из <see cref="GameContext.FindFirstStationSystemIndex"/> (та же, с которой
+    /// стартует <c>SystemFlightView</c> и которую выбирает профиль старта).
     /// </summary>
     private static (string StationName, PlanetType PlanetType, int SystemIndex) ResolveHubPlace(ulong worldSeed)
     {
         try
         {
+            int startIndex = GameContext.FindFirstStationSystemIndex(worldSeed);
             GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
-            for (int s = 0; s < galaxy.StarCount; s++)
+            StarSystemData system = StarSystemGenerator.GenerateSystem(galaxy, startIndex);
+            var model = new StarSystemModel(system);
+            if (model.Station is { } station && model.BodyCount > 0)
             {
-                StarSystemData system = StarSystemGenerator.GenerateSystem(galaxy, s);
-                if (!system.HasStation)
-                {
-                    continue;
-                }
-
-                var model = new StarSystemModel(system);
-                if (model.Station is { } station && model.BodyCount > 0)
-                {
-                    int host = Math.Clamp(station.HostBodyIndex, 0, model.BodyCount - 1);
-                    return (station.Name, model.Body(host).Planet.Type, s);
-                }
+                int host = Math.Clamp(station.HostBodyIndex, 0, model.BodyCount - 1);
+                return (station.Name, model.Body(host).Planet.Type, startIndex);
             }
         }
         catch (Exception ex)
