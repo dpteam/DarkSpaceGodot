@@ -1,3 +1,4 @@
+using DarkSpace.Core.Station;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -96,7 +97,7 @@ public partial class StationHubView
         for (int i = 0; i < 3; i++)
         {
             float vx = 0.18f + (i * 0.12f);
-            AddCylinder(counter, "Vial", new Vector3(vx, 1.19f, 0.02f), 0.028f, 0.028f, 0.15f, Unshaded(new Color(0.55f, 0.90f, 0.95f)), null, 8);
+            AddCylinder(counter, "Vial", new Vector3(vx, 1.19f, 0.02f), 0.028f, 0.028f, 0.15f, _materialTheme.Surface(HubSurfaceKind.WindowGlass, new Color(0.55f, 0.90f, 0.95f)), null, 8);
             AddCylinder(counter, "VialFill", new Vector3(vx, 1.15f, 0.02f), 0.030f, 0.030f, 0.055f, Unshaded(lineColors[i]), null, 8);
         }
 

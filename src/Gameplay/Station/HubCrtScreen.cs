@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Core.ALife;
 using DarkSpace.Core.Social.DrawingBoard;
+using DarkSpace.Core.Station;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -40,6 +41,13 @@ public partial class HubCrtScreen : Control
         /// <summary>Превью стенной доски «Рисунки экипажа» в буфете.</summary>
         DrawingBoard,
     }
+
+    /// <summary>
+    /// Элемент хаба для карты материалов: контент CRT рисуется пресетом full-bright Color
+    /// (яркость 1:1, без «переяркости»), поэтому экран сам объявляет свой пресет — 3D-сторона
+    /// не угадывает его по имени узла.
+    /// </summary>
+    public HubSurfaceKind SurfaceKind => HubSurfaceKind.CrtScreen;
 
     private const float BoardWidth = 320.0f;
     private const float BoardHeight = 180.0f;

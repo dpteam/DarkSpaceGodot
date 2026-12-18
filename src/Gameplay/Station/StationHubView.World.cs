@@ -4,6 +4,7 @@ using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Station;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Widgets;
@@ -196,6 +197,8 @@ private HubCrtScreen _crtMedia = null!;
     private readonly List<NpcFigure> _npcs = new();
     private readonly List<HubInteractable> _interactables = new();
     private readonly Dictionary<string, StandardMaterial3D> _materialCache = new();
+    // Пресеты Serious-стиля для поверхностей хаба (неон, стекло, пол/стены, свечение).
+    private HubMaterialTheme _materialTheme = null!;
     private Texture2D? _glowTextureWarm;
     private Texture2D? _glowTextureCyan;
     private Texture2D? _glowTextureWhite;
@@ -259,33 +262,11 @@ private HubCrtScreen _crtMedia = null!;
         return material;
     }
 
-    private StandardMaterial3D Unshaded(Color color)
+    private Material Unshaded(Color color)
     {
-        string key = $"U|{color.ToHtml(true)}";
-        if (_materialCache.TryGetValue(key, out StandardMaterial3D? cached))
-        {
-            return cached;
-        }
-
-        var material = new StandardMaterial3D
-        {
-            AlbedoColor = color,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
-        _materialCache[key] = material;
-        return material;
-    }
-
-    private static StandardMaterial3D VertexColorLitMaterial()
-    {
-        return new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel,
-            Roughness = 1.0f,
-            Metallic = 0.0f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        // Неон/вывески/LED — пресет Color full bright: unshaded-цвет ровно той же палитры,
+        // что и раньше, но теперь через общую карту пресетов (и с шейдером, если он есть).
+        return _materialTheme.Surface(HubSurfaceKind.NeonSign, color);
     }
 
     private static StandardMaterial3D VertexColorUnshadedMaterial()
@@ -316,19 +297,11 @@ private HubCrtScreen _crtMedia = null!;
         };
     }
 
-    private StandardMaterial3D AdditiveGlow(Texture2D texture, Color tint, bool billboard = true)
+    private Material AdditiveGlow(Texture2D texture, Color tint, bool billboard = true)
     {
-        return new StandardMaterial3D
-        {
-            AlbedoColor = tint,
-            AlbedoTexture = texture,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            BillboardMode = billboard ? BaseMaterial3D.BillboardModeEnum.Enabled : BaseMaterial3D.BillboardModeEnum.Disabled,
-            BillboardKeepScale = true,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        // Пресет Add: аддитивный слой без записи глубины — то же свечение, что и раньше,
+        // но флаги берутся из карты пресетов (LowSpec не тянет отражений/блик-слоёв).
+        return _materialTheme.Glow(texture, tint, billboard);
     }
 
     private static MeshInstance3D AddMesh(Node3D parent, string name, Mesh mesh, Material material, Vector3 position, Vector3? rotationDegrees = null)
@@ -514,6 +487,7 @@ private HubCrtScreen _crtMedia = null!;
         }
 
         _built = true;
+        _materialTheme = HubMaterialTheme.CreateForPlatform();
         _glowTextureWarm = MakeGlowTexture(new Color(1.0f, 0.78f, 0.45f, 1.0f), new Color(1.0f, 0.35f, 0.10f, 0.0f));
         _glowTextureCyan = MakeGlowTexture(new Color(0.80f, 0.98f, 1.0f, 1.0f), new Color(0.15f, 0.65f, 1.0f, 0.0f));
         _glowTextureWhite = MakeGlowTexture(new Color(1.0f, 1.0f, 1.0f, 1.0f), new Color(0.6f, 0.8f, 1.0f, 0.0f));
@@ -601,6 +575,9 @@ private HubCrtScreen _crtMedia = null!;
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
         var colors = new List<Color>();
+        // UV в метрах: зерно пресета Detail (пол) тайлится ровно раз в метр, без растяжения
+        // на больших залах и без отдельного шейдера-генератора.
+        var uvs = new List<Vector2>();
         int col = 0;
         for (float x = x0; x < x1 - 0.01f; x += 1.0f, col++)
         {
@@ -628,14 +605,14 @@ private HubCrtScreen _crtMedia = null!;
                 Vector3 p1 = new(bx, 0.0f, az);
                 Vector3 p2 = new(bx, 0.0f, bz);
                 Vector3 p3 = new(ax, 0.0f, bz);
-                PushQuad(vertices, normals, colors, p0, p1, p2, p3, Vector3.Up, c);
+                PushQuad(vertices, normals, colors, uvs, p0, p1, p2, p3, Vector3.Up, c);
             }
         }
 
-        return BuildArrayMesh(vertices, normals, colors);
+        return BuildArrayMesh(vertices, normals, colors, uvs);
     }
 
-    private static void PushQuad(List<Vector3> vertices, List<Vector3> normals, List<Color> colors, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector3 normal, Color color)
+    private static void PushQuad(List<Vector3> vertices, List<Vector3> normals, List<Color> colors, List<Vector2>? uvs, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector3 normal, Color color)
     {
         vertices.Add(p0);
         vertices.Add(p1);
@@ -648,15 +625,33 @@ private HubCrtScreen _crtMedia = null!;
             normals.Add(normal);
             colors.Add(color);
         }
+
+        if (uvs is null)
+        {
+            return;
+        }
+
+        // Кромки плитки (метры) — база для тайлинга Detail-слоя пола.
+        uvs.Add(new Vector2(p0.X, p0.Z));
+        uvs.Add(new Vector2(p1.X, p1.Z));
+        uvs.Add(new Vector2(p2.X, p2.Z));
+        uvs.Add(new Vector2(p0.X, p0.Z));
+        uvs.Add(new Vector2(p2.X, p2.Z));
+        uvs.Add(new Vector2(p3.X, p3.Z));
     }
 
-    private static ArrayMesh BuildArrayMesh(List<Vector3> vertices, List<Vector3> normals, List<Color> colors)
+    private static ArrayMesh BuildArrayMesh(List<Vector3> vertices, List<Vector3> normals, List<Color> colors, List<Vector2>? uvs = null)
     {
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
         arrays[(int)Mesh.ArrayType.Color] = colors.ToArray();
+        if (uvs is not null)
+        {
+            arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+        }
+
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
@@ -685,7 +680,7 @@ private HubCrtScreen _crtMedia = null!;
         // Тёмное основание под плиткой (видно в швах) и потолочная плита.
         AddBox(parent, "FloorBase", new Vector3(cx, -0.05f, cz), new Vector3(w + 0.5f, 0.10f, d + 0.5f), Lit(new Color(0.03f, 0.045f, 0.09f)));
         ArrayMesh floorMesh = BuildTiledFloorMesh(x0, x1, z0, z1, tileA, tileB, tileAccent, 11, salt);
-        AddMesh(parent, "FloorTiles", floorMesh, VertexColorLitMaterial(), new Vector3(0.0f, 0.002f, 0.0f));
+        AddMesh(parent, "FloorTiles", floorMesh, _materialTheme.VertexColorSurface(HubSurfaceKind.FloorTile), new Vector3(0.0f, 0.002f, 0.0f));
         AddBox(parent, "Ceiling", new Vector3(cx, height + 0.12f, cz), new Vector3(w + 0.5f, 0.24f, d + 0.5f), Lit(ceilingColor));
 
         const float beamStep = 2.1f;
@@ -769,7 +764,8 @@ private HubCrtScreen _crtMedia = null!;
     {
         float len = x1 - x0;
         float cx = (x0 + x1) * 0.5f;
-        AddSolidBox(parent, name, new Vector3(cx, height * 0.5f, z), new Vector3(len, height, WallThickness), Lit(wallColor));
+        // Стена/панель — пресет MultiLayer: базовый слой + зерно с другим тайлингом.
+        AddSolidBox(parent, name, new Vector3(cx, height * 0.5f, z), new Vector3(len, height, WallThickness), _materialTheme.Surface(HubSurfaceKind.WallPanel, wallColor));
         if (len < 0.9f)
         {
             return;
@@ -792,7 +788,7 @@ private HubCrtScreen _crtMedia = null!;
     {
         float len = z1 - z0;
         float cz = (z0 + z1) * 0.5f;
-        AddSolidBox(parent, name, new Vector3(x, height * 0.5f, cz), new Vector3(WallThickness, height, len), Lit(wallColor));
+        AddSolidBox(parent, name, new Vector3(x, height * 0.5f, cz), new Vector3(WallThickness, height, len), _materialTheme.Surface(HubSurfaceKind.WallPanel, wallColor));
         if (len < 0.9f)
         {
             return;
@@ -952,12 +948,9 @@ private HubCrtScreen _crtMedia = null!;
         parent.AddChild(view);
         var screen = new HubCrtScreen { Name = name, Position = Vector2.Zero, Size = new Vector2(pxWidth, pxHeight) };
         view.AddChild(screen);
-        var material = new StandardMaterial3D
-        {
-            AlbedoTexture = view.GetTexture(),
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,
-        };
+        // Экран объявляет свой элемент сам (HubCrtScreen.SurfaceKind): контент — full-bright
+        // Color (яркость 1:1), а свечение вокруг — отдельный аддитивный слой.
+        Material material = _materialTheme.Screen(screen.SurfaceKind, view.GetTexture());
         AddQuad(parent, name + "Screen", position, size, material, rotationDegrees);
         _crtViewports.Add(view);
         viewport = view;
@@ -1078,10 +1071,10 @@ private HubCrtScreen _crtMedia = null!;
         float midX = (windowLeft + windowRight) * 0.5f;
         float winWidth = windowRight - windowLeft;
 
-        AddSolidBox(hall, "BackLeft", new Vector3((-6.0f + windowLeft) * 0.5f, 1.95f, wallZ), new Vector3(windowLeft + 6.0f, 3.9f, thickness), Lit(wall));
-        AddSolidBox(hall, "BackRight", new Vector3((windowRight + 6.0f) * 0.5f, 1.95f, wallZ), new Vector3(6.0f - windowRight, 3.9f, thickness), Lit(wall));
+        AddSolidBox(hall, "BackLeft", new Vector3((-6.0f + windowLeft) * 0.5f, 1.95f, wallZ), new Vector3(windowLeft + 6.0f, 3.9f, thickness), _materialTheme.Surface(HubSurfaceKind.WallPanel, wall));
+        AddSolidBox(hall, "BackRight", new Vector3((windowRight + 6.0f) * 0.5f, 1.95f, wallZ), new Vector3(6.0f - windowRight, 3.9f, thickness), _materialTheme.Surface(HubSurfaceKind.WallPanel, wall));
         AddSolidBox(hall, "BackBottom", new Vector3(midX, windowBottom * 0.5f, wallZ), new Vector3(winWidth, windowBottom, thickness), Lit(new Color(0.06f, 0.10f, 0.21f)));
-        AddSolidBox(hall, "BackTop", new Vector3(midX, windowTop + ((3.9f - windowTop) * 0.5f), wallZ), new Vector3(winWidth, 3.9f - windowTop, thickness), Lit(wall));
+        AddSolidBox(hall, "BackTop", new Vector3(midX, windowTop + ((3.9f - windowTop) * 0.5f), wallZ), new Vector3(winWidth, 3.9f - windowTop, thickness), _materialTheme.Surface(HubSurfaceKind.WallPanel, wall));
         AddBox(hall, "BackBaseboard", new Vector3(midX, 0.13f, backZ + 0.03f), new Vector3(winWidth, 0.26f, 0.08f), Lit(wallDark));
         // Невидимый коллайдер стекла: сквозь окно нельзя выпрыгнуть.
         AddColliderBox(hall, "WindowGlassCollider", new Vector3(midX, (windowBottom + windowTop) * 0.5f, backZ - 0.1f), new Vector3(winWidth, windowTop - windowBottom, 0.12f));
@@ -1109,7 +1102,9 @@ private HubCrtScreen _crtMedia = null!;
         // а низкополигональная сфера остаётся запасным вариантом, если шейдер недоступен.
         _planetMaterial = VertexColorUnshadedMaterial();
         _windowPlanet = MeshInstance3DForPlanet("WindowPlanet", WindowPlanetPosition, WindowPlanetRadius);
-        _windowPlanet.Visible = false;
+        // Якорь пресета Invisible: до готовности шейдерной планеты меш-заглушка не рисуется и не
+        // отбрасывает тень; включится только как fallback (RebuildPlanetVisuals).
+        _materialTheme.ApplyInvisible(_windowPlanet);
         hall.AddChild(_windowPlanet);
 
         // Далёкое колесо-станция за окном.
@@ -1175,7 +1170,7 @@ private HubCrtScreen _crtMedia = null!;
         AddBox(boardRoot, "CasingTop", new Vector3(0.0f, 0.875f, -0.03f), new Vector3(2.94f, 0.04f, 0.18f), Lit(ColSteelLight));
         AddBox(boardRoot, "CasingBottom", new Vector3(0.0f, -0.875f, -0.03f), new Vector3(2.94f, 0.04f, 0.18f), Lit(ColSteelDark));
         _crtDeparture = CreateCrt(boardRoot, "DepartureCrt", new Vector3(0.0f, 0.0f, 0.005f), new Vector2(2.64f, 1.485f), 320, 180, out _);
-        _boardRecLight = AddBox(boardRoot, "RecLight", new Vector3(1.3f, 0.81f, 0.0f), new Vector3(0.07f, 0.07f, 0.04f), Unshaded(ColRed));
+        _boardRecLight = AddBox(boardRoot, "RecLight", new Vector3(1.3f, 0.81f, 0.0f), new Vector3(0.07f, 0.07f, 0.04f), _materialTheme.Surface(HubSurfaceKind.CrtGlow, ColRed));
         // Коллайдер по корпусу подвесного табло (низ на 1.73 м): пешком под ним проходят,
         // в прыжке головой упираешься в реальный видимый корпус, а не в невидимую стену.
         AddColliderBox(boardRoot, "BoardCollider", new Vector3(0.0f, 0.0f, -0.06f), new Vector3(2.94f, 1.78f, 0.20f));
