@@ -102,10 +102,35 @@ public static class SpeechSynth
     public static PcmBuffer Synthesize(string? phonemeText, VoiceProfile profile, ulong seed = 0)
         => Synthesize(PhonemeString.Parse(phonemeText, strict: false).Tokens, profile, seed);
 
-    /// <summary>Определяет язык текста: кириллица — русский, иначе английский.</summary>
+    /// <summary>Определяет язык текста: кириллица — русский, латиница — английский, только цифры — русский.</summary>
     /// <param name="text">Текст.</param>
     public static SpeechLanguage DetectLanguage(string? text)
-        => ContainsCyrillic(text) ? SpeechLanguage.Russian : SpeechLanguage.English;
+    {
+        if (ContainsCyrillic(text))
+        {
+            return SpeechLanguage.Russian;
+        }
+
+        return ContainsLatinLetter(text) ? SpeechLanguage.English : SpeechLanguage.Russian;
+    }
+
+    private static bool ContainsLatinLetter(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (char c in text)
+        {
+            if (c is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool ContainsCyrillic(string? text)
     {
@@ -159,10 +184,11 @@ public static class SpeechSynth
             language = DetectLanguage(request.Text);
         }
 
+        string text = TtsNumberText.Expand(request.Text, language);
         return language switch
         {
-            SpeechLanguage.Russian => RussianTransliterator.ToTokens(request.Text),
-            SpeechLanguage.English => EnglishTextToPhonemes.ToTokens(request.Text),
+            SpeechLanguage.Russian => RussianTransliterator.ToTokens(text),
+            SpeechLanguage.English => EnglishTextToPhonemes.ToTokens(text),
             _ => Array.Empty<PhonemeToken>(),
         };
     }
