@@ -327,6 +327,7 @@ public partial class TtsService : Node
 
         _currentLeft = Math.Max(0.35, seconds);
         ShowSubtitle(announcement, seconds, alienLine);
+        Achievements.Apply(svc => svc.RecordTtsLineHeard(1, Achievements.LastGameSecond));
         Log.Info(
             LogCategory,
             $"озвучка [{LastMode}]: «{announcement.Text}» ({seconds:0.0} с, очередь {_queue.Count}).");

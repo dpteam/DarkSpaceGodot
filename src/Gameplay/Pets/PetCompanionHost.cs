@@ -345,6 +345,8 @@ public partial class PetCompanionHost : Node
             if (command is PetCommand.Feed or PetCommand.Play)
             {
                 _runtime.SyncTo(_collection);
+                DarkSpace.UI.Gameplay.Achievements.Apply(
+                    svc => svc.RecordPetPetted(1, DarkSpace.UI.Gameplay.Achievements.LastGameSecond));
             }
 
             _saveDirty = true;

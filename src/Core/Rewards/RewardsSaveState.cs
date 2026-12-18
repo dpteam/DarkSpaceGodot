@@ -52,7 +52,15 @@ public sealed class RecordedRunData
 public sealed class RewardsSaveState
 {
     /// <summary>Текущая версия схемы JSON.</summary>
-    public const int CurrentSchemaVersion = 1;
+    /// <remarks>
+    /// v2 добавил категории «Основные», «Рофлы», «314ZD3C» и побочные ветки. Разблокировки
+    /// по-прежнему хранятся по стабильным id, поэтому миграция v1→v2 сохраняет статистику,
+    /// открытые достижения и косметику без переименований.
+    /// </remarks>
+    public const int CurrentSchemaVersion = 2;
+
+    /// <summary>Минимальная поддерживаемая версия схемы (v1 читается и мигрирует в v2).</summary>
+    public const int OldestSupportedSchemaVersion = 1;
 
     /// <summary>Максимум хранимых идентичностей учтённых рейсов.</summary>
     public const int MaxRecordedRuns = 256;
@@ -112,12 +120,13 @@ public sealed class RewardsSaveState
         {
             RewardsSaveState? parsed = JsonSerializer.Deserialize<RewardsSaveState>(json, JsonOptions);
             if (parsed is null
-                || parsed.SchemaVersion < 1
+                || parsed.SchemaVersion < OldestSupportedSchemaVersion
                 || parsed.SchemaVersion > CurrentSchemaVersion)
             {
                 return false;
             }
 
+            parsed.Migrate();
             parsed.Normalize();
             state = parsed;
             return true;
@@ -196,6 +205,18 @@ public sealed class RewardsSaveState
 
         copy.Normalize();
         return copy;
+    }
+
+    /// <summary>
+    /// Приводит старую схему к текущей. v1→v2 не переименовывает достижения: категории
+    /// вычисляются кодом, а сохранённые id и статистика остаются прежними.
+    /// </summary>
+    public void Migrate()
+    {
+        if (SchemaVersion < 2)
+        {
+            SchemaVersion = 2;
+        }
     }
 
     /// <summary>

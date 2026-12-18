@@ -256,15 +256,16 @@ public sealed class AchievementsTests
             Assert.Equal("01:02:05", AchievementText.FormatGameTime(3725));
             Assert.Equal("00:00", AchievementText.FormatGameTime(-50));
 
-            Assert.Equal("Контракты", AchievementText.CategoryName(AchievementCategory.Contracts));
-            Assert.Equal("Смены", AchievementText.CategoryShortName(AchievementCategory.Contracts));
+            Assert.Equal("Основные", AchievementText.CategoryName(AchievementCategory.Main));
+            Assert.Equal("Основные", AchievementText.CategoryShortName(AchievementCategory.Main));
             Assert.Equal("Бронза", AchievementText.TierName(AchievementTier.Bronze));
             Assert.Equal("Легендарка", AchievementText.TierName(AchievementTier.Legendary));
             Assert.Equal("Титул", AchievementText.RewardKindName(RewardKind.Title));
             Assert.Equal("Рамка", AchievementText.RewardKindName(RewardKind.Frame));
             Assert.Equal("Запись", AchievementText.RewardKindName(RewardKind.Record));
             Assert.NotEqual(AchievementText.TierGlyph(AchievementTier.Bronze), AchievementText.TierGlyph(AchievementTier.Gold));
-            Assert.Equal(7, AchievementText.Categories.Count);
+            Assert.Equal(6, AchievementText.Categories.Count);
+            Assert.Equal(4, AchievementText.Groups.Count);
         }
         finally
         {
@@ -281,15 +282,15 @@ public sealed class AchievementsTests
         service.RecordTradeProfit(120.0, 70);
         HonorBoard board = service.BuildBoard();
 
-        Assert.Equal(43, board.TotalCount);
+        Assert.Equal(AchievementCatalog.All.Count, board.TotalCount);
         Assert.Equal(3, board.UnlockedCount);
-        Assert.Equal(43, AchievementText.CountTotal(board.Entries));
+        Assert.Equal(AchievementCatalog.All.Count, AchievementText.CountTotal(board.Entries));
         Assert.Equal(3, AchievementText.CountUnlocked(board.Entries));
-        Assert.Equal(9, AchievementText.CountTotal(board.Entries, AchievementCategory.Contracts));
-        Assert.Equal(1, AchievementText.CountUnlocked(board.Entries, AchievementCategory.Contracts));
+        Assert.Equal(43, AchievementText.CountTotal(board.Entries, AchievementCategory.Main));
+        Assert.Equal(3, AchievementText.CountUnlocked(board.Entries, AchievementCategory.Main));
 
-        IReadOnlyList<HonorBoardEntry> contracts = AchievementText.FilterByCategory(board.Entries, AchievementCategory.Contracts);
-        Assert.All(contracts, e => Assert.Equal(AchievementCategory.Contracts, e.Category));
+        IReadOnlyList<HonorBoardEntry> main = AchievementText.FilterByCategory(board.Entries, AchievementCategory.Main);
+        Assert.All(main, e => Assert.Equal(AchievementCategory.Main, e.Category));
 
         IReadOnlyList<HonorBoardEntry> unlockedFirst = AchievementText.Sort(board.Entries, AchievementSortMode.UnlockedFirst);
         Assert.Equal(unlockedFirst.Count, board.Entries.Count);
@@ -376,7 +377,7 @@ public sealed class AchievementsTests
             Assert.NotNull(service);
             Assert.Equal(0, service.UnlockedCount);
             Assert.True(service.Stats.IsEmpty);
-            Assert.Equal("0 / 43", AchievementText.FormatCategoryCounter(service.UnlockedCount, service.TotalCount));
+            Assert.Equal("0 / " + service.TotalCount, AchievementText.FormatCategoryCounter(service.UnlockedCount, service.TotalCount));
         }
     }
 
@@ -436,7 +437,7 @@ public sealed class AchievementsTests
             Assert.Equal(0, corrupted.Service.UnlockedCount);
             Assert.True(corrupted.Service.Stats.IsEmpty);
 
-            File.WriteAllText(path, "{\"schemaVersion\": 2, \"unlocked\": []}");
+            File.WriteAllText(path, "{\"schemaVersion\": 3, \"unlocked\": []}");
             var future = new AchievementFileStore(path);
             future.Load();
             Assert.Equal(1, future.CorruptedLoadCount);

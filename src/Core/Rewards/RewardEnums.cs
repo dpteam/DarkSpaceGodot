@@ -17,28 +17,31 @@ public enum AchievementTier
 }
 
 /// <summary>Раздел каталога достижений.</summary>
+/// <remarks>
+/// <see cref="Main"/> — основные достижения: только они входят в платиновую ачивку «Архитектор».
+/// <see cref="Jokes"/> и <see cref="Hardcore"/> — необязательные развлечения и испытания,
+/// <see cref="Trade"/>, <see cref="Exploration"/> и <see cref="Combat"/> — дополнительные
+/// побочные ветки. Ни один необязательный раздел не требуется для платины.
+/// </remarks>
 public enum AchievementCategory
 {
-    /// <summary>Контракты «Смены», включая редкие обёртки.</summary>
-    Contracts = 0,
+    /// <summary>Основные достижения (контракты, торговля, исследования, станция, сюжет).</summary>
+    Main = 0,
 
-    /// <summary>Торговля, прибыль, оборот и товары.</summary>
-    Trade = 1,
+    /// <summary>Рофлы: шуточные достижения за нелепые и бытовые ситуации.</summary>
+    Jokes = 1,
 
-    /// <summary>Исследования, открытия, дальние рейсы и посадки.</summary>
-    Exploration = 2,
+    /// <summary>314ZD3C: хардкор, спидран и безумные испытания.</summary>
+    Hardcore = 2,
 
-    /// <summary>Выживание, бедствия, эвакуация и бой.</summary>
-    Survival = 3,
+    /// <summary>Побочная торговля: большие обороты и коллекции товаров.</summary>
+    Trade = 3,
 
-    /// <summary>Кооперативные рейсы, пинги, помощь и сходки.</summary>
-    Cooperation = 4,
+    /// <summary>Побочные исследования: диковинки и дальние посадки.</summary>
+    Exploration = 4,
 
-    /// <summary>Станция, буфет, аркада и фото на память.</summary>
-    Station = 5,
-
-    /// <summary>Сюжетные и секретные записи.</summary>
-    Story = 6,
+    /// <summary>Побочный бой: большое число побед и пережитых бедствий.</summary>
+    Combat = 5,
 }
 
 /// <summary>Вид косметической награды достижения. Награды не дают игровой силы.</summary>
@@ -202,6 +205,24 @@ public enum AchievementMetric
 
     /// <summary>Услышано тихих сигналов (сюжетная/секретная запись) всего.</summary>
     QuietSignalsFound = 39,
+
+    /// <summary>Разбито кораблей (смена закрылась с уничтоженным кораблём) всего.</summary>
+    Crashes = 40,
+
+    /// <summary>Взаимодействий с питомцем (игра/кормление) всего.</summary>
+    PetsPetted = 41,
+
+    /// <summary>Открытий доски контрактов всего.</summary>
+    ContractBoardsViewed = 42,
+
+    /// <summary>Услышано озвученных TTS-реплик всего.</summary>
+    TtsLinesHeard = 43,
+
+    /// <summary>Изучено инопланетных слов (первое открытие слова) всего.</summary>
+    AlienWordsLearned = 44,
+
+    /// <summary>Суммарное изменение репутации (знаковое) за карьеру.</summary>
+    TotalReputationDelta = 45,
 
     /// <summary>Рейсовых: выполнено контрактов.</summary>
     RunMissionsCompleted = 1000,

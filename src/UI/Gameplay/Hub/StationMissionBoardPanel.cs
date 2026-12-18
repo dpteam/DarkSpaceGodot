@@ -209,6 +209,7 @@ public partial class StationMissionBoardPanel : Control, IUiHandTarget
         _selectedIndex = 0;
         _touch.Reset();
         _isOpen = true;
+        Achievements.Apply(svc => svc.RecordContractBoardViewed(1, Achievements.LastGameSecond));
         _openedFrame = Engine.GetProcessFrames();
         Visible = true;
         QueueRedraw();

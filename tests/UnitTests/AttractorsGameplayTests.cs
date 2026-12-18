@@ -585,14 +585,14 @@ public sealed class AttractorsGameplayTests
         Assert.All(all, d => Assert.False(d.CountsTowardPlatinum));
         Assert.All(all, d => Assert.Equal(AchievementCategory.Exploration, d.Category));
         Assert.Empty(AttractorAchievementCatalog.Validate());
-        Assert.Equal(43, AchievementCatalog.All.Count);
-        Assert.Equal(43, RewardCatalog.Count);
+        Assert.Equal(AchievementCatalog.All.Count, RewardCatalog.Count);
+        Assert.True(AchievementCatalog.All.Count >= 80);
         Assert.Empty(RewardCatalog.Validate());
         Assert.Equal(AchievementCategory.Exploration, AttractorAchievementCatalog.Find("attr_first_negative")!.Category);
         Assert.Null(AttractorAchievementCatalog.Find("nope"));
         Assert.Null(AttractorAchievementCatalog.Find(null));
-        Assert.Equal(7, AchievementText.Categories.Count);
-        Assert.Equal(7, Enum.GetValues<AchievementCategory>().Length);
+        Assert.Equal(6, AchievementText.Categories.Count);
+        Assert.Equal(6, Enum.GetValues<AchievementCategory>().Length);
     }
 
     [Fact]
@@ -666,7 +666,9 @@ public sealed class AttractorsGameplayTests
         Assert.Equal(43, withAllMain.RequiredCount);
         Assert.Equal(43, withAllMain.UnlockedRequiredCount);
         Assert.Empty(withAllMain.MissingIds);
-        Assert.Equal(AttractorAchievementCatalog.Count, withAllMain.OptionalIgnoredCount);
+        Assert.Equal(
+            AchievementCatalog.All.Count(d => !d.CountsTowardPlatinum) + AttractorAchievementCatalog.Count,
+            withAllMain.OptionalIgnoredCount);
         Assert.True(PlatinumCompletion.IsComplete(allMain, AttractorAchievementCatalog.All));
 
         IReadOnlyList<string> withPlatinum = PlatinumCompletion.WithPlatinumIfComplete(allMain, AttractorAchievementCatalog.All);

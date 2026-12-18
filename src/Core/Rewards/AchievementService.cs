@@ -253,6 +253,36 @@ public sealed class AchievementService
     public RewardsEvaluationResult RecordQuietSignal(int count = 1, long gameSecond = 0)
         => Mutate(s => s.QuietSignalsFound = PlayerStats.AddCounter(s.QuietSignalsFound, PlayerStats.SanitizeInt(count)), gameSecond);
 
+    /// <summary>Учитывает разбитый корабль (закрытая смена со статусом уничтожения).</summary>
+    /// <param name="count">Сколько кораблей разбито (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordCrash(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.Crashes = PlayerStats.AddCounter(s.Crashes, PlayerStats.SanitizeInt(count)), gameSecond);
+
+    /// <summary>Учитывает взаимодействие с питомцем (игра или кормление).</summary>
+    /// <param name="count">Сколько взаимодействий произошло (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordPetPetted(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.PetsPetted = PlayerStats.AddCounter(s.PetsPetted, PlayerStats.SanitizeInt(count)), gameSecond);
+
+    /// <summary>Учитывает открытие доски контрактов.</summary>
+    /// <param name="count">Сколько раз доска открыта (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordContractBoardViewed(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.ContractBoardsViewed = PlayerStats.AddCounter(s.ContractBoardsViewed, PlayerStats.SanitizeInt(count)), gameSecond);
+
+    /// <summary>Учитывает озвученную TTS-реплику.</summary>
+    /// <param name="count">Сколько реплик услышано (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordTtsLineHeard(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.TtsLinesHeard = PlayerStats.AddCounter(s.TtsLinesHeard, PlayerStats.SanitizeInt(count)), gameSecond);
+
+    /// <summary>Учитывает впервые изученное инопланетное слово.</summary>
+    /// <param name="count">Сколько новых слов изучено (не меньше нуля).</param>
+    /// <param name="gameSecond">Игровая секунда события.</param>
+    public RewardsEvaluationResult RecordAlienWordLearned(int count = 1, long gameSecond = 0)
+        => Mutate(s => s.AlienWordsLearned = PlayerStats.AddCounter(s.AlienWordsLearned, PlayerStats.SanitizeInt(count)), gameSecond);
+
     /// <summary>
     /// Закрывает смену: проверяет рейсовые условия и обновляет историю смен (серии, дальние рейсы, кооп).
     /// </summary>

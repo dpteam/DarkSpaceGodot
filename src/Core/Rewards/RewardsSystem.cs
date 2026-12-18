@@ -280,6 +280,11 @@ public sealed class RewardsSystem
             _stats.RunsQuotaMet = PlayerStats.AddCounter(_stats.RunsQuotaMet, 1);
         }
 
+        if (run.Status == RunStatus.ShipDestroyed)
+        {
+            _stats.Crashes = PlayerStats.AddCounter(_stats.Crashes, 1);
+        }
+
         bool clean = completed > 0 && failed == 0;
         if (clean)
         {

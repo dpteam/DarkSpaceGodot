@@ -149,6 +149,21 @@ public sealed class PlayerStats
     /// <summary>Услышано тихих сигналов всего.</summary>
     public long QuietSignalsFound { get; set; }
 
+    /// <summary>Разбито кораблей (закрытых смен с уничтоженным кораблём).</summary>
+    public long Crashes { get; set; }
+
+    /// <summary>Взаимодействий с питомцем (игра/кормление) всего.</summary>
+    public long PetsPetted { get; set; }
+
+    /// <summary>Открытий доски контрактов всего.</summary>
+    public long ContractBoardsViewed { get; set; }
+
+    /// <summary>Услышано озвученных TTS-реплик всего.</summary>
+    public long TtsLinesHeard { get; set; }
+
+    /// <summary>Изучено инопланетных слов (первое открытие слова) всего.</summary>
+    public long AlienWordsLearned { get; set; }
+
     /// <summary>Суммарное изменение репутации (знаковое).</summary>
     public long TotalReputationDelta { get; set; }
 
@@ -207,6 +222,11 @@ public sealed class PlayerStats
         GuideArticlesRead = GuideArticlesRead,
         StoryMilestones = StoryMilestones,
         QuietSignalsFound = QuietSignalsFound,
+        Crashes = Crashes,
+        PetsPetted = PetsPetted,
+        ContractBoardsViewed = ContractBoardsViewed,
+        TtsLinesHeard = TtsLinesHeard,
+        AlienWordsLearned = AlienWordsLearned,
         TotalReputationDelta = TotalReputationDelta,
     };
 
@@ -261,6 +281,11 @@ public sealed class PlayerStats
         GuideArticlesRead = ClampCounter(GuideArticlesRead);
         StoryMilestones = ClampCounter(StoryMilestones);
         QuietSignalsFound = ClampCounter(QuietSignalsFound);
+        Crashes = ClampCounter(Crashes);
+        PetsPetted = ClampCounter(PetsPetted);
+        ContractBoardsViewed = ClampCounter(ContractBoardsViewed);
+        TtsLinesHeard = ClampCounter(TtsLinesHeard);
+        AlienWordsLearned = ClampCounter(AlienWordsLearned);
         TotalReputationDelta = ClampSigned(TotalReputationDelta);
     }
 
@@ -295,6 +320,11 @@ public sealed class PlayerStats
         if (run.Status == RunStatus.QuotaMet)
         {
             RunsQuotaMet = AddCounter(RunsQuotaMet, 1);
+        }
+
+        if (run.Status == RunStatus.ShipDestroyed)
+        {
+            Crashes = AddCounter(Crashes, 1);
         }
 
         MissionsCompleted = AddCounter(MissionsCompleted, completed);
@@ -434,6 +464,11 @@ public sealed class PlayerStats
         GuideArticlesRead = Math.Max(GuideArticlesRead, other.GuideArticlesRead);
         StoryMilestones = Math.Max(StoryMilestones, other.StoryMilestones);
         QuietSignalsFound = Math.Max(QuietSignalsFound, other.QuietSignalsFound);
+        Crashes = Math.Max(Crashes, other.Crashes);
+        PetsPetted = Math.Max(PetsPetted, other.PetsPetted);
+        ContractBoardsViewed = Math.Max(ContractBoardsViewed, other.ContractBoardsViewed);
+        TtsLinesHeard = Math.Max(TtsLinesHeard, other.TtsLinesHeard);
+        AlienWordsLearned = Math.Max(AlienWordsLearned, other.AlienWordsLearned);
         TotalReputationDelta = Math.Max(TotalReputationDelta, other.TotalReputationDelta);
         Normalize();
     }
@@ -538,5 +573,10 @@ public sealed class PlayerStats
             || GuideArticlesRead != 0
             || StoryMilestones != 0
             || QuietSignalsFound != 0
+            || Crashes != 0
+            || PetsPetted != 0
+            || ContractBoardsViewed != 0
+            || TtsLinesHeard != 0
+            || AlienWordsLearned != 0
             || TotalReputationDelta != 0;
 }

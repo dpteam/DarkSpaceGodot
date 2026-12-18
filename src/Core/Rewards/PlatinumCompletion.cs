@@ -6,10 +6,10 @@ namespace DarkSpace.Core.Rewards;
 /// <summary>Прогресс платиновой ачивки «Архитектор — получить все основные ачивки».</summary>
 /// <param name="Title">Название платиновой ачивки.</param>
 /// <param name="IsUnlocked">Получена ли платина.</param>
-/// <param name="RequiredCount">Сколько основных (не optional) ачивок требуется.</param>
+/// <param name="RequiredCount">Сколько основных ачивок требуется.</param>
 /// <param name="UnlockedRequiredCount">Сколько из них открыто.</param>
 /// <param name="MissingIds">Недостающие основные id в порядке каталога.</param>
-/// <param name="OptionalIgnoredCount">Сколько необязательных ачивок исключено из требования.</param>
+/// <param name="OptionalIgnoredCount">Сколько ачивок вне основных разделов исключено из требования.</param>
 public sealed record PlatinumProgress(
     string Title,
     bool IsUnlocked,
@@ -20,8 +20,8 @@ public sealed record PlatinumProgress(
 
 /// <summary>
 /// Правило платиновой ачивки «Архитектор — получить все основные ачивки»: требуется открыть
-/// все основные (не <see cref="AchievementDefinition.IsOptional"/>) достижения и НЕ требуется
-/// открывать необязательные ачивки Аттракторов.
+/// все достижения категории <see cref="AchievementCategory.Main"/> и НЕ требуется открывать
+/// рофлы, хардкор, побочные ветки или необязательные записи Аттракторов.
 /// </summary>
 public static class PlatinumCompletion
 {
@@ -32,30 +32,30 @@ public static class PlatinumCompletion
     public const string PlatinumTitle = "Архитектор — получить все основные ачивки";
 
     /// <summary>Описание платиновой ачивки.</summary>
-    public const string PlatinumDescription = "Все основные достижения открыты. Аттракторы — личное дело хардкорных спринтеров, для платины они не нужны.";
+    public const string PlatinumDescription = "Все основные достижения открыты. Рофлы, хардкор и побочные ветки — личное дело энтузиастов, для платины они не нужны.";
 
-    /// <summary>Описание-определение платиновой ачивки (не входит в основной каталог из 43 записей).</summary>
+    /// <summary>Описание-определение платиновой ачивки (не входит в основной каталог).</summary>
     public static AchievementDefinition PlatinumDefinition { get; } = new(
         PlatinumAchievementId,
         PlatinumTitle,
         PlatinumDescription,
         AchievementTier.Legendary,
         "✦",
-        AchievementCategory.Story,
+        AchievementCategory.Main,
         false,
         new[] { new AchievementClause(AchievementScope.Lifetime, AchievementMetric.MissionsCompleted, AchievementComparison.AtLeast, 1) },
         new AchievementReward(RewardKind.Title, "title_architect_platinum", "Архитектор", "Титул для обладателя платиновой ачивки «Архитектор»."),
-        "Получить все основные ачивки (Аттракторы необязательны)",
+        "Получить все основные ачивки (рофлы и хардкор необязательны)",
         false);
 
-    /// <summary>Учитывается ли достижение в платине (все не-optional).</summary>
+    /// <summary>Учитывается ли достижение в платине: только необязательные основные записи.</summary>
     /// <param name="definition">Определение достижения.</param>
     /// <returns><see langword="true"/>, если достижение обязательно для платины.</returns>
     public static bool IsRequired(AchievementDefinition? definition)
-        => definition is not null && !definition.IsOptional;
+        => definition is not null && definition.CountsTowardPlatinum;
 
     /// <summary>Собирает основные определения, участвующие в платине.</summary>
-    /// <param name="extraDefinitions">Дополнительные определения (например, необязательные Аттракторы); optional отбрасываются.</param>
+    /// <param name="extraDefinitions">Дополнительные определения (например, необязательные Аттракторы); не-основные отбрасываются.</param>
     /// <returns>Список обязательных определений.</returns>
     public static IReadOnlyList<AchievementDefinition> RequiredDefinitions(IEnumerable<AchievementDefinition>? extraDefinitions = null)
     {
@@ -128,7 +128,7 @@ public static class PlatinumCompletion
         int optionalIgnored = 0;
         foreach (AchievementDefinition definition in AchievementCatalog.All)
         {
-            if (definition.IsOptional)
+            if (!definition.CountsTowardPlatinum)
             {
                 optionalIgnored++;
             }
@@ -136,14 +136,14 @@ public static class PlatinumCompletion
 
         foreach (AchievementDefinition? definition in extraDefinitions ?? Array.Empty<AchievementDefinition>())
         {
-            if (definition is not null && definition.IsOptional)
+            if (definition is not null && !definition.CountsTowardPlatinum)
             {
                 optionalIgnored++;
             }
         }
 
         // Правило «Архитектор»: платина считается полученной, когда открыты все основные
-        // достижения. Явный id платины (если он уже записан) не требуется и не мешает.
+        // достижения. Рофлы, хардкор и побочные ветки не требуются и не мешают.
         bool unlockedPlatinum = missing.Count == 0;
         _ = unlockedPlatinumId;
 
@@ -169,7 +169,7 @@ public static class PlatinumCompletion
 
     /// <summary>
     /// Возвращает набор открытых id, дополненный платиновым id, если все основные ачивки открыты.
-    /// Необязательные ачивки Аттракторов не требуются.
+    /// Рофлы, хардкор и побочные ветки не требуются.
     /// </summary>
     /// <param name="unlockedIds">Открытые id.</param>
     /// <param name="extraDefinitions">Дополнительные определения.</param>

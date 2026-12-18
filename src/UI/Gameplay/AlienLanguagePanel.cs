@@ -355,7 +355,12 @@ public partial class AlienLanguagePanel : Control
                 }
 
                 AlienDictionaryEntry entry = _phrasebook.Dictionary[Math.Clamp(_wordIndex, 0, _phrasebook.Dictionary.Count - 1)];
-                _learning.DiscoverWord(_language, entry.Meaning);
+                AlienWordDiscovery discovery = _learning.DiscoverWord(_language, entry.Meaning);
+                if (discovery.IsNew)
+                {
+                    Achievements.Apply(svc => svc.RecordAlienWordLearned(1, Achievements.LastGameSecond));
+                }
+
                 QueueRedraw();
                 break;
             }
