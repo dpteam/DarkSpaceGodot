@@ -65,7 +65,12 @@ public sealed record LobbyState(
         var players = new List<LobbyPlayerDto>(Players.Count);
         for (int i = 0; i < Players.Count; i++)
         {
-            LobbyPlayerDto p = Players[i];
+            LobbyPlayerDto? p = Players[i];
+            if (p is null)
+            {
+                continue;
+            }
+
             players.Add(new LobbyPlayerDto
             {
                 PlayerId = p.PlayerId,
@@ -84,23 +89,40 @@ public sealed record LobbyState(
     /// <summary>Преобразует входящее сообщение <c>lobby</c> в <see cref="LobbyState"/>.</summary>
     /// <param name="message">Сообщение лобби.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="message"/> равен <see langword="null"/>.</exception>
+    /// <remarks>
+    /// Чужой/сломанный хост может прислать <c>"players": null</c> или <c>null</c> элементами
+    /// списка: раньше это давало <c>NullReferenceException</c> прямо в обработчике кадра, и
+    /// обновление лобби терялось целиком. Теперь пустые записи отбрасываются, а отсутствующие
+    /// имя/роль заменяются значениями по умолчанию.
+    /// </remarks>
     public static LobbyState FromMessage(LobbyMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var players = new List<LobbyPlayerDto>(message.Players.Count);
-        for (int i = 0; i < message.Players.Count; i++)
+        List<LobbyPlayerDto>? source = message.Players;
+        var players = new List<LobbyPlayerDto>(source?.Count ?? 0);
+        if (source is not null)
         {
-            LobbyPlayerDto p = message.Players[i];
-            players.Add(new LobbyPlayerDto
+            for (int i = 0; i < source.Count; i++)
             {
-                PlayerId = p.PlayerId,
-                Slot = p.Slot,
-                Name = p.Name,
-                Role = p.Role,
-                Ready = p.Ready,
-                IsHost = p.IsHost,
-                PingMs = p.PingMs,
-            });
+                LobbyPlayerDto? p = source[i];
+                if (p is null)
+                {
+                    continue;
+                }
+
+                string? name = p.Name;
+                string? role = p.Role;
+                players.Add(new LobbyPlayerDto
+                {
+                    PlayerId = p.PlayerId,
+                    Slot = p.Slot,
+                    Name = name ?? string.Empty,
+                    Role = role ?? NetRoleParserWire.Crew,
+                    Ready = p.Ready,
+                    IsHost = p.IsHost,
+                    PingMs = p.PingMs,
+                });
+            }
         }
 
         return new LobbyState(

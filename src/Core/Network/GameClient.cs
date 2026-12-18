@@ -61,7 +61,18 @@ public sealed class GameClient
             return;
         }
 
-        SimulationSnapshot? snapshot = MessageCodec.DecodePayload<SimulationSnapshot>(message.Payload);
+        SimulationSnapshot? snapshot;
+        try
+        {
+            snapshot = MessageCodec.DecodePayload<SimulationSnapshot>(message.Payload);
+        }
+        catch (Exception ex) when (ex is FormatException or Newtonsoft.Json.JsonException or ArgumentException)
+        {
+            // Битый снимок от чужого/сломанного сервера не должен ронять ни клиент, ни
+            // (в режиме loopback) поток сервера, который вызывает Send синхронно.
+            return;
+        }
+
         if (snapshot is not null)
         {
             Latest = snapshot;
