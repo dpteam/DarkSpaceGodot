@@ -51,6 +51,79 @@ public class MegaHubAnnexIntegrationTests
     }
 
     [Fact]
+    public void StartingStation_DistrictWrapsHubWithAnchoredRoomsOnTwoDecks()
+    {
+        MegaStationPlan plan = StationMegaIntegration.ResolveStartingPlan(
+            WorldSeed,
+            7,
+            StationMegaIntegration.StartingStationIndex,
+            StationMegaIntegration.ConfigFor(lowSpec: true));
+        MegaStationHubPlan hub = MegaStationHubAdapter.Build(plan);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        MegaHubLayout pockets = MegaHubLayoutBuilder.Build(plan, hub, binding);
+        MegaHubDistrictPlan first = MegaHubDistrictBuilder.Build(plan, hub, binding, pockets);
+        MegaHubDistrictPlan second = MegaHubDistrictBuilder.Build(plan, hub, binding, pockets);
+
+        Assert.Equal(MegaHubDistrictBuilder.MaxRoomCount, first.RoomCount);
+        Assert.Equal(2, first.LevelCount);
+        Assert.Equal(1, first.RampCount);
+        Assert.Equal(first.RoomCount + 2, first.DoorCount);
+        Assert.True(first.IsWithinLowSpecBudget);
+        Assert.True(first.IsConnectedFrom("legacy:" + MegaHubDistrictBuilder.WestGateLegacyZoneId));
+        Assert.True(first.IsConnectedFrom("legacy:" + MegaHubDistrictBuilder.EastGateLegacyZoneId));
+
+        var graph = new WorldAnchorGraph();
+        binding.RegisterAnchors(graph);
+        var usedAnchors = new HashSet<ulong>(pockets.Pockets.Select(pocket => pocket.RoomAnchorValue));
+        for (int i = 0; i < first.Rooms.Count; i++)
+        {
+            MegaHubDistrictRoom a = first.Rooms[i];
+            MegaHubDistrictRoom b = second.Rooms[i];
+            Assert.Equal(a.SiteId, b.SiteId);
+            Assert.Equal(a.MegaRoomId, b.MegaRoomId);
+            Assert.Equal(a.Code, b.Code);
+            Assert.Equal(a.RoomAnchorValue, b.RoomAnchorValue);
+            Assert.Equal(a.DoorCenter, b.DoorCenter);
+            Assert.Equal(a.FloorY, b.FloorY);
+            Assert.True(usedAnchors.Add(a.RoomAnchorValue));
+            Assert.True(graph.Contains(new WorldAnchorId(a.RoomAnchorValue)));
+            Assert.Equal(AnchorKind.InteriorRoom, graph.GetAnchor(new WorldAnchorId(a.RoomAnchorValue)).Kind);
+            Assert.True(graph.Contains(new WorldAnchorId(a.ChunkAnchorValue)));
+            Assert.NotEmpty(first.Directory);
+            Assert.Equal(first.Rooms.Count, first.Directory.Count);
+            Assert.NotEmpty(first.Signs);
+        }
+    }
+
+    [Fact]
+    public void StartingStation_DistrictAssignmentsVaryAcrossStationSeeds()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int seed = 0; seed < 8; seed++)
+        {
+            MegaStationPlan plan = StationMegaIntegration.ResolveStartingPlan(
+                WorldSeed + (ulong)(seed * 104729),
+                seed,
+                StationMegaIntegration.StartingStationIndex,
+                StationMegaIntegration.ConfigFor(lowSpec: true));
+            MegaStationHubPlan hub = MegaStationHubAdapter.Build(plan);
+            MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+            MegaHubLayout pockets = MegaHubLayoutBuilder.Build(plan, hub, binding);
+            MegaHubDistrictPlan district = MegaHubDistrictBuilder.Build(plan, hub, binding, pockets);
+
+            Assert.Equal(MegaHubDistrictBuilder.MaxRoomCount, district.RoomCount);
+            Assert.True(district.IsWithinLowSpecBudget);
+            Assert.True(district.IsConnectedFrom("legacy:" + MegaHubDistrictBuilder.WestGateLegacyZoneId));
+            var pocketRooms = new HashSet<int>(pockets.Pockets.Select(pocket => pocket.MegaRoomId));
+            Assert.All(district.Rooms, room => Assert.DoesNotContain(room.MegaRoomId, pocketRooms));
+            Assert.Equal(district.Rooms.Count, district.Rooms.Select(room => room.MegaRoomId).Distinct().Count());
+            seen.Add(string.Join(",", district.Rooms.Select(room => room.MegaRoomId)));
+        }
+
+        Assert.True(seen.Count > 1, "Комнаты района должны зависеть от сида станции.");
+    }
+
+    [Fact]
     public void StartingStation_DirectoryMatchesPocketsAndAnchorsAcrossSeeds()
     {
         var seenAssignments = new HashSet<string>(StringComparer.Ordinal);
