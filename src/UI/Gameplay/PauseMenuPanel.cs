@@ -83,6 +83,9 @@ public enum PauseLeaveKind
 /// «Настройки» и «Путеводитель» открываются дочерними оверлеями из меню: панель сама поднимает
 /// контексты <see cref="InputContext.MenuModal"/> / <see cref="InputContext.GuideModal"/> и снимает
 /// их при закрытии, поэтому полётный ввод остаётся заблокированным и в подпанелях.
+/// Путеводитель работает как переключатель (H/F1): первое нажатие открывает его из списка паузы,
+/// второе — закрывает, а нажатия внутри портального перехода закрытия игнорируются
+/// (<see cref="ModalContextModel"/>), чтобы панель не «воскресала» со сбросом навигации.
 /// </para>
 /// </remarks>
 public partial class PauseMenuPanel : Control, IUiHandTarget
@@ -186,6 +189,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private bool _confirmMouseHeld;
     private bool _confirmTouchHeld;
     private readonly PointerGestureTracker _touch = new();
+
+    // Путеводитель — модалка паузы: тоггл H/F1, защитная пауза закрытия и один push/pop
+    // GuideModal на цикл (см. ModalContextModel), иначе Esc «съедался» застрявшим контекстом.
+    private readonly ModalContextModel _guideModal = new();
     private PauseLeaveKind _confirmKind = PauseLeaveKind.ToMenu;
     private SettingsPanel? _settings;
     private GuidePanel? _guide;
@@ -245,6 +252,12 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false)
         || (_ranksHost?.IsOpen ?? false) || (_slots?.IsOpen ?? false)
         || (_diaryHost?.IsOpen ?? false);
+
+    /// <summary>
+    /// Путеводитель открыт поверх паузы. Владелец паузы передаёт это в
+    /// <see cref="HudOverlayKind.Guide"/>, чтобы HUD-политика считала путеводитель верхней модалкой.
+    /// </summary>
+    public bool GuideOpen => _guide?.IsOpen ?? false;
 
     /// <summary>
     /// Дневник пилота, общий с полётом и хабом. <see langword="null"/> — пункт «Дневник» не
@@ -438,6 +451,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         _animTime = 0f;
         _touch.Reset();
         _slots?.Close();
+        // Новый показ паузы всегда начинается с закрытого путеводителя и без защитной паузы.
+        _guideModal.Reset();
         _open = true;
         AudioDirector.PlayUi(UiCue.PanelOpen);
         QueueRedraw();
@@ -548,6 +563,19 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             return;
         }
 
+        // Сверяем путеводитель с его контекстом ввода каждый кадр: закрытая панель не должна
+        // оставлять GuideModal в стеке (иначе Esc уходит в несуществующую модалку).
+        switch (_guideModal.Sync(GuideOpen))
+        {
+            case ModalContextRequest.Push:
+                Controls.Push(InputContext.GuideModal);
+                break;
+
+            case ModalContextRequest.Pop when Controls.In(InputContext.GuideModal):
+                Controls.Pop(InputContext.GuideModal);
+                break;
+        }
+
         // Настройки, путеводитель и слоты — модальные дочерние оверлеи: их ввод обрабатывают они сами.
         if (_settings is { IsOpen: true } || _guide is { IsOpen: true }
             || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true }
@@ -611,6 +639,19 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             }
 
             QueueRedraw();
+            return;
+        }
+
+        // H/F1 — переключатель путеводителя и в паузе: первое нажатие открывает его прямо из списка,
+        // второе (уже внутри панели) закрывает. Защитная пауза закрытия не даёт «воскресить» панель.
+        if (Controls.PressedOnce(InputAction.FlightGuide)
+            || (Controls.PressedOnce(InputAction.GuideToggle) && Controls.LastDevice != InputDeviceKind.KeyboardMouse))
+        {
+            if (_guideModal.OpenFromToggle(PanelToggleClock()) == ModalContextRequest.Push)
+            {
+                OpenGuide();
+            }
+
             return;
         }
 
@@ -1674,8 +1715,13 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             return;
         }
 
+        bool alreadyOpen = _guide.IsOpen;
         _guide.Open();
-        Controls.Push(InputContext.GuideModal);
+        if (_guideModal.Open(alreadyOpen) == ModalContextRequest.Push)
+        {
+            Controls.Push(InputContext.GuideModal);
+        }
+
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
@@ -1745,15 +1791,29 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     private void CloseGuide()
     {
+        bool wasOpen = _guide?.IsOpen ?? false;
         _guide?.Close();
-        if (Controls.In(InputContext.GuideModal))
+        // Защитная пауза ставится и при закрытии в обход клавиши (Esc/ПКМ), а контекст снимается
+        // только если он реально лежит в стеке — иначе он «застрял» бы и съел следующий Esc.
+        if (_guideModal.Close(PanelToggleClock(), wasOpen) == ModalContextRequest.Pop
+            && Controls.In(InputContext.GuideModal))
         {
             Controls.Pop(InputContext.GuideModal);
         }
 
-        AudioDirector.PlayUi(UiCue.PanelClose);
+        if (wasOpen)
+        {
+            AudioDirector.PlayUi(UiCue.PanelClose);
+        }
+
         QueueRedraw();
     }
+
+    /// <summary>
+    /// Монотонное время UI в секундах для защитной паузы закрытия панелей. Это не игровая логика:
+    /// симуляция и реплей сюда не обращаются, поэтому часы Godot допустимы.
+    /// </summary>
+    private static double PanelToggleClock() => Time.GetTicksMsec() / 1000.0;
 
     private void CloseSubpanels()
     {

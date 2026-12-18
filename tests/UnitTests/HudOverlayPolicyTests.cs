@@ -159,6 +159,31 @@ public sealed class HudOverlayPolicyTests
     }
 
     [Fact]
+    public void PauseWithGuide_KeepsGuideOnTopAndAmbientHudHidden()
+    {
+        // Путеводитель, открытый из паузы, — верхний слой: обе панели модальные, поэтому
+        // подсказки/чат/тосты скрыты и после закрытия путеводителя (пауза ещё открыта).
+        var stack = new OverlayStackModel();
+        stack.SetOpen(new[] { HudOverlayKind.PauseMenu, HudOverlayKind.Guide });
+
+        Assert.True(HudOverlayPolicy.IsModal(HudOverlayKind.PauseMenu));
+        Assert.True(HudOverlayPolicy.IsModal(HudOverlayKind.Guide));
+        Assert.Equal(HudOverlayKind.Guide, stack.Top);
+        Assert.False(HudOverlayPolicy.AmbientHudVisible(stack));
+        Assert.False(HudOverlayPolicy.CrewChromeVisible(stack));
+
+        stack.Remove(HudOverlayKind.Guide);
+
+        Assert.Equal(HudOverlayKind.PauseMenu, stack.Top);
+        Assert.False(HudOverlayPolicy.AmbientHudVisible(stack));
+
+        stack.Clear();
+
+        Assert.True(HudOverlayPolicy.AmbientHudVisible(stack));
+        Assert.True(HudOverlayPolicy.CrewChromeVisible(stack));
+    }
+
+    [Fact]
     public void AmbientKinds_AreNotClassifiedAsModal()
     {
         var ambient = new[]

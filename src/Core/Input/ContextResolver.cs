@@ -187,7 +187,7 @@ public sealed class ContextResolver
             or InputAction.ComputerLoad3 or InputAction.ComputerLoad4 or InputAction.ComputerRun
             or InputAction.ComputerStop or InputAction.MapSetTarget or InputAction.FlightMarket
             or InputAction.FlightBoard or InputAction.FlightComputer or InputAction.FlightGuide
-            or InputAction.PaletteOpen or InputAction.MapToggle;
+or InputAction.GuideToggle or InputAction.PaletteOpen or InputAction.MapToggle;
     }
 
     private static bool IsUiNavigation(InputAction action) => action is InputAction.UiUp or InputAction.UiDown
