@@ -27,7 +27,6 @@ public partial class SystemFlightView
     private readonly List<CuriosityInstance> _curiositySpaceItems = new();
     private Vector3D[] _curiosityBodyPositions = Array.Empty<Vector3D>();
     private bool _curiosityScanHeld;
-    private bool _mapFilterKeyHeld;
 
     /// <summary>
     /// Создаёт оверлей маркеров и 3D-билборды диковинок для текущей системы. Вызывается после
@@ -346,21 +345,20 @@ public partial class SystemFlightView
     /// <summary>Обрабатывает клавишу F на карте: циклический переключатель фильтра диковинок.</summary>
     private void HandleCuriosityMapFilterKey()
     {
-        bool held = Input.IsPhysicalKeyPressed(Key.F);
-        if (held && !_mapFilterKeyHeld)
+        // Действие читается через Controls, а не сырым Input: так работают release-гейт после
+        // открытия панели, фокус окна и подмена привязок в настройках.
+        if (Controls.PressedOnce(InputAction.FlightLand))
         {
             _mapOverlay.CycleFilter();
             AudioDirector.PlayUi(UiCue.Click, -6f);
         }
-
-        _mapFilterKeyHeld = held;
     }
 
-    /// <summary>Сбрасывает перед открытием карты состояние клавиши фильтра, чтобы она не сработала эхом.</summary>
+    /// <summary>Наполняет карту диковинками и гасит эхо клавиши фильтра на границе панели.</summary>
     private void ResetCuriosityMapKeyState()
     {
         _mapOverlay.Curiosities = _curiositySession.Curiosities;
         _mapOverlay.DiscoveryLog = _curiositySession.Log;
-        _mapFilterKeyHeld = Input.IsPhysicalKeyPressed(Key.F);
+        Controls.RequireRelease(InputAction.FlightLand);
     }
 }

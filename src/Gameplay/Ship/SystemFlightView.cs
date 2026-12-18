@@ -753,7 +753,8 @@ ConfigureDiary(worldSeed);
         _hudLayer.AddChild(_palettePanel);
         _palettePanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
-        // Карта мироздания: открывается из карты системы (Tab), рисует себя сама и сама читает ввод.
+        // Карта мироздания: поднимается из карты системы (Shift+Tab или плашка «мироздание ›»),
+        // рисует себя сама и сама читает ввод.
         var universeMapScene = GD.Load<PackedScene>(UniverseMapPanel.ScenePath);
         if (universeMapScene is not null)
         {
@@ -3283,13 +3284,25 @@ ConfigureDiary(worldSeed);
         _mapOverlay.SelectedBody = latest?.TargetBodyIndex ?? 0;
         _mapOverlay.ClearCuriositySelection();
         _mapOverlay.ClampSelection();
+        // Каждый вход в карту — «вся система целиком»: зум/панорама и наведение прошлого
+        // открытия не должны переезжать в новый цикл.
+        _mapOverlay.ResetView();
         ResetCuriosityMapKeyState();
         _mapOverlay.Visible = true;
         _hudLayer.MoveChild(_mapOverlay, _hudLayer.GetChildCount() - 1);
         Controls.Push(InputContext.FlightModal);
+        // Tab/Enter/Esc, которыми карту открыли, не должны сработать в ней же на следующем кадре.
+        Controls.RequireRelease(InputAction.MapToggle);
+        Controls.RequireRelease(InputAction.UiConfirm);
+        Controls.RequireRelease(InputAction.MapSetTarget);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }
 
+    /// <summary>
+    /// Закрывает карту: панель скрывается, контекст снимается, мышь возвращается полёту.
+    /// Действия «выхода» ставятся в release-гейт, поэтому повторные циклы Tab/Esc не оставляют
+    /// ни открытых панелей, ни залипшего захвата/нажатий.
+    /// </summary>
     private void CloseMapPanel()
     {
         if (!_mapOpen)
@@ -3298,31 +3311,62 @@ ConfigureDiary(worldSeed);
         }
 
         _mapOpen = false;
-        _mapFilterKeyHeld = false;
         _mapOverlay.Visible = false;
+        _mapOverlay.ResetPointerState();
         Controls.Pop(InputContext.FlightModal);
+        Controls.RequireRelease(InputAction.MapToggle);
+        Controls.RequireRelease(InputAction.UiConfirm);
+        Controls.RequireRelease(InputAction.MapSetTarget);
+        Controls.RequireRelease(InputAction.UiBack);
+        Controls.RequireRelease(InputAction.UiPause);
         AudioDirector.PlayUi(UiCue.PanelClose);
     }
 
     private void HandleMapCommands()
     {
-        bool keyboardToggle = Controls.PressedOnce(InputAction.MapToggle)
-            && Controls.LastDevice == InputDeviceKind.KeyboardMouse;
+        // Мышиные запросы снимаются один раз: иначе плашка/двойной клик сработают повторно.
+        bool pointerClose = _mapOverlay.TryConsumeClose();
+        bool pointerConfirm = _mapOverlay.TryConsumeConfirm();
+        bool pointerLayer = _mapOverlay.TryConsumeUniverseLayer();
 
-        // Tab в карте системы переключает экран на карту мироздания (обратно — Esc/ПКМ/кнопка «<»).
-        if (keyboardToggle && OpenUniverseMap())
+        SystemMapIntent intent = SystemMapInputModel.Resolve(new SystemMapInputState(
+            KeyboardTab: Controls.PressedOnce(InputAction.MapToggle)
+                && Controls.LastDevice == InputDeviceKind.KeyboardMouse,
+            ShiftTab: Controls.PressedOnce(InputAction.UiTabPrev),
+            Back: Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause),
+            Confirm: Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget),
+            PointerClose: pointerClose,
+            PointerConfirm: pointerConfirm));
+
+        switch (intent)
         {
-            return;
+            case SystemMapIntent.CloseMap:
+                CloseMapPanel();
+                return;
+
+            case SystemMapIntent.OpenUniverseLayer:
+                // Tab — тумблер карты, Shift+Tab (или плашка «мироздание ›» мышью) — слой вселенной.
+                if (OpenUniverseMap())
+                {
+                    return;
+                }
+
+                AudioDirector.PlayUi(UiCue.Denied);
+                return;
+
+            case SystemMapIntent.ConfirmTarget:
+                ConfirmMapTarget();
+                return;
         }
 
-        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
+        if (pointerLayer && OpenUniverseMap())
         {
-            CloseMapPanel();
             return;
         }
 
         HandleCuriosityMapFilterKey();
 
+        // Мышь и клавиатура двигают один и тот же выбор: стрелки/WASD — слот ±1.
         if (Controls.RepeatPressed(InputAction.UiUp) || Controls.RepeatPressed(InputAction.UiLeft))
         {
             _mapOverlay.SelectNext(-1);
@@ -3332,42 +3376,44 @@ ConfigureDiary(worldSeed);
         if (Controls.RepeatPressed(InputAction.UiDown) || Controls.RepeatPressed(InputAction.UiRight))
         {
             _mapOverlay.SelectNext(1);
-            return;
-        }
-
-        if (Controls.PressedOnce(InputAction.UiConfirm) || Controls.PressedOnce(InputAction.MapSetTarget))
-        {
-            CuriosityInstance? selectedCuriosity = _mapOverlay.SelectedCuriosity;
-            if (selectedCuriosity is not null)
-            {
-                // Контракт TargetBodyIndex не меняется: для аномальной планеты назначаем целью
-                // планету-хозяина, для космического объекта цель не трогаем (только просмотр).
-                if (selectedCuriosity.Kind == CuriosityKind.PlanetAnomaly
-                    && selectedCuriosity.HostBodyIndex >= 0
-                    && selectedCuriosity.HostBodyIndex < _model.BodyCount)
-                {
-                    SendCommand(new SetTargetCommand(1, _commandSequence++, selectedCuriosity.HostBodyIndex));
-                    AudioDirector.PlayUi(UiCue.Confirm);
-                }
-                else
-                {
-                    AudioDirector.PlayUi(UiCue.Click, -6f);
-                }
-
-                return;
-            }
-
-            if (_mapOverlay.SelectedBody >= 0 || _mapOverlay.SelectedBody == WorldSimulation.StationTargetIndex)
-            {
-                SendCommand(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
-                AudioDirector.PlayUi(UiCue.Confirm);
-            }
         }
     }
 
     /// <summary>
-    /// Открывает карту мироздания поверх карты системы (Tab). Возвращает <see langword="false"/>,
-    /// если панель недоступна — тогда карта системы продолжает работать как раньше.
+    /// Назначает целью выбранное на карте тело/станцию. Для диковинки-аномалии целью становится
+    /// планета-хозяин, для космического объекта цель не меняется (контракт TargetBodyIndex цел).
+    /// </summary>
+    private void ConfirmMapTarget()
+    {
+        CuriosityInstance? selectedCuriosity = _mapOverlay.SelectedCuriosity;
+        if (selectedCuriosity is not null)
+        {
+            if (selectedCuriosity.Kind == CuriosityKind.PlanetAnomaly
+                && selectedCuriosity.HostBodyIndex >= 0
+                && selectedCuriosity.HostBodyIndex < _model.BodyCount)
+            {
+                SendCommand(new SetTargetCommand(1, _commandSequence++, selectedCuriosity.HostBodyIndex));
+                AudioDirector.PlayUi(UiCue.Confirm);
+            }
+            else
+            {
+                AudioDirector.PlayUi(UiCue.Click, -6f);
+            }
+
+            return;
+        }
+
+        if (_mapOverlay.SelectedBody >= 0 || _mapOverlay.SelectedBody == WorldSimulation.StationTargetIndex)
+        {
+            SendCommand(new SetTargetCommand(1, _commandSequence++, _mapOverlay.SelectedBody));
+            AudioDirector.PlayUi(UiCue.Confirm);
+        }
+    }
+
+    /// <summary>
+    /// Поднимает карту мироздания поверх карты системы (Shift+Tab или плашка «мироздание ›»).
+    /// Возвращает <see langword="false"/>, если панель недоступна — тогда карта системы
+    /// продолжает работать как раньше.
     /// </summary>
     private bool OpenUniverseMap()
     {
@@ -3380,6 +3426,10 @@ ConfigureDiary(worldSeed);
         _mapOverlay.Visible = false;
         OpenUniverseMapWithContext();
         _hudLayer.MoveChild(_universeMap, _hudLayer.GetChildCount() - 1);
+        // Shift+Tab, которым подняли слой, не должен в том же кадре сработать как фильтр
+        // уже внутри карты мироздания.
+        Controls.RequireRelease(InputAction.UiTabPrev);
+        Controls.RequireRelease(InputAction.UiTabNext);
         AudioDirector.PlayUi(UiCue.PanelOpen);
         return true;
     }
@@ -3396,6 +3446,7 @@ ConfigureDiary(worldSeed);
         _universeMap?.Close();
         if (_mapOpen)
         {
+            _mapOverlay.ResetPointerState();
             _mapOverlay.Visible = true;
         }
 

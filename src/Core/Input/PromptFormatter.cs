@@ -640,10 +640,13 @@ InputAction.Diary => "дневник",
     {
         if (!IsGamepad(device))
         {
-            return Format("{map_nav} / W S — выбор цели · {confirm}/{map_target} — назначить · {map} / {back} — назад", device, asciiOnly);
+            return Format(
+                "{map_nav}/W S — выбор · {confirm}/{map_target} — цель · {map}/{back} — закрыть · Shift+Tab — мироздание",
+                device,
+                asciiOnly);
         }
 
-        return Format("{pad_v} — выбор · {confirm} — назначить цель · {back} — назад", device, asciiOnly);
+        return Format("{pad_v} — выбор · {confirm} — назначить цель · {back} — закрыть", device, asciiOnly);
     }
 
     /// <summary>Подсказка бортового ПК.</summary>

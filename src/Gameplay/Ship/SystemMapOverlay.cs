@@ -27,12 +27,24 @@ namespace DarkSpace.Gameplay.Ship;
 /// <para>
 /// Макет рассчитан на логическое разрешение 640x480 (далее PsxOverlay пикселизует его x2)
 /// и разбит на непересекающиеся зоны: шапка (y 10..46), квадратная карта слева
-/// (22, 54, 372, 372), информационная колонка справа (404, 54, 214, 372) и подсказка
-/// внизу (y 432..466). Подписи планет у карты заменены номерами, а имя выбранного тела
-/// вынесено в отдельную плашку в углу карты, чтобы текст не накладывался на графику.
+/// (22, 54, 372, 372), информационная колонка справа (404, 54, 214, 372) и две строки
+/// подсказки внизу (y 432..466). Подписи планет у карты заменены номерами, а имя выбранного
+/// тела вынесено в отдельную плашку в углу карты, чтобы текст не накладывался на графику.
+/// </para>
+/// <para>
+/// Мышь работает напрямую: наведение подсвечивает маркер, ЛКМ выбирает тело/станцию/диковинку,
+/// двойной клик назначает цель, колесо меняет зум вокруг курсора, ЛКМ/СКМ тянут панораму,
+/// ПКМ закрывает карту. Зум и сдвиг хранит чистая <see cref="SystemMapViewport"/>; панель только
+/// переводит пиксели в координаты карты, поэтому поведение проверяется unit-тестами без движка.
+/// </para>
+/// <para>
+/// Семантика клавиш одна на всю игру: Tab открывает и закрывает карту, Shift+Tab поднимает слой
+/// карты мироздания, Esc/ПКМ закрывают карту и возвращают захват мыши полёту. Решение о команде
+/// принимает чистая <see cref="SystemMapInputModel"/>, панель лишь отдаёт намерения хосту
+/// через <see cref="TryConsumeConfirm"/>/<see cref="TryConsumeClose"/>.
 /// </para>
 /// </remarks>
-public partial class SystemMapOverlay : Control
+public partial class SystemMapOverlay : Control, IUiHandTarget
 {
     // ---------------------------------------------------------------------
     // Тексты интерфейса
@@ -40,8 +52,6 @@ public partial class SystemMapOverlay : Control
 
     private const string TitleText = "КАРТА СИСТЕМЫ";
     private const string LegendText = "▲ корабль  ◆ станция  ◎ цель";
-    private const string FooterHintText =
-        "↑↓ / W S — выбор тела   Enter/T — назначить цель   Tab — карта мироздания   Esc — назад в полёт";
     private const string NoSelectionText = "выбрано: —";
     private const string EmptySelectionText = "Тело не выбрано";
     private const string NoTargetText = "не назначена";
@@ -101,16 +111,26 @@ public partial class SystemMapOverlay : Control
         ((InfoBottomBaseline - InfoFirstBaseline - (InfoBlockCount * HeaderStep) - ((InfoBlockCount - 1) * BlockGap))
             / LineStep) + 1;
 
-    // Нижняя подсказка.
+    // Нижняя подсказка: две строки — клавиатура/геймпад и мышь.
     private const int FooterSeparatorY = 432;
-    private const int FooterBaseline = 453;
+    private const int FooterHintBaseline = 444;
+    private const int FooterMouseBaseline = 458;
+    private const int FooterHintFontSize = 12;
+    private const int FooterMouseFontSize = 11;
+    private const string MouseHintText =
+        "мышь: клик — выбор · 2×клик — цель · колесо — зум · drag — пан · ПКМ — закрыть";
 
-    // Угловые плашки карты: выбранное тело (сверху слева), легенда (снизу слева), масштаб (снизу справа).
+    // Угловые плашки карты: выбранное тело (сверху слева), карта мироздания (сверху справа),
+    // легенда (снизу слева), масштаб (снизу справа).
     private const int MapChipMargin = 6;
     private const int ChipHeight = 22;
     private const int ChipPaddingX = 6;
     private const int ChipBaselineOffset = 15;
     private const int ChipGap = 6;
+
+    // 1 px рамка на 640×480 теряется в PS1-пикселизации (и в 2× апскейле), поэтому плашки
+    // рисуются двухпиксельной рамкой — иначе уголки карты читаются как «текст без кнопки».
+    private const float ChipBorderWidth = 2f;
     private const int SelectedChipLeft = MapLeft + MapChipMargin;
     private const int SelectedChipTop = MapTop + MapChipMargin;
     private const int BottomChipTop = MapTop + MapSize - MapChipMargin - ChipHeight;
@@ -121,6 +141,15 @@ public partial class SystemMapOverlay : Control
     private const float ScaleBarTargetPx = 30f;
     private const float ScaleBarMinPx = 8f;
     private const float ScaleBarMaxPx = 60f;
+    private const string UniverseChipText = "мироздание ›";
+    private const int UniverseChipFontSize = 11;
+
+    // Мышь: допуск клика по маркеру и порог, после которого нажатие считается перетаскиванием.
+    private const float MarkerClickTolerance = SystemMapPicker.DefaultTolerance;
+    private const float DragThresholdPx = 4f;
+    private const float ZoomPivotHalfExtent = MapSize * 0.5f;
+    private const int HoverLabelAscent = 11;
+    private const int HoverLabelStep = 8;
 
     // ---------------------------------------------------------------------
     // Размеры шрифтов (не меньше 11 px, иначе PS1-пикселизация съедает текст)
@@ -132,7 +161,6 @@ public partial class SystemMapOverlay : Control
     private const int SectionFontSize = 13;
     private const int BodyFontSize = 12;
     private const int SelectedTagFontSize = 12;
-    private const int FooterFontSize = 12;
     private const int LabelFontSize = 11;
 
     // ---------------------------------------------------------------------
@@ -212,8 +240,25 @@ public partial class SystemMapOverlay : Control
         PanelWidth - (2 * InnerBorderInset),
         PanelHeight - (2 * InnerBorderInset));
     private static readonly Rect2 MapRect = new(MapLeft, MapTop, MapSize, MapSize);
+    private static readonly Rect2 OrbitClipRect = MapRect.Grow(-MapInnerInset);
     private static readonly Rect2 InfoRect = new(InfoLeft, InfoTop, InfoWidth, InfoHeight);
     private static readonly Vector2 MapCenter = new(MapLeft + (MapSize * 0.5f), MapTop + (MapSize * 0.5f));
+
+    private readonly SystemMapViewport _viewport = new();
+    private readonly List<SystemMapMarker> _markers = new(16);
+    private readonly List<Vector2> _orbitRun = new(OrbitSamples + 1);
+
+    private SystemMapMarker? _hoverMarker;
+    private Rect2 _universeChipRect;
+    private bool _universeChipVisible;
+    private bool _pointerDown;
+    private bool _dragging;
+    private bool _dragIsPan;
+    private float _dragTravel;
+    private Vector2 _dragLastPosition;
+    private bool _confirmRequested;
+    private bool _closeRequested;
+    private bool _universeLayerRequested;
 
     /// <summary>Последний снимок симуляции (время, позиция корабля, цель, скорость).</summary>
     public SimulationSnapshot? Snapshot { get; set; }
@@ -245,17 +290,314 @@ public partial class SystemMapOverlay : Control
     /// <inheritdoc />
     public override void _Ready()
     {
+        // Скрытая карта не перехватывает мышь: фильтр включается вместе с видимостью панели.
         MouseFilter = MouseFilterEnum.Ignore;
     }
 
     /// <inheritdoc />
     public override void _Process(double delta) => QueueRedraw();
 
+    /// <inheritdoc />
+    public override void _Notification(int what)
+    {
+        if (what != NotificationVisibilityChanged)
+        {
+            return;
+        }
+
+        MouseFilter = Visible ? MouseFilterEnum.Stop : MouseFilterEnum.Ignore;
+        if (!Visible)
+        {
+            ResetPointerState();
+        }
+    }
+
+    /// <summary>
+    /// Сбрасывает камеру карты к «вся система целиком» и чистит состояние указателя.
+    /// Вызывается при открытии панели, чтобы повторные циклы открытия не оставляли зум/сдвиг.
+    /// </summary>
+    public void ResetView()
+    {
+        _viewport.Reset();
+        _markers.Clear();
+        ResetPointerState();
+    }
+
+    /// <summary>Сбрасывает наведение, перетаскивание и накопленные команды мыши.</summary>
+    public void ResetPointerState()
+    {
+        _hoverMarker = null;
+        _pointerDown = false;
+        _dragging = false;
+        _dragIsPan = false;
+        _dragTravel = 0f;
+        _dragLastPosition = Vector2.Zero;
+        _confirmRequested = false;
+        _closeRequested = false;
+        _universeLayerRequested = false;
+    }
+
+    /// <summary>Есть ли запрос «назначить выбранное целью», пришедший мышью (двойной клик).</summary>
+    /// <returns><see langword="true"/> один раз на двойной клик по маркеру.</returns>
+    public bool TryConsumeConfirm()
+    {
+        if (!_confirmRequested)
+        {
+            return false;
+        }
+
+        _confirmRequested = false;
+        return true;
+    }
+
+    /// <summary>Есть ли запрос «закрыть карту», пришедший мышью (ПКМ).</summary>
+    /// <returns><see langword="true"/> один раз на запрос.</returns>
+    public bool TryConsumeClose()
+    {
+        if (!_closeRequested)
+        {
+            return false;
+        }
+
+        _closeRequested = false;
+        return true;
+    }
+
+    /// <summary>Есть ли запрос «поднять слой карты мироздания», пришедший кликом по плашке.</summary>
+    /// <returns><see langword="true"/> один раз на клик по плашке.</returns>
+    public bool TryConsumeUniverseLayer()
+    {
+        if (!_universeLayerRequested)
+        {
+            return false;
+        }
+
+        _universeLayerRequested = false;
+        return true;
+    }
+
     /// <summary>Снимает выбор диковинки (возврат к телам/станции).</summary>
     public void ClearCuriositySelection()
     {
         SelectedCuriosityIndex = -1;
     }
+
+    /// <inheritdoc />
+    /// <remarks>«Рука» появляется над маркерами тел/станции/диковинок и плашкой «мироздание ›».</remarks>
+    public bool IsHandTarget(Vector2 localPosition)
+    {
+        if (!Visible)
+        {
+            return false;
+        }
+
+        if (_universeChipVisible && _universeChipRect.HasPoint(localPosition))
+        {
+            return true;
+        }
+
+        return MapRect.HasPoint(localPosition) && TryHitMarker(localPosition, out _);
+    }
+
+    /// <summary>
+    /// Мышь карты: колесо — зум вокруг курсора, ЛКМ/СКМ — панорама и выбор, двойной клик —
+    /// назначить цель, ПКМ — закрыть. Клики принимаются только внутри квадрата карты.
+    /// </summary>
+    /// <param name="event">Событие, пришедшее в панель (фильтр <c>Stop</c>, пока карта видима).</param>
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        switch (@event)
+        {
+            case InputEventMouseButton button:
+                HandleMouseButton(button);
+                AcceptEvent();
+                break;
+
+            case InputEventMouseMotion motion:
+                HandlePointerMotion(motion.Position);
+                break;
+
+            case InputEventScreenDrag drag:
+                HandlePointerMotion(drag.Position);
+                break;
+        }
+    }
+
+    private void HandleMouseButton(InputEventMouseButton button)
+    {
+        switch (button.ButtonIndex)
+        {
+            case MouseButton.WheelUp:
+                ZoomAt(button.Position, 1);
+                break;
+
+            case MouseButton.WheelDown:
+                ZoomAt(button.Position, -1);
+                break;
+
+            case MouseButton.Right:
+                if (button.Pressed)
+                {
+                    _closeRequested = true;
+                }
+
+                break;
+
+            case MouseButton.Middle:
+                if (button.Pressed)
+                {
+                    if (MapRect.HasPoint(button.Position))
+                    {
+                        _pointerDown = true;
+                        _dragging = true;
+                        _dragIsPan = true;
+                        _dragTravel = 0f;
+                        _dragLastPosition = button.Position;
+                    }
+                }
+                else
+                {
+                    _pointerDown = false;
+                    _dragging = false;
+                }
+
+                break;
+
+            case MouseButton.Left:
+                HandleLeftButton(button);
+                break;
+        }
+    }
+
+    private void HandleLeftButton(InputEventMouseButton button)
+    {
+        if (button.Pressed)
+        {
+            // Двойной клик — это команда «назначить цель», как Enter/T на клавиатуре.
+            if (button.DoubleClick)
+            {
+                if (SelectUnderPointer(button.Position))
+                {
+                    _confirmRequested = true;
+                }
+
+                _pointerDown = false;
+                _dragging = false;
+                return;
+            }
+
+            if (_universeChipVisible && _universeChipRect.HasPoint(button.Position))
+            {
+                _universeLayerRequested = true;
+                return;
+            }
+
+            if (!MapRect.HasPoint(button.Position))
+            {
+                return;
+            }
+
+            _pointerDown = true;
+            _dragging = false;
+            _dragIsPan = true;
+            _dragTravel = 0f;
+            _dragLastPosition = button.Position;
+            return;
+        }
+
+        bool wasClick = _pointerDown && !_dragging && _dragTravel <= DragThresholdPx;
+        _pointerDown = false;
+        _dragging = false;
+        _dragIsPan = false;
+        if (wasClick && MapRect.HasPoint(button.Position))
+        {
+            SelectUnderPointer(button.Position);
+        }
+    }
+
+    private void HandlePointerMotion(Vector2 position)
+    {
+        if (_pointerDown && _dragIsPan)
+        {
+            Vector2 step = position - _dragLastPosition;
+            _dragLastPosition = position;
+            if (!_dragging)
+            {
+                _dragTravel += Mathf.Abs(step.X) + Mathf.Abs(step.Y);
+                _dragging = _dragTravel >= DragThresholdPx;
+            }
+
+            if (_dragging)
+            {
+                _viewport.PanBy(step.X, step.Y, ZoomPivotHalfExtent);
+            }
+        }
+
+        UpdateHover(position);
+    }
+
+    private void ZoomAt(Vector2 position, int stops)
+    {
+        if (!MapRect.HasPoint(position))
+        {
+            return;
+        }
+
+        Vector2 pivot = position - MapCenter;
+        if (_viewport.ZoomByStops(stops, pivot.X, pivot.Y, ZoomPivotHalfExtent))
+        {
+            UpdateHover(position);
+        }
+    }
+
+    private void UpdateHover(Vector2 position)
+    {
+        SystemMapMarker? next = null;
+        if (MapRect.HasPoint(position) && TryHitMarker(position, out SystemMapMarker marker))
+        {
+            next = marker;
+        }
+
+        _hoverMarker = next;
+    }
+
+    /// <summary>Выбирает маркер под указателем; возвращает <see langword="false"/>, если клик мимо.</summary>
+    private bool SelectUnderPointer(Vector2 position)
+    {
+        if (!MapRect.HasPoint(position) || !TryHitMarker(position, out SystemMapMarker marker))
+        {
+            return false;
+        }
+
+        switch (marker.Kind)
+        {
+            case SystemMapMarkerKind.Body:
+                SelectedBody = marker.Index;
+                SelectedCuriosityIndex = -1;
+                break;
+
+            case SystemMapMarkerKind.Station:
+                SelectedBody = WorldSimulation.StationTargetIndex;
+                SelectedCuriosityIndex = -1;
+                break;
+
+            case SystemMapMarkerKind.Curiosity:
+                SelectedCuriosityIndex = marker.Index;
+                SelectedBody = -1;
+                break;
+        }
+
+        _hoverMarker = marker;
+        return true;
+    }
+
+    private bool TryHitMarker(Vector2 position, out SystemMapMarker marker)
+        => SystemMapPicker.TryPick(_markers, position.X, position.Y, MarkerClickTolerance, out marker);
 
     /// <summary>Переключает фильтр диковинок по кругу и корректирует выбор.</summary>
     public void CycleFilter()
@@ -501,8 +843,9 @@ public partial class SystemMapOverlay : Control
         DrawRect(MapRect, MapBackground);
         DrawGrid();
 
-        Vector2 center = MapCenter;
-        float scale = ComputeScale(model, Curiosities);
+        float baseScale = ComputeScale(model, Curiosities);
+        var center = new Vector2(MapCenter.X + _viewport.PanX, MapCenter.Y + _viewport.PanY);
+        float scale = baseScale * _viewport.Zoom;
         double time = snapshot.SimTime;
         int targetIndex = snapshot.TargetBodyIndex;
 
@@ -510,24 +853,23 @@ public partial class SystemMapOverlay : Control
         DrawSelectedCuriosityOrbit(center, scale, time);
 
         Rect2 iconBounds = MapRect.Grow(-MapIconInset);
-        var planetPoints = new Vector2[model.BodyCount];
-        for (int i = 0; i < model.BodyCount; i++)
-        {
-            Vector3D world = model.BodyPosition(i, time);
-            planetPoints[i] = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
-        }
+        Vector2[] planetPoints = LayoutMarkers(model, time, center, scale, iconBounds);
 
         DrawStar(center, model.System.Star);
         DrawPlanets(model, planetPoints, targetIndex);
-        DrawStation(model, center, scale, time, iconBounds, targetIndex);
-        DrawCuriosities(center, scale, time, iconBounds);
+        DrawStation(model, targetIndex);
+        DrawCuriosities();
         DrawShip(snapshot, center, scale, iconBounds);
+        DrawHoverMarker(font);
 
         (Rect2 selectedChip, string selectedText) = LayoutSelectedChip(font, model);
         (Rect2 scaleChip, string scaleText, int scaleBarPx) = LayoutScaleChip(font, scale);
         (Rect2 legendChip, string legendText) = LayoutLegendChip(font, scaleChip);
+        (Rect2 universeChip, string universeText) = LayoutUniverseChip(font, selectedChip);
+        _universeChipRect = universeChip;
+        _universeChipVisible = universeText.Length > 0;
 
-        DrawBodyLabels(font, planetPoints, targetIndex, selectedChip, legendChip, scaleChip);
+        DrawBodyLabels(font, planetPoints, targetIndex, selectedChip, legendChip, scaleChip, universeChip);
 
         // Плашки рисуются поверх графики карты, но под её финальной рамкой.
         DrawChip(selectedChip, WithAlpha(SelectionColor, 0.7f));
@@ -539,6 +881,20 @@ public partial class SystemMapOverlay : Control
             -1f,
             SelectedTagFontSize,
             SelectionColor);
+
+        if (_universeChipVisible)
+        {
+            bool hovered = universeChip.HasPoint(GetLocalMousePosition());
+            DrawChip(universeChip, hovered ? Accent : WithAlpha(Accent, 0.45f));
+            DrawString(
+                font,
+                new Vector2(universeChip.Position.X + ChipPaddingX, universeChip.Position.Y + ChipBaselineOffset),
+                universeText,
+                HorizontalAlignment.Left,
+                -1f,
+                UniverseChipFontSize,
+                hovered ? Colors.White : TextMain);
+        }
 
         DrawChip(legendChip, WithAlpha(Accent, 0.45f));
         DrawString(
@@ -625,29 +981,82 @@ public partial class SystemMapOverlay : Control
 
     private void DrawSelectedCuriosityOrbit(Vector2 center, float scale, double time)
     {
-        if (SelectedCuriosity is not { Orbit: { } orbit } selected)
+        if (SelectedCuriosity is not { Orbit: { } orbit })
         {
             return;
         }
 
-        Rect2 clip = MapRect.Grow(-MapInnerInset);
-        var points = new Vector2[OrbitSamples + 1];
+        _orbitRun.Clear();
         for (int sample = 0; sample <= OrbitSamples; sample++)
         {
             double t = orbit.PeriodSeconds * sample / OrbitSamples;
-            Vector2 point = MapPoint(OrbitalMechanics.PositionAt(orbit, t), center, scale);
-            points[sample] = ClampPoint(point, clip);
+            AppendOrbitPoint(MapPoint(OrbitalMechanics.PositionAt(orbit, t), center, scale), OrbitSelectedColor);
         }
 
-        DrawPolyline(points, OrbitSelectedColor, 1f);
+        FlushOrbitRun(OrbitSelectedColor);
     }
 
-    private void DrawCuriosities(Vector2 center, float scale, double time, Rect2 iconBounds)
+    /// <summary>
+    /// Добавляет точку орбиты к текущему видимому отрезку. За границей карты отрезок
+    /// закрывается и начинается заново: при зуме орбита уходит за кадр, и «сшивать» её по краю
+    /// нельзя — иначе на рамке появляются ложные прямые линии.
+    /// </summary>
+    private void AppendOrbitPoint(Vector2 point, Color color)
     {
-        StarSystemModel? model = Model;
-        if (model is null || Curiosities.Count == 0)
+        if (OrbitClipRect.HasPoint(point))
         {
+            _orbitRun.Add(point);
             return;
+        }
+
+        FlushOrbitRun(color);
+    }
+
+    private void FlushOrbitRun(Color color)
+    {
+        if (_orbitRun.Count >= 2)
+        {
+            DrawPolyline(_orbitRun.ToArray(), color, 1f);
+        }
+
+        _orbitRun.Clear();
+    }
+
+    private Vector2[] LayoutMarkers(
+        StarSystemModel model,
+        double time,
+        Vector2 center,
+        float scale,
+        Rect2 iconBounds)
+    {
+        _markers.Clear();
+        var planetPoints = new Vector2[model.BodyCount];
+        for (int i = 0; i < model.BodyCount; i++)
+        {
+            Vector3D world = model.BodyPosition(i, time);
+            Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
+            planetPoints[i] = point;
+            SystemBody body = model.Body(i);
+            float radius = PlanetMarkerRadius(body.Planet.Type);
+            _markers.Add(new SystemMapMarker(
+                SystemMapMarkerKind.Body,
+                i,
+                point.X,
+                point.Y,
+                radius + MarkerOutlineExtra,
+                body.Planet.Name));
+        }
+
+        if (model.Station is { } station)
+        {
+            Vector2 point = Snap(ClampPoint(MapPoint(model.StationPosition(time), center, scale), iconBounds));
+            _markers.Add(new SystemMapMarker(
+                SystemMapMarkerKind.Station,
+                -1,
+                point.X,
+                point.Y,
+                StationOutlineRadius + MarkerOutlineExtra,
+                station.Name));
         }
 
         List<int> visible = VisibleCuriosityIndices();
@@ -655,43 +1064,105 @@ public partial class SystemMapOverlay : Control
         {
             int index = visible[k];
             CuriosityInstance item = Curiosities[index];
-            Vector3D world;
-            if (item.Anchor == CuriosityAnchor.PlanetBody)
-            {
-                if (item.HostBodyIndex < 0 || item.HostBodyIndex >= model.BodyCount)
-                {
-                    continue;
-                }
-
-                world = model.BodyPosition(item.HostBodyIndex, time);
-            }
-            else if (item.Orbit is { } orbit)
-            {
-                world = OrbitalMechanics.PositionAt(orbit, time);
-            }
-            else
+            Vector2? point = CuriosityMapPoint(model, item, time, center, scale, iconBounds, out float radius);
+            if (point is not { } anchored)
             {
                 continue;
             }
 
-            Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
+            _markers.Add(new SystemMapMarker(
+                SystemMapMarkerKind.Curiosity,
+                index,
+                anchored.X,
+                anchored.Y,
+                radius,
+                item.Name));
+        }
+
+        return planetPoints;
+    }
+
+    /// <summary>
+    /// Пиксельная точка диковинки: бейдж аномалии смещён от планеты-хозяина, чтобы клик по планете
+    /// выбирал планету, а клик по ромбу — диковинку. Радиус — размер видимого ромба.
+    /// </summary>
+    private static Vector2? CuriosityMapPoint(
+        StarSystemModel model,
+        CuriosityInstance item,
+        double time,
+        Vector2 center,
+        float scale,
+        Rect2 iconBounds,
+        out float radius)
+    {
+        radius = 0f;
+        Vector3D world;
+        if (item.Anchor == CuriosityAnchor.PlanetBody)
+        {
+            if (item.HostBodyIndex < 0 || item.HostBodyIndex >= model.BodyCount)
+            {
+                return null;
+            }
+
+            world = model.BodyPosition(item.HostBodyIndex, time);
+        }
+        else if (item.Orbit is { } orbit)
+        {
+            world = OrbitalMechanics.PositionAt(orbit, time);
+        }
+        else
+        {
+            return null;
+        }
+
+        Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
+        if (item.Kind == CuriosityKind.PlanetAnomaly)
+        {
+            radius = 4.6f;
+            return point + new Vector2(6f, -6f);
+        }
+
+        radius = 5.6f;
+        return point;
+    }
+
+    private void DrawCuriosities()
+    {
+        if (Model is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _markers.Count; i++)
+        {
+            SystemMapMarker marker = _markers[i];
+            if (marker.Kind != SystemMapMarkerKind.Curiosity
+                || marker.Index < 0
+                || marker.Index >= Curiosities.Count)
+            {
+                continue;
+            }
+
+            CuriosityInstance item = Curiosities[marker.Index];
+            Vector2 point = new(marker.X, marker.Y);
             bool discovered = IsCuriosityDiscovered(item.Id);
             Color color = CuriosityRarityColor(item.Rarity);
-            bool selected = index == SelectedCuriosityIndex;
+            bool selected = marker.Index == SelectedCuriosityIndex;
 
             if (item.Kind == CuriosityKind.PlanetAnomaly)
             {
                 // Аномальная планета: кольцо-аномалия вокруг планеты и ромб-бейдж рядом.
+                // Бейдж смещён на (6, −6) в LayoutMarkers, поэтому кольцо возвращаем к планете.
+                Vector2 planetPoint = point - new Vector2(6f, -6f);
                 DrawArc(
-                    point,
+                    planetPoint,
                     PlanetRadiusLarge + 2.5f,
                     0f,
                     Mathf.Tau,
                     SelectedRingSegments,
                     discovered ? color : WithAlpha(color, 0.75f),
                     1.3f);
-                Vector2 badge = point + new Vector2(6f, -6f);
-                DrawCuriosityDiamond(badge, 3.6f, color, discovered);
+                DrawCuriosityDiamond(point, 3.6f, color, discovered);
             }
             else
             {
@@ -700,12 +1171,9 @@ public partial class SystemMapOverlay : Control
 
             if (selected)
             {
-                float ringRadius = item.Kind == CuriosityKind.PlanetAnomaly
-                    ? PlanetRadiusLarge + 6.5f
-                    : 8.5f;
                 DrawArc(
                     point,
-                    ringRadius,
+                    marker.Radius + 4f,
                     0f,
                     Mathf.Tau,
                     SelectedRingSegments,
@@ -740,9 +1208,6 @@ public partial class SystemMapOverlay : Control
 
     private void DrawOrbits(StarSystemModel model, Vector2 center, float scale, int targetIndex)
     {
-        Rect2 clip = MapRect.Grow(-MapInnerInset);
-        var points = new Vector2[OrbitSamples + 1];
-
         // Два прохода: сперва обычные орбиты, затем подсвеченные (выбранное тело и цель) поверх них.
         for (int pass = 0; pass < 2; pass++)
         {
@@ -759,14 +1224,14 @@ public partial class SystemMapOverlay : Control
                     ? OrbitSelectedColor
                     : i == targetIndex ? OrbitTargetColor : OrbitColor;
 
+                _orbitRun.Clear();
                 for (int sample = 0; sample <= OrbitSamples; sample++)
                 {
                     double t = orbit.PeriodSeconds * sample / OrbitSamples;
-                    Vector2 point = MapPoint(OrbitalMechanics.PositionAt(orbit, t), center, scale);
-                    points[sample] = ClampPoint(point, clip);
+                    AppendOrbitPoint(MapPoint(OrbitalMechanics.PositionAt(orbit, t), center, scale), orbitColor);
                 }
 
-                DrawPolyline(points, orbitColor, 1f);
+                FlushOrbitRun(orbitColor);
             }
         }
     }
@@ -817,15 +1282,14 @@ public partial class SystemMapOverlay : Control
         }
     }
 
-    private void DrawStation(StarSystemModel model, Vector2 center, float scale, double time, Rect2 iconBounds, int targetIndex)
+    private void DrawStation(StarSystemModel model, int targetIndex)
     {
-        if (model.Station is null)
+        if (model.Station is null || !TryFindMarker(SystemMapMarkerKind.Station, -1, out SystemMapMarker marker))
         {
             return;
         }
 
-        Vector3D world = model.StationPosition(time);
-        Vector2 point = Snap(ClampPoint(MapPoint(world, center, scale), iconBounds));
+        var point = new Vector2(marker.X, marker.Y);
         DrawDiamond(point, StationOutlineRadius, MarkerOutline);
         DrawDiamond(point, StationCoreRadius, StationColor);
         if (targetIndex == WorldSimulation.StationTargetIndex)
@@ -844,6 +1308,72 @@ public partial class SystemMapOverlay : Control
                 SelectionColor,
                 SelectedRingWidth);
         }
+    }
+
+    /// <summary>Ищет маркер нужного вида в раскладке текущего кадра.</summary>
+    private bool TryFindMarker(SystemMapMarkerKind kind, int index, out SystemMapMarker marker)
+    {
+        for (int i = 0; i < _markers.Count; i++)
+        {
+            if (_markers[i].Kind == kind && _markers[i].Index == index)
+            {
+                marker = _markers[i];
+                return true;
+            }
+        }
+
+        marker = default;
+        return false;
+    }
+
+    /// <summary>Подсветка маркера под курсором: кольцо и подпись, чтобы выбор был очевиден.</summary>
+    private void DrawHoverMarker(Font font)
+    {
+        if (_hoverMarker is not { } marker)
+        {
+            return;
+        }
+
+        DrawArc(
+            new Vector2(marker.X, marker.Y),
+            marker.Radius + 3f,
+            0f,
+            Mathf.Tau,
+            SelectedRingSegments,
+            WithAlpha(Accent, 0.9f),
+            1f);
+
+        string text = FitText(font, marker.Name, MapSize - (3 * MapChipMargin), UniverseChipFontSize);
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        float textWidth = Measure(font, text, UniverseChipFontSize);
+        float labelX = Mathf.Clamp(
+            marker.X - (textWidth * 0.5f),
+            MapRect.Position.X + MapChipMargin,
+            Mathf.Max(MapRect.Position.X + MapChipMargin, MapRect.End.X - MapChipMargin - textWidth));
+        float labelY = marker.Y - marker.Radius - HoverLabelStep;
+        if (labelY - HoverLabelAscent < MapRect.Position.Y + MapChipMargin)
+        {
+            labelY = marker.Y + marker.Radius + HoverLabelAscent + HoverLabelStep;
+        }
+
+        var labelRect = new Rect2(
+            labelX - LabelBackdropGrow,
+            labelY - HoverLabelAscent,
+            textWidth + (2 * LabelBackdropGrow),
+            LabelHeight);
+        DrawRect(labelRect, ChipBackground);
+        DrawString(
+            font,
+            new Vector2(labelX, labelY),
+            text,
+            HorizontalAlignment.Left,
+            -1f,
+            UniverseChipFontSize,
+            TextMain);
     }
 
     private void DrawDiamond(Vector2 center, float radius, Color color)
@@ -932,7 +1462,31 @@ public partial class SystemMapOverlay : Control
     private void DrawChip(Rect2 rect, Color borderColor)
     {
         DrawRect(rect, ChipBackground);
-        DrawRect(rect, borderColor, false, 1f);
+        DrawRect(rect, borderColor, false, ChipBorderWidth);
+    }
+
+    /// <summary>
+    /// Плашка «мироздание ›» в свободном правом верхнем углу карты: мышиный путь к слою
+    /// карты мироздания (то же, что Shift+Tab). Сжимается, чтобы не наезжать на выбранное тело.
+    /// </summary>
+    private (Rect2 Rect, string Text) LayoutUniverseChip(Font font, Rect2 selectedChip)
+    {
+        float right = MapLeft + MapSize - MapChipMargin;
+        float maxWidth = right - (selectedChip.Position.X + selectedChip.Size.X) - ChipGap - (2 * ChipPaddingX);
+        if (maxWidth < 40f)
+        {
+            return (default, string.Empty);
+        }
+
+        string text = FitText(font, UniverseChipText, maxWidth, UniverseChipFontSize);
+        if (text.Length == 0)
+        {
+            return (default, string.Empty);
+        }
+
+        int chipWidth = Mathf.CeilToInt(Measure(font, text, UniverseChipFontSize)) + (2 * ChipPaddingX);
+        var rect = new Rect2(right - chipWidth, SelectedChipTop, chipWidth, ChipHeight);
+        return (rect, text);
     }
 
     private void DrawBodyLabels(
@@ -941,7 +1495,8 @@ public partial class SystemMapOverlay : Control
         int targetIndex,
         Rect2 selectedChip,
         Rect2 legendChip,
-        Rect2 scaleChip)
+        Rect2 scaleChip,
+        Rect2 universeChip)
     {
         int count = points.Length;
         if (count == 0)
@@ -973,7 +1528,7 @@ public partial class SystemMapOverlay : Control
         }
 
         var placed = new List<Rect2>(count);
-        var occupied = new[] { selectedChip, legendChip, scaleChip };
+        var occupied = new[] { selectedChip, legendChip, scaleChip, universeChip };
         float minX = MapRect.Position.X + MapInnerInset + 1f;
         float maxX = MapRect.End.X - MapInnerInset - 1f;
         float minY = MapRect.Position.Y + MapInnerInset + LabelAscent;
@@ -1409,16 +1964,37 @@ public partial class SystemMapOverlay : Control
             new Vector2(HeaderRight, FooterSeparatorY),
             FooterLine,
             1f);
-        string hint = BuildFooterHint();
-        hint = FitText(font, hint, HeaderRight - HeaderLeft, FooterFontSize);
+        float width = HeaderRight - HeaderLeft;
+        string hint = FitText(font, BuildFooterHint(), width, FooterHintFontSize);
         DrawString(
             font,
-            new Vector2(HeaderLeft, FooterBaseline),
+            new Vector2(HeaderLeft, FooterHintBaseline),
             hint,
             HorizontalAlignment.Left,
             -1f,
-            FooterFontSize,
+            FooterHintFontSize,
             Green);
+
+        // Вторая строка — мышь: клавиатурная подсказка не должна прятать способы работы мышью.
+        string mouseHint = FitText(font, BuildMouseHint(), width, FooterMouseFontSize);
+        DrawString(
+            font,
+            new Vector2(HeaderLeft, FooterMouseBaseline),
+            mouseHint,
+            HorizontalAlignment.Left,
+            -1f,
+            FooterMouseFontSize,
+            TextDim);
+    }
+
+    private string BuildMouseHint()
+    {
+        if (Curiosities.Count == 0)
+        {
+            return MouseHintText;
+        }
+
+        return MouseHintText + " · F — фильтр: " + CuriosityUiText.FormatMapFilterLabel(Filter);
     }
 
     private string BuildFooterHint()
@@ -1428,16 +2004,15 @@ public partial class SystemMapOverlay : Control
             return Controls.MapHint();
         }
 
-        string filter = CuriosityUiText.FormatMapFilterLabel(Filter);
         if (SelectedCuriosity is { } selected)
         {
             string targetHint = selected.Kind == CuriosityKind.PlanetAnomaly
                 ? "Enter/T — цель планеты-хозяина   "
                 : string.Empty;
-            return "↑↓ / W S — выбор   " + targetHint + "F — фильтр: " + filter + "   Tab/Esc — назад";
+            return "↑↓ / W S — выбор   " + targetHint + "Tab/Esc — закрыть   Shift+Tab — мироздание";
         }
 
-        return Controls.MapHint() + "  ·  F — фильтр: " + filter;
+        return Controls.MapHint();
     }
 
     private static Vector3D ResolveCuriosityWorld(StarSystemModel model, CuriosityInstance item, double time)

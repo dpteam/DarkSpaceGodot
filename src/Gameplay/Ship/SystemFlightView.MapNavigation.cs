@@ -554,7 +554,7 @@ public partial class SystemFlightView
         string? returnHint = null;
         if (_navigationSession is null && _visitedLedger?.ReturnPlace is { } returnPlace)
         {
-            returnHint = "↩ ВОЗВРАТ: " + returnPlace.Name + " · Tab → Tab → I";
+            returnHint = "↩ ВОЗВРАТ: " + returnPlace.Name + " · Tab → Shift+Tab → I";
         }
 
         _navigationOverlay.Present(telemetry, marker, returnHint, (float)present.SimTime);
