@@ -100,6 +100,8 @@ public partial class SettingsPanel : PanelContainer
     private Label _presetCaption = null!;
     private Label _diagnosticsStatus = null!;
     private Button _copyDiagnosticsButton = null!;
+    private Button _soundProfileButton = null!;
+    private readonly SoundProfileSecretCode _soundProfileCode = new();
     private Button _effectsButton = null!;
     private VisualEffectsPanel _effectsPanel = null!;
     private Ps1Overlay? _ps1Overlay;
@@ -366,6 +368,7 @@ public partial class SettingsPanel : PanelContainer
         ApplyPanelStyle();
         WireButtons();
         SetupEffectsRow();
+        SetupSoundProfileRow();
         SetupEffectsPanel();
         SetupPs1Row();
         SetupFullscreenRow();
@@ -411,6 +414,7 @@ public partial class SettingsPanel : PanelContainer
 
         _pageFocusables[0].Add(_muteToggle);
         _pageFocusables[0].Add(_spacePlasmaToggle);
+        _pageFocusables[0].Add(_soundProfileButton);
         _pageFocusables[0].Add(_copyDiagnosticsButton);
 
         if (_spinToggle.Visible)
@@ -599,6 +603,7 @@ public partial class SettingsPanel : PanelContainer
     private void SwitchTab(int index, bool focus)
     {
         _activeTab = ((index % TabCount) + TabCount) % TabCount;
+        _soundProfileCode.Reset();
         for (int i = 0; i < TabCount; i++)
         {
             _pages[i].Visible = i == _activeTab;
@@ -669,6 +674,7 @@ public partial class SettingsPanel : PanelContainer
     public void Close()
     {
         StopChatter();
+        _soundProfileCode.Reset();
         if (_ttsAdvanced is { IsOpen: true })
         {
             _ttsAdvanced.CloseImmediate();
@@ -728,6 +734,13 @@ public partial class SettingsPanel : PanelContainer
             GetViewport().SetInputAsHandled();
             SwitchTab(_activeTab + 1, focus: true);
             AudioDirector.PlayUi(UiCue.Click, -4f);
+            return;
+        }
+
+        // Вкладка «ЗВУК»: секретный код TTS-профиля. Остальные буквы не перехватываются.
+        if (_activeTab == 0 && TryFeedSoundProfileCode(@event))
+        {
+            GetViewport().SetInputAsHandled();
         }
     }
 
@@ -1015,6 +1028,93 @@ public partial class SettingsPanel : PanelContainer
         _effectsPanel.CloseRequested += OnEffectsCloseRequested;
     }
 
+    private void SetupSoundProfileRow()
+    {
+        // Кнопка создаётся кодом (как «ГРАФИКА И ЭФФЕКТЫ»): разметку PS1-панели не трогаем.
+        _soundProfileButton = new Button
+        {
+            Name = "SoundProfileButton",
+            CustomMinimumSize = new Vector2(0, 24),
+        };
+        _soundProfileButton.AddThemeFontSizeOverride("font_size", 11);
+        _soundProfileButton.Pressed += OnSoundProfilePressed;
+        _pages[0].AddChild(_soundProfileButton);
+        _pages[0].MoveChild(_soundProfileButton, _soundHint.GetIndex());
+        UpdateSoundProfileButton();
+    }
+
+    /// <summary>
+    /// Кнопка профиля: перебирает несекретные профили по кругу. Секретный профиль в перебор не
+    /// попадает, а активный секретный переключается сразу на «Классику».
+    /// </summary>
+    private void OnSoundProfilePressed()
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        AudioDirector.CycleSoundProfile();
+        UpdateSoundProfileButton();
+        AudioDirector.PlayUi(UiCue.Click);
+    }
+
+    private void UpdateSoundProfileButton()
+    {
+        if (_soundProfileButton is null)
+        {
+            return;
+        }
+
+        SoundProfile profile = SoundProfileCatalog.FromKey(SettingsStore.Current.SoundProfile);
+        _soundProfileButton.Text = $"Профиль звука: {profile.Title}";
+        _soundProfileButton.TooltipText = profile.Hint;
+    }
+
+    /// <summary>
+    /// Секретный код на вкладке «ЗВУК»: набранные буквы «азбука» (латиницей — «azbuka»)
+    /// включают TTS-профиль. Код нигде не подписан, а выход — обычная кнопка профиля.
+    /// </summary>
+    private bool TryFeedSoundProfileCode(InputEvent @event)
+    {
+        if (@event is not InputEventKey key || !key.Pressed || key.Echo)
+        {
+            return false;
+        }
+
+        long code = key.Unicode;
+        if (code is <= 0 or > 0x10FFFF)
+        {
+            return false;
+        }
+
+        string text;
+        try
+        {
+            text = char.ConvertFromUtf32((int)code);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+
+        if (text.Length != 1 || !char.IsLetter(text[0]))
+        {
+            return false;
+        }
+
+        if (!_soundProfileCode.Feed(text[0]))
+        {
+            return false;
+        }
+
+        AudioDirector.SetSoundProfile(SoundProfileId.SecretTts);
+        SettingsStore.SaveNowIfDirty();
+        UpdateSoundProfileButton();
+        AudioDirector.PlayUi(UiCue.Confirm);
+        return true;
+    }
+
     private void OnEffectsPressed()
     {
         if (_effectsPanel is null || _effectsPanel.IsOpen)
@@ -1085,6 +1185,7 @@ public partial class SettingsPanel : PanelContainer
 
             _displaySection.SyncFromSettings();
             _adhdToggle.SetPressedNoSignal(settings.AdhdMode);
+            UpdateSoundProfileButton();
         }
         finally
         {
