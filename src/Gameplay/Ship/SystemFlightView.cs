@@ -1404,7 +1404,7 @@ ConfigureDiary(worldSeed);
         }
 
         // Фоторежим (F9): вход с корня полёта; в одиночной игре мир замирает, в сети идёт дальше.
-if (!_photoOpen && !_outsidePhotoOpen && !_leaving && !_warp.IsTransitioning && !hyperjumpActive
+        if (!_photoOpen && !_outsidePhotoOpen && !_leaving && !_warp.IsTransitioning && !hyperjumpActive
             && !_pauseOpen && !_summaryOpen && !_dockedHubOpen
             && !_netDisconnected && !AnyModalOpen() && !WheelOpen && WheelGuardTimer <= 0f
             && Controls.AppFocused && Controls.Current == InputContext.Flight
@@ -1460,7 +1460,7 @@ if (!_photoOpen && !_outsidePhotoOpen && !_leaving && !_warp.IsTransitioning && 
         // на геймпаде (и на клавиатуре при HoldToExitKeyboard) — удержание 0.6 с с полоской.
         // Esc/B/Start в модальных панелях закрывают только панель (обрабатывается в HandleCommands),
         // а на корне полёта открывают паузу (выход — только из её пунктов с подтверждением).
-if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen
+        if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen
             && !_photoOpen && !_outsidePhotoOpen)
         {
             bool rootModalOpen = AnyModalOpen();
@@ -1499,7 +1499,7 @@ if (!_leaving && !_warp.IsTransitioning && !hyperjumpActive && !_pauseOpen
             _messageTimer = Math.Max(0.0, _messageTimer - delta);
         }
 
-if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !_outsidePhotoOpen
+        if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !_outsidePhotoOpen
             && !hyperjumpActive && !WheelOpen && WheelGuardTimer <= 0f)
         {
             HandleCommands(delta);
@@ -1515,7 +1515,7 @@ if (!DiagnosticsOverlay.IsOpen && !_pauseOpen && !_photoOpen && !_outsidePhotoOp
         }
 
         bool modalOpen = AnyModalOpen();
-bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
+        bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 0f || _photoOpen
             || _outsidePhotoOpen || hyperjumpActive;
 
         // Фиксированный шаг симуляции: затухание мыши и сглаживание тяги выполняются
@@ -2772,7 +2772,7 @@ bool inputBlocked = modalOpen || _summaryOpen || WheelOpen || WheelGuardTimer > 
             return;
         }
 
-if (HandleComputerRawInput(@event))
+        if (HandleComputerRawInput(@event))
         {
             return;
         }
@@ -2813,7 +2813,7 @@ if (HandleComputerRawInput(@event))
 
     private void HandleCommands(double delta)
     {
-if (DiaryOpen || (_questJournal is not null && _questJournal.IsOpen))
+        if (DiaryOpen || (_questJournal is not null && _questJournal.IsOpen))
         {
             return;
         }

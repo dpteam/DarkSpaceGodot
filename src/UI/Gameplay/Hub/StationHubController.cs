@@ -707,7 +707,7 @@ public sealed partial class StationHubController
         }
 
         CloseHubChatForTeardown();
-if (_diaryHost is { IsOpen: true })
+        if (_diaryHost is { IsOpen: true })
         {
             _diaryHost.Close();
         }
@@ -840,7 +840,7 @@ TearDownCurrencyExchange();
             return;
         }
 
-if (item.Kind == HubInteractableKind.CurrencyTerminal
+        if (item.Kind == HubInteractableKind.CurrencyTerminal
             || string.Equals(item.Id, CurrencyTerminalId, StringComparison.Ordinal))
         {
             OpenCurrencyExchange();

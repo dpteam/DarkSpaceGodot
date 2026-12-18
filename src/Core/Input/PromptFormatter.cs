@@ -538,7 +538,7 @@ InputAction.Diary => "дневник",
         string view = firstPerson ? "1-е" : "3-е";
         if (!IsGamepad(device))
         {
-return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
+                return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
                 + " [Z] · [M] — карта · [U] — дневник · [J] — ранги · [F2] — что дальше?"
                 + " · [H] — путеводитель · [F10] — фото";
         }

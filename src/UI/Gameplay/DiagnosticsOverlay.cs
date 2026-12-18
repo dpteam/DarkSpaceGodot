@@ -252,7 +252,7 @@ public partial class DiagnosticsOverlay : Control, IUiHandTarget
     private static bool IsToggleKey(InputEventKey key)
     {
         Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
-        return code is Key.F3 or Key.F12;
+        return code == Key.F12;
     }
 
     /// <summary>
@@ -295,7 +295,7 @@ public partial class DiagnosticsOverlay : Control, IUiHandTarget
         DiagnosticsRuntime.Journal.Append(
             DiagnosticCategory.Game,
             DiagnosticLevel.Info,
-            "Открыт диагностический журнал (F3).");
+            "Открыт диагностический журнал (F12).");
         RefreshView(force: true);
         AudioDirector.PlayUi(UiCue.PanelOpen, -4f);
         QueueRedraw();
@@ -870,7 +870,7 @@ public partial class DiagnosticsOverlay : Control, IUiHandTarget
         DiagnosticJournal journal = DiagnosticsRuntime.Journal;
         DrawString(font, new Vector2(8f, 18f), "ДИАГНОСТИЧЕСКИЙ ЖУРНАЛ",
             HorizontalAlignment.Left, -1f, 13, PsxMenuTheme.Green);
-        DrawString(font, new Vector2(size.X - 168f, 17f), "F3 / F12 · Esc — закрыть",
+        DrawString(font, new Vector2(size.X - 168f, 17f), "F12 · Esc — закрыть",
             HorizontalAlignment.Right, 160f, 8, PsxMenuTheme.TextDim);
 
         string counters = string.Create(

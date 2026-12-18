@@ -37,7 +37,10 @@
 
 | Клавиша | Действие |
 |---|---|
-| `F3` / `F12` | Диагностический журнал (категории, фильтры, экспорт) — [`diagnostics-journal.md`](diagnostics-journal.md) |
+| `F12` | Диагностический журнал (категории, фильтры, экспорт) — [`diagnostics-journal.md`](diagnostics-journal.md) |
+| `F3` | Журнал заданий: сюжет, побочные, личные поручения и активности — [`missions-expansion-phase1.md`](missions-expansion-phase1.md) |
+| `U` | Дневник пилота: заметки, автозаписи, поиск и сводка смены — [`diary-phase1.md`](diary-phase1.md) |
+| `J` | Знаки и ранги: 27 знаков ×5 степеней, особые знаки и ранги 1–10 — [`rewards-phase0.md`](rewards-phase0.md) |
 | `F5` / `F9` | Быстрое сохранение / быстрая загрузка (в соло) — [`save-slots.md`](save-slots.md) |
 | `F10` | Фоторежим: камера, FOV, фильтры, сетка, `H` — HUD, `Enter` — снимок, `Esc`/`F10` — выход — [`photo-mode.md`](photo-mode.md) |
 | `H` / `F1` | Путеводитель (в меню, полёте, хабе) |

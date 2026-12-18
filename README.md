@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="License: MIT"></a>
   <a href="project.godot"><img src="https://img.shields.io/badge/Godot-4.7.1%20.NET-478CBF?logo=godotengine&amp;logoColor=white" alt="Godot 4.7.1 .NET"></a>
   <a href="DarkSpace.csproj"><img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 8"></a>
-  <a href="tests"><img src="https://img.shields.io/badge/tests-7196%20unit%20%2B%2048%20integration-brightgreen" alt="7196 unit + 48 integration"></a>
+  <a href="tests"><img src="https://img.shields.io/badge/tests-7514%20unit%20%2B%2048%20integration-brightgreen" alt="7514 unit + 48 integration"></a>
 </p>
 
 <p align="center">
@@ -143,9 +143,10 @@ servers\restart-server.ps1                   # сборка и перезапу�
 | Полёт | `M` — рынок, `L` — доска контрактов, `R` — заправка, `C` — «Архитектор-16», `Z` — скан диковинок, `H`/`F1` — путеводитель |
 | Станция/хаб | `WASD`, мышь, `Shift`, `Space`, `E`/`Enter` — взаимодействие; `V` (удерживать) — эмоции; `Esc` — пауза |
 | Общее | `Enter`/`A` — подтвердить, `Esc`/`B` — назад/пауза, `` ` `` / `View` — палитра команд |
-| Сеть и сервис | `Y` (R3) — чат, `P` (Guide) — пинги, `F5`/`F9` — быстрое сохранение/загрузка, `F10` — фоторежим, `F3`/`F12` — диагностика |
+| Сеть и сервис | `Y` (R3) — чат, `P` (Guide) — пинги, `F5`/`F9` — быстрое сохранение/загрузка, `F10` — фоторежим, `F12` — диагностика |
+| Дневник и журналы | `U` — дневник пилота, `F3` — журнал заданий, `J` — знаки и ранги (полёт, хаб, пауза) |
 
-**Геймпад:** `LS`/`RS` — штурвал, `RT`/`LT` — тяга, `X`/`Y` — суперкруиз/«Каскадёр», `D-pad` — авто/цель/карта, `A` — взаимодействие, `B` — назад. **Тач:** в панелях работают тап, перетаскивание и долгий тап («назад»); полётный тач-контроль пока в планах.
+**Геймпад:** `LS`/`RS` — штурвал, `RT`/`LT` — тяга, `X`/`Y` — суперкруиз/«Каскадёр», `D-pad` — авто/цель/карта, `A` — взаимодействие, `B` — назад. **Тач:** в панелях работают тап, перетаскивание и долгий тап («назад»); тач-оверлей подхватывается автоматически на тач-устройствах и включается тумблером в настройках на ПК.
 
 Полные таблицы и палитра команд — [`docs/controls.md`](docs/controls.md) и статья путеводителя в игре (`H`/`F1`); детали реализации — [`docs/controls-gamepad-implementation.md`](docs/controls-gamepad-implementation.md), [`docs/mouse-touch-ux.md`](docs/mouse-touch-ux.md).
 

@@ -969,7 +969,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
-if (Controls.PressedOnce(InputAction.Diary))
+        if (Controls.PressedOnce(InputAction.Diary))
         {
             DiaryRequested?.Invoke();
             return;
