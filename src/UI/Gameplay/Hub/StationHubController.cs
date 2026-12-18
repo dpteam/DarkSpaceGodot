@@ -231,7 +231,7 @@ public sealed partial class StationHubController
 
         // Фоновые карточки уступают модалке/паузе/путеводителю и сворачиваются при долгом простое.
         _info.SuppressedProvider = IsHubChromeSuppressed;
-        _info.ActivityProvider = () => _hub.ActivitySequence;
+        _info.ActivityProvider = () => GodotObject.IsInstanceValid(_hub) ? _hub.ActivitySequence : 0L;
 
         _dialogue = new StationDialoguePanel { Name = "HubDialogue" };
         _uiLayer.AddChild(_dialogue);
@@ -994,7 +994,12 @@ TearDownCurrencyExchange();
     /// </summary>
     /// <returns><see langword="true"/> — фоновые карточки хаба нужно скрыть.</returns>
     private bool IsHubChromeSuppressed()
-        => _hub.IsInputBlocked || _hub.IsGuideOpen || _hub.EmoteWheelOpen || _hub.IsLaunching;
+        // Освобождённый хаб (закрытие дока) считаем модалкой: карточки не должны лезть на экран.
+        => !GodotObject.IsInstanceValid(_hub)
+            || _hub.IsInputBlocked
+            || _hub.IsGuideOpen
+            || _hub.EmoteWheelOpen
+            || _hub.IsLaunching;
 
     // ------------------------------------------------------------------ Стенная доска буфета
 
