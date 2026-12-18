@@ -116,6 +116,9 @@ public sealed partial class StationHubController
 
     private MissionOffer? _pendingOffer;
     private SaveSitePlan? _pendingSaveSite;
+    // Чтение слотов асинхронное: пока оно идёт, хаб ещё не заблокирован, и повторное
+    // взаимодействие с точкой сохранения открыло бы вторую панель и второй StationModal.
+    private bool _savePointOpening;
     private bool _monkBlessed;
     private bool _switchingToBoard;
     private bool _switchingToBuffet;
@@ -1926,13 +1929,14 @@ TearDownCurrencyExchange();
     /// <param name="item">Интерактивная точка хаба.</param>
     private async void OpenSavePoint(HubInteractable item)
     {
-        if (_disposed || item.Site == SaveSiteKind.None)
+        if (_disposed || _savePointOpening || item.Site == SaveSiteKind.None)
         {
             return;
         }
 
         if (_dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen || _saveSlots.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen || _saveSlots.IsOpen
+            || IsAnyHubModalOpen())
         {
             return;
         }
@@ -1948,6 +1952,7 @@ TearDownCurrencyExchange();
         }
 
         HubSaveOffer offer;
+        _savePointOpening = true;
         try
         {
             offer = await _saveBridge.OfferAsync(plan);
@@ -1959,9 +1964,14 @@ TearDownCurrencyExchange();
             AudioDirector.PlayUi(UiCue.Denied, -2f);
             return;
         }
+        finally
+        {
+            _savePointOpening = false;
+        }
 
-        // Пока читали слоты, хаб мог закрыться (посадка/смена закончилась) — панель не открываем.
-        if (_disposed || !_hub.IsPlaying || _hub.IsLaunching)
+        // Пока читали слоты, хаб мог закрыться (посадка/смена закончилась) или открыться другая
+        // модалка — панель не открываем, чтобы не оставить лишний StationModal в стеке ввода.
+        if (_disposed || !_hub.IsPlaying || _hub.IsLaunching || IsAnyHubModalOpen())
         {
             return;
         }
