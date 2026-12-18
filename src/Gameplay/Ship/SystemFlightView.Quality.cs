@@ -244,8 +244,11 @@ public partial class SystemFlightView
             return;
         }
 
-        _skyMaterial.SetShaderParameter("star_density", (float)Math.Clamp(plan.StarDensity, 0.0, MaxStarDensityUniform));
-        _skyMaterial.SetShaderParameter("low_spec", plan.LowSpecShaders ? 1.0f : 0.0f);
+        _skyMaterial.SetShaderParameter(UniformStarDensity, (float)Math.Clamp(plan.StarDensity, 0.0, MaxStarDensityUniform));
+        _skyMaterial.SetShaderParameter(UniformLowSpec, plan.LowSpecShaders ? 1.0f : 0.0f);
+        // План неба оболочек зависит от класса устройства: LowSpec теряет дальний слой и мельче
+        // распределяет звёзды, поэтому оболочки пересобираются вместе с пресетом.
+        ApplyStarfieldPlan(plan.LowSpecShaders);
     }
 
     /// <summary>
@@ -401,6 +404,7 @@ public partial class SystemFlightView
         int count = Math.Clamp(plan.DustParticles, 0, FlightQualitySettings.MaxDustParticles);
         _dust.InstanceCount = count;
         _dustPositions = new Vector3[count];
+        _dustSizes = new float[count];
         ResetDustField(_dustBand);
     }
 
