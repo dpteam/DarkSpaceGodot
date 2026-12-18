@@ -1023,6 +1023,9 @@ public partial class StationHubView
         // Терминал сохранения у южной стены (между проёмами в храм и буфет).
         BuildSaveTerminal(hall);
 
+        // Научный пост: видимая стойка-терминал лабораторий (правее терминала сохранения).
+        BuildScienceCounter(hall);
+
         // Стойка «ПРИЁМ ГРЕХОВ».
         BuildConfessionBooth(hall);
 
@@ -1737,6 +1740,9 @@ public partial class StationHubView
             Position = BoardingInteractPoint,
             Radius = DefaultInteractRange + 0.2f,
         });
+
+        // Научный пост лабораторий (визуал строится в StationHubView.Labs.cs).
+        RegisterScienceInteractable();
     }
 
     // ---------------------------------------------------------------------------------------------

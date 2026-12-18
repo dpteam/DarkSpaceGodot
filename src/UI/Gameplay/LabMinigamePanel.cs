@@ -16,9 +16,9 @@ namespace DarkSpace.UI.Gameplay;
 /// Панель рисует себя сама (<see cref="_Draw"/>, без сцен/ассетов/текстур) и работает поверх
 /// <see cref="LabService"/> из детерминированного ядра: ввод (клавиатура, мышь, геймпад) превращается
 /// в команды <see cref="LabActionKind"/> и шаги фиксированного кадра <see cref="LabConstants.FixedDeltaSeconds"/>,
-/// представление не мутирует симуляцию напрямую. Панель пока не подключена к меню/хабу (не wired):
-/// хост открывает её через <see cref="Open"/>, закрывает по <see cref="Closed"/> и может принимать
-/// данные наград через <see cref="SessionCompleted"/>.
+/// представление не мутирует симуляцию напрямую. Панель подключена к научному посту хаба станции
+/// (<c>StationHubController.Labs.cs</c>): хост открывает её через <see cref="Open"/>, закрывает по
+/// <see cref="Closed"/> и принимает данные наград через <see cref="SessionCompleted"/>.
 /// </para>
 /// <para>
 /// Управление: выбор — ↑/↓ (W/S) или мышь, ←/→ сложность, Enter/Space/клик «Начать», 1–4 — прямая
@@ -61,7 +61,7 @@ public partial class LabMinigamePanel : Control
     private static readonly Color TextDim = new(0.52f, 0.62f, 0.74f);
     private static readonly Color GridLine = new(0.3f, 0.4f, 0.5f, 0.25f);
 
-    private readonly LabService _service = new();
+    private readonly LabService _service;
     private readonly List<(double Volume, double Ph)> _phHistory = new();
     private readonly Rect2[] _labRects = new Rect2[LabCatalog.Count];
     private bool _isOpen;
@@ -81,6 +81,24 @@ public partial class LabMinigamePanel : Control
     private ulong _resultFrame;
     private bool _stickXLatched;
     private bool _stickYLatched;
+
+    /// <summary>Создаёт панель с собственным пустым состоянием лабораторий (автономный запуск).</summary>
+    public LabMinigamePanel()
+        : this(new LabService())
+    {
+    }
+
+    /// <summary>
+    /// Создаёт панель поверх внешнего сервиса: хаб станции передаёт тот же <see cref="LabService"/>,
+    /// что и <see cref="LabTerminalBridge"/>, чтобы очки, открытия и сохранённая история не расходились.
+    /// </summary>
+    /// <param name="service">Сервис лабораторий (состояние и активная сессия).</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="service"/> равен <see langword="null"/>.</exception>
+    public LabMinigamePanel(LabService service)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        _service = service;
+    }
 
     /// <summary>Панель открыта.</summary>
     public bool IsOpen => _isOpen;

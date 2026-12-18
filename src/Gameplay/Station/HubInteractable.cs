@@ -51,6 +51,12 @@ public enum HubInteractableKind
     /// модальных панелей не открывает.
     /// </summary>
     MegaTerminal,
+
+    /// <summary>
+    /// Научный пост в зале ожидания (id <c>science_terminal</c>): открывает панель научных
+    /// лабораторий (событие <c>InteractableActivated</c>, затем модалка хаба).
+    /// </summary>
+    ScienceTerminal,
 }
 
 /// <summary>

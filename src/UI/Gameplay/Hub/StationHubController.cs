@@ -239,6 +239,9 @@ public sealed partial class StationHubController
         _saveSlots.SlotActivated += OnSaveSlotActivated;
         _saveSlots.CloseRequested += OnSavePanelCloseRequested;
 
+        // Научный пост в зале: панель лабораторий и сохранённая история результатов.
+        SetupLabTerminal();
+
         // Карта мега-станции по сиду локации: стартовая/текущая станция всегда получает
         // детерминированный крупный план (Grand/Megastructure), генерируется один раз на сессию
         // хаба (с кэшем) и открывается клавишей M / D-pad вправо.
@@ -646,6 +649,12 @@ public sealed partial class StationHubController
             _megaMap.Close();
         }
 
+        // Панель лабораторий закрываем до отписки: её обработчик вернёт ввод хаба.
+        if (_labs is not null && _labs.IsOpen)
+        {
+            _labs.Close();
+        }
+
         CloseHubChatForTeardown();
         _disposed = true;
         _megaMap.HandleShortcut = false;
@@ -672,6 +681,7 @@ public sealed partial class StationHubController
         _shipyard.Closed -= OnShipyardClosed;
         _saveSlots.SlotActivated -= OnSaveSlotActivated;
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
+        DisposeLabTerminal();
         _megaMap.Opened -= OnMegaMapOpened;
         _megaMap.Closed -= OnMegaMapClosed;
         TearDownCurrencyExchange();
@@ -763,10 +773,15 @@ public sealed partial class StationHubController
             return;
         }
 
-        if (item.Kind == HubInteractableKind.CurrencyTerminal
+if (item.Kind == HubInteractableKind.CurrencyTerminal
             || string.Equals(item.Id, CurrencyTerminalId, StringComparison.Ordinal))
         {
             OpenCurrencyExchange();
+            return;
+        }
+
+        if (TryOpenLabTerminal(item))
+        {
             return;
         }
 
