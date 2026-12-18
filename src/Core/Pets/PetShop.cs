@@ -118,6 +118,9 @@ public static class PetShop
 
     private const string OfferLocationKey = "station-pet-shop";
 
+    /// <summary>Максимальная глубина линии эволюции при проверке «вид уже есть».</summary>
+    private const int MaxEvolutionChain = 8;
+
     /// <summary>
     /// Детерминированно строит витрину станционного питомника.
     /// </summary>
@@ -275,10 +278,13 @@ public static class PetShop
                 $"Куплено: {offer.PetName} ({offer.Title}) за {offer.PriceCredits} кр."));
     }
 
-    /// <summary>Проверяет, есть ли в коллекции питомец этого вида (в любой форме).</summary>
+    /// <summary>
+    /// Проверяет, есть ли в коллекции питомец этого вида (в любой форме: базовой или
+    /// эволюционной). После эволюции вид нельзя купить повторно — линия эволюции считается одной.
+    /// </summary>
     /// <param name="collection">Коллекция питомцев.</param>
     /// <param name="definitionKey">Ключ вида.</param>
-    /// <returns><see langword="true"/>, если вид уже в коллекции.</returns>
+    /// <returns><see langword="true"/>, если вид (или его форма) уже в коллекции.</returns>
     /// <exception cref="ArgumentNullException">Если <paramref name="collection"/> равен <see langword="null"/>.</exception>
     public static bool OwnsSpecies(PetCollectionState collection, string? definitionKey)
     {
@@ -291,10 +297,71 @@ public static class PetShop
 
         for (int i = 0; i < collection.Pets.Count; i++)
         {
-            if (string.Equals(collection.Pets[i].DefinitionKey, normalized, StringComparison.Ordinal))
+            if (IsSameSpeciesLine(collection.Pets[i].DefinitionKey, normalized))
             {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Относятся ли два ключа к одной линии эволюции (сам вид, его предок или потомок).
+    /// </summary>
+    /// <param name="leftKey">Первый ключ вида.</param>
+    /// <param name="rightKey">Второй ключ вида.</param>
+    /// <returns><see langword="true"/>, если ключи описывают одну линию эволюции.</returns>
+    public static bool IsSameSpeciesLine(string? leftKey, string? rightKey)
+    {
+        string left = PetCatalog.NormalizeKey(leftKey);
+        string right = PetCatalog.NormalizeKey(rightKey);
+        if (left.Length == 0 || right.Length == 0)
+        {
+            return false;
+        }
+
+        if (string.Equals(left, right, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return IsEvolutionAncestor(right, left) || IsEvolutionAncestor(left, right);
+    }
+
+    /// <summary>
+    /// Добавляет в множество ключей все формы линии эволюции вида (сам вид и его предков),
+    /// чтобы панель витрины отмечала «уже есть» для эволюционировавших питомцев.
+    /// </summary>
+    /// <param name="target">Множество ключей (изменяется).</param>
+    /// <param name="definitionKey">Ключ вида из коллекции.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="target"/> равен <see langword="null"/>.</exception>
+    public static void AddSpeciesLineKeys(HashSet<string> target, string? definitionKey)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        string current = PetCatalog.NormalizeKey(definitionKey);
+        for (int guard = 0; guard < MaxEvolutionChain && current.Length > 0; guard++)
+        {
+            if (!target.Add(current))
+            {
+                return;
+            }
+
+            current = PetCatalog.Find(current)?.EvolvesFrom ?? string.Empty;
+        }
+    }
+
+    private static bool IsEvolutionAncestor(string descendantKey, string ancestorKey)
+    {
+        string? current = PetCatalog.Find(descendantKey)?.EvolvesFrom;
+        for (int guard = 0; guard < MaxEvolutionChain && !string.IsNullOrEmpty(current); guard++)
+        {
+            if (string.Equals(current, ancestorKey, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            current = PetCatalog.Find(current)?.EvolvesFrom;
         }
 
         return false;
@@ -487,7 +554,8 @@ public sealed class PetShopModel
             full = collection.IsFull;
             foreach (OwnedPet pet in collection.Pets)
             {
-                owned.Add(pet.DefinitionKey);
+                // Отмечаем всю линию эволюции: после эволюции базовый вид тоже «уже есть».
+                PetShop.AddSpeciesLineKeys(owned, pet.DefinitionKey);
             }
         }
 

@@ -832,9 +832,10 @@ public partial class PetCompanionHost : Node
             return;
         }
 
-        // Купленный питомец лежит в коллекции, но не призван: игрок сам решает, когда его вызвать.
-        _collection.TrySetSummoned(false);
-        _summoned = false;
+        // Купленный питомец лежит в коллекции, но не призван сам по себе: призыв решает игрок.
+        // Сбрасывать флаг нельзя — покупка второго питомца в питомник не должна убирать
+        // уже призванного активного питомца с экрана.
+        _summoned = _collection.IsSummoned && _collection.ActivePet is not null;
         _runtimeLoadedFromDisk = false;
         EnsureRuntime();
         _saveDirty = true;
