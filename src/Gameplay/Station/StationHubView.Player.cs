@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.PlayerEditor;
+using DarkSpace.Gameplay.Cameras;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -25,13 +27,6 @@ public partial class StationHubView
     private const float Gravity = 9.8f;
     private const float JumpVelocity = 4.5f;
     private const float CoyoteTime = 0.10f;
-    private const float CameraDistance = 3.3f;
-    private const float CameraMinDistance = 0.65f;
-    private const float CameraShoulder = 0.36f;
-    private const float CameraPivotHeight = 1.30f;
-    private const float MinCameraPitch = -0.22f;
-    private const float MaxCameraPitch = 1.12f;
-    private const float MouseSensitivity = 0.0024f;
     private const float GamepadLookRate = 2.4f;
     private const float CompanionSnapDistance = 7.5f;
 
@@ -76,9 +71,6 @@ public partial class StationHubView
     private readonly float[] _companionPhase = new float[MaxCrewCount];
     private readonly float[] _companionMove = new float[MaxCrewCount];
 
-    private float _camYaw;
-    private float _camPitch = 0.28f;
-    private float _camDistance = CameraDistance;
     private float _playerFacingYaw = Mathf.Pi;
     private float _walkPhase;
     private float _playerMoveBlend;
@@ -93,10 +85,10 @@ public partial class StationHubView
     public bool PlayerGrounded => _grounded;
 
     /// <summary>Текущее рыскание камеры (радианы; 0 — взгляд на север, к окну зала).</summary>
-    public float CameraYaw => _camYaw;
+    public float CameraYaw => _cameraRig?.Yaw ?? 0.0f;
 
     /// <summary>Текущий наклон камеры (радианы; положительный — камера выше и смотрит вниз).</summary>
-    public float CameraPitch => _camPitch;
+    public float CameraPitch => _cameraRig?.Pitch ?? DefaultCameraPitch;
 
     // ---------------------------------------------------------------------------------------------
     // Сборка игрока, спутников и камеры
@@ -190,8 +182,11 @@ public partial class StationHubView
 
     private void BuildHubCamera()
     {
-        _camera = new Camera3D { Name = "HubCamera", Fov = 62.0f, Near = 0.05f, Far = 300.0f, Current = true };
+        _camera = new Camera3D { Name = "HubCamera", Far = 300.0f, Current = true };
         _hubRoot.AddChild(_camera);
+        _cameraRig = new HubCameraRig(_camera, _playerRig?.Root);
+        // Вид 1-е/3-е лицо — выбор сессии: после возврата в хаб он не сбрасывается.
+        WalkViewPreferences.Restore(WalkViewLocation.StationHub, _cameraRig.Model);
     }
 
     private void ApplyCrewVisibility()
@@ -252,9 +247,8 @@ public partial class StationHubView
             _player.Velocity = Vector3.Zero;
         }
 
-        _camYaw = spawn.CameraYaw;
-        _camPitch = 0.28f;
-        _camDistance = CameraDistance;
+        _cameraRig?.SetLook(spawn.CameraYaw, DefaultCameraPitch);
+        _cameraRig?.SnapToMode();
         _playerFacingYaw = spawn.CameraYaw + Mathf.Pi;
         _activeEmoteId = string.Empty;
         _emoteElapsed = 0f;
@@ -330,17 +324,17 @@ public partial class StationHubView
             inputZ = (float)move.Forward;
             sprint = Controls.IsPressed(InputAction.Sprint);
 
-            // Обзор правым стиком (мышь обрабатывается событиями в _Input).
+            // Обзор правым стиком (мышь/тач обрабатываются событиями в _Input).
             float lookX = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
             float lookUp = Controls.Axis(InputAction.LookDown, InputAction.LookUp);
             StationLook look = FlightInputMath.StationLook(lookX, lookUp, controls.LookSensitivity, controls.InvertLookY, GamepadLookRate);
-            _camYaw -= (float)(look.YawRate * dt);
-            _camPitch = Mathf.Clamp(_camPitch - (float)(look.PitchRate * dt), MinCameraPitch, MaxCameraPitch);
+            _cameraRig?.ApplyGamepadLook(look.YawRate, look.PitchRate, dt);
         }
 
         // Направление движения относительно камеры (горизонтальная плоскость).
-        Vector3 forward = new(-Mathf.Sin(_camYaw), 0.0f, -Mathf.Cos(_camYaw));
-        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
+        float camYaw = _cameraRig?.Yaw ?? 0.0f;
+        Vector3 forward = new(-Mathf.Sin(camYaw), 0.0f, -Mathf.Cos(camYaw));
+        Vector3 right = new(Mathf.Cos(camYaw), 0.0f, -Mathf.Sin(camYaw));
         Vector3 wishDir = (forward * inputZ) + (right * inputX);
         if (wishDir.LengthSquared() > 0.0001f)
         {
@@ -418,54 +412,14 @@ public partial class StationHubView
 
     private void UpdateHubCamera(float dt, bool snap = false)
     {
-        if (_camera == null || _player == null)
+        if (_cameraRig == null || _player == null)
         {
             return;
         }
 
-        float cosPitch = Mathf.Cos(_camPitch);
-        float sinPitch = Mathf.Sin(_camPitch);
-        Vector3 forward = new(-Mathf.Sin(_camYaw) * cosPitch, -sinPitch, -Mathf.Cos(_camYaw) * cosPitch);
-        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
-
-        Vector3 pivot = _player.Position + new Vector3(0.0f, CameraPivotHeight, 0.0f);
-        Vector3 target = pivot + (right * CameraShoulder);
-        Vector3 desired = target - (forward * CameraDistance);
-
-        // Проверка стен/мебели лучом от плеча к желаемой позиции камеры.
-        float allowed = CameraDistance;
-        World3D? world = IsInsideTree() ? GetWorld3D() : null;
-        if (world != null)
-        {
-            PhysicsDirectSpaceState3D space = world.DirectSpaceState;
-            PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(target, desired, 1u);
-            Godot.Collections.Dictionary hit = space.IntersectRay(query);
-            if (hit.Count > 0)
-            {
-                Vector3 hitPosition = hit["position"].AsVector3();
-                allowed = Mathf.Clamp(target.DistanceTo(hitPosition) - 0.18f, CameraMinDistance, CameraDistance);
-            }
-        }
-
-        if (snap)
-        {
-            _camDistance = allowed;
-        }
-        else
-        {
-            _camDistance = allowed < _camDistance
-                ? allowed
-                : Mathf.Lerp(_camDistance, allowed, 1.0f - Mathf.Exp(-6.0f * dt));
-        }
-
-        Vector3 camPosition = target - (forward * _camDistance);
-        if (camPosition.Y < 0.16f)
-        {
-            camPosition.Y = 0.16f;
-        }
-
-        _camera.Position = camPosition;
-        _camera.Basis = Basis.LookingAt(forward, Vector3.Up);
+        // Переход вида, безопасная дистанция и трансформация камеры — в HubCameraRig
+        // (чистая математика — WalkCameraModel).
+        _cameraRig.Advance(dt, _player.Position, snap);
     }
 
     // ---------------------------------------------------------------------------------------------

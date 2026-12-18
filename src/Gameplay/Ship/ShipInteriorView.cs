@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Audio;
 using DarkSpace.Core.Audio;
+using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.ShipInterior;
+using DarkSpace.Gameplay.Cameras;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -42,13 +44,7 @@ public partial class ShipInteriorView : Node3D
     private const float Gravity = 9.8f;
     private const float JumpVelocity = 4.4f;
     private const float CoyoteTime = 0.10f;
-    private const float CameraDistance = 3.1f;
-    private const float CameraMinDistance = 0.55f;
-    private const float CameraShoulder = 0.34f;
-    private const float CameraPivotHeight = 1.25f;
-    private const float MinCameraPitch = -0.22f;
-    private const float MaxCameraPitch = 1.10f;
-    private const float MouseSensitivity = 0.0024f;
+    // Дистанция/плечо/пределы наклона камеры — в WalkCameraProfile.ShipInterior (ShipInteriorCameraRig).
     private const float GamepadLookRate = 2.4f;
     // Контекстный фон за иллюминаторами: дистанции/пределы углов для честного диска планеты/звезды.
     private const float BackdropPlanetDistance = 46.0f;
@@ -118,9 +114,6 @@ public partial class ShipInteriorView : Node3D
     private readonly List<ShipInteriorCelestialDisc> _visibleBackdropDiscs = new();
     private ShipInteriorBackdrop? _spaceContext;
 
-    private float _camYaw;
-    private float _camPitch = 0.24f;
-    private float _camDistance = CameraDistance;
     private float _facingYaw = Mathf.Pi;
     private float _walkPhase;
     private float _moveBlend;
@@ -136,10 +129,10 @@ public partial class ShipInteriorView : Node3D
     public bool PlayerGrounded => _grounded;
 
     /// <summary>Текущее рыскание камеры, радианы (0 — взгляд на нос).</summary>
-    public float CameraYaw => _camYaw;
+    public float CameraYaw => _cameraRig?.Yaw ?? 0.0f;
 
     /// <summary>Текущий наклон камеры, радианы.</summary>
-    public float CameraPitch => _camPitch;
+    public float CameraPitch => _cameraRig?.Pitch ?? DefaultCameraPitch;
 
     /// <summary>Построен ли интерьер.</summary>
     public bool IsBuilt => _built;
@@ -233,16 +226,14 @@ public partial class ShipInteriorView : Node3D
 
         _player.Position = new Vector3(ShipInteriorCatalog.SpawnX, ShipInteriorCatalog.SpawnY, ShipInteriorCatalog.SpawnZ);
         _player.Velocity = Vector3.Zero;
-        _camYaw = ShipInteriorCatalog.SpawnCameraYaw;
-        _camPitch = 0.24f;
-        _camDistance = CameraDistance;
-        _facingYaw = _camYaw + Mathf.Pi;
+        _facingYaw = ShipInteriorCatalog.SpawnCameraYaw + Mathf.Pi;
         _walkPhase = 0.0f;
         _moveBlend = 0.0f;
         _coyoteTimer = 0.0f;
         _jumpQueued = false;
         _grounded = true;
-        _camYaw = ShipInteriorCatalog.SpawnCameraYaw;
+        _cameraRig?.SetLook(ShipInteriorCatalog.SpawnCameraYaw, DefaultCameraPitch);
+        _cameraRig?.SnapToMode();
         if (_rig != null)
         {
             _rig.Root.Position = Vector3.Zero;
@@ -257,16 +248,13 @@ public partial class ShipInteriorView : Node3D
     /// <param name="relative">Относительное смещение мыши в пикселях.</param>
     public void AddLook(Vector2 relative)
     {
-        if (!_active || _inputBlocked || !Controls.In(InputContext.ShipInterior))
+        if (!_active || _inputBlocked || _cameraRig is null || !Controls.In(InputContext.ShipInterior))
         {
             return;
         }
 
         var settings = Controls.Settings;
-        float sensitivity = MouseSensitivity * settings.LookSensitivity;
-        _camYaw -= relative.X * sensitivity;
-        float pitchDelta = relative.Y * sensitivity * (settings.InvertLookY ? -1f : 1f);
-        _camPitch = Mathf.Clamp(_camPitch + pitchDelta, MinCameraPitch, MaxCameraPitch);
+        _cameraRig.ApplyMouseLook(relative, settings.LookSensitivity, settings.InvertLookY);
     }
 
     /// <summary>Ставит прыжок в очередь (на земле/в пределах coyote time).</summary>
@@ -358,12 +346,12 @@ public partial class ShipInteriorView : Node3D
             float lookX = Controls.Axis(InputAction.LookLeft, InputAction.LookRight);
             float lookUp = Controls.Axis(InputAction.LookDown, InputAction.LookUp);
             StationLook look = FlightInputMath.StationLook(lookX, lookUp, controls.LookSensitivity, controls.InvertLookY, GamepadLookRate);
-            _camYaw -= (float)(look.YawRate * dt);
-            _camPitch = Mathf.Clamp(_camPitch - (float)(look.PitchRate * dt), MinCameraPitch, MaxCameraPitch);
+            _cameraRig?.ApplyGamepadLook(look.YawRate, look.PitchRate, dt);
         }
 
-        Vector3 forward = new(-Mathf.Sin(_camYaw), 0.0f, -Mathf.Cos(_camYaw));
-        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
+        float camYaw = _cameraRig?.Yaw ?? 0.0f;
+        Vector3 forward = new(-Mathf.Sin(camYaw), 0.0f, -Mathf.Cos(camYaw));
+        Vector3 right = new(Mathf.Cos(camYaw), 0.0f, -Mathf.Sin(camYaw));
         Vector3 wishDir = (forward * inputZ) + (right * inputX);
         if (wishDir.LengthSquared() > 0.0001f)
         {
@@ -821,8 +809,10 @@ public partial class ShipInteriorView : Node3D
         _rig.Root.Rotation = new Vector3(0.0f, _facingYaw, 0.0f);
         ApplyPlayerAppearance(force: true);
 
-        _camera = new Camera3D { Name = "InteriorCamera", Fov = 62.0f, Near = 0.05f, Far = 220.0f, Current = false };
+        _camera = new Camera3D { Name = "InteriorCamera", Far = 220.0f, Current = false };
         AddChild(_camera);
+        _cameraRig = new ShipInteriorCameraRig(_camera, _rig.Root);
+        WalkViewPreferences.Restore(WalkViewLocation.ShipInterior, _cameraRig.Model);
         UpdateCamera(0.016f, snap: true);
     }
 
@@ -962,53 +952,14 @@ public partial class ShipInteriorView : Node3D
 
     private void UpdateCamera(float dt, bool snap = false)
     {
-        if (_camera == null || _player == null)
+        if (_cameraRig == null || _player == null)
         {
             return;
         }
 
-        float cosPitch = Mathf.Cos(_camPitch);
-        float sinPitch = Mathf.Sin(_camPitch);
-        Vector3 forward = new(-Mathf.Sin(_camYaw) * cosPitch, -sinPitch, -Mathf.Cos(_camYaw) * cosPitch);
-        Vector3 right = new(Mathf.Cos(_camYaw), 0.0f, -Mathf.Sin(_camYaw));
-
-        Vector3 pivot = _player.Position + new Vector3(0.0f, CameraPivotHeight, 0.0f);
-        Vector3 target = pivot + (right * CameraShoulder);
-        Vector3 desired = target - (forward * CameraDistance);
-
-        float allowed = CameraDistance;
-        World3D? world = IsInsideTree() ? GetWorld3D() : null;
-        if (world != null)
-        {
-            PhysicsDirectSpaceState3D space = world.DirectSpaceState;
-            PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(target, desired, 1u);
-            Godot.Collections.Dictionary hit = space.IntersectRay(query);
-            if (hit.Count > 0)
-            {
-                Vector3 hitPosition = hit["position"].AsVector3();
-                allowed = Mathf.Clamp(target.DistanceTo(hitPosition) - 0.16f, CameraMinDistance, CameraDistance);
-            }
-        }
-
-        if (snap)
-        {
-            _camDistance = allowed;
-        }
-        else
-        {
-            _camDistance = allowed < _camDistance
-                ? allowed
-                : Mathf.Lerp(_camDistance, allowed, 1.0f - Mathf.Exp(-6.0f * dt));
-        }
-
-        Vector3 camPosition = target - (forward * _camDistance);
-        if (camPosition.Y < 0.18f)
-        {
-            camPosition.Y = 0.18f;
-        }
-
-        _camera.Position = camPosition;
-        _camera.Basis = Basis.LookingAt(forward, Vector3.Up);
+        // Переход вида, безопасная дистанция и трансформация камеры — в ShipInteriorCameraRig
+        // (чистая математика — WalkCameraModel).
+        _cameraRig.Advance(dt, _player.Position, snap);
     }
 
     // ---------------------------------------------------------------------------------------------

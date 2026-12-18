@@ -75,7 +75,7 @@ public partial class StationHubView : Node3D
     public const float DefaultInteractRange = 2.2f;
 
     /// <summary>Текст верхней подсказки управления.</summary>
-    public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Esc — меню";
+    public const string ControlsHint = "WASD — идти · Shift — бег · Space — прыжок · E — взаимодействовать · Z — вид 1-е/3-е · Esc — меню";
 
     /// <summary>Видимая подсказка открытия процедурной карты станции в хабе.</summary>
     public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
@@ -473,7 +473,7 @@ public partial class StationHubView : Node3D
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
-        _hud.HintText = Controls.StationHint();
+        _hud.HintText = Controls.StationHint(IsFirstPerson);
         _hud.HintAlpha = 1.0f;
         _hud.PromptText = string.Empty;
         _hud.PromptAlpha = 0.0f;
@@ -725,7 +725,7 @@ public partial class StationHubView : Node3D
     /// <param name="yawRadians">Угол рыскания камеры.</param>
     public void SetCameraYaw(float yawRadians)
     {
-        _camYaw = yawRadians;
+        _cameraRig?.SetYaw(yawRadians);
     }
 
     /// <inheritdoc />
@@ -755,13 +755,28 @@ public partial class StationHubView : Node3D
 
         if (@event is InputEventMouseMotion motion)
         {
-            if (Controls.In(InputContext.StationRoam) && Controls.AppFocused)
+            if (Controls.In(InputContext.StationRoam) && Controls.AppFocused && _cameraRig != null)
             {
                 var lookSettings = Controls.Settings;
-                float sensitivity = MouseSensitivity * lookSettings.LookSensitivity;
-                _camYaw -= motion.Relative.X * sensitivity;
-                float pitchDelta = motion.Relative.Y * sensitivity * (lookSettings.InvertLookY ? -1f : 1f);
-                _camPitch = Mathf.Clamp(_camPitch + pitchDelta, MinCameraPitch, MaxCameraPitch);
+                _cameraRig.ApplyMouseLook(motion.Relative, lookSettings.LookSensitivity, lookSettings.InvertLookY);
+                GetViewport()?.SetInputAsHandled();
+            }
+        }
+        else if (@event is InputEventScreenDrag drag)
+        {
+            // Тач-эквивалент мыши: палец по экрану вращает камеру (клавиша/двойной тап — вид).
+            if (Controls.In(InputContext.StationRoam) && _cameraRig != null)
+            {
+                var lookSettings = Controls.Settings;
+                _cameraRig.ApplyTouchLook(drag.Relative, lookSettings.LookSensitivity, lookSettings.InvertLookY);
+                GetViewport()?.SetInputAsHandled();
+            }
+        }
+        else if (@event is InputEventScreenTouch touch && touch.Pressed)
+        {
+            if (Controls.In(InputContext.StationRoam) && _cameraRig != null && _cameraRig.RegisterTap())
+            {
+                ToggleView();
                 GetViewport()?.SetInputAsHandled();
             }
         }
@@ -909,6 +924,12 @@ public partial class StationHubView : Node3D
             _jumpQueued = true;
         }
 
+        // Z / R3 (и тач-двойной-тап): плавный переход 1-е ↔ 3-е лицо, как на поверхности планеты.
+        if (Controls.PressedOnce(InputAction.SurfaceView))
+        {
+            ToggleView();
+        }
+
         if (Controls.PressedOnce(InputAction.GuideToggle) || Controls.PressedOnce(InputAction.PaletteOpen))
         {
             OpenHubGuide();
@@ -1032,7 +1053,7 @@ public partial class StationHubView : Node3D
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
         _hud.RoomTitle = _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
-        _hud.HintText = Controls.StationHint();
+        _hud.HintText = Controls.StationHint(IsFirstPerson);
         _hud.HintAlpha = _inputBlocked ? 0.0f : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
 
         // Тост-настроение (результат сохранения) гаснет сам; модальная панель его прячет.
