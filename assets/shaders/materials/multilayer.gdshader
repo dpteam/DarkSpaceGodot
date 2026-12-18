@@ -19,7 +19,7 @@ shader_type spatial;
 render_mode cull_disabled, depth_prepass_alpha;
 
 // Базовый слой.
-uniform sampler2D base_texture : source_color, repeat_enable, filter_nearest;
+uniform sampler2D base_texture : source_color, hint_default_white, repeat_enable, filter_nearest;
 
 // Второй слой (деталь/декаль); белый по умолчанию, чтобы материал оставался валидным без текстуры.
 uniform sampler2D detail_texture : source_color, hint_default_white, repeat_enable, filter_nearest;
@@ -45,6 +45,10 @@ uniform bool full_bright = false;
 // PS1 overbright: множитель 1…2, применяется к итоговому цвету.
 uniform float overbright : hint_range(1.0, 2.0) = 1.0;
 
+// Ambient-пол читаемости (0 — выключен): доля тинта, уходящая в EMISSION. Тор/кольцо станции
+// остаётся читаемым с ночной стороны, диффуз от звезды не меняется.
+uniform float ambient_fill : hint_range(0.0, 0.35) = 0.0;
+
 // Порог alpha-scissor для базы: прозрачные пиксели отбрасываются, глубина пишется как у непрозрачных.
 const float ALPHA_SCISSOR_CUTOFF = 0.5;
 
@@ -55,10 +59,8 @@ void fragment()
         discard;
     }
 
-    // Обратной стороне переворачиваем нормаль, иначе свет «изнанки» считается неверно.
-    if (!FRONT_FACING) {
-        NORMAL = -NORMAL;
-    }
+    // Нормаль задней грани движок разворачивает сам (cull_disabled): второй раз не крутим,
+    // иначе изнанка тора получает инвертированную нормаль и светится «в себя» (чёрное кольцо).
 
     // У каждого слоя свой тайлинг: UV масштабируется отдельно, чтобы слой жил в своей частоте.
     vec4 base_sample = texture(base_texture, UV * base_tiling);
@@ -82,5 +84,10 @@ void fragment()
         EMISSION = tinted;
     } else {
         ALBEDO = tinted;
+        EMISSION = clamp(base_color.rgb * ambient_fill, vec3(0.0), vec3(1.0));
     }
+
+    // PS1: собственный блик движка выключен (отражение — фейковый слой семьи Reflection).
+    ROUGHNESS = 0.95;
+    SPECULAR = 0.0;
 }

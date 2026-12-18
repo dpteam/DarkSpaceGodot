@@ -291,11 +291,11 @@ public static class FlightMaterialTheme
     private static Color DefaultTint(FlightSurfaceKind surface) => surface switch
     {
         FlightSurfaceKind.ShipHull => new Color(0.62f, 0.68f, 0.78f),
-        FlightSurfaceKind.StationPanel => new Color(0.28f, 0.32f, 0.38f),
+        FlightSurfaceKind.StationPanel => new Color(0.36f, 0.40f, 0.46f),
         FlightSurfaceKind.InteriorPanel => new Color(0.27f, 0.34f, 0.47f),
         FlightSurfaceKind.InteriorScreen => new Color(0.22f, 0.85f, 0.95f),
         FlightSurfaceKind.Asteroid => new Color(0.36f, 0.33f, 0.30f),
-        FlightSurfaceKind.Ring => new Color(0.42f, 0.45f, 0.52f),
+        FlightSurfaceKind.Ring => new Color(0.50f, 0.54f, 0.62f),
         FlightSurfaceKind.Lava => new Color(1.0f, 0.42f, 0.16f),
         FlightSurfaceKind.Gate => new Color(0.35f, 0.85f, 1.0f),
         FlightSurfaceKind.Portal => new Color(0.55f, 0.75f, 1.0f),

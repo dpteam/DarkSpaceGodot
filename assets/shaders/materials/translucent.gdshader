@@ -4,8 +4,8 @@ render_mode blend_mix, cull_disabled, depth_draw_never, shadows_disabled;
 // Translucent — полупрозрачный слой Serious Engine (SRC_ALPHA, INV_SRC_ALPHA):
 // стекло, дымка, щиты, пар. Глубина не пишется, сортировка — движком.
 // Двусторонность — приближение через FRONT_FACING: одна выборка текстуры, без
-// второго прохода; у задней грани разворачивается нормаль, чтобы свет не
-// «проваливался». full_bright переводит цвет в эмиссию (ALBEDO = 0).
+// второго прохода; нормаль задней грани разворачивает сам движок (cull_disabled).
+// full_bright переводит цвет в эмиссию (ALBEDO = 0).
 
 uniform sampler2D base_texture : source_color, repeat_enable, filter_nearest;
 uniform vec4 base_color : source_color = vec4(1.0);
@@ -20,10 +20,7 @@ void fragment()
         discard;
     }
 
-    if (!FRONT_FACING)
-    {
-        NORMAL = -NORMAL;
-    }
+    // Нормаль задней грани движок разворачивает сам (cull_disabled): второй раз не крутим.
 
     vec4 tex = texture(base_texture, UV);
     vec3 col = tex.rgb * base_color.rgb * overbright;

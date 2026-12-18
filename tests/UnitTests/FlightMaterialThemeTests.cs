@@ -257,4 +257,54 @@ public sealed class FlightMaterialThemeTests
         Assert.Throws<ArgumentOutOfRangeException>(
             () => FlightMaterialCatalog.For((FlightSurfaceKind)999, lowSpec: false));
     }
+
+    /// <summary>
+    /// Lit-поверхности получают ambient-пол: без него ночная сторона корпуса и станции в
+    /// deep-space ambient становится чёрным силуэтом (детали не читаются).
+    /// </summary>
+    [Theory]
+    [InlineData(FlightSurfaceKind.ShipHull)]
+    [InlineData(FlightSurfaceKind.StationPanel)]
+    [InlineData(FlightSurfaceKind.InteriorPanel)]
+    [InlineData(FlightSurfaceKind.Asteroid)]
+    [InlineData(FlightSurfaceKind.Ring)]
+    public void LitSurfaces_CarryReadableAmbientFill(FlightSurfaceKind surface)
+    {
+        FlightMaterialPlan plan = FlightMaterialCatalog.For(surface, lowSpec: false);
+
+        Assert.False(plan.FullBright, $"{surface}: это lit-поверхность, а не эмиссия.");
+        Assert.InRange(plan.AmbientFill, 0.01f, FlightMaterialCatalog.MaxAmbientFill);
+    }
+
+    [Fact]
+    public void EmissivePresets_HaveNoAmbientFill()
+    {
+        // Add/Translucent/Invisible уже светятся или не рисуются: пол им не нужен и только
+        // добавил бы пересвета (PS1-палитра).
+        foreach (FlightSurfaceKind surface in new[]
+                 {
+                     FlightSurfaceKind.InteriorScreen, FlightSurfaceKind.Lava, FlightSurfaceKind.Gate,
+                     FlightSurfaceKind.Portal, FlightSurfaceKind.Glow, FlightSurfaceKind.Marker,
+                 })
+        {
+            FlightMaterialPlan plan = FlightMaterialCatalog.For(surface, lowSpec: false);
+            Assert.Equal(FlightMaterialCatalog.MinAmbientFill, plan.AmbientFill);
+        }
+    }
+
+    [Fact]
+    public void AmbientFill_IsBounded_AndSurvivesLowSpec()
+    {
+        foreach (FlightSurfaceKind surface in FlightMaterialCatalog.AllSurfaces)
+        {
+            FlightMaterialPlan normal = FlightMaterialCatalog.For(surface, lowSpec: false);
+            FlightMaterialPlan low = FlightMaterialCatalog.For(surface, lowSpec: true);
+
+            Assert.InRange(normal.AmbientFill, FlightMaterialCatalog.MinAmbientFill, FlightMaterialCatalog.MaxAmbientFill);
+            Assert.InRange(low.AmbientFill, FlightMaterialCatalog.MinAmbientFill, FlightMaterialCatalog.MaxAmbientFill);
+            // Читаемость не должна зависеть от пресета качества: слабая машина видит тот же силуэт.
+            Assert.Equal(normal.AmbientFill, low.AmbientFill);
+            Assert.Contains("fill=", normal.Describe(), StringComparison.Ordinal);
+        }
+    }
 }

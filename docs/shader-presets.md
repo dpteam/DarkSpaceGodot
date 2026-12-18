@@ -34,6 +34,10 @@ LavaDisplace/MultiLayer/Reflection/Specular/Translucent/Invisible) ложатс�
   `cull_disabled`, а uniform `double_sided` выставлен по умолчанию `true`, чтобы материал не
   «схлопывался» при переключении. Второй вариант — техдолг, а не образец: новый пресет делается
   одним файлом с uniform'ом.
+- **Нормаль задней грани не переворачиваем вручную.** При `cull_disabled` Godot сам разворачивает
+  `NORMAL` для обратных граней. Ручной `NORMAL = -NORMAL` (и `n = -n` для расчёта блика/отражения)
+  даёт двойной разворот: изнанка тора/панели получает свет «в себя» и рендерится чёрной. Это
+  проверяет `ShaderPresetAssetsTests` (запрет на мануальный разворот).
 - **Full bright / overbright:**
   - full bright: `ALBEDO = vec3(0.0); EMISSION = tex * color * overbright;`
   - обычный: `ALBEDO = tex * color * overbright;`
@@ -136,6 +140,7 @@ LavaDisplace/MultiLayer/Reflection/Specular/Translucent/Invisible) ложатс�
 | `double_sided` | `bool` | рисовать обе стороны (`FRONT_FACING` + `discard`) |
 | `full_bright` | `bool` | без расчёта света (`EMISSION` вместо `ALBEDO`) |
 | `overbright` | `float` | множитель текстуры `1…2` |
+| `ambient_fill` | `float` | ambient-пол читаемости `0…0.35`: доля тинта в `EMISSION`, чтобы ночная сторона не была чёрной |
 
 Имена — константы `MaterialPresets.*Param`; C# ставит их через `SetShaderParameter`. Хелперы:
 `MaterialPresets.LoadShaderMaterial("name")`, `SetDoubleSided(material, bool)`,
@@ -228,7 +233,7 @@ Headless-успех подтверждает только запуск и имп
 
 | Тест | Что гарантирует |
 |---|---|
-| `ShaderPresetAssetsTests` | все 18 id каталога резолвятся в `.gdshader`, required uniform'ы объявлены, нет `SCREEN_TEXTURE`/`DEPTH_TEXTURE`/`hint_screen_texture`/кубмапов, ≤4 текстурных uniform, `double_sided` реализован через `FRONT_FACING`+`discard`, `time_seconds` для анимаций, `amplitude <= 0.75`, blend/depth Add и Translucent |
+| `ShaderPresetAssetsTests` | все 18 id каталога резолвятся в `.gdshader`, required uniform'ы объявлены, нет `SCREEN_TEXTURE`/`DEPTH_TEXTURE`/`hint_screen_texture`/кубмапов, ≤4 текстурных uniform, `double_sided` реализован через `FRONT_FACING`+`discard` без ручного разворота `NORMAL`, `ambient_fill` уходит в `EMISSION`, `time_seconds` для анимаций, `amplitude <= 0.75`, blend/depth Add и Translucent |
 | `ShaderPresetNamingTests` | partial-файлы держат общий namespace/класс, каждый id каталога — публичный метод, имена шейдеров из C# есть в каталоге и на диске, нет хардкода `res://` вне общего файла, таблицы этого документа совпадают с каталогом |
 
 Оба набора читают исходники и шейдеры как текст, поэтому не тянут движок в unit-тесты; файловые

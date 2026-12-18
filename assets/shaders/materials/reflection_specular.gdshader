@@ -33,6 +33,9 @@ uniform bool full_bright = false;
 uniform float overbright : hint_range(1.0, 2.0) = 1.0;
 uniform bool double_sided = false;
 uniform float low_spec = 0.0;
+// Ambient-пол читаемости (0 — выключен): доля тинта, уходящая в EMISSION. Ночная сторона
+// корпуса не проваливается в чёрный силуэт, диффуз от звезды не меняется.
+uniform float ambient_fill : hint_range(0.0, 0.35) = 0.0;
 
 void fragment()
 {
@@ -47,11 +50,7 @@ void fragment()
 
     vec3 n = normalize(NORMAL);
     vec3 v = normalize(VIEW);
-    // Задняя грань (double_sided включили рантаймом) получает развёрнутую нормаль.
-    if (!FRONT_FACING)
-    {
-        n = -n;
-    }
+    // Нормаль задней грани движок разворачивает сам (cull_disabled): второй раз не крутим.
 
     // --- Слой блика ---------------------------------------------------------
     vec3 specular_tint = vec3(1.0);
@@ -86,6 +85,11 @@ void fragment()
     ALPHA = clamp(base.a * base_color.a, 0.0, 1.0);
     ALPHA_SCISSOR_THRESHOLD = 0.5;
     // Full bright: альбедо выключено, текстура едет в эмиссию (аналог BASE_FULL_BRIGHT).
+    // Ambient-пол читаемости поверх фейковых слоёв: ночная сторона остаётся видимой.
     ALBEDO = full_bright ? vec3(0.0) : albedo;
-    EMISSION = clamp(full_bright ? albedo : emission, vec3(0.0), vec3(1.0));
+    vec3 fill = clamp(base_color.rgb * ambient_fill, vec3(0.0), vec3(1.0));
+    EMISSION = clamp(full_bright ? albedo : emission + fill, vec3(0.0), vec3(1.0));
+    // Настоящий спекуляр движка выключен: блик/отражение фейковые (EMISSION), диффуз не гасится.
+    ROUGHNESS = 0.95;
+    SPECULAR = 0.0;
 }

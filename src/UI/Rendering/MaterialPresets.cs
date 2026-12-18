@@ -79,8 +79,13 @@ public static partial class MaterialPresets
     /// <summary>Цвет свечения/эмиссии для full-bright и Add-пресетов.</summary>
     public const string EmissionColorParam = "emission_color";
 
-    /// <summary>Флаг «умножать альбедо на вершинный цвет» (плитка пола хаба, Detail-пресет).</summary>
+/// <summary>Флаг «умножать альбедо на вершинный цвет» (плитка пола хаба, Detail-пресет).</summary>
     public const string UseVertexColorParam = "use_vertex_color";
+
+    /// <summary>
+    /// Ambient-пол читаемости: доля тинта, уходящая в EMISSION у lit-поверхностей (0 — выключен).
+    /// </summary>
+    public const string AmbientFillParam = "ambient_fill";
 
     /// <summary>Включает/выключает двустороннюю отрисовку у собранного материала.</summary>
     /// <param name="material">Материал пресета.</param>

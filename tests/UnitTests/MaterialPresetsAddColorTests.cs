@@ -122,7 +122,8 @@ public sealed class MaterialPresetsAddColorTests
         // Одна выборка и один проход: задняя грань — разворот нормали, а не второй draw.
         Assert.Equal(1, CountOccurrences(shader, "texture("));
         Assert.Contains("if (!FRONT_FACING && !double_sided)", shader, StringComparison.Ordinal);
-        Assert.Contains("NORMAL = -NORMAL;", shader, StringComparison.Ordinal);
+        // Нормаль задней грани разворачивает движок (cull_disabled): ручной разворот запрещён.
+        Assert.DoesNotContain("NORMAL = -NORMAL", shader, StringComparison.Ordinal);
         Assert.Contains("ALPHA = clamp(tex.a * base_color.a, 0.0, 1.0);", shader, StringComparison.Ordinal);
         Assert.Contains("uniform bool full_bright", shader, StringComparison.Ordinal);
         Assert.Contains("EMISSION = col;", shader, StringComparison.Ordinal);
