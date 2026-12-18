@@ -18,6 +18,9 @@ internal static class InvariantText
     /// <summary>Малое расстояние в AU (радиус коридора) с точностью до пяти знаков.</summary>
     public static string SmallDistance(double value) => value.ToString("0.#####", CultureInfo.InvariantCulture);
 
+    /// <summary>Скорость в AU/с с точностью до пяти знаков (коридор подхода).</summary>
+    public static string Speed(double auPerSecond) => auPerSecond.ToString("0.#####", CultureInfo.InvariantCulture);
+
     /// <summary>Время в формате мм:сс (округление вверх до секунды).</summary>
     public static string Time(double seconds)
     {

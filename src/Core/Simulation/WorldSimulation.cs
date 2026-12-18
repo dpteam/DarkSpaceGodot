@@ -309,10 +309,21 @@ public sealed partial class WorldSimulation
     }
 
     /// <summary>
-    /// Мягкий ограничитель скорости вблизи станций и планет в <see cref="FlightMode.EliteAligned"/>.
-    /// Не влияет на <see cref="FlightMode.Newtonian"/> и не заменяет столкновения.
+    /// Ассист подхода к телам системы. В <see cref="FlightMode.EliteAligned"/> включает мягкий
+    /// ограничитель скорости (<see cref="StarSystemModel.SpeedLimitAt"/>); во всех режимах включает
+    /// коридор подхода к планетам — ограничение скорости сближения по кривой торможения до оболочки
+    /// <see cref="PlanetApproachGuard.CorridorClearance"/> и геометрическую защиту от контакта
+    /// (<see cref="ApproachGuard"/>). Не заменяет свип-коллизии и не мешает посадке/докингу.
     /// </summary>
     public bool ApproachAssistEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Включает коридор подхода к планетам (<see cref="PlanetApproachGuard"/>): ограничение скорости
+    /// сближения по кривой торможения до оболочки и остановку входа в оболочку. Действует вместе с
+    /// <see cref="ApproachAssistEnabled"/> (оба выключателя должны быть включены) во всех режимах
+    /// полёта, включая <see cref="FlightMode.Newtonian"/> и автонавигацию; по умолчанию включён.
+    /// </summary>
+    public bool ApproachCorridorEnabled { get; set; } = true;
 
     /// <summary>
     /// Текущая скалярная скорость корабля в активной системе отсчёта: в обычном полёте ≤
@@ -573,6 +584,7 @@ public sealed partial class WorldSimulation
         ResetLocalFrame();
         ResetLanding();
         ResetAutoNavState();
+        ResetApproachGuard();
         ResetCascadeDrive();
         _thrustCommand = Vector3D.Zero;
         _rotationCommand = Vector3D.Zero;
@@ -805,6 +817,7 @@ public sealed partial class WorldSimulation
                 : _velocity;
         }
 
+        inertialVelocity = EnforcePlanetApproachCorridor(shipStart, t0, t1, inertialVelocity);
         ResolveContacts(shipStart, _position, inertialVelocity, t0, t1);
     }
 
@@ -900,6 +913,16 @@ public sealed partial class WorldSimulation
 
         double controlledDelta = _speed - startSpeed;
         Vector3D nose = _orientation.Rotate(ShipAxes.Forward);
+        if (ApproachAssistEnabled && ApproachCorridorEnabled)
+        {
+            // Коридор подхода: авторитетное ограничение скорости сближения с планетой.
+            // В отличие от мягкого лимитера выше, его сброс нельзя компенсировать тягой.
+            PlanetApproachGuardResult guard = EvaluatePlanetApproach(nose * _speed, SimTime);
+            PublishPlanetApproach(guard);
+            _speed = CapApproachSpeed(startSpeed, _speed, deltaSeconds, _profile.SpeedAcceleration, guard);
+            controlledDelta = _speed - startSpeed;
+        }
+
         _velocity = nose * _speed;
         if (_frameBodyIndex >= 0)
         {
@@ -1082,6 +1105,27 @@ public sealed partial class WorldSimulation
         }
 
         _position = newPosition;
+        if (ApproachAssistEnabled && ApproachCorridorEnabled)
+        {
+            // Коридор подхода в Newtonian: из скорости сближения с планетой снимается избыток,
+            // касательная составляющая сохраняется (никакого «магнитного» торможения по всем осям).
+            PlanetApproachGuardResult guard = PlanetApproachGuard.Evaluate(
+                SystemModel,
+                newPosition,
+                newVelocity,
+                SimTime + deltaSeconds,
+                _profile.SpeedAcceleration,
+                PlanetApproachGuard.ImpactSpeedLimit);
+            PublishPlanetApproach(guard);
+            newVelocity = CapApproachVelocity(
+                newPosition,
+                newVelocity,
+                SimTime + deltaSeconds,
+                deltaSeconds,
+                _profile.SpeedAcceleration,
+                guard);
+        }
+
         _velocity = newVelocity;
         _speed = newVelocity.Length;
         return thrustAcceleration1;
@@ -1384,6 +1428,7 @@ public sealed partial class WorldSimulation
         _supercruiseSpeed = 0.0;
         ResetLocalFrame();
         ResetLanding();
+        ResetApproachGuard();
         AbortAutoNav("initialized", NoticeKind.Warning, addNotice: false);
         ResetAutoNavState();
         ResetCascadeDrive();
@@ -1410,6 +1455,7 @@ public sealed partial class WorldSimulation
         _gForce = Vector3D.Zero;
         _dockOffset = Vector3D.Zero;
         ResetLocalFrame();
+        ResetApproachGuard();
     }
 
     private void Apply(IGameCommand command)
