@@ -3,6 +3,7 @@ using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
+using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
 using Godot;
 
@@ -108,6 +109,14 @@ public partial class SystemFlightView
             return;
         }
 
+        if (latest.AutoNav.Phase == AutoNavPhase.Denied)
+        {
+            // Мир отказал (например, тормозной путь больше дистанции): сообщаем причину, а не молчим.
+            _stationDockAssistRequested = false;
+            ShowMessage("АВТО-ДОВОДКА НЕДОСТУПНА: " + QuickWinUi.AutoNavReasonText(latest.AutoNav.Reason).ToUpperInvariant());
+            return;
+        }
+
         if (latest.AutoNav.Phase == AutoNavPhase.Arrived
             && _model.HasStation
             && _model.DistanceToStation(latest.Position, latest.SimTime) <= _model.StationCaptureRadius * 1.02)
@@ -123,7 +132,7 @@ public partial class SystemFlightView
             return;
         }
 
-        if (latest.AutoNav.Phase is AutoNavPhase.Idle or AutoNavPhase.Aborted or AutoNavPhase.Denied)
+        if (latest.AutoNav.Phase is AutoNavPhase.Idle or AutoNavPhase.Aborted)
         {
             _stationDockAssistRequested = false;
         }

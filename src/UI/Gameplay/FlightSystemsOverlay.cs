@@ -248,9 +248,16 @@ public partial class FlightSystemsOverlay : Control
             AutoNavPhase.Denied => RunUiFormat.Red,
             _ => RunUiFormat.Cyan,
         };
+        bool overshoot = auto.Active && auto.Reason == "overshoot";
+        if (overshoot)
+        {
+            titleColor = RunUiFormat.Red;
+        }
+
         string rightHint = Controls.Format(auto.Active ? "{autonav} — отмена" : "{autonav} — снова");
         float hintWidth = font.GetStringSize(rightHint, HorizontalAlignment.Left, -1.0f, SmallFont).X;
-        string title = "АВТОНАВИГАЦИЯ · " + AutoNavPhaseTitle(auto.Phase);
+        string title = "АВТОНАВИГАЦИЯ · " + AutoNavPhaseTitle(auto.Phase)
+            + (overshoot ? " · ПЕРЕЛЁТ" : string.Empty);
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 10.0f),
@@ -275,8 +282,10 @@ public partial class FlightSystemsOverlay : Control
         double progress = Math.Clamp(auto.Progress, 0.0, 1.0);
         string progressLine = auto.Phase == AutoNavPhase.Denied
             ? "Отказ: " + QuickWinUi.AutoNavReasonText(auto.Reason)
-            : "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
-                + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
+            : overshoot
+                ? "Перелёт: аварийное торможение · ETA " + RunUiFormat.Time(auto.EtaSeconds)
+                : "Прогресс " + ((int)Math.Round(progress * 100.0)).ToString(CultureInfo.InvariantCulture)
+                    + "% · ETA " + RunUiFormat.Time(auto.EtaSeconds);
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 30.0f),
@@ -284,7 +293,7 @@ public partial class FlightSystemsOverlay : Control
             HorizontalAlignment.Left,
             -1.0f,
             LineFont,
-            auto.Phase == AutoNavPhase.Denied ? RunUiFormat.Red : RunUiFormat.TextMain);
+            auto.Phase == AutoNavPhase.Denied || overshoot ? RunUiFormat.Red : RunUiFormat.TextMain);
 
         string fuelLine = "Топливо: нужно " + QuickWinUi.Number1(auto.FuelRequired)
             + " · резерв " + QuickWinUi.Number1(WorldSimulation.AutoNavFuelReserve)
