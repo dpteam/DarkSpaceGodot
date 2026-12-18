@@ -36,6 +36,7 @@
 | [`gameplay-m0-implementation.md`](gameplay-m0-implementation.md) | реализовано | ядро M0 «Смена»: контракты, квота/таймер, трюм, заправка, уведомления, сводка |
 | [`gameplay-m0-ui.md`](gameplay-m0-ui.md) | реализовано | UI «Смены»: доска, HUD, уведомления, «Полётный лист», связка с 3D-интро |
 | [`station-intro-plan.md`](station-intro-plan.md) | реализовано | 3D-интро станции: зал, «колобки», шлюз, старт корабля; API и таймлайн |
+| [`seamless-station-start.md`](seamless-station-start.md) | реализовано | Бесшовный старт смены: док станции и 3D-хаб в одной сцене, без интро-карточки и шторки |
 | [`ref-physics-formulas.md`](ref-physics-formulas.md) | референс | формулы с Википедии/NASA, золотая таблица, аудит физики |
 | [`physics-fix-diagnostics.md`](physics-fix-diagnostics.md) | диагностика | причины дёрганья полёта и план фикса интерполяции/ввода |
 | [`physics-fix-scale-landing.md`](physics-fix-scale-landing.md) | исследование | реальные масштабы, орбиты, коллизии и посадка (дизайн V2) |
