@@ -169,11 +169,28 @@ public partial class StationHubView
             new Vector3(rect.Width, 0.5f, rect.Depth));
 
         // Стены секции с проёмами: полноразмерный проход даёт пустую стену, дверь — проём с перемычкой.
+        // Стороны-в-стену legacy-комнаты (ворота в хаб) пропускаем: там уже стоит стена самой комнаты,
+        // и вторая перемычка легла бы на неё вплотную (двойная дверь + z-fighting на наличнике).
         IReadOnlyList<MegaHubWallOpening> openings = plan.WallOpenings(section.SectionId);
-        BuildWallX(root, "DistrictWallNorth", rect.MinZ, rect.MinX, rect.MaxX, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.North));
-        BuildWallX(root, "DistrictWallSouth", rect.MaxZ, rect.MinX, rect.MaxX, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.South));
-        BuildWallZ(root, "DistrictWallWest", rect.MinX, rect.MinZ, rect.MaxZ, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.West));
-        BuildWallZ(root, "DistrictWallEast", rect.MaxX, rect.MinZ, rect.MaxZ, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.East));
+        if (!plan.IsLegacyGateSide(section.SectionId, MegaHubPocketSide.North))
+        {
+            BuildWallX(root, "DistrictWallNorth", rect.MinZ, rect.MinX, rect.MaxX, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.North));
+        }
+
+        if (!plan.IsLegacyGateSide(section.SectionId, MegaHubPocketSide.South))
+        {
+            BuildWallX(root, "DistrictWallSouth", rect.MaxZ, rect.MinX, rect.MaxX, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.South));
+        }
+
+        if (!plan.IsLegacyGateSide(section.SectionId, MegaHubPocketSide.West))
+        {
+            BuildWallZ(root, "DistrictWallWest", rect.MinX, rect.MinZ, rect.MaxZ, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.West));
+        }
+
+        if (!plan.IsLegacyGateSide(section.SectionId, MegaHubPocketSide.East))
+        {
+            BuildWallZ(root, "DistrictWallEast", rect.MaxX, rect.MinZ, rect.MaxZ, section.Height, wall, trim, accent, DistrictWallOpenings(openings, MegaHubPocketSide.East));
+        }
 
         BuildDistrictCorridorLights(root, section, accent);
 
