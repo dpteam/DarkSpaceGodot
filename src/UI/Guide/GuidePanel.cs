@@ -217,6 +217,9 @@ public partial class GuidePanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        // Путеводитель рисуется в кадре 640×480: при Expand/масштабе UI кадр центрируется.
+        UiDesignFrame.Apply(this);
+
         long frame = (long)Engine.GetProcessFrames();
         if (_releaseHostBackFrame >= 0 && frame >= _releaseHostBackFrame)
         {

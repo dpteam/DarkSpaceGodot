@@ -295,7 +295,12 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     }
 
     /// <inheritdoc />
-    public override void _Process(double delta) => QueueRedraw();
+    public override void _Process(double delta)
+    {
+        // Кадр 640×480 центрируется в логическом viewport (Expand/масштаб UI), а не съезжает влево.
+        UiDesignFrame.Apply(this);
+        QueueRedraw();
+    }
 
     /// <inheritdoc />
     public override void _Notification(int what)

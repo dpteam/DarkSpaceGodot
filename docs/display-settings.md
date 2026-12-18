@@ -14,13 +14,15 @@
 |---|---|
 | `src/Core/UI/DisplaySettings.cs` | Чистая модель без Godot: `DisplayWindowMode`, `DisplayStretchMode`, `DisplayStretchAspect`, `DisplayResolution`, каталог `DisplayResolutions`, `DisplaySettings` (cycle/toggle, `Normalize`, `Clone`, `ToJson`, `TryFromJson`, `CaptureWindowedSize`, `MatchesDefaults`). |
 | `src/Core/UI/DisplaySettingsMigration.cs` | Терпимый разбор секции `display`: миграция старого `fullscreen`, строковые enum/числа в строках, безопасные дефолты при битом JSON, `ShouldRestore` для самовосстановления с диска. |
-| `src/Core/UI/DisplayLayout.cs` | Чистая математика вписывания кадра 640×480 в окно (letterbox/pillarbox, целые множители, пересчёт координат мыши). |
+| `src/Core/UI/DisplayLayout.cs` | Чистая математика вписывания кадра 640×480 в окно: семантика Godot (`Keep`/`KeepWidth`/`KeepHeight`/`Expand`/`Ignore`), целые множители, `content_scale_factor`, центрированный кадр UI и пересчёт координат мыши. |
 | `src/Core/Audio/GameSettings.cs` | Секция `display`; при повреждённом остальном файле экран всё равно восстанавливается (`DisplaySettingsMigration`). |
 | `src/UI/Menus/SettingsStore.cs` | IO `user://settings.json`: атомарная запись, дебаунс 0.35 с для обычных настроек, `EnsureDisplayLoaded` (сверка памяти с диском). |
 | `src/UI/Display/DisplayManager.cs` | Autoload: `ApplyPersisted` (экран до показа меню), `SyncFromWindow` (реальный размер окна → настройки), F11/Alt+Enter, flush настроек при закрытии окна. |
-| `src/UI/Display/DisplaySettingsApplier.cs` | Тонкий маппинг модели на `DisplayServer`/`Window`. |
+| `src/UI/Display/DisplaySettingsApplier.cs` | Тонкий маппинг модели на `DisplayServer`/`Window`; размер окна для аспекта берётся у `DisplayServer` (а не из устаревшего `Window.Size`). |
+| `src/UI/Widgets/UiDesignFrame.cs` | Сажает полноэкранную панель в кадр 640×480: центр/уменьшение в логическом viewport, попадание мыши остаётся в координатах кадра. |
 | `src/UI/Menus/DisplaySettingsSection.cs` | Секция «ЭКРАН» в настройках: применение + немедленная запись. |
 | `tests/UnitTests/DisplaySettingsTests.cs`, `tests/UnitTests/DisplayPersistenceTests.cs` | Дефолты, клампы, cycle, JSON round-trip, миграция, битый JSON, запоминание размера, контракт «применяем сохранённое до меню». |
+| `tests/UnitTests/DisplayLayoutTests.cs`, `tests/UnitTests/HudLayoutModelTests.cs` | Раскладка на 16:9/21:9/4:3/5:4, полосы, центрирование кадра UI, пересчёт мыши, целый масштаб и масштаб UI. |
 
 ---
 
@@ -86,6 +88,14 @@ autoload, поэтому режим окна и content scale 640×480 сохр�
 - VSync настраивается в двух местах: секция «ЭКРАН» (`display.vsync`) и опция «Вертикальная
   синхронизация» панели «Графика и эффекты» (`visualEffects.vsyncEnabled`); последняя
   применённая панель выигрывает. Кандидат на унификацию — один выключатель в модели.
+- «Пиксель-перфект» честно оставляет чёрные поля, если окно не кратно 640×480: на 1280×879
+  целый множитель = 1, поэтому кадр 640×480 стоит в центре. Это поведение режима, а не баг:
+  для заполнения окна есть «Растянуть» (и «Вписать» для сохранения пропорций с полосами).
+- «Растянуть» (кадр заливает окно) растягивает и пропорции: на 16:9/21:9 текст интерфейса шире,
+  чем выше. Кто хочет круглые планеты и ровные пропорции — «Вписать».
+- Панели, рисующие себя в кадре 640×480 (`UiDesignFrame`: меню, карта системы/мироздания, пауза,
+  путеводитель, рынок, компьютер, HUD), центрируются как block: на 21:9 по бокам видно мир, а не
+  продолжение панелей. Продолжения фона/панелей на всю ширину — отдельная задача след. этапа.
 - Позиция окна на экране не сохраняется (только размер и режим).
 - Размер окна вне каталога пресетов (например, 1536×864 после ручного ресайза) хранится как есть;
   кнопка разрешения показывает фактическое значение, а `CycleResolution` переходит к ближайшему.

@@ -926,6 +926,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        // Карта мироздания — панель кадра 640×480: центрируем её в логическом viewport.
+        UiDesignFrame.Apply(this);
+
         if (!_open)
         {
             return;
@@ -1167,7 +1170,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     /// <summary>Переводит позицию события в локальные координаты панели (логический кадр 640×480).</summary>
     private Vector2 ToLocal(Vector2 viewportPosition)
-        => GetGlobalTransformWithCanvas().AffineInverse() * viewportPosition;
+        => UiDesignFrame.ToDesign(this, viewportPosition);
 
     private void HandleMouseButton(InputEventMouseButton button)
     {

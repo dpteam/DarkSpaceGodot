@@ -87,6 +87,8 @@ public partial class ComputerPanel : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        // Панель компьютера позиционируется по Size: держим размер кадра 640×480 по центру.
+        UiDesignFrame.Apply(this);
         UpdateScreenTexture();
         QueueRedraw();
     }

@@ -86,6 +86,7 @@ public partial class MainMenu : Control
     private AchievementToastOverlay _achievementToast = null!;
     private Button _achievementsButton = null!;
     private Control _menu = null!;
+    private Control _layout = null!;
     private MainMenuLayoutResult _menuLayout = null!;
     private readonly Dictionary<MainMenuItemId, Button> _menuButtons = new();
     private readonly Dictionary<MainMenuSection, MenuSectionHeader> _sectionHeaders = new();
@@ -136,6 +137,7 @@ public partial class MainMenu : Control
         MoveChild(_cosmos, 1);
 
         _title = GetNode<MenuTitle>("Layout/Title");
+        _layout = GetNode<Control>("Layout");
         _statusBar = GetNode<MenuStatusBar>("StatusBar");
         _menu = GetNode<Control>("Layout/Menu");
         _continueButton = GetNode<Button>("Layout/Menu/ContinueButton");
@@ -951,6 +953,10 @@ public partial class MainMenu : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        // Меню нарисовано в кадре 640×480: при Expand/масштабе UI держим кадр по центру окна,
+        // иначе меню «прилипало» к левому верхнему углу и справа оставалась пустая полоса.
+        UiDesignFrame.Apply(_layout);
+
         Vector2 size = GetViewportRect().Size;
         float aspect = size.Y > 0 ? size.X / size.Y : 1.6f;
         if (_background.Visible && Mathf.Abs(aspect - _aspect) > 0.001f)
