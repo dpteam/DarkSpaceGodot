@@ -20,9 +20,9 @@ namespace DarkSpace.UI.Gameplay;
 /// <para>
 /// Панель ничего не меняет в мире: она рисует готовый снимок <see cref="RankBadgesUiModel"/>
 /// (или строит его из <see cref="RankService"/>), а подтверждение на открытом знаке лишь
-/// поднимает <see cref="TitleRequested"/> с идентификатором титула. Хост (профиль/пауза/доска
-/// почёта) сам решает, надеть ли титул через <see cref="RankService.SetActiveTitle"/>.
-/// Панель не добавлена в сцены и не подключена к игре (Phase 1, standalone).
+/// поднимает <see cref="TitleRequested"/> с идентификатором титула. Хост
+/// (<c>RankBadgesHost</c> в паузе/хабе) сам решает, надеть ли титул через
+/// <see cref="RankService.SetActiveTitle"/>. Панель по-прежнему собирается кодом, без сцен.
 /// </para>
 /// <para>
 /// Управление: <c>W/A/S/D</c> или стрелки/D-pad — выбор карточки (в сетке 4 колонки),

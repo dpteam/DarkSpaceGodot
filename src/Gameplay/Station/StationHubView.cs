@@ -157,6 +157,12 @@ public partial class StationHubView : Node3D
     /// </summary>
     public event Action? DiaryRequested;
 
+    /// <summary>
+    /// Событие: игрок нажал <c>J</c> в прогулке по станции — открыть экран «Знаки и ранги».
+    /// Интегратор блокирует ввод и показывает панель поверх паузы хаба.
+    /// </summary>
+    public event Action? RanksRequested;
+
     private HubPhase _phase = HubPhase.Idle;
     private bool _startedOnce;
     private float _elapsed;
@@ -783,6 +789,15 @@ public partial class StationHubView : Node3D
 
         if (_phase != HubPhase.Roam || _inputBlocked || _guideOpen || EmoteWheelOpen)
         {
+            return;
+        }
+
+        // J — знаки отличия и ранги: панель открывает интегратор (хаб — хост/меню), ввод блокируется.
+        if (@event is InputEventKey { Pressed: true, Echo: false } ranksKey && ranksKey.PhysicalKeycode == Key.J
+            && Controls.In(InputContext.StationRoam) && RanksRequested != null)
+        {
+            RanksRequested.Invoke();
+            GetViewport()?.SetInputAsHandled();
             return;
         }
 

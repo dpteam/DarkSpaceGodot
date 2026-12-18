@@ -6,6 +6,7 @@ using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Law;
 using DarkSpace.Core.UI;
+using DarkSpace.UI.Gameplay.Ranks;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -160,6 +161,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         Guide,
         Diary,
         Achievements,
+        Ranks,
         Wanted,
         FinishRun,
         Leave,
@@ -189,6 +191,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private WantedPanel? _wantedPanel;
     private AchievementPanel? _achievementsPanel;
     private DiaryHost? _diaryHost;
+    private RankBadgesHost? _ranksHost;
     private WantedSession? _wanted;
 
     /// <summary>
@@ -213,6 +216,15 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     /// <summary>Разрешены ли отладочные правонарушения на экране розыска (сеть — нет).</summary>
     public bool WantedDemosEnabled { get; set; } = true;
 
+    /// <summary>
+    /// Мировой сид для пустого прогресса знаков отличия; владелец паузы задаёт его до открытия
+    /// экрана «Знаки и ранги» (0 — прогресс уже записан на диск).
+    /// </summary>
+    public ulong WorldSeed { get; set; }
+
+    /// <summary>Экран «Знаки и ранги» открыт поверх паузы.</summary>
+    public bool RanksOpen => _ranksHost?.IsOpen ?? false;
+
     /// <summary>Игрок выбрал способ сброса розыска на экране «Розыск».</summary>
     public event Action<WantedResetMethod>? WantedResetRequested;
 
@@ -229,7 +241,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или слоты).</summary>
     public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false)
-        || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false)
+        || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false)
+        || (_ranksHost?.IsOpen ?? false) || (_slots?.IsOpen ?? false)
         || (_diaryHost?.IsOpen ?? false);
 
     /// <summary>
@@ -265,6 +278,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             }
         }
     }
+
 
     /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
     public event Action? ResumeRequested;
@@ -532,7 +546,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         // Настройки, путеводитель и слоты — модальные дочерние оверлеи: их ввод обрабатывают они сами.
         if (_settings is { IsOpen: true } || _guide is { IsOpen: true }
-            || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true } || _slots is { IsOpen: true }
+            || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true }
+            || _ranksHost is { IsOpen: true } || _slots is { IsOpen: true }
             || _diaryHost is { IsOpen: true })
         {
             _touch.Reset();
@@ -949,7 +964,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         }
 
         return KeyboardHints
-            ? "W/S или ↑/↓ — выбор · Enter — выбрать · Esc — продолжить"
+            ? "W/S или ↑/↓ — выбор · Enter — выбрать · J — знаки и ранги · Esc — продолжить"
             : "D-pad — выбор · A — выбрать · B — продолжить";
     }
 
@@ -1213,6 +1228,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 OpenAchievements();
                 break;
 
+            case PauseItem.Ranks:
+                OpenRanks();
+                break;
+
             case PauseItem.Wanted:
                 OpenWanted();
                 break;
@@ -1272,6 +1291,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         }
 
         _items.Add(PauseItem.Achievements);
+        _items.Add(PauseItem.Ranks);
         if (_wanted is not null)
         {
             _items.Add(PauseItem.Wanted);
@@ -1296,6 +1316,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         PauseItem.Guide => "Путеводитель",
         PauseItem.Diary => "Дневник пилота",
         PauseItem.Achievements => "Достижения",
+        PauseItem.Ranks => "Знаки и ранги",
         PauseItem.Wanted => "Розыск",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Завершить смену сейчас (только хост)"
@@ -1329,6 +1350,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
         PauseItem.Diary => "Записи рейса, ручные заметки, поиск и сводка смены. Клавиша U.",
         PauseItem.Achievements => "Открытые достижения, награды и прогресс пилота.",
+        PauseItem.Ranks => "Ранг, знаки отличия, степени и титулы. Быстрая клавиша — J.",
         PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Только хост может завершить смену в сетевой игре."
@@ -1366,6 +1388,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             PauseItem.LoadAction => _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.TextDim,
             PauseItem.Achievements => RunUiFormat.Cyan,
             PauseItem.Diary => RunUiFormat.Cyan,
+            PauseItem.Ranks => RunUiFormat.Cyan,
             PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
             PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
@@ -1733,6 +1756,11 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             CloseAchievements();
         }
 
+        if (_ranksHost is { IsOpen: true })
+        {
+            CloseRanks();
+        }
+
         if (_guide is { IsOpen: true })
         {
             CloseGuide();
@@ -1879,6 +1907,58 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     }
 
     private void OnDiaryHostClosed()
+    {
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// Открывает экран «Знаки и ранги» поверх паузы: прогресс читается с диска через
+    /// <see cref="Ranks"/>, ввод уходит в панель, полёт/хаб остаются заблокированными.
+    /// </summary>
+    public void OpenRanks()
+    {
+        EnsureRanksHost();
+        if (_ranksHost is null)
+        {
+            return;
+        }
+
+        _ranksHost.Open(WorldSeed);
+        Controls.Push(InputContext.MenuModal);
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+        QueueRedraw();
+    }
+
+    private void EnsureRanksHost()
+    {
+        if (_ranksHost is not null)
+        {
+            return;
+        }
+
+        _ranksHost = new RankBadgesHost { Name = "PauseRanks", WorldSeed = WorldSeed };
+        AddChild(_ranksHost);
+        _ranksHost.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _ranksHost.Closed += OnRanksClosed;
+    }
+
+    private void CloseRanks()
+    {
+        if (_ranksHost is not { IsOpen: true })
+        {
+            return;
+        }
+
+        // Хост поднимает Closed → OnRanksClosed снимает MenuModal и перерисовывает паузу.
+        _ranksHost.Close();
+    }
+
+    private void OnRanksClosed()
     {
         if (Controls.In(InputContext.MenuModal))
         {

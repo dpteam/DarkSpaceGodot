@@ -1441,6 +1441,7 @@ public partial class MainMenu : Control
         _hub.Name = "StationHub";
         _hub.AutoStartOnReady = false;
         _hub.PauseRequested += OnHubPauseRequested;
+        _hub.RanksRequested += OnHubRanksRequested;
         AddChild(_hub);
         if (_achievementToast is not null)
         {
@@ -1499,9 +1500,29 @@ public partial class MainMenu : Control
 
         _hubPauseOpen = true;
         _hub.SetInputBlocked(true);
+        _hubPauseMenu.WorldSeed = _hubSeed;
         _hubPauseMenu.OpenForStation(_hub.StationName, _hubFromContinue);
         Controls.Push(InputContext.Pause);
         Log.Info("MainMenu", "Пауза станции открыта.");
+    }
+
+    /// <summary>
+    /// Быстрая клавиша <c>J</c> в 3D-хабе: пауза станции открывается сразу с экраном знаков и рангов.
+    /// </summary>
+    private void OnHubRanksRequested()
+    {
+        if (_hub is null || _hubPauseOpen || _warp.IsTransitioning || !_hub.IsPlaying || _hub.IsInputBlocked || _hub.IsLaunching)
+        {
+            return;
+        }
+
+        _hubPauseOpen = true;
+        _hub.SetInputBlocked(true);
+        _hubPauseMenu.WorldSeed = _hubSeed;
+        _hubPauseMenu.OpenForStation(_hub.StationName, _hubFromContinue);
+        Controls.Push(InputContext.Pause);
+        _hubPauseMenu.OpenRanks();
+        Log.Info("MainMenu", "Экран знаков и рангов открыт из хаба станции.");
     }
 
     private void OnHubPauseResumeRequested()
@@ -1628,6 +1649,7 @@ public partial class MainMenu : Control
         }
 
         _hub.PauseRequested -= OnHubPauseRequested;
+        _hub.RanksRequested -= OnHubRanksRequested;
         _hubController?.Dispose();
         _hubController = null;
         _hub.QueueFree();
