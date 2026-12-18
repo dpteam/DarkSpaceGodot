@@ -21,6 +21,14 @@ namespace DarkSpace.UI.Guide;
 /// В мир она ничего не отправляет и ничего не сохраняет.
 /// </para>
 /// <para>
+/// Вёрстка не хранит координат: сетку, перенос текста и прокрутку считает
+/// <see cref="GuideLayout"/>/<see cref="GuideTextLayout"/>/<see cref="GuideScrollState"/> из
+/// <c>DarkSpace.Core</c> по фактическому размеру Control. Поэтому панель одинаково аккуратно
+/// выглядит и на базовом кадре 640×480, и при масштабе интерфейса 75–200 %, когда логический
+/// кадр становится меньше или больше базового: текст переносится по словам, длинные слова
+/// режутся, а нижняя зона статьи ужимается по приоритету.
+/// </para>
+/// <para>
 /// Хост передаёт в <see cref="HandleKey"/> свежие нажатия клавиш. Клавиши закрытия
 /// (H, F1, Escape) панель не обрабатывает: их ловит хост и вызывает <see cref="Close"/>.
 /// Клавиша путеводителя работает как переключатель: хост закрывает уже открытую панель, а не
@@ -53,9 +61,6 @@ public partial class GuidePanel : Control, IUiHandTarget
     private const string HeaderTitle = "ПУТЕВОДИТЕЛЬ";
     private const string HeaderSubtitle = "Архитектор-16 · отдел пропаганды · вер. 0.1.0";
     private const string DisclaimerText = "Путеводитель может ошибаться. Данные предоставлены отделом пропаганды.";
-    private const string ListHintText = "↑↓ выбор · ←→ раздел/статья · Enter читать · H/Esc выход";
-    private const string ArticleHintText = "↑↓ прокрутка · ← назад · H/Esc выход";
-    private const string TeaserHintText = "↑↓ прокрутка · ← назад · Enter — предзаказ · H/Esc выход";
     private const string TeaserServerNote = "сервер: подвал отдела пропаганды · пинг 9999 мс";
     private const string TeaserInterruptedText = "СОЕДИНЕНИЕ ПРЕРВАНО. Проверьте наличие DLC в вашем кошельке.";
     private const string TeaserPromptText = "[ ПРЕДЗАКАЗ — 999 кр. ]";
@@ -69,94 +74,32 @@ public partial class GuidePanel : Control, IUiHandTarget
     private const string FallbackTitle = "—";
 
     // ---------------------------------------------------------------------
-    // Размеры шрифтов
+    // Логика, отрисовка и анимация
     // ---------------------------------------------------------------------
 
-    private const int HeaderTitleFontSize = 18;
-    private const int HeaderSubtitleFontSize = 11;
-    private const int ListFontSize = 12;
-    private const int ListCaptionFontSize = 10;
-    private const int ScrollHintFontSize = 10;
-    private const int TitleFontSize = 16;
-    private const int BodyFontSize = 12;
-    private const int MetaFontSize = 11;
-    private const int LoadingFontSize = 14;
-    private const int PromptFontSize = 12;
-    private const int FinePrintFontSize = 10;
-    private const int DisclaimerFontSize = 10;
-    private const int HintFontSize = 11;
-
-    // ---------------------------------------------------------------------
-    // Геометрия (логическое разрешение 640x480)
-    // ---------------------------------------------------------------------
-
-    private const float PanelMargin = 14f;
-    private const float BorderWidth = 2f;
-    private const float InnerBorderInset = 4f;
-    private const float InnerBorderWidth = 1f;
-    private const float HeaderPaddingX = 10f;
-    private const float HeaderBaselineOffset = 28f;
-    private const float HeaderSubtitleBaselineOffset = 26f;
-    private const float HeaderLineOffset = 38f;
-    private const float ContentTopOffset = 48f;
-    private const float FooterLineFromBottom = 40f;
-    private const float DisclaimerBaselineFromFooter = 15f;
-    private const float HintsBaselineFromFooter = 29f;
-
-    private const float ListColumnInsetLeft = 8f;
-    private const float SectionColumnWidth = 170f;
-    private const float ColumnDividerOffset = 184f;
-    private const float ColumnDividerBottomGap = 6f;
-    private const float EntriesColumnOffset = 194f;
-    private const float ListInsetRight = 10f;
-    private const float ListRowInsetX = 7f;
-    private const float ListBaselineOffset = 15f;
-    private const float SectionRowHeight = 24f;
-    private const float EntryRowHeight = 23f;
-    private const float RowRectInsetY = 2f;
-    private const float EntryCaptionHeight = 18f;
-    private const float ScrollHintHeight = 16f;
-    private const float ListBottomGap = 4f;
-    private const float ScrollHintBaselineOffset = 12f;
-
-    private const float ArticlePaddingX = 14f;
-    private const float TitleBaselineOffset = 16f;
-    private const float TitleLineHeight = 21f;
-    private const float TitleSeparatorGap = 7f;
-    private const float BodyTopGap = 8f;
-    private const float BodyBaselineOffset = 12f;
-    private const float BodyLineHeight = 16f;
-    // Нижняя зона статьи (под телом) отведена под DlcNote, кнопку предзаказа,
-    // сообщение о предзаказе, счётчик и подпись статьи.
-    private const float BodyReserveHeight = 100f;
-    private const float TrayStatusOffsetY = 13f;
-    private const float TrayNoteLineHeight = 14f;
-    private const float TrayPromptOffsetY = 44f;
-    private const float PromptHeight = 20f;
-    private const float PromptTextBaselineOffset = 14f;
-    private const float PromptPaddingX = 8f;
-    private const float TrayMessageOffsetY = 78f;
-    private const float TrayFooterOffsetY = 8f;
-    private const float FooterTextGap = 12f;
-    private const int MaxTeaserNoteLines = 2;
-
-    private const float LoadingBarWidth = 300f;
-    private const float LoadingBarHeight = 16f;
-    private const float LoadingBarInnerInset = 2f;
-    private const float LoadingTextOffsetY = -8f;
-    private const float LoadingBarOffsetY = 6f;
-    private const float LoadingNoteOffsetY = 36f;
-
-    // ---------------------------------------------------------------------
-    // Логика и анимация
-    // ---------------------------------------------------------------------
-
-    private const int PageScrollLines = 8;
     private const int WheelScrollLines = 2;
     private const float TeaserLoadSeconds = 1.2f;
     private const float TeaserMaxProgress = 0.97f;
     private const int TeaserMaxPercent = 97;
     private const float FallbackCharWidthRatio = 0.6f;
+
+    // Отступы отрисовки строк списка (масштабируются вместе с сеткой).
+    private const float ListTextInsetXBase = 7f;
+    private const float ListRowInsetYBase = 2f;
+    private const float ListBaselineOffsetBase = 15f;
+
+    // Отступы кнопки предзаказа (масштабируются вместе с сеткой).
+    private const float PromptPaddingXBase = 8f;
+    private const float PromptTextBaselineBase = 14f;
+    private const float PromptHoverGrowBase = 6f;
+
+    // Шуточная «загрузка» DLC.
+    private const float LoadingBarWidthBase = 300f;
+    private const float LoadingBarHeightBase = 16f;
+    private const float LoadingBarInnerInsetBase = 2f;
+    private const float LoadingTextOffsetYBase = -8f;
+    private const float LoadingBarOffsetYBase = 6f;
+    private const float LoadingNoteOffsetYBase = 36f;
 
     // ---------------------------------------------------------------------
     // Палитра (производная от PsxMenuTheme)
@@ -170,6 +113,8 @@ public partial class GuidePanel : Control, IUiHandTarget
     private static readonly Color ColumnDividerColor = new(0f, 0.9f, 0.9f, 0.25f);
     private static readonly Color TitleSeparatorColor = new(0.49f, 0.99f, 0f, 0.35f);
     private static readonly Color SelectionTint = new(0.49f, 0.99f, 0f, 0.16f);
+    private static readonly Color ScrollTrackColor = new(0f, 0.9f, 0.9f, 0.12f);
+    private static readonly Color ScrollThumbColor = new(0.49f, 0.99f, 0f, 0.55f);
     private static readonly Color Amber = new(1f, 0.85f, 0.3f);
     private static readonly Color AmberTint = new(1f, 0.85f, 0.3f, 0.14f);
     private static readonly Color WarningOrange = new(1f, 0.55f, 0.3f);
@@ -188,7 +133,7 @@ public partial class GuidePanel : Control, IUiHandTarget
     private int _sectionScroll;
     private int _entryScroll;
     private GuideEntry? _currentEntry;
-    private int _scroll;
+    private GuideScrollState _scroll = GuideScrollState.Empty;
     private int _preorders;
     private string _preorderMessage = string.Empty;
     private float _teaserElapsed;
@@ -200,6 +145,19 @@ public partial class GuidePanel : Control, IUiHandTarget
     private bool _promptHover;
     private bool _pendingHostBack;
     private long _releaseHostBackFrame = -1;
+
+    // Сетка пересчитывается только при изменении размера Control.
+    private GuideLayout _layout = GuideLayout.Compute(GuideLayout.DesignWidth, GuideLayout.DesignHeight);
+    private float _layoutWidth = -1f;
+    private float _layoutHeight = -1f;
+
+    // Замер шрифта и кэш переноса тела открытой статьи.
+    private Font? _font;
+    private GuideTextMeasure? _measure;
+    private IReadOnlyList<string> _bodyLines = Array.Empty<string>();
+    private string? _bodyCacheId;
+    private float _bodyCacheWidth = -1f;
+    private int _bodyCacheFont = -1;
 
     /// <summary>
     /// Каталог, который показывает панель. По умолчанию — <see cref="GuideCatalog.Default"/>.
@@ -230,6 +188,25 @@ public partial class GuidePanel : Control, IUiHandTarget
     /// закрытия <c>Visible</c> ещё может оставаться true до пика).
     /// </summary>
     public bool IsOpen => _open;
+
+    /// <summary>Текущая сетка панели (пересчитывается при изменении размера Control).</summary>
+    internal GuideLayout Layout
+    {
+        get
+        {
+            if (!Mathf.IsEqualApprox(_layoutWidth, Size.X) || !Mathf.IsEqualApprox(_layoutHeight, Size.Y))
+            {
+                _layout = GuideLayout.Compute(Size.X, Size.Y);
+                _layoutWidth = Size.X;
+                _layoutHeight = Size.Y;
+                // Ширина колонки и кегль могли измениться — перенос тела пересоберётся при отрисовке.
+                _bodyCacheId = null;
+                _bodyLines = Array.Empty<string>();
+            }
+
+            return _layout;
+        }
+    }
 
     /// <inheritdoc />
     public override void _Ready()
@@ -374,8 +351,9 @@ public partial class GuidePanel : Control, IUiHandTarget
     /// <remarks>
     /// В списке: Up/W и Down/S (и PageUp/PageDown) двигают выбор в активной колонке,
     /// Left/Right/Tab переключают колонку, Enter/Пробел открывают статью или переходят к списку статей.
-    /// В статье: Up/W, Down/S, Right, PageUp/PageDown прокручивают текст, Left/Backspace возвращают
-    /// к списку, Enter/Пробел в DLC-тизере после окончания шуточной загрузки оформляют «предзаказ».
+    /// В статье: Up/W, Down/S, Right, PageUp/PageDown прокручивают текст по визуальным строкам,
+    /// Left/Backspace возвращают к списку, Enter/Пробел в DLC-тизере после окончания шуточной
+    /// загрузки оформляют «предзаказ».
     /// </remarks>
     public bool HandleKey(Key key)
     {
@@ -415,10 +393,10 @@ public partial class GuidePanel : Control, IUiHandTarget
                     ScrollArticle(1);
                     return true;
                 case InputAction.UiPageUp:
-                    ScrollArticle(-PageScrollLines);
+                    ScrollArticle(-GetPageStep());
                     return true;
                 case InputAction.UiPageDown:
-                    ScrollArticle(PageScrollLines);
+                    ScrollArticle(GetPageStep());
                     return true;
                 case InputAction.UiConfirm:
                     TryPreorder();
@@ -435,9 +413,9 @@ public partial class GuidePanel : Control, IUiHandTarget
             case InputAction.UiDown:
                 return MoveListSelection(1);
             case InputAction.UiPageUp:
-                return MoveListSelection(-GetFocusedPageSize());
+                return MoveListSelection(-GetPageStep());
             case InputAction.UiPageDown:
-                return MoveListSelection(GetFocusedPageSize());
+                return MoveListSelection(GetPageStep());
             case InputAction.UiLeft:
                 return SetFocus(false);
             case InputAction.UiRight:
@@ -467,36 +445,38 @@ public partial class GuidePanel : Control, IUiHandTarget
     /// <summary>Фокус в колонке статей (true) или разделов (false).</summary>
     public bool IsEntryColumnFocused => _focusEntries;
 
-    /// <summary>Текущее смещение прокрутки статьи в строках (0 — начало).</summary>
-    public int ArticleScrollOffset => _scroll;
+    /// <summary>Текущее смещение прокрутки статьи в визуальных строках (0 — начало).</summary>
+    public int ArticleScrollOffset => _scroll.Offset;
 
     /// <inheritdoc />
     public override void _Draw()
     {
         DrawRect(new Rect2(Vector2.Zero, Size), BackdropColor);
 
-        Rect2 panel = GetPanelRect();
+        GuideLayout layout = Layout;
+        Rect2 panel = ToRect(layout.Panel);
         if (panel.Size.X < 1f || panel.Size.Y < 1f)
         {
             return;
         }
 
         DrawRect(panel, PanelBackground);
-        DrawRect(panel, PsxMenuTheme.Green, false, BorderWidth);
+        DrawRect(panel, PsxMenuTheme.Green, false, layout.BorderWidth);
+        float inner = layout.InnerBorderInset;
         DrawRect(
             new Rect2(
-                panel.Position.X + InnerBorderInset,
-                panel.Position.Y + InnerBorderInset,
-                panel.Size.X - (InnerBorderInset * 2f),
-                panel.Size.Y - (InnerBorderInset * 2f)),
+                panel.Position.X + inner,
+                panel.Position.Y + inner,
+                panel.Size.X - (inner * 2f),
+                panel.Size.Y - (inner * 2f)),
             InnerBorderColor,
             false,
-            InnerBorderWidth);
+            Mathf.Max(1f, layout.Scale));
 
-        float footerLineY = GetFooterLineY(panel);
-        DrawChrome(panel, footerLineY);
+        EnsureMeasure();
+        DrawChrome(layout);
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = _font;
         if (font is null)
         {
             return;
@@ -504,11 +484,11 @@ public partial class GuidePanel : Control, IUiHandTarget
 
         if (_mode == GuideMode.Article && _currentEntry is not null)
         {
-            DrawArticle(font, panel, footerLineY);
+            DrawArticle(font, layout);
         }
         else
         {
-            DrawList(font, panel, footerLineY);
+            DrawList(font, layout);
         }
     }
 
@@ -545,7 +525,7 @@ public partial class GuidePanel : Control, IUiHandTarget
                     case PointerGestureKind.Drag:
                         if (_dragScroll.IsDragging)
                         {
-                            int lines = _dragScroll.Accumulate(-value.DeltaY, BodyLineHeight);
+                            int lines = _dragScroll.Accumulate(-value.DeltaY, Layout.ArticleBodyLineHeight);
                             if (lines != 0)
                             {
                                 ScrollArticle(lines);
@@ -632,7 +612,7 @@ public partial class GuidePanel : Control, IUiHandTarget
         if (_mode == GuideMode.Article)
         {
             if (_currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
-                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(position))
+                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(PromptHoverGrow()).HasPoint(position))
             {
                 TryPreorder();
             }
@@ -745,7 +725,7 @@ public partial class GuidePanel : Control, IUiHandTarget
     private void UpdatePromptHover(Vector2 position)
     {
         bool hover = _currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
-            && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(position);
+            && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(PromptHoverGrow()).HasPoint(position);
         if (hover != _promptHover)
         {
             _promptHover = hover;
@@ -765,7 +745,7 @@ public partial class GuidePanel : Control, IUiHandTarget
         {
             // В статье кликабельна только кнопка предзаказа у тизера; текст и прокрутка — нет.
             return _currentEntry is { Kind: GuideEntryKind.Teaser } && !_teaserLoading
-                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(6f).HasPoint(localPosition);
+                && !_promptRect.Equals(default(Rect2)) && _promptRect.Grow(PromptHoverGrow()).HasPoint(localPosition);
         }
 
         return TryHitSection(localPosition, out _) || TryHitEntry(localPosition, out _);
@@ -774,19 +754,22 @@ public partial class GuidePanel : Control, IUiHandTarget
     private bool TryHitSection(Vector2 position, out int index)
     {
         index = -1;
-        IReadOnlyList<GuideSection> sections = GetSections();
-        int count = sections.Count;
+        int count = GetSections().Count;
         if (count <= 0)
         {
             return false;
         }
 
-        Rect2 panel = GetPanelRect();
-        float contentTop = panel.Position.Y + ContentTopOffset;
-        int visible = GetSectionVisibleRows();
-        int scroll = _sectionScroll;
-        EnsureInWindow(_selectedSection, count, visible, ref scroll);
-        float x = panel.Position.X + ListColumnInsetLeft;
+        GuideLayout layout = Layout;
+        HudRect column = layout.List.SectionsColumn;
+        int visible = layout.List.SectionVisibleRows;
+        if (visible <= 0)
+        {
+            return false;
+        }
+
+        int scroll = GuideListWindow.EnsureVisible(_selectedSection, count, visible, _sectionScroll);
+        float insetY = ListRowInsetYBase * layout.Scale;
         for (int row = 0; row < visible; row++)
         {
             int candidate = scroll + row;
@@ -795,7 +778,11 @@ public partial class GuidePanel : Control, IUiHandTarget
                 break;
             }
 
-            var rect = new Rect2(x, contentTop + (row * SectionRowHeight), SectionColumnWidth, SectionRowHeight - RowRectInsetY);
+            var rect = new Rect2(
+                column.X,
+                column.Y + (row * layout.List.SectionRowHeight),
+                column.Width,
+                Mathf.Max(1f, layout.List.SectionRowHeight - insetY));
             if (rect.HasPoint(position))
             {
                 index = candidate;
@@ -816,14 +803,16 @@ public partial class GuidePanel : Control, IUiHandTarget
             return false;
         }
 
-        Rect2 panel = GetPanelRect();
-        float panelRight = panel.Position.X + panel.Size.X;
-        float entriesX = panel.Position.X + EntriesColumnOffset;
-        float entriesWidth = Mathf.Max(1f, panelRight - ListInsetRight - entriesX);
-        float entriesTop = panel.Position.Y + ContentTopOffset + EntryCaptionHeight;
-        int visible = GetEntryVisibleRows();
-        int scroll = _entryScroll;
-        EnsureInWindow(_selectedEntry, count, visible, ref scroll);
+        GuideLayout layout = Layout;
+        HudRect column = layout.List.EntriesColumn;
+        int visible = layout.List.EntryVisibleRows;
+        if (visible <= 0)
+        {
+            return false;
+        }
+
+        int scroll = GuideListWindow.EnsureVisible(_selectedEntry, count, visible, _entryScroll);
+        float insetY = ListRowInsetYBase * layout.Scale;
         for (int row = 0; row < visible; row++)
         {
             int candidate = scroll + row;
@@ -832,7 +821,11 @@ public partial class GuidePanel : Control, IUiHandTarget
                 break;
             }
 
-            var rect = new Rect2(entriesX, entriesTop + (row * EntryRowHeight), entriesWidth, EntryRowHeight - RowRectInsetY);
+            var rect = new Rect2(
+                column.X,
+                column.Y + (row * layout.List.EntryRowHeight),
+                column.Width,
+                Mathf.Max(1f, layout.List.EntryRowHeight - insetY));
             if (rect.HasPoint(position))
             {
                 index = candidate;
@@ -858,9 +851,9 @@ public partial class GuidePanel : Control, IUiHandTarget
             case Key.S:
                 return MoveListSelection(1);
             case Key.Pageup:
-                return MoveListSelection(-GetFocusedPageSize());
+                return MoveListSelection(-GetPageStep());
             case Key.Pagedown:
-                return MoveListSelection(GetFocusedPageSize());
+                return MoveListSelection(GetPageStep());
             case Key.Left:
                 return SetFocus(false);
             case Key.Right:
@@ -889,7 +882,7 @@ public partial class GuidePanel : Control, IUiHandTarget
                 ScrollArticle(-1);
                 return true;
             case Key.Pageup:
-                ScrollArticle(-PageScrollLines);
+                ScrollArticle(-GetPageStep());
                 return true;
             case Key.Down:
             case Key.S:
@@ -897,7 +890,7 @@ public partial class GuidePanel : Control, IUiHandTarget
                 ScrollArticle(1);
                 return true;
             case Key.Pagedown:
-                ScrollArticle(PageScrollLines);
+                ScrollArticle(GetPageStep());
                 return true;
             case Key.Enter:
             case Key.KpEnter:
@@ -1007,7 +1000,11 @@ public partial class GuidePanel : Control, IUiHandTarget
 
     private void ScrollArticle(int delta)
     {
-        _scroll = Math.Clamp(_scroll + delta, 0, GetMaxScroll());
+        GuideLayout layout = Layout;
+        EnsureBodyLines(layout);
+        GuideArticleLayout article = GetArticleLayout(layout);
+        GuideScrollState state = CreateScrollState(article);
+        _scroll = state.ScrollBy(delta);
         QueueRedraw();
     }
 
@@ -1025,12 +1022,14 @@ public partial class GuidePanel : Control, IUiHandTarget
 
     private void ResetArticleState()
     {
-        _scroll = 0;
+        _scroll = GuideScrollState.Empty;
         _preorderMessage = string.Empty;
         _teaserElapsed = 0f;
         _teaserLoading = false;
         _promptRect = default;
         _promptHover = false;
+        _bodyLines = Array.Empty<string>();
+        _bodyCacheId = null;
     }
 
     private void ResetForCatalogChange()
@@ -1084,65 +1083,60 @@ public partial class GuidePanel : Control, IUiHandTarget
         _selectedEntry = entryCount == 0 ? 0 : Math.Clamp(_selectedEntry, 0, entryCount - 1);
     }
 
-    private int GetFocusedPageSize() => _focusEntries ? GetEntryVisibleRows() : GetSectionVisibleRows();
+    /// <summary>Шаг страницы: одна страница минус строка контекста, но не меньше одной строки.</summary>
+    private int GetPageStep()
+    {
+        GuideLayout layout = Layout;
+        int visible = _mode == GuideMode.Article
+            ? GetArticleLayout(layout).VisibleBodyLines
+            : (_focusEntries ? layout.List.EntryVisibleRows : layout.List.SectionVisibleRows);
+        return Math.Max(1, visible - 1);
+    }
 
     private void EnsureSectionVisible()
     {
+        GuideLayout layout = Layout;
         int count = GetSections().Count;
-        int visible = GetSectionVisibleRows();
-        int scroll = _sectionScroll;
-        EnsureInWindow(_selectedSection, count, visible, ref scroll);
-        _sectionScroll = scroll;
+        _sectionScroll = GuideListWindow.EnsureVisible(
+            _selectedSection,
+            count,
+            layout.List.SectionVisibleRows,
+            _sectionScroll);
     }
 
     private void EnsureEntryVisible()
     {
+        GuideLayout layout = Layout;
         int count = GetEntryCount(GetSection(_selectedSection));
-        int visible = GetEntryVisibleRows();
-        int scroll = _entryScroll;
-        EnsureInWindow(_selectedEntry, count, visible, ref scroll);
-        _entryScroll = scroll;
+        _entryScroll = GuideListWindow.EnsureVisible(
+            _selectedEntry,
+            count,
+            layout.List.EntryVisibleRows,
+            _entryScroll);
     }
 
-    private static void EnsureInWindow(int selected, int count, int visible, ref int scroll)
+    /// <summary>Состояние прокрутки статьи с учётом текущей вёрстки и числа визуальных строк.</summary>
+    private GuideScrollState CreateScrollState(GuideArticleLayout article)
     {
-        if (count <= 0)
-        {
-            scroll = 0;
-            return;
-        }
-
-        int maxScroll = Math.Max(0, count - visible);
-        if (selected < scroll)
-        {
-            scroll = selected;
-        }
-        else if (selected >= scroll + visible)
-        {
-            scroll = selected - visible + 1;
-        }
-
-        scroll = Math.Clamp(scroll, 0, maxScroll);
+        int total = GetBodyLineCount();
+        int visible = article.VisibleBodyLines;
+        return GuideScrollState.Create(total, visible).WithOffset(_scroll.Offset);
     }
 
-    private int GetMaxScroll()
+    private int GetBodyLineCount()
     {
-        GuideEntry? entry = _currentEntry;
-        if (entry is null || _mode != GuideMode.Article)
+        if (_mode != GuideMode.Article || _currentEntry is null)
         {
             return 0;
         }
 
         // Пока идёт шуточная загрузка, тело тизера скрыто — прокручивать нечего.
-        if (entry.Kind == GuideEntryKind.Teaser && _teaserLoading)
+        if (_currentEntry.Kind == GuideEntryKind.Teaser && _teaserLoading)
         {
             return 0;
         }
 
-        int total = entry.Body?.Length ?? 0;
-        Rect2 panel = GetPanelRect();
-        ArticleMetrics metrics = GetArticleMetrics(ThemeDB.FallbackFont, entry, panel, GetFooterLineY(panel));
-        return Math.Max(0, total - metrics.VisibleBodyLines);
+        return _bodyLines.Count;
     }
 
     private float GetTeaserProgress()
@@ -1157,114 +1151,129 @@ public partial class GuidePanel : Control, IUiHandTarget
     }
 
     // ---------------------------------------------------------------------
-    // Геометрия
+    // Шрифт, перенос и сетка статьи
     // ---------------------------------------------------------------------
 
-    private Rect2 GetPanelRect()
+    private void EnsureMeasure()
     {
-        float width = Mathf.Max(0f, Size.X - (PanelMargin * 2f));
-        float height = Mathf.Max(0f, Size.Y - (PanelMargin * 2f));
-        return new Rect2(PanelMargin, PanelMargin, width, height);
-    }
-
-    private static float GetFooterLineY(Rect2 panel)
-        => panel.Position.Y + panel.Size.Y - FooterLineFromBottom;
-
-    private int GetSectionVisibleRows()
-    {
-        Rect2 panel = GetPanelRect();
-        float rowsTop = panel.Position.Y + ContentTopOffset;
-        float rowsBottom = GetFooterLineY(panel) - ListBottomGap - ScrollHintHeight;
-        return Math.Max(1, (int)((rowsBottom - rowsTop) / SectionRowHeight));
-    }
-
-    private int GetEntryVisibleRows()
-    {
-        Rect2 panel = GetPanelRect();
-        float rowsTop = panel.Position.Y + ContentTopOffset + EntryCaptionHeight;
-        float rowsBottom = GetFooterLineY(panel) - ListBottomGap - ScrollHintHeight;
-        return Math.Max(1, (int)((rowsBottom - rowsTop) / EntryRowHeight));
-    }
-
-    private ArticleMetrics GetArticleMetrics(Font? font, GuideEntry entry, Rect2 panel, float footerLineY)
-    {
-        float left = panel.Position.X + ArticlePaddingX;
-        float width = Mathf.Max(1f, panel.Size.X - (ArticlePaddingX * 2f));
-        float contentTop = panel.Position.Y + ContentTopOffset;
-        float titleStartBaseline = contentTop + TitleBaselineOffset;
-
-        string prefix = GetTitlePrefix(entry);
-        int titleLineCount = WrapTitle(font, entry.Title ?? string.Empty, prefix, width).Count;
-        if (titleLineCount < 1)
+        Font? font = ThemeDB.FallbackFont;
+        if (_measure is not null && ReferenceEquals(font, _font))
         {
-            titleLineCount = 1;
+            return;
         }
 
-        float separatorY = titleStartBaseline + ((titleLineCount - 1) * TitleLineHeight) + TitleSeparatorGap;
-        float bodyTop = separatorY + BodyTopGap;
-        float bodyBottom = footerLineY - BodyReserveHeight;
-        int visibleBodyLines = Mathf.Max(1, Mathf.FloorToInt((bodyBottom - bodyTop) / BodyLineHeight));
+        _font = font;
+        _measure = font is null
+            ? static (text, size) => text.Length * size * FallbackCharWidthRatio
+            : (text, size) => font.GetStringSize(text, HorizontalAlignment.Left, -1f, size).X;
+    }
 
-        return new ArticleMetrics(
-            left,
+    private GuideTextMeasure Measure
+        => _measure ?? throw new InvalidOperationException("Шрифт ещё не инициализирован.");
+
+    private void EnsureBodyLines(GuideLayout layout)
+    {
+        GuideEntry? entry = _currentEntry;
+        if (entry?.Body is null)
+        {
+            _bodyLines = Array.Empty<string>();
+            _bodyCacheId = null;
+            return;
+        }
+
+        if (_bodyCacheId == entry.Id
+            && Mathf.IsEqualApprox(_bodyCacheWidth, layout.ArticleWidth)
+            && _bodyCacheFont == layout.Fonts.Body)
+        {
+            return;
+        }
+
+        EnsureMeasure();
+        _bodyLines = GuideTextLayout.BuildBody(entry.Body, layout.Fonts.Body, layout.ArticleWidth, Measure);
+        _bodyCacheId = entry.Id;
+        _bodyCacheWidth = layout.ArticleWidth;
+        _bodyCacheFont = layout.Fonts.Body;
+    }
+
+    private IReadOnlyList<string> GetTitleLines(GuideEntry entry, GuideLayout layout)
+    {
+        EnsureMeasure();
+        string prefix = GetTitlePrefix(entry);
+        int size = layout.Fonts.Title;
+        float width = layout.ArticleWidth;
+        float prefixWidth = prefix.Length > 0 ? GuideTextLayout.Measure(prefix, size, Measure) : 0f;
+        IReadOnlyList<string> lines = GuideTextLayout.WrapWithFirstLineWidth(
+            entry.Title ?? string.Empty,
+            size,
+            Mathf.Max(1f, width - prefixWidth),
             width,
-            titleStartBaseline,
-            separatorY,
-            bodyTop,
-            bodyBottom,
-            visibleBodyLines);
+            Measure);
+        return GuideTextLayout.ClampLines(lines, GuideLayout.MaxTitleLines, size, width, Measure);
+    }
+
+    private GuideArticleLayout GetArticleLayout(GuideLayout layout)
+    {
+        GuideEntry? entry = _currentEntry;
+        if (entry is null)
+        {
+            return layout.Article(1, false, false, false);
+        }
+
+        bool teaser = entry.Kind == GuideEntryKind.Teaser;
+        int titleLines = GetTitleLines(entry, layout).Count;
+        return layout.Article(titleLines, teaser, !string.IsNullOrWhiteSpace(entry.DlcNote), teaser);
     }
 
     // ---------------------------------------------------------------------
     // Отрисовка: каркас панели
     // ---------------------------------------------------------------------
 
-    private void DrawChrome(Rect2 panel, float footerLineY)
+    private void DrawChrome(GuideLayout layout)
     {
-        float left = panel.Position.X + HeaderPaddingX;
-        float right = panel.Position.X + panel.Size.X - HeaderPaddingX;
-        float headerLineY = panel.Position.Y + HeaderLineOffset;
-
-        DrawLine(new Vector2(left, headerLineY), new Vector2(right, headerLineY), HeaderLineColor, 1f);
-        DrawLine(new Vector2(left, footerLineY), new Vector2(right, footerLineY), FooterLineColor, 1f);
-
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = _font;
         if (font is null)
         {
             return;
         }
 
+        float left = layout.InnerLeft;
+        float right = layout.InnerRight;
+        float width = Mathf.Max(1f, right - left);
+
+        DrawLine(new Vector2(left, layout.HeaderLineY), new Vector2(right, layout.HeaderLineY), HeaderLineColor, 1f);
+        DrawLine(new Vector2(left, layout.FooterLineY), new Vector2(right, layout.FooterLineY), FooterLineColor, 1f);
+
         DrawString(
             font,
-            new Vector2(left, panel.Position.Y + HeaderBaselineOffset),
-            HeaderTitle,
+            new Vector2(left, layout.TitleBaseline),
+            Fit(HeaderTitle, layout.Fonts.HeaderTitle, width),
             HorizontalAlignment.Left,
             -1f,
-            HeaderTitleFontSize,
+            layout.Fonts.HeaderTitle,
             PsxMenuTheme.Green);
         DrawString(
             font,
-            new Vector2(left, panel.Position.Y + HeaderSubtitleBaselineOffset),
-            HeaderSubtitle,
+            new Vector2(left, layout.SubtitleBaseline),
+            Fit(HeaderSubtitle, layout.Fonts.HeaderSubtitle, width),
             HorizontalAlignment.Right,
-            panel.Size.X - (HeaderPaddingX * 2f),
-            HeaderSubtitleFontSize,
+            width,
+            layout.Fonts.HeaderSubtitle,
             PsxMenuTheme.TextDim);
         DrawString(
             font,
-            new Vector2(left, footerLineY + DisclaimerBaselineFromFooter),
-            DisclaimerText,
+            new Vector2(left, layout.DisclaimerBaseline),
+            Fit(DisclaimerText, layout.Fonts.Disclaimer, width),
             HorizontalAlignment.Left,
             -1f,
-            DisclaimerFontSize,
+            layout.Fonts.Disclaimer,
             PsxMenuTheme.TextDisabled);
         DrawString(
             font,
-            new Vector2(left, footerLineY + HintsBaselineFromFooter),
-            GetHintText(),
+            new Vector2(left, layout.HintsBaseline),
+            Fit(GetHintText(), layout.Fonts.Hint, width),
             HorizontalAlignment.Left,
             -1f,
-            HintFontSize,
+            layout.Fonts.Hint,
             PsxMenuTheme.TextDim);
     }
 
@@ -1282,20 +1291,17 @@ public partial class GuidePanel : Control, IUiHandTarget
     // Отрисовка: режим списка
     // ---------------------------------------------------------------------
 
-    private void DrawList(Font font, Rect2 panel, float footerLineY)
+    private void DrawList(Font font, GuideLayout layout)
     {
-        float panelLeft = panel.Position.X;
-        float panelRight = panelLeft + panel.Size.X;
-        float contentTop = panel.Position.Y + ContentTopOffset;
-
-        float sectionX = panelLeft + ListColumnInsetLeft;
-        float dividerX = panelLeft + ColumnDividerOffset;
-        float entriesX = panelLeft + EntriesColumnOffset;
-        float entriesWidth = Mathf.Max(1f, panelRight - ListInsetRight - entriesX);
+        GuideListLayout list = layout.List;
+        float rowInsetX = ListTextInsetXBase * layout.Scale;
+        float rowInsetY = ListRowInsetYBase * layout.Scale;
+        float rowBaseline = ListBaselineOffsetBase * layout.Scale;
+        float textInset = rowInsetX * 2f;
 
         DrawLine(
-            new Vector2(dividerX, contentTop),
-            new Vector2(dividerX, footerLineY - ColumnDividerBottomGap),
+            new Vector2(list.DividerX, list.DividerTop),
+            new Vector2(list.DividerX, list.DividerBottom),
             ColumnDividerColor,
             1f);
 
@@ -1305,21 +1311,24 @@ public partial class GuidePanel : Control, IUiHandTarget
         {
             DrawString(
                 font,
-                new Vector2(entriesX, contentTop + 14f),
-                EmptyCatalogText,
+                new Vector2(list.EntriesColumn.X, list.EntriesColumn.Y + 14f * layout.Scale),
+                Fit(EmptyCatalogText, layout.Fonts.List, list.EntriesColumn.Width),
                 HorizontalAlignment.Left,
                 -1f,
-                ListFontSize,
+                layout.Fonts.List,
                 PsxMenuTheme.TextDim);
             return;
         }
 
-        int sectionVisible = GetSectionVisibleRows();
+        int sectionVisible = list.SectionVisibleRows;
         // Локальная копия прокрутки: отрисовка не меняет состояние панели.
-        int sectionScroll = _sectionScroll;
-        EnsureInWindow(_selectedSection, sectionCount, sectionVisible, ref sectionScroll);
+        int sectionScroll = GuideListWindow.EnsureVisible(
+            _selectedSection,
+            sectionCount,
+            sectionVisible,
+            _sectionScroll);
 
-        float sectionTextWidth = SectionColumnWidth - (ListRowInsetX * 2f);
+        float sectionTextWidth = Mathf.Max(1f, list.SectionsColumn.Width - textInset);
         for (int row = 0; row < sectionVisible; row++)
         {
             int index = sectionScroll + row;
@@ -1330,71 +1339,71 @@ public partial class GuidePanel : Control, IUiHandTarget
 
             GuideSection? section = sections[index];
             bool selected = index == _selectedSection;
-            float rowTop = contentTop + (row * SectionRowHeight);
-            var rowRect = new Rect2(sectionX, rowTop, SectionColumnWidth, SectionRowHeight - RowRectInsetY);
+            float rowTop = list.SectionsColumn.Y + (row * list.SectionRowHeight);
+            var rowRect = new Rect2(
+                list.SectionsColumn.X,
+                rowTop,
+                list.SectionsColumn.Width,
+                Mathf.Max(1f, list.SectionRowHeight - rowInsetY));
             Color textColor = DrawRowBackground(rowRect, selected, !_focusEntries);
-            string title = FitText(font, section?.Title ?? FallbackTitle, ListFontSize, sectionTextWidth);
+            string title = Fit(section?.Title ?? FallbackTitle, layout.Fonts.List, sectionTextWidth);
             DrawString(
                 font,
-                new Vector2(rowRect.Position.X + ListRowInsetX, rowTop + ListBaselineOffset),
+                new Vector2(rowRect.Position.X + rowInsetX, rowTop + rowBaseline),
                 title,
                 HorizontalAlignment.Left,
                 -1f,
-                ListFontSize,
+                layout.Fonts.List,
                 textColor);
         }
 
         string sectionIndicator = FormatListScrollHint(sectionScroll, sectionCount, sectionVisible);
         if (sectionIndicator.Length > 0)
         {
-            float sectionIndicatorY = contentTop + (sectionVisible * SectionRowHeight) + ScrollHintBaselineOffset;
             DrawString(
                 font,
-                new Vector2(sectionX, sectionIndicatorY),
-                sectionIndicator,
+                new Vector2(list.SectionsColumn.X, list.SectionHintBaseline),
+                Fit(sectionIndicator, layout.Fonts.ScrollHint, list.SectionsColumn.Width),
                 HorizontalAlignment.Right,
-                SectionColumnWidth,
-                ScrollHintFontSize,
+                list.SectionsColumn.Width,
+                layout.Fonts.ScrollHint,
                 PsxMenuTheme.TextDim);
         }
 
         GuideSection? currentSection = GetSection(_selectedSection);
         GuideEntry[] entries = GetEntries(currentSection);
         int entryCount = entries.Length;
-        float entriesTop = contentTop + EntryCaptionHeight;
 
-        string caption = FitText(
-            font,
+        string caption = Fit(
             $"Раздел «{currentSection?.Title ?? FallbackTitle}» · статей: {entryCount}",
-            ListCaptionFontSize,
-            entriesWidth);
+            layout.Fonts.ListCaption,
+            list.EntriesColumn.Width);
         DrawString(
             font,
-            new Vector2(entriesX, contentTop + 11f),
+            new Vector2(list.EntriesColumn.X, list.CaptionBaseline),
             caption,
             HorizontalAlignment.Left,
             -1f,
-            ListCaptionFontSize,
+            layout.Fonts.ListCaption,
             PsxMenuTheme.TextDim);
 
         if (entryCount == 0)
         {
             DrawString(
                 font,
-                new Vector2(entriesX, entriesTop + 12f),
-                EmptySectionText,
+                new Vector2(list.EntriesColumn.X, list.EntriesColumn.Y + 12f * layout.Scale),
+                Fit(EmptySectionText, layout.Fonts.List, list.EntriesColumn.Width),
                 HorizontalAlignment.Left,
                 -1f,
-                ListFontSize,
+                layout.Fonts.List,
                 PsxMenuTheme.TextDim);
             return;
         }
 
-        int entryVisible = GetEntryVisibleRows();
-        int entryScroll = _entryScroll;
-        EnsureInWindow(_selectedEntry, entryCount, entryVisible, ref entryScroll);
+        int entryVisible = list.EntryVisibleRows;
+        int entryScroll = GuideListWindow.EnsureVisible(_selectedEntry, entryCount, entryVisible, _entryScroll);
 
-        float entryTextWidth = entriesWidth - (ListRowInsetX * 2f);
+        float entryTextWidth = Mathf.Max(1f, list.EntriesColumn.Width - textInset);
         for (int row = 0; row < entryVisible; row++)
         {
             int index = entryScroll + row;
@@ -1405,14 +1414,18 @@ public partial class GuidePanel : Control, IUiHandTarget
 
             GuideEntry? entry = entries[index];
             bool selected = index == _selectedEntry;
-            float rowTop = entriesTop + (row * EntryRowHeight);
-            var rowRect = new Rect2(entriesX, rowTop, entriesWidth, EntryRowHeight - RowRectInsetY);
+            float rowTop = list.EntriesColumn.Y + (row * list.EntryRowHeight);
+            var rowRect = new Rect2(
+                list.EntriesColumn.X,
+                rowTop,
+                list.EntriesColumn.Width,
+                Mathf.Max(1f, list.EntryRowHeight - rowInsetY));
             Color titleColor = DrawRowBackground(rowRect, selected, _focusEntries);
             (string prefix, Color prefixColor) = GetEntryPrefix(entry, selected && _focusEntries);
 
-            float baseline = rowTop + ListBaselineOffset;
-            float textX = rowRect.Position.X + ListRowInsetX;
-            float prefixWidth = prefix.Length > 0 ? MeasureText(font, prefix, ListFontSize) : 0f;
+            float baseline = rowTop + rowBaseline;
+            float textX = rowRect.Position.X + rowInsetX;
+            float prefixWidth = prefix.Length > 0 ? MeasureText(prefix, layout.Fonts.List) : 0f;
             if (prefix.Length > 0)
             {
                 DrawString(
@@ -1421,33 +1434,32 @@ public partial class GuidePanel : Control, IUiHandTarget
                     prefix,
                     HorizontalAlignment.Left,
                     -1f,
-                    ListFontSize,
+                    layout.Fonts.List,
                     prefixColor);
             }
 
             float titleWidth = Mathf.Max(1f, entryTextWidth - prefixWidth);
-            string title = FitText(font, entry?.Title ?? FallbackTitle, ListFontSize, titleWidth);
+            string title = Fit(entry?.Title ?? FallbackTitle, layout.Fonts.List, titleWidth);
             DrawString(
                 font,
                 new Vector2(textX + prefixWidth, baseline),
                 title,
                 HorizontalAlignment.Left,
                 -1f,
-                ListFontSize,
+                layout.Fonts.List,
                 titleColor);
         }
 
         string entriesIndicator = FormatListScrollHint(entryScroll, entryCount, entryVisible);
         if (entriesIndicator.Length > 0)
         {
-            float entriesIndicatorY = entriesTop + (entryVisible * EntryRowHeight) + ScrollHintBaselineOffset;
             DrawString(
                 font,
-                new Vector2(entriesX, entriesIndicatorY),
-                entriesIndicator,
+                new Vector2(list.EntriesColumn.X, list.EntryHintBaseline),
+                Fit(entriesIndicator, layout.Fonts.ScrollHint, list.EntriesColumn.Width),
                 HorizontalAlignment.Right,
-                entriesWidth,
-                ScrollHintFontSize,
+                list.EntriesColumn.Width,
+                layout.Fonts.ScrollHint,
                 PsxMenuTheme.TextDim);
         }
     }
@@ -1510,7 +1522,7 @@ public partial class GuidePanel : Control, IUiHandTarget
     // Отрисовка: статья
     // ---------------------------------------------------------------------
 
-    private void DrawArticle(Font font, Rect2 panel, float footerLineY)
+    private void DrawArticle(Font font, GuideLayout layout)
     {
         GuideEntry? entry = _currentEntry;
         if (entry is null)
@@ -1518,7 +1530,8 @@ public partial class GuidePanel : Control, IUiHandTarget
             return;
         }
 
-        ArticleMetrics metrics = GetArticleMetrics(font, entry, panel, footerLineY);
+        EnsureBodyLines(layout);
+        GuideArticleLayout article = GetArticleLayout(layout);
 
         string prefix = GetTitlePrefix(entry);
         Color prefixColor;
@@ -1539,136 +1552,157 @@ public partial class GuidePanel : Control, IUiHandTarget
                 break;
         }
 
-        List<string> titleLines = WrapTitle(font, entry.Title ?? string.Empty, prefix, metrics.Width);
-        float prefixWidth = prefix.Length > 0 ? MeasureText(font, prefix, TitleFontSize) : 0f;
+        IReadOnlyList<string> titleLines = GetTitleLines(entry, layout);
+        float prefixWidth = prefix.Length > 0 ? MeasureText(prefix, layout.Fonts.Title) : 0f;
         for (int i = 0; i < titleLines.Count; i++)
         {
-            float baseline = metrics.TitleStartBaseline + (i * TitleLineHeight);
+            float baseline = article.TitleBaseline + (i * article.TitleLineHeight);
             if (i == 0 && prefix.Length > 0)
             {
                 DrawString(
                     font,
-                    new Vector2(metrics.Left, baseline),
+                    new Vector2(article.Left, baseline),
                     prefix,
                     HorizontalAlignment.Left,
                     -1f,
-                    TitleFontSize,
+                    layout.Fonts.Title,
                     prefixColor);
                 DrawString(
                     font,
-                    new Vector2(metrics.Left + prefixWidth, baseline),
+                    new Vector2(article.Left + prefixWidth, baseline),
                     titleLines[i],
                     HorizontalAlignment.Left,
                     -1f,
-                    TitleFontSize,
+                    layout.Fonts.Title,
                     titleColor);
             }
             else
             {
                 DrawString(
                     font,
-                    new Vector2(metrics.Left, baseline),
+                    new Vector2(article.Left, baseline),
                     titleLines[i],
                     HorizontalAlignment.Left,
                     -1f,
-                    TitleFontSize,
+                    layout.Fonts.Title,
                     titleColor);
             }
         }
 
         DrawLine(
-            new Vector2(metrics.Left, metrics.SeparatorY),
-            new Vector2(metrics.Left + metrics.Width, metrics.SeparatorY),
+            new Vector2(article.Left, article.SeparatorY),
+            new Vector2(article.Left + article.Width, article.SeparatorY),
             TitleSeparatorColor,
             1f);
 
         bool isTeaser = entry.Kind == GuideEntryKind.Teaser;
         if (isTeaser && _teaserLoading)
         {
-            DrawTeaserLoading(font, metrics);
+            DrawTeaserLoading(font, layout, article);
             return;
         }
 
-        DrawBody(font, entry, metrics);
+        GuideScrollState scroll = CreateScrollState(article);
+        // Держим публичное состояние в синхроне с фактической сеткой (после ресайза окна).
+        _scroll = scroll;
+        DrawBody(font, layout, entry, article, scroll);
         if (isTeaser)
         {
-            DrawTeaserTray(font, entry, metrics, footerLineY);
+            DrawTeaserTray(font, layout, entry, article);
         }
         else
         {
-            DrawPlainTray(font, entry, metrics, footerLineY);
+            DrawPlainTray(font, layout, entry, article, scroll);
         }
     }
 
-    private void DrawBody(Font font, GuideEntry entry, ArticleMetrics metrics)
+    private void DrawBody(
+        Font font,
+        GuideLayout layout,
+        GuideEntry entry,
+        GuideArticleLayout article,
+        GuideScrollState scroll)
     {
-        string[]? body = entry.Body;
-        if (body is null)
-        {
-            return;
-        }
-
-        int total = body.Length;
-        int maxScroll = Math.Max(0, total - metrics.VisibleBodyLines);
-        int scroll = Math.Clamp(_scroll, 0, maxScroll);
+        int total = _bodyLines.Count;
         Color color = entry.Kind == GuideEntryKind.Redacted ? RedactedTextColor : PsxMenuTheme.TextMain;
 
-        for (int row = 0; row < metrics.VisibleBodyLines; row++)
+        for (int row = 0; row < article.VisibleBodyLines; row++)
         {
-            int lineIndex = scroll + row;
+            int lineIndex = scroll.Offset + row;
             if (lineIndex >= total)
             {
                 break;
             }
 
-            float baseline = metrics.BodyTop + BodyBaselineOffset + (row * BodyLineHeight);
-            string line = FitText(font, body[lineIndex] ?? string.Empty, BodyFontSize, metrics.Width);
+            float baseline = article.BodyTop + article.BodyBaselineOffset + (row * article.BodyLineHeight);
+            string line = Fit(_bodyLines[lineIndex], layout.Fonts.Body, article.Width);
             DrawString(
                 font,
-                new Vector2(metrics.Left, baseline),
+                new Vector2(article.Left, baseline),
                 line,
                 HorizontalAlignment.Left,
                 -1f,
-                BodyFontSize,
+                layout.Fonts.Body,
                 color);
+        }
+
+        DrawScrollGutter(layout, article, scroll);
+    }
+
+    /// <summary>Индикатор прокрутки справа от текста: дорожка и ползунок.</summary>
+    private void DrawScrollGutter(GuideLayout layout, GuideArticleLayout article, GuideScrollState scroll)
+    {
+        HudRect track = article.ScrollGutter;
+        if (track.Width < 1f || track.Height < 1f || scroll.MaxOffset <= 0)
+        {
+            return;
+        }
+
+        DrawRect(new Rect2(track.X, track.Y, track.Width, track.Height), ScrollTrackColor);
+        HudRect? thumb = GuideScrollBar.Thumb(track, scroll, 10f * layout.Scale);
+        if (thumb is { } box)
+        {
+            DrawRect(new Rect2(box.X, box.Y, box.Width, box.Height), ScrollThumbColor);
         }
     }
 
-    private void DrawPlainTray(Font font, GuideEntry entry, ArticleMetrics metrics, float footerLineY)
+    private void DrawPlainTray(
+        Font font,
+        GuideLayout layout,
+        GuideEntry entry,
+        GuideArticleLayout article,
+        GuideScrollState scroll)
     {
-        int total = entry.Body?.Length ?? 0;
-        int maxScroll = Math.Max(0, total - metrics.VisibleBodyLines);
-        int scroll = Math.Clamp(_scroll, 0, maxScroll);
-        int linesBelow = Math.Max(0, total - (scroll + metrics.VisibleBodyLines));
-        string indicator = FormatArticleScrollHint(scroll, linesBelow);
-        float indicatorWidth = indicator.Length > 0 ? MeasureText(font, indicator, ScrollHintFontSize) : 0f;
-        float baseline = footerLineY - TrayFooterOffsetY;
+        float baseline = article.Tray.FooterBaseline;
+        string indicator = FormatArticleScrollHint(scroll.LinesAbove, scroll.LinesBelow);
+        float indicatorWidth = indicator.Length > 0
+            ? GuideTextLayout.Measure(indicator, layout.Fonts.ScrollHint, Measure)
+            : 0f;
 
         if (indicator.Length > 0)
         {
             DrawString(
                 font,
-                new Vector2(metrics.Left, baseline),
-                indicator,
+                new Vector2(article.Left, baseline),
+                Fit(indicator, layout.Fonts.ScrollHint, article.Width),
                 HorizontalAlignment.Right,
-                metrics.Width,
-                ScrollHintFontSize,
-                linesBelow > 0 ? PsxMenuTheme.Cyan : PsxMenuTheme.TextDim);
+                article.Width,
+                layout.Fonts.ScrollHint,
+                scroll.HasBelow ? PsxMenuTheme.Cyan : PsxMenuTheme.TextDim);
         }
 
         string? footer = entry.Footer;
         if (!string.IsNullOrWhiteSpace(footer))
         {
-            float reserved = indicatorWidth > 0f ? indicatorWidth + FooterTextGap : 0f;
-            float footerWidth = Mathf.Max(1f, metrics.Width - reserved);
-            string footerText = FooterPrefix + footer;
+            float reserved = indicatorWidth > 0f ? indicatorWidth + (layout.Scale * 12f) : 0f;
+            float footerWidth = Mathf.Max(1f, article.Width - reserved);
             DrawString(
                 font,
-                new Vector2(metrics.Left, baseline),
-                FitText(font, footerText, MetaFontSize, footerWidth),
+                new Vector2(article.Left, baseline),
+                Fit(FooterPrefix + footer, layout.Fonts.Meta, footerWidth),
                 HorizontalAlignment.Left,
                 -1f,
-                MetaFontSize,
+                layout.Fonts.Meta,
                 PsxMenuTheme.TextDim);
         }
     }
@@ -1689,147 +1723,175 @@ public partial class GuidePanel : Control, IUiHandTarget
     }
 
     /// <summary>Шуточная «загрузка» DLC-тизера: текст с процентами и полоса прогресса.</summary>
-    private void DrawTeaserLoading(Font font, ArticleMetrics metrics)
+    private void DrawTeaserLoading(Font font, GuideLayout layout, GuideArticleLayout article)
     {
-        float centerY = (metrics.BodyTop + metrics.BodyBottom) * 0.5f;
-        float centerX = metrics.Left + (metrics.Width * 0.5f);
+        float areaHeight = Mathf.Max(1f, article.BodyBottom - article.BodyTop);
+        float centerY = (article.BodyTop + article.BodyBottom) * 0.5f;
+        float centerX = article.Left + (article.Width * 0.5f);
 
         float progress = Mathf.Clamp(GetTeaserProgress(), 0f, 1f);
         int percent = Math.Clamp(Mathf.FloorToInt((progress * 100f) + 0.0001f), 0, TeaserMaxPercent);
 
         DrawString(
             font,
-            new Vector2(metrics.Left, centerY + LoadingTextOffsetY),
-            $"ЗАГРУЗКА… {percent}%",
+            new Vector2(article.Left, centerY + (LoadingTextOffsetYBase * layout.Scale)),
+            Fit($"ЗАГРУЗКА… {percent}%", layout.Fonts.Loading, article.Width),
             HorizontalAlignment.Center,
-            metrics.Width,
-            LoadingFontSize,
+            article.Width,
+            layout.Fonts.Loading,
             PsxMenuTheme.Green);
 
-        float barWidth = Mathf.Min(LoadingBarWidth, Mathf.Max(1f, metrics.Width - 20f));
+        float barWidth = Mathf.Min(
+            LoadingBarWidthBase * layout.Scale,
+            Mathf.Max(1f, article.Width - (20f * layout.Scale)));
+        float barHeight = Mathf.Min(LoadingBarHeightBase * layout.Scale, Mathf.Max(1f, areaHeight * 0.2f));
+        float inner = Mathf.Min(LoadingBarInnerInsetBase * layout.Scale, barHeight * 0.25f);
         float barX = centerX - (barWidth * 0.5f);
-        float barY = centerY + LoadingBarOffsetY;
-        var barRect = new Rect2(barX, barY, barWidth, LoadingBarHeight);
-        DrawRect(barRect, LoadingBarTrack);
-        DrawRect(barRect, LoadingBarBorder, false, 1f);
-
-        float innerWidth = (barWidth - (LoadingBarInnerInset * 2f)) * progress;
-        float innerHeight = LoadingBarHeight - (LoadingBarInnerInset * 2f);
-        if (innerWidth > 0f)
+        float barY = centerY + (LoadingBarOffsetYBase * layout.Scale);
+        var barRect = new Rect2(barX, barY, barWidth, barHeight);
+        if (barY + barHeight <= article.BodyBottom)
         {
-            DrawRect(
-                new Rect2(barX + LoadingBarInnerInset, barY + LoadingBarInnerInset, innerWidth, innerHeight),
-                PsxMenuTheme.Green);
+            DrawRect(barRect, LoadingBarTrack);
+            DrawRect(barRect, LoadingBarBorder, false, 1f);
+
+            float innerWidth = (barWidth - (inner * 2f)) * progress;
+            if (innerWidth > 0f)
+            {
+                DrawRect(
+                    new Rect2(barX + inner, barY + inner, innerWidth, barHeight - (inner * 2f)),
+                    PsxMenuTheme.Green);
+            }
         }
 
-        DrawString(
-            font,
-            new Vector2(metrics.Left, centerY + LoadingNoteOffsetY),
-            TeaserServerNote,
-            HorizontalAlignment.Center,
-            metrics.Width,
-            FinePrintFontSize,
-            PsxMenuTheme.TextDisabled);
+        float noteY = centerY + (LoadingNoteOffsetYBase * layout.Scale);
+        if (noteY + layout.Fonts.FinePrint <= article.BodyBottom)
+        {
+            DrawString(
+                font,
+                new Vector2(article.Left, noteY),
+                Fit(TeaserServerNote, layout.Fonts.FinePrint, article.Width),
+                HorizontalAlignment.Center,
+                article.Width,
+                layout.Fonts.FinePrint,
+                PsxMenuTheme.TextDisabled);
+        }
     }
 
     /// <summary>Нижняя зона завершённого DLC-тизера: обрыв связи, DlcNote, «предзаказ» и счётчик.</summary>
-    private void DrawTeaserTray(Font font, GuideEntry entry, ArticleMetrics metrics, float footerLineY)
+    private void DrawTeaserTray(Font font, GuideLayout layout, GuideEntry entry, GuideArticleLayout article)
     {
-        float statusBaseline = metrics.BodyBottom + TrayStatusOffsetY;
-        DrawString(
-            font,
-            new Vector2(metrics.Left, statusBaseline),
-            FitText(font, TeaserInterruptedText, MetaFontSize, metrics.Width),
-            HorizontalAlignment.Left,
-            -1f,
-            MetaFontSize,
-            WarningOrange);
+        GuideTrayLayout tray = article.Tray;
+
+        if (tray.ShowStatus)
+        {
+            DrawString(
+                font,
+                new Vector2(article.Left, tray.StatusBaseline),
+                Fit(TeaserInterruptedText, layout.Fonts.Meta, article.Width),
+                HorizontalAlignment.Left,
+                -1f,
+                layout.Fonts.Meta,
+                WarningOrange);
+        }
 
         string? dlcNote = entry.DlcNote;
-        if (!string.IsNullOrWhiteSpace(dlcNote))
+        if (tray.NoteLines > 0 && !string.IsNullOrWhiteSpace(dlcNote))
         {
-            List<string> noteLines = WrapText(font, dlcNote, MetaFontSize, metrics.Width, metrics.Width);
-            int shownLines = Math.Min(noteLines.Count, MaxTeaserNoteLines);
+            IReadOnlyList<string> noteLines = GuideTextLayout.Wrap(dlcNote, layout.Fonts.Meta, article.Width, Measure);
+            int shownLines = Math.Min(noteLines.Count, tray.NoteLines);
             for (int i = 0; i < shownLines; i++)
             {
                 string line = noteLines[i];
-                if (i == shownLines - 1 && noteLines.Count > MaxTeaserNoteLines)
+                if (i == shownLines - 1 && noteLines.Count > shownLines)
                 {
                     line += "…";
                 }
 
-                float baseline = statusBaseline + TrayNoteLineHeight + (i * TrayNoteLineHeight);
+                float baseline = tray.NoteBaseline + (i * tray.NoteLineHeight);
                 DrawString(
                     font,
-                    new Vector2(metrics.Left, baseline),
-                    FitText(font, line, MetaFontSize, metrics.Width),
+                    new Vector2(article.Left, baseline),
+                    Fit(line, layout.Fonts.Meta, article.Width),
                     HorizontalAlignment.Left,
                     -1f,
-                    MetaFontSize,
+                    layout.Fonts.Meta,
                     Amber);
             }
         }
 
-        // Псевдокнопка предзаказа и мелкий шрифт с оговоркой.
-        float promptTop = metrics.BodyBottom + TrayPromptOffsetY;
-        float promptWidth = MeasureText(font, TeaserPromptText, PromptFontSize) + (PromptPaddingX * 2f);
-        var promptRect = new Rect2(metrics.Left, promptTop, promptWidth, PromptHeight);
-        _promptRect = promptRect;
-        DrawRect(promptRect, _promptHover ? AmberTint.Lerp(Amber, 0.22f) : AmberTint);
-        DrawRect(promptRect, _promptHover ? PsxMenuTheme.Green : Amber, false, _promptHover ? 2f : 1f);
-        DrawString(
-            font,
-            new Vector2(promptRect.Position.X, promptRect.Position.Y + PromptTextBaselineOffset),
-            TeaserPromptText,
-            HorizontalAlignment.Center,
-            promptRect.Size.X,
-            PromptFontSize,
-            _promptHover ? PsxMenuTheme.Green : Amber);
-        DrawString(
-            font,
-            new Vector2(metrics.Left, promptRect.Position.Y + PromptTextBaselineOffset),
-            TeaserFinePrint,
-            HorizontalAlignment.Right,
-            metrics.Width,
-            FinePrintFontSize,
-            PsxMenuTheme.TextDisabled);
+        _promptRect = default;
+        if (tray.ShowPrompt)
+        {
+            float promptWidth = Mathf.Min(
+                MeasureText(TeaserPromptText, layout.Fonts.Prompt) + (PromptPaddingXBase * 2f * layout.Scale),
+                article.Width);
+            var promptRect = new Rect2(article.Left, tray.PromptTop, promptWidth, tray.PromptHeight);
+            _promptRect = promptRect;
+            DrawRect(promptRect, _promptHover ? AmberTint.Lerp(Amber, 0.22f) : AmberTint);
+            DrawRect(promptRect, _promptHover ? PsxMenuTheme.Green : Amber, false, _promptHover ? 2f : 1f);
+            DrawString(
+                font,
+                new Vector2(promptRect.Position.X, tray.PromptTop + (PromptTextBaselineBase * layout.Scale)),
+                Fit(TeaserPromptText, layout.Fonts.Prompt, promptWidth - (PromptPaddingXBase * layout.Scale)),
+                HorizontalAlignment.Center,
+                promptWidth,
+                layout.Fonts.Prompt,
+                _promptHover ? PsxMenuTheme.Green : Amber);
 
-        if (_preorderMessage.Length > 0)
+            // Оговорка рисуется справа от кнопки только если реально влезает: иначе не рисуется.
+            float freeWidth = article.Width - promptWidth - (12f * layout.Scale);
+            float finePrintWidth = GuideTextLayout.Measure(TeaserFinePrint, layout.Fonts.FinePrint, Measure);
+            if (freeWidth >= finePrintWidth)
+            {
+                DrawString(
+                    font,
+                    new Vector2(article.Left, tray.PromptTop + (PromptTextBaselineBase * layout.Scale)),
+                    TeaserFinePrint,
+                    HorizontalAlignment.Right,
+                    article.Width,
+                    layout.Fonts.FinePrint,
+                    PsxMenuTheme.TextDisabled);
+            }
+        }
+
+        if (tray.ReserveMessage && _preorderMessage.Length > 0)
         {
             DrawString(
                 font,
-                new Vector2(metrics.Left, metrics.BodyBottom + TrayMessageOffsetY),
-                FitText(font, _preorderMessage, MetaFontSize, metrics.Width),
+                new Vector2(article.Left, tray.MessageBaseline),
+                Fit(_preorderMessage, layout.Fonts.Meta, article.Width),
                 HorizontalAlignment.Left,
                 -1f,
-                MetaFontSize,
+                layout.Fonts.Meta,
                 PsxMenuTheme.Cyan);
         }
 
-        float footerBaseline = footerLineY - TrayFooterOffsetY;
-        string counterText = $"Предзаказов оформлено: {_preorders}";
-        float counterWidth = MeasureText(font, counterText, MetaFontSize);
+        float counterMaxWidth = article.Width * 0.6f;
+        string counterText = Fit(
+            $"Предзаказов оформлено: {_preorders}",
+            layout.Fonts.Meta,
+            counterMaxWidth);
+        float counterWidth = MeasureText(counterText, layout.Fonts.Meta);
         DrawString(
             font,
-            new Vector2(metrics.Left, footerBaseline),
+            new Vector2(article.Left, tray.FooterBaseline),
             counterText,
             HorizontalAlignment.Left,
             -1f,
-            MetaFontSize,
+            layout.Fonts.Meta,
             _preorders > 0 ? Amber : PsxMenuTheme.TextDim);
 
         string? footer = entry.Footer;
         if (!string.IsNullOrWhiteSpace(footer))
         {
-            float footerWidth = Mathf.Max(1f, metrics.Width - counterWidth - FooterTextGap);
-            string footerText = FooterPrefix + footer;
+            float footerWidth = Mathf.Max(1f, article.Width - counterWidth - (layout.Scale * 12f));
             DrawString(
                 font,
-                new Vector2(metrics.Left, footerBaseline),
-                FitText(font, footerText, MetaFontSize, footerWidth),
+                new Vector2(article.Left, tray.FooterBaseline),
+                Fit(FooterPrefix + footer, layout.Fonts.Meta, footerWidth),
                 HorizontalAlignment.Right,
-                metrics.Width,
-                MetaFontSize,
+                article.Width,
+                layout.Fonts.Meta,
                 PsxMenuTheme.TextDim);
         }
     }
@@ -1852,135 +1914,19 @@ public partial class GuidePanel : Control, IUiHandTarget
     private static bool StartsWithTag(string? title, string tag)
         => title is not null && title.TrimStart().StartsWith(tag, System.StringComparison.OrdinalIgnoreCase);
 
-    private static float MeasureText(Font? font, string text, int fontSize)
+    private float PromptHoverGrow() => PromptHoverGrowBase * Layout.Scale;
+
+    private float MeasureText(string text, int fontSize)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return 0f;
-        }
-
-        if (font is null)
-        {
-            // Без шрифта (например, до инициализации темы) — грубая оценка ширины.
-            return text.Length * fontSize * FallbackCharWidthRatio;
-        }
-
-        return font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
+        EnsureMeasure();
+        return GuideTextLayout.Measure(text, fontSize, Measure);
     }
 
-    private static string FitText(Font? font, string text, int fontSize, float maxWidth)
+    private string Fit(string? text, int fontSize, float maxWidth)
     {
-        if (string.IsNullOrEmpty(text) || maxWidth <= 0f)
-        {
-            return string.Empty;
-        }
-
-        if (MeasureText(font, text, fontSize) <= maxWidth)
-        {
-            return text;
-        }
-
-        const string Ellipsis = "…";
-        for (int length = text.Length - 1; length > 0; length--)
-        {
-            string candidate = text[..length].TrimEnd() + Ellipsis;
-            if (MeasureText(font, candidate, fontSize) <= maxWidth)
-            {
-                return candidate;
-            }
-        }
-
-        return Ellipsis;
+        EnsureMeasure();
+        return GuideTextLayout.Fit(text, fontSize, Mathf.Max(0f, maxWidth), Measure);
     }
 
-    private static List<string> WrapTitle(Font? font, string title, string prefix, float width)
-    {
-        float prefixWidth = prefix.Length > 0 ? MeasureText(font, prefix, TitleFontSize) : 0f;
-        float firstLineWidth = Mathf.Max(1f, width - prefixWidth);
-        return WrapText(font, title, TitleFontSize, firstLineWidth, width);
-    }
-
-    /// <summary>
-    /// Разбивает текст на строки по словам: первая строка ограничена <paramref name="firstLineWidth"/>
-    /// (место занимает префикс заголовка), остальные — <paramref name="restLineWidth"/>.
-    /// </summary>
-    private static List<string> WrapText(
-        Font? font,
-        string text,
-        int fontSize,
-        float firstLineWidth,
-        float restLineWidth)
-    {
-        var lines = new List<string>();
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            lines.Add(string.Empty);
-            return lines;
-        }
-
-        string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        string current = string.Empty;
-        foreach (string rawWord in words)
-        {
-            float lineWidth = Mathf.Max(1f, lines.Count == 0 ? firstLineWidth : restLineWidth);
-            string word = rawWord;
-
-            // Слишком длинное слово режем по символам, чтобы оно не вылезло за колонку.
-            while (word.Length > 0 && MeasureText(font, word, fontSize) > lineWidth)
-            {
-                if (current.Length > 0)
-                {
-                    lines.Add(current);
-                    current = string.Empty;
-                }
-
-                lineWidth = Mathf.Max(1f, restLineWidth);
-                int take = word.Length;
-                while (take > 1 && MeasureText(font, word[..take], fontSize) > lineWidth)
-                {
-                    take--;
-                }
-
-                lines.Add(word[..take]);
-                word = word[take..];
-            }
-
-            if (word.Length == 0)
-            {
-                continue;
-            }
-
-            string candidate = current.Length == 0 ? word : current + " " + word;
-            if (current.Length > 0 && MeasureText(font, candidate, fontSize) > lineWidth)
-            {
-                lines.Add(current);
-                current = word;
-            }
-            else
-            {
-                current = candidate;
-            }
-        }
-
-        if (current.Length > 0)
-        {
-            lines.Add(current);
-        }
-
-        if (lines.Count == 0)
-        {
-            lines.Add(string.Empty);
-        }
-
-        return lines;
-    }
-
-    private readonly record struct ArticleMetrics(
-        float Left,
-        float Width,
-        float TitleStartBaseline,
-        float SeparatorY,
-        float BodyTop,
-        float BodyBottom,
-        int VisibleBodyLines);
+    private static Rect2 ToRect(HudRect box) => new(box.X, box.Y, box.Width, box.Height);
 }
