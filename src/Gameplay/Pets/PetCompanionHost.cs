@@ -1,0 +1,1039 @@
+using System;
+using System.Collections.Generic;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Input;
+using DarkSpace.Core.Pets;
+using DarkSpace.Gameplay.Landing;
+using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Gameplay.Hub;
+using DarkSpace.UI.Gameplay.Landing;
+using DarkSpace.UI.Gameplay.Pets;
+using DarkSpace.UI.Input;
+using Godot;
+
+namespace DarkSpace.Gameplay.Pets;
+
+/// <summary>
+/// Хост компаньона в бесшовном мире: привязывается к игроку хаба станции, докового хаба
+/// поверх полёта или пешей прогулки по поверхности, ведёт детерминированный <see cref="PetRuntime"/>,
+/// ставит 3D-модель рядом с игроком, показывает HUD-карточку и открывает питомник.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Весь игровой вывод (позиция, режим, кулдауны, потребности) принадлежит ядру
+/// <see cref="PetRuntime"/> / <see cref="PetAiModel"/>; хост только накапливает фиксированный шаг,
+/// передаёт окружение и применяет возвращённые данные (эффекты/события). Никакой случайности,
+/// системных часов или скрытых телепортов: питомец живёт в тех же координатах, что и игрок.
+/// </para>
+/// <para>
+/// Интеграция без переписывания сцен: <c>StationHubView</c> добавляет хост одной строкой, а хост
+/// сам находит игрока (<c>Player</c>/<c>Kolobok</c>) и остаётся в его системе координат. Смена
+/// якоря поверхности (перестройка участка) пересоздаёт модель, сохраняя runtime-состояние.
+/// </para>
+/// <para>
+/// Управление: <c>F10</c> — цикл «следовать/ждать/защищать/вернуться», <c>Shift+F10</c> — атака
+/// ближайшей цели, <c>F11</c> — питомник (все восемь команд, кормление, игра, статы).
+/// </para>
+/// </remarks>
+public partial class PetCompanionHost : Node
+{
+    /// <summary>Слой CanvasLayer для HUD-карточки и панели питомника (выше сна/онбординга).</summary>
+    public const int UiLayer = 23;
+
+    /// <summary>Путь сохранения коллекции питомцев в <c>user://</c>.</summary>
+    public const string CollectionPath = "user://combat_pets.json";
+
+    /// <summary>Путь сохранения runtime активного питомца в <c>user://</c>.</summary>
+    public const string RuntimePath = "user://combat_pets_runtime.json";
+
+    /// <summary>Стартовый запас еды.</summary>
+    public const int DefaultFoodStock = 5;
+
+    /// <summary>Максимальный запас еды.</summary>
+    public const int MaxFoodStock = 9;
+
+    private const double BindPollSeconds = 0.5;
+    private const double MessageSeconds = 5.0;
+    private const double SavePollSeconds = 5.0;
+    private const double PanelRefreshSeconds = 0.5;
+    private const double RestockSeconds = 120.0;
+    private const double MaxFrameStep = 0.25;
+    private static readonly Vector3 DummyHome = new(2.2f, 0.86f, -4.6f);
+    private static readonly PetCommand[] QuickCycle =
+    {
+        PetCommand.Follow,
+        PetCommand.Stay,
+        PetCommand.Defend,
+        PetCommand.Return,
+    };
+
+    private PetCollectionState _collection = new();
+    private StationHubView? _hub;
+    private SurfaceWorldView? _surface;
+    private SurfaceHudOverlay? _surfaceHud;
+    private Node3D? _player;
+    private PetCompanion? _companion;
+    private PetTrainingDummy? _dummy;
+    private CanvasLayer? _layer;
+    private PetCompanionCard? _card;
+    private PetNurseryPanel? _panel;
+    private PetRuntime? _runtime;
+    private ulong _worldSeed;
+    private string _stationName = "station";
+    private bool _bound;
+    private bool _rosterLoaded;
+    private bool _runtimeLoadedFromDisk;
+    private bool _dummyEnabled;
+    private bool _contextPushed;
+    private bool _saveDirty;
+    private double _bindPoll;
+    private double _savePoll;
+    private double _panelRefresh;
+    private double _messageTimer;
+    private double _restockTimer;
+    private double _accumulator;
+    private double _time;
+    private int _commandCycle;
+    private int _foodStock = DefaultFoodStock;
+    private string _message = string.Empty;
+
+    /// <summary>Активный runtime питомца (или <see langword="null"/>, если активный не выбран).</summary>
+    public PetRuntime? Runtime => _runtime;
+
+    /// <summary>Коллекция питомцев (1 активный + 8 в питомнике).</summary>
+    public PetCollectionState Collection => _collection;
+
+    /// <summary>Запас еды для команды «кормить».</summary>
+    public int FoodStock => _foodStock;
+
+    /// <summary>Хост привязан к игроку и симулирует питомца.</summary>
+    public bool IsBound => _bound;
+
+    /// <summary>Открыта ли панель питомника.</summary>
+    public bool IsPanelOpen => _panel?.IsOpen == true;
+
+    /// <summary>Текущее сообщение HUD (результат команды/события).</summary>
+    public string Message => _message;
+
+    /// <summary>Игрок подтвердил/выполнил команду (данные для журнала/достижений/сети).</summary>
+    public event Action<PetCommandResult>? CommandResolved;
+
+    /// <summary>Событие шага питомца (данные для HUD/звука/сети).</summary>
+    public event Action<PetEvent>? PetEventRaised;
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        ProcessMode = ProcessModeEnum.Always;
+        SetProcess(true);
+        CreateUi();
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        double dt = Math.Clamp(double.IsFinite(delta) ? delta : 0.0, 0.0, MaxFrameStep);
+        _time += dt;
+        _messageTimer = Math.Max(0.0, _messageTimer - dt);
+        _restockTimer += dt;
+        if (_restockTimer >= RestockSeconds)
+        {
+            _restockTimer = 0.0;
+            if (_foodStock < MaxFoodStock)
+            {
+                _foodStock++;
+                _saveDirty = true;
+            }
+        }
+
+        if (!_bound)
+        {
+            _bindPoll -= dt;
+            if (_bindPoll <= 0.0)
+            {
+                _bindPoll = BindPollSeconds;
+                TryBind();
+            }
+
+            UpdateUi(false);
+            return;
+        }
+
+        if (!IsPlayerValid())
+        {
+            UnbindPlayer();
+            return;
+        }
+
+        if (!SimulationActive())
+        {
+            if (_bound)
+            {
+                SuspendBinding();
+            }
+
+            UpdateUi(false);
+            return;
+        }
+
+        _companion?.SetPetVisible(true);
+        _companion!.GroundY = _player!.Position.Y;
+        _dummy?.Tick(dt);
+        StepRuntime(dt);
+        _companion.Sync(dt, _time, MoodColor(_runtime?.MoodFraction ?? 0.0));
+        UpdateUi(!IsPanelOpen);
+        RefreshPanelIfOpen(dt);
+        FlushSave(dt);
+    }
+
+    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        if (!_bound || !InputAllowed() || @event is not InputEventKey { Pressed: true, Echo: false } key)
+        {
+            return;
+        }
+
+        Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
+        bool handled = true;
+        if (IsPanelOpen)
+        {
+            if (code == Key.F11)
+            {
+                ClosePanel();
+            }
+            else
+            {
+                handled = false;
+            }
+        }
+        else
+        {
+            switch (code)
+            {
+                case Key.F11:
+                    OpenPanel();
+                    break;
+                case Key.F10 when key.ShiftPressed:
+                    ExecuteCommand(PetCommand.Attack);
+                    break;
+                case Key.F10:
+                    CycleQuickCommand();
+                    break;
+                default:
+                    handled = false;
+                    break;
+            }
+        }
+
+        if (handled)
+        {
+            GetViewport()?.SetInputAsHandled();
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        _panel?.Close();
+        PopContext();
+        if (_bound)
+        {
+            SaveAll();
+        }
+
+        if (_companion is not null && IsInstanceValid(_companion))
+        {
+            _companion.QueueFree();
+        }
+
+        if (_dummy is not null && IsInstanceValid(_dummy))
+        {
+            _dummy.QueueFree();
+        }
+
+        _companion = null;
+        _dummy = null;
+    }
+
+    /// <summary>
+    /// Выполняет команду активного питомца и возвращает результат (для интеграторов/тестов UI).
+    /// </summary>
+    /// <param name="command">Команда питомцу.</param>
+    /// <returns>Результат команды; при отсутствии активного питомца — отказ.</returns>
+    public PetCommandResult ExecuteCommand(PetCommand command)
+    {
+        if (_runtime is null)
+        {
+            PetCommandResult missing = PetCommandResult.Rejected(PetRejectReason.NoTarget, "Нет активного питомца.");
+            ShowMessage(missing.Message);
+            return missing;
+        }
+
+        int targetId = command == PetCommand.Attack && _dummy is { IsAlive: true }
+            ? PetTrainingDummy.ThreatId
+            : 0;
+        PetCommandResult result = _runtime.Command(command, BuildContext(), targetId);
+        if (result.Accepted)
+        {
+            if (command == PetCommand.Feed && _foodStock > 0)
+            {
+                _foodStock--;
+            }
+
+            if (command == PetCommand.Special)
+            {
+                _companion?.PulseSpecial();
+            }
+
+            if (command is PetCommand.Feed or PetCommand.Play)
+            {
+                _runtime.SyncTo(_collection);
+            }
+
+            _saveDirty = true;
+        }
+
+        ShowMessage(result.Message);
+        if (_panel?.IsOpen == true)
+        {
+            _panel.SetStatus(result.Message);
+        }
+
+        CommandResolved?.Invoke(result);
+        return result;
+    }
+
+    private void TryBind()
+    {
+        StationHubView? hub = FindAncestor<StationHubView>();
+        if (hub is not null)
+        {
+            BindHub(hub);
+            return;
+        }
+
+        SurfaceWorldView? surface = FindAncestor<SurfaceWorldView>() ?? FindDescendant<SurfaceWorldView>(GetParent());
+        if (surface is not null)
+        {
+            BindSurface(surface);
+        }
+    }
+
+    private void BindHub(StationHubView hub)
+    {
+        Node3D? player = hub.FindChild("Player", recursive: true, owned: false) as Node3D;
+        if (player is null)
+        {
+            return;
+        }
+
+        _hub = hub;
+        _surface = null;
+        _worldSeed = hub.WorldSeed != 0UL ? hub.WorldSeed : SessionSeed();
+        _stationName = string.IsNullOrWhiteSpace(hub.StationName) ? "station" : hub.StationName;
+        _dummyEnabled = true;
+        BindPlayer(player);
+    }
+
+    private void BindSurface(SurfaceWorldView surface)
+    {
+        Node3D? player = surface.FindChild("Kolobok", recursive: true, owned: false) as Node3D;
+        if (player is null || !player.IsInsideTree())
+        {
+            return;
+        }
+
+        _surfaceHud ??= FindDescendant<SurfaceHudOverlay>(surface.GetParent());
+        if (!SurfaceWalkActive(surface))
+        {
+            return;
+        }
+
+        _surface = surface;
+        _hub = null;
+        _worldSeed = SessionSeed();
+        _dummyEnabled = false;
+        BindPlayer(player);
+    }
+
+    private void BindPlayer(Node3D player)
+    {
+        if (player.GetParent() is not Node3D parent)
+        {
+            return;
+        }
+
+        _player = player;
+        EnsureCompanion(parent);
+        EnsureDummy(parent);
+        EnsureRoster();
+        EnsureRuntime();
+        _bound = true;
+        _bindPoll = BindPollSeconds;
+    }
+
+    private void EnsureCompanion(Node3D parent)
+    {
+        if (_companion is not null && IsInstanceValid(_companion))
+        {
+            if (_companion.GetParent() != parent)
+            {
+                _companion.GetParent()?.RemoveChild(_companion);
+                parent.AddChild(_companion);
+            }
+
+            return;
+        }
+
+        _companion = new PetCompanion { Name = "PetCompanion" };
+        parent.AddChild(_companion);
+    }
+
+    private void EnsureDummy(Node3D parent)
+    {
+        if (!_dummyEnabled)
+        {
+            if (_dummy is not null && IsInstanceValid(_dummy))
+            {
+                _dummy.QueueFree();
+            }
+
+            _dummy = null;
+            return;
+        }
+
+        if (_dummy is not null && IsInstanceValid(_dummy))
+        {
+            return;
+        }
+
+        _dummy = new PetTrainingDummy { Name = "PetTrainingDummy" };
+        parent.AddChild(_dummy);
+        _dummy.Configure(DummyHome);
+    }
+
+    private void EnsureRoster()
+    {
+        if (_rosterLoaded)
+        {
+            return;
+        }
+
+        _rosterLoaded = true;
+        _collection = new PetCollectionState();
+        bool loaded = false;
+        if (Godot.FileAccess.FileExists(CollectionPath))
+        {
+            string text = Godot.FileAccess.GetFileAsString(CollectionPath);
+            if (!string.IsNullOrWhiteSpace(text) && PetCollectionState.TryFromJson(text, out PetCollectionState saved))
+            {
+                foreach (OwnedPet pet in saved.Pets)
+                {
+                    _collection.Acquire(new PetAcquisitionOffer(pet.DefinitionKey, pet.Name, pet.InstanceSeed));
+                    OwnedPet? added = _collection.Find(pet.InstanceSeed);
+                    if (added is not null)
+                    {
+                        added.Experience = pet.Experience;
+                        added.Affection = pet.Affection;
+                        added.Hunger = pet.Hunger;
+                        added.Mood = pet.Mood;
+                    }
+                }
+
+                if (saved.ActiveInstanceSeed != 0UL && _collection.Find(saved.ActiveInstanceSeed) is not null)
+                {
+                    _collection.TrySetActive(saved.ActiveInstanceSeed);
+                }
+
+                loaded = _collection.Count > 0;
+            }
+        }
+
+        if (!loaded)
+        {
+            SeedStarterRoster();
+        }
+
+        _collection.Normalize();
+        _runtimeLoadedFromDisk = true;
+    }
+
+    private void SeedStarterRoster()
+    {
+        ulong seed = _worldSeed != 0UL ? _worldSeed : SessionSeed();
+        string location = string.IsNullOrWhiteSpace(_stationName) ? "station" : _stationName;
+        for (int i = 0; i < 3; i++)
+        {
+            PetAcquisitionOffer offer = PetAcquisitionGenerator.Roll(new PetAcquisitionRequest(
+                seed,
+                PetSourceKind.StationPurchase,
+                location,
+                (ulong)(i + 1)));
+            if (_collection.Acquire(offer) != PetAcquireOutcome.Acquired)
+            {
+                break;
+            }
+        }
+    }
+
+    private void EnsureRuntime()
+    {
+        _collection.Normalize();
+        OwnedPet? active = _collection.ActivePet;
+        if (active is null)
+        {
+            _runtime = null;
+            _companion?.SetPetVisible(false);
+            return;
+        }
+
+        PetRuntime? restored = null;
+        if (_runtimeLoadedFromDisk && Godot.FileAccess.FileExists(RuntimePath))
+        {
+            string text = Godot.FileAccess.GetFileAsString(RuntimePath);
+            if (!string.IsNullOrWhiteSpace(text) && PetRuntime.TryFromJson(text, out PetRuntime? saved))
+            {
+                restored = saved;
+            }
+        }
+
+        _runtimeLoadedFromDisk = false;
+        if (restored is null
+            || restored.InstanceSeed != active.InstanceSeed
+            || !string.Equals(restored.DefinitionKey, active.DefinitionKey, StringComparison.Ordinal))
+        {
+            restored = PetRuntime.CreateFor(active);
+            if (restored is not null)
+            {
+                Vector3 spawn = SpawnPoint();
+                restored.State.Position = new Vector3D(spawn.X, 0.0, spawn.Z);
+            }
+        }
+
+        _runtime = restored;
+        if (_runtime is not null)
+        {
+            _companion?.Bind(_runtime);
+            _companion?.SnapToRuntime();
+            _companion?.SetPetVisible(true);
+        }
+    }
+
+    private void StepRuntime(double dt)
+    {
+        if (_runtime is null)
+        {
+            return;
+        }
+
+        _accumulator += dt;
+        int steps = 0;
+        while (_accumulator >= PetRuntime.FixedStepSeconds && steps < PetRuntime.MaxCatchUpSteps)
+        {
+            PetContext context = BuildContext();
+            PetStepResult step = _runtime.Step(context, PetRuntime.FixedStepSeconds);
+            ApplyStepResult(step);
+            _accumulator -= PetRuntime.FixedStepSeconds;
+            steps++;
+            _saveDirty = true;
+        }
+
+        if (steps >= PetRuntime.MaxCatchUpSteps)
+        {
+            _accumulator = 0.0;
+        }
+    }
+
+    private void ApplyStepResult(PetStepResult step)
+    {
+        foreach (PetEvent stepEvent in step.Events)
+        {
+            if (stepEvent.Type == PetEventType.SpecialUsed)
+            {
+                _companion?.PulseSpecial();
+            }
+
+            if (stepEvent.Type is PetEventType.Fed or PetEventType.Played or PetEventType.SpecialUsed)
+            {
+                _message = stepEvent.Message;
+                _messageTimer = MessageSeconds;
+            }
+
+            PetEventRaised?.Invoke(stepEvent);
+        }
+
+        foreach (PetEffect effect in step.Effects)
+        {
+            if (effect.Kind == PetEffectKind.Damage
+                && effect.Target == PetEffectTarget.Hostile
+                && effect.TargetId == PetTrainingDummy.ThreatId
+                && _dummy is not null
+                && _dummy.IsAlive)
+            {
+                if (_dummy.TakeDamage(effect.Amount))
+                {
+                    _message = "Тренажёрный дрон разбит. Перезарядка...";
+                    _messageTimer = MessageSeconds;
+                    if (_foodStock < MaxFoodStock)
+                    {
+                        _foodStock++;
+                    }
+
+                    _saveDirty = true;
+                }
+            }
+            else if (effect.Kind == PetEffectKind.Heal
+                && effect.Target == PetEffectTarget.Self
+                && _runtime is not null)
+            {
+                PetAiModel.Heal(_runtime.State, effect.Amount);
+            }
+        }
+    }
+
+    private PetContext BuildContext()
+    {
+        Vector3 player = _player?.Position ?? Vector3.Zero;
+        var hostiles = new List<PetThreat>(1);
+        if (_dummy is not null && _dummy.ToThreat() is { } threat)
+        {
+            hostiles.Add(threat);
+        }
+
+        return new PetContext
+        {
+            OwnerId = 1,
+            OwnerPosition = new Vector3D(player.X, 0.0, player.Z),
+            OwnerHealthFraction = 1.0,
+            FoodAvailable = _foodStock > 0,
+            OtherPetsNearOwner = false,
+            Hostiles = hostiles,
+            Obstacles = Array.Empty<PetObstacle>(),
+        };
+    }
+
+    private void CycleQuickCommand()
+    {
+        _commandCycle = (_commandCycle + 1) % QuickCycle.Length;
+        ExecuteCommand(QuickCycle[_commandCycle]);
+    }
+
+    private void OpenPanel()
+    {
+        if (_panel is null || _panel.IsOpen)
+        {
+            return;
+        }
+
+        _panel.Open(PetNurseryModel.For(_collection, _runtime?.State), OnPanelClosedByUi);
+        if (HubUsable)
+        {
+            _hub!.SetInputBlocked(true);
+        }
+
+        if (!_contextPushed && Controls.Instance is not null)
+        {
+            Controls.Push(InputContext.StationModal);
+            _contextPushed = true;
+        }
+
+        _card?.HideCard();
+    }
+
+    private void ClosePanel()
+    {
+        _panel?.Close();
+    }
+
+    private void OnPanelClosedByUi()
+    {
+        PopContext();
+        if (HubUsable)
+        {
+            _hub!.SetInputBlocked(false);
+        }
+
+        if (_companion is not null && IsPlayerValid())
+        {
+            _companion.SetPetVisible(true);
+        }
+
+        _saveDirty = true;
+    }
+
+    private void PopContext()
+    {
+        if (!_contextPushed)
+        {
+            return;
+        }
+
+        _contextPushed = false;
+        if (Controls.Instance is not null)
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+    }
+
+    private void OnActivateRequested(ulong seed)
+    {
+        if (_collection.Find(seed) is null)
+        {
+            _panel?.SetStatus("Питомец не найден в коллекции.");
+            return;
+        }
+
+        if (_collection.ActiveInstanceSeed == seed)
+        {
+            _panel?.SetStatus("Этот питомец уже активен.");
+            return;
+        }
+
+        if (!_collection.TrySetActive(seed))
+        {
+            _panel?.SetStatus("Не удалось выбрать активного питомца.");
+            return;
+        }
+
+        _runtimeLoadedFromDisk = false;
+        EnsureRuntime();
+        _saveDirty = true;
+        RefreshPanel();
+        _panel?.SetStatus("Активный питомец: " + (_runtime?.Name ?? "—"));
+        ShowMessage("Активный питомец: " + (_runtime?.Name ?? "—"));
+    }
+
+    private void OnPanelCommandRequested(ulong seed, PetCommand command)
+    {
+        if (_runtime is not null && _runtime.InstanceSeed == seed)
+        {
+            ExecuteCommand(command);
+            RefreshPanel();
+            return;
+        }
+
+        OwnedPet? pet = _collection.Find(seed);
+        if (pet is null)
+        {
+            _panel?.SetStatus("Питомец не найден.");
+            return;
+        }
+
+        if (command is PetCommand.Attack or PetCommand.Special)
+        {
+            _panel?.SetStatus("Атака и особая доступны только активному питомцу.");
+            return;
+        }
+
+        PetRuntime? temporary = PetRuntime.CreateFor(pet);
+        if (temporary is null)
+        {
+            _panel?.SetStatus("Вид питомца неизвестен каталогу.");
+            return;
+        }
+
+        PetCommandResult result = temporary.Command(command, BuildContext());
+        if (result.Accepted)
+        {
+            if (command == PetCommand.Feed && _foodStock > 0)
+            {
+                _foodStock--;
+            }
+
+            temporary.SyncTo(_collection);
+            _saveDirty = true;
+        }
+
+        _panel?.SetStatus(result.Message + " (питомник)");
+        ShowMessage(result.Message);
+        RefreshPanel();
+    }
+
+    private void RefreshPanel()
+    {
+        if (_panel?.IsOpen != true)
+        {
+            return;
+        }
+
+        _panel.Refresh(PetNurseryModel.For(_collection, _runtime?.State));
+        _panelRefresh = PanelRefreshSeconds;
+    }
+
+    private void RefreshPanelIfOpen(double dt)
+    {
+        if (_panel?.IsOpen != true)
+        {
+            return;
+        }
+
+        _panelRefresh -= dt;
+        if (_panelRefresh <= 0.0)
+        {
+            _panelRefresh = PanelRefreshSeconds;
+            _panel.Refresh(PetNurseryModel.For(_collection, _runtime?.State));
+        }
+    }
+
+    private void CreateUi()
+    {
+        _layer = new CanvasLayer { Name = "PetUiLayer", Layer = UiLayer };
+        AddChild(_layer);
+        _card = new PetCompanionCard { Name = "PetCompanionCard" };
+        _layer.AddChild(_card);
+        _card.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _panel = new PetNurseryPanel { Name = "PetNurseryPanel" };
+        _layer.AddChild(_panel);
+        _panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _panel.ActivateRequested += OnActivateRequested;
+        _panel.CommandRequested += OnPanelCommandRequested;
+    }
+
+    private void UpdateUi(bool visible)
+    {
+        if (_card is null)
+        {
+            return;
+        }
+
+        if (!visible || _runtime is null)
+        {
+            _card.HideCard();
+            return;
+        }
+
+        _card.Present(
+            visible: true,
+            name: _runtime.Name,
+            moodLabel: _runtime.MoodLabel,
+            modeLabel: _runtime.ModeLabel,
+            health01: _runtime.HealthFraction,
+            mood01: _runtime.MoodFraction,
+            special01: _runtime.SpecialCooldownFraction,
+            specialReady: _runtime.SpecialReady,
+            food: _foodStock,
+            hints: "F10 — команда · F11 — питомник",
+            message: _messageTimer > 0.0 ? _message : string.Empty);
+    }
+
+    private void ShowMessage(string message)
+    {
+        _message = message ?? string.Empty;
+        _messageTimer = string.IsNullOrWhiteSpace(_message) ? 0.0 : MessageSeconds;
+    }
+
+    private bool HubUsable => _hub is not null && IsInstanceValid(_hub);
+
+    private bool SimulationActive()
+    {
+        if (HubUsable)
+        {
+            return _hub!.IsPlaying && !_hub.IsLaunching;
+        }
+
+        return _surface is not null && SurfaceWalkActive(_surface);
+    }
+
+    private bool SurfaceWalkActive(SurfaceWorldView surface)
+    {
+        if (!IsInstanceValid(surface) || !surface.Visible)
+        {
+            return false;
+        }
+
+        if (IsInstanceValid(_surfaceHud))
+        {
+            return _surfaceHud.Active;
+        }
+
+        return _player is { Visible: true };
+    }
+
+    private bool InputAllowed()
+    {
+        if (!Controls.AppFocused)
+        {
+            return false;
+        }
+
+        if (IsPanelOpen)
+        {
+            return true;
+        }
+
+        if (HubUsable)
+        {
+            return _hub!.IsPlaying
+                && !_hub.IsInputBlocked
+                && !_hub.IsLaunching
+                && Controls.In(InputContext.StationRoam);
+        }
+
+        return _surface is not null
+            && SurfaceWalkActive(_surface)
+            && (Controls.In(InputContext.Flight) || Controls.In(InputContext.FlightLanding));
+    }
+
+    private bool IsPlayerValid()
+        => _player is not null && IsInstanceValid(_player) && _player.IsInsideTree();
+
+    private void SuspendBinding()
+    {
+        SaveAll();
+        if (_panel?.IsOpen == true)
+        {
+            ClosePanel();
+        }
+
+        if (_companion is not null && IsInstanceValid(_companion))
+        {
+            _companion.QueueFree();
+        }
+
+        if (_dummy is not null && IsInstanceValid(_dummy))
+        {
+            _dummy.QueueFree();
+        }
+
+        _bound = false;
+        _player = null;
+        _companion = null;
+        _dummy = null;
+        _rosterLoaded = false;
+        _runtimeLoadedFromDisk = true;
+        _accumulator = 0.0;
+        _card?.HideCard();
+    }
+
+    private void UnbindPlayer()
+    {
+        if (_bound)
+        {
+            SaveAll();
+        }
+
+        if (_panel?.IsOpen == true)
+        {
+            ClosePanel();
+        }
+
+        if (_companion is not null && IsInstanceValid(_companion))
+        {
+            _companion.QueueFree();
+        }
+
+        if (_dummy is not null && IsInstanceValid(_dummy))
+        {
+            _dummy.QueueFree();
+        }
+
+        _bound = false;
+        _player = null;
+        _companion = null;
+        _dummy = null;
+        _card?.HideCard();
+        _accumulator = 0.0;
+    }
+
+    private Vector3 SpawnPoint()
+    {
+        Vector3 player = _player?.Position ?? Vector3.Zero;
+        return player + new Vector3(1.0f, 0.0f, 0.9f);
+    }
+
+    private void FlushSave(double dt)
+    {
+        if (!_saveDirty)
+        {
+            return;
+        }
+
+        _savePoll -= dt;
+        if (_savePoll > 0.0)
+        {
+            return;
+        }
+
+        _savePoll = SavePollSeconds;
+        SaveAll();
+    }
+
+    private void SaveAll()
+    {
+        if (_runtime is not null)
+        {
+            _runtime.SyncTo(_collection);
+        }
+
+        _collection.Normalize();
+        WriteText(CollectionPath, _collection.ToJson());
+        if (_runtime is not null)
+        {
+            WriteText(RuntimePath, _runtime.ToJson());
+        }
+
+        _saveDirty = false;
+        _savePoll = SavePollSeconds;
+    }
+
+    private static void WriteText(string path, string text)
+    {
+        using Godot.FileAccess? file = Godot.FileAccess.Open(path, Godot.FileAccess.ModeFlags.Write);
+        file?.StoreString(text);
+    }
+
+    private static ulong SessionSeed()
+    {
+        ulong seed = GameContext.Session?.WorldSeed ?? 0UL;
+        return seed != 0UL ? seed : GameContext.DefaultWorldSeed;
+    }
+
+    private static Color MoodColor(double mood01) => mood01 switch
+    {
+        >= 0.8 => StationHubUiTheme.Green,
+        >= 0.6 => StationHubUiTheme.Cyan,
+        >= 0.4 => StationHubUiTheme.TextMain,
+        >= 0.2 => StationHubUiTheme.Orange,
+        _ => StationHubUiTheme.Red,
+    };
+
+    private T? FindAncestor<T>()
+        where T : Node
+    {
+        for (Node? node = GetParent(); node is not null; node = node.GetParent())
+        {
+            if (node is T match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static T? FindDescendant<T>(Node? root)
+        where T : Node
+    {
+        if (root is null)
+        {
+            return null;
+        }
+
+        foreach (Node child in root.GetChildren())
+        {
+            if (child is T match)
+            {
+                return match;
+            }
+
+            T? nested = FindDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+}

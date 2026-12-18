@@ -465,6 +465,13 @@ public partial class StationHubView : Node3D
         ApplyProceduralVisuals();
         ApplyPlayerAppearance();
         ResetForSpawn("start");
+
+        // Компаньон-питомец (issue #3): отдельный standalone-узел рядом с игроком; логику хаба не меняет.
+        if (FindChild("PetCompanion", recursive: false, owned: false) is null)
+        {
+            AddChild(new DarkSpace.Gameplay.Pets.PetCompanionHost { Name = "PetCompanion" });
+        }
+
         SetupFanCompanion(worldSeed, _fanSystemIndex);
 
         SetStageVisible(hub: true, launch: false);
