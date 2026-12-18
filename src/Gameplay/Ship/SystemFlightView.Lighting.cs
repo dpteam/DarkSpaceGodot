@@ -323,7 +323,7 @@ public partial class SystemFlightView
                 _starOrbitLight.OmniAttenuation = 1.0f;
             }
 
-            if (!_flightLightOverridden && _sunLight is not null)
+            if (!LandingLightOverridden && _sunLight is not null)
             {
                 _sunLight.LightColor = starColor;
                 _sunLight.LightEnergy = (float)Math.Clamp(primary.Energy, 0.0, RenderLightPlan.MaxStarEnergy);
@@ -338,7 +338,7 @@ public partial class SystemFlightView
 
             if (_secondarySunLight is not null)
             {
-                bool secondaryVisible = !_flightLightOverridden
+                bool secondaryVisible = !LandingLightOverridden
                     && planetBand
                     && _lightingBudget.SupportsSecondaryStar
                     && plan.Secondary is { } secondary;
@@ -359,7 +359,7 @@ public partial class SystemFlightView
         }
         else
         {
-            if (_sunLight is not null && !_flightLightOverridden)
+            if (_sunLight is not null && !LandingLightOverridden)
             {
                 _sunLight.LightEnergy = 0.0f;
             }
@@ -446,7 +446,7 @@ public partial class SystemFlightView
         }
 
         material.SetShaderParameter("sun_direction", ToGodot(primary.Direction));
-        bool landingOverride = _flightLightOverridden && bodyIndex == _flightPlanetMaterialIndex;
+        bool landingOverride = LandingLightOverridden && bodyIndex == _flightPlanetMaterialIndex;
         if (!landingOverride)
         {
             material.SetShaderParameter("light_color", ToColor(primary.Color));

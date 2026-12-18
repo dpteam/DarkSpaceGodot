@@ -146,6 +146,7 @@ public partial class SurfaceWorldView : Node3D
     private bool _hasLook;
     private SurfaceLook _look;
     private double _surfaceCamera01;
+    private float _spaceBlend;
     private Vector3 _sunDirection = new(0.45f, 0.55f, -0.65f);
     private Color _crystalColor = new(0.45f, 0.92f, 1.0f);
     private float _cameraDistance = PlayerCameraDistance;
@@ -353,8 +354,9 @@ public partial class SurfaceWorldView : Node3D
     }
 
     /// <summary>
-    /// Применяет кадр перехода посадки/взлёта: высоту посадочной камеры, видимость корабля и
-    /// атмосферную дымку 3D-сцены. Вызывается каждый кадр, пока сцена поверхности на экране.
+    /// Применяет кадр перехода посадки/взлёта: высоту посадочной камеры, видимость корабля,
+    /// атмосферную дымку 3D-сцены и долю «космоса» в небе. Вызывается каждый кадр, пока сцена
+    /// поверхности на экране.
     /// </summary>
     /// <param name="frame">Чистый кадр <see cref="LandingTransitionPolicy"/>.</param>
     public void ApplyTransition(LandingTransitionFrame frame)
@@ -363,6 +365,7 @@ public partial class SurfaceWorldView : Node3D
         _surfaceCamera01 = camera01;
         float c = (float)camera01;
         float eased = c * c * (3.0f - (2.0f * c));
+        _spaceBlend = (float)(double.IsFinite(frame.SkySpaceBlend01) ? Math.Clamp(frame.SkySpaceBlend01, 0.0, 1.0) : 0.0);
 
         // Корабль в кадре только когда камера уже в кокпите: на заходе и взлёте мы сами летим.
         if (_shipNode is not null && IsInstanceValid(_shipNode))
@@ -390,6 +393,9 @@ public partial class SurfaceWorldView : Node3D
         {
             // Нижняя полусфера неба (земля/дымка) сливается с цветом дымки на высоте захода.
             _skyMaterial.SetShaderParameter("ground_color", _look.GroundColor.Lerp(_look.SkyHorizon, eased));
+            // Небо переходит из космоса в атмосферу непрерывно: на стыке слоёв посадки небо ещё
+            // «космическое», поэтому подмена 3D-мира не выглядит другой картинкой/другим светом.
+            _skyMaterial.SetShaderParameter("space_blend", _spaceBlend);
         }
     }
 

@@ -1641,7 +1641,7 @@ ConfigureDiary(worldSeed);
         present = SmoothDockTeleport(present, delta);
         _lastPresentSnapshot = present;
         UpdateRoleControlHint();
-        HandleLandingPhaseTransitions(present);
+        HandleLandingPhaseTransitions(present, delta);
         SyncExpedition(currentSnapshot);
         if (_surfaceWalking)
         {
@@ -4385,54 +4385,21 @@ ConfigureDiary(worldSeed);
 
     /// <summary>
     /// Обновляет 3D-сцену в текущей полосе масштаба: O (1 ед. = 1 а.е.), P (1 ед. = 1 км),
-    /// L (3D скрыт, работает посадочный оверлей). Все относительные координаты считаются в double
+    /// L (3D-сцена посадочного участка). Все относительные координаты считаются в double
     /// до умножения на масштаб полосы и только затем приводятся к float.
     /// </summary>
     private void UpdateScene(SimulationSnapshot s, double delta)
     {
         double time = s.SimTime;
         Vector3D shipAu = s.Position;
-        // Полоса L активна, только когда оверлей посадки полностью перекрывает экран; на плавных
-        // переходах Descent/Takeoff 3D-вид остаётся позади для кроссфейда.
-        bool overlayOpaque = LandingOverlay.IsOverlayOpaque(s.Landing.Phase, s.Landing.Progress);
-        bool surfaceVisible = !overlayOpaque && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress);
-        FlightRenderBand band = overlayOpaque || surfaceVisible ? FlightRenderBand.Landing : SelectBand(shipAu, time);
+        // Шторки больше нет: дымка посадки никогда не бывает непрозрачной
+        // (LandingTransitionPolicy.MaxHazeOpacity), поэтому 3D-мир рисуется в каждом кадре —
+        // либо сцена посадочного участка, либо сцена полёта (та же планета).
+        bool surfaceVisible = LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress);
+        FlightRenderBand band = surfaceVisible ? FlightRenderBand.Landing : SelectBand(shipAu, time);
         _currentBand = band;
         // Бесшовный адаптер: якоря/док, перебазирование floating origin полосы, LOD и план стриминга.
         StepSeamlessWorld(s, band);
-
-        if (overlayOpaque)
-        {
-            // Полоса L: 3D-мир полностью заменён посадочным оверлеем (сцену поверхности прячем,
-            // но заранее строим её в конце снижения, чтобы касание прошло без рывка).
-            if (_surfaceWorld is not null)
-            {
-                _surfaceWorld.Visible = false;
-            }
-
-            PrebuildSurfaceDuringDescent(s.Landing);
-            _starNode.Visible = false;
-            if (_starOrbitLight is not null)
-            {
-                _starOrbitLight.Visible = false;
-            }
-
-            _sunLight.Visible = false;
-            if (_secondarySunLight is not null)
-            {
-                _secondarySunLight.Visible = false;
-            }
-
-            for (int i = 0; i < _planetNodes.Count; i++)
-            {
-                _planetNodes[i].Visible = false;
-            }
-
-            _stationNode.Visible = false;
-            _dustNode.Visible = false;
-            UpdateCuriosityScene(s, FlightRenderBand.Landing, 1.0, true, false);
-            return;
-        }
 
         if (surfaceVisible)
         {

@@ -14,6 +14,11 @@ uniform float cloud_amount = 0.45;
 uniform float seed = 0.0;
 uniform float low_spec = 0.0;
 
+// Доля «космоса» в небе [0, 1]: 0 — обычное небо планеты, 1 — вакуум (тёмный зенит, звёзды).
+// Приходит из LandingTransitionFrame.SkySpaceBlend01, поэтому небо переходит из космоса в
+// атмосферу непрерывно (и обратно), без мгновенной подмены окружения на стыке слоёв посадки.
+uniform float space_blend = 0.0;
+
 float hash31(vec3 p) {
     p = fract(p * vec3(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yzx + 33.33);
@@ -57,6 +62,15 @@ void sky() {
         col = mix(sky_horizon.rgb, ground_color.rgb, smoothstep(0.0, -0.28, up));
     }
 
+    // Космос: зенит уходит в вакуум, у горизонта остаётся дымка/оптика атмосферы (там виден
+    // планетарный диск). Звёзды ниже выводятся по яркости самого неба, поэтому в вакууме проступают.
+    float space = clamp(space_blend, 0.0, 1.0);
+    if (space > 0.001) {
+        float zenith = smoothstep(-0.08, 0.55, up);
+        vec3 void_color = mix(vec3(0.006, 0.009, 0.018), vec3(0.003, 0.005, 0.012), clamp(up, 0.0, 1.0));
+        col = mix(col, void_color, space * mix(0.55, 0.94, zenith));
+    }
+
     vec3 sd = normalize(sun_direction);
     float sun_dot = max(dot(d, sd), 0.0);
     float sun_disc = smoothstep(0.9992, 0.9998, sun_dot);
@@ -64,12 +78,14 @@ void sky() {
     col += sun_color.rgb * pow(sun_dot, 16.0) * 0.32;
     col += sun_color.rgb * pow(sun_dot, 3.0) * 0.08;
 
-    // Звёзды: редкая решётка, гаснут у горизонта и на светлом дневном небе.
-    if (up > 0.03 && star_density > 0.001) {
+    // Звёзды: редкая решётка, гаснут у горизонта и на светлом дневном небе. В вакууме (space_blend → 1)
+    // решётка плотнее — иначе на «космическом» конце перехода небо было бы пустым, а не звёздным.
+    float star_amount = clamp(star_density * (1.0 + (5.0 * space)), 0.0, 1.0);
+    if (up > 0.03 && star_amount > 0.001) {
         vec3 sp = (d * 150.0) + vec3(seed * 17.0, seed * 5.0, seed * 29.0);
         vec3 cell = floor(sp);
         float rnd = hash31(cell);
-        float threshold = 1.0 - (star_density * 0.05);
+        float threshold = 1.0 - (star_amount * 0.05);
         if (rnd > threshold) {
             vec3 c = fract(sp) - 0.5;
             float s = smoothstep(0.42, 0.06, length(c));
@@ -83,7 +99,7 @@ void sky() {
     if (cloud_amount > 0.01 && up > 0.015) {
         vec2 cp = (d.xz / (up + 0.24)) * 1.55 + vec2(seed * 0.71, seed * 0.43);
         float n = fbm3(vec3(cp.x, cp.y, seed * 0.13));
-        float cloud = smoothstep(0.50, 0.80, n) * cloud_amount * smoothstep(0.0, 0.22, up);
+        float cloud = smoothstep(0.50, 0.80, n) * cloud_amount * smoothstep(0.0, 0.22, up) * (1.0 - (0.92 * space));
         vec3 cloud_col = mix(sky_horizon.rgb, vec3(0.95, 0.97, 1.0), 0.6);
         cloud_col += sun_color.rgb * pow(sun_dot, 4.0) * 0.22;
         col = mix(col, cloud_col, clamp(cloud, 0.0, 0.85));

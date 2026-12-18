@@ -304,7 +304,7 @@ public partial class SystemFlightView
         _surfaceBreathTimer = 0.0;
         _surfacePresence.ResetExploration();
         _surfaceFeatures.Reset();
-        _flightLightOverridden = false;
+        _landingLightBlend = 0.0;
         _flightPlanetMaterialIndex = -1;
         _lastSeenLandingPhase = LandingPhase.None;
         _hasLandingAltitudeSample = false;
