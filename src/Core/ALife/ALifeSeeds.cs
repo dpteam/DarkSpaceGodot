@@ -118,8 +118,14 @@ public static class ALifeSeeds
     public static int Permille(ulong hash) => (int)(hash % 1000UL);
 
     /// <summary>Приводит хеш к целому в диапазоне [<paramref name="minInclusive"/>; <paramref name="maxExclusive"/>).</summary>
+    /// <remarks>Пустой диапазон (<paramref name="maxExclusive"/> ≤ <paramref name="minInclusive"/>) возвращает нижнюю границу.</remarks>
     public static int Range(ulong hash, int minInclusive, int maxExclusive)
     {
+        if (maxExclusive <= minInclusive)
+        {
+            return minInclusive;
+        }
+
         ulong range = (ulong)(maxExclusive - minInclusive);
         return minInclusive + (int)(hash % range);
     }
