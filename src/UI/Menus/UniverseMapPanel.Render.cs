@@ -7,6 +7,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
 using DarkSpace.Core.UniverseMap;
+using DarkSpace.Gameplay;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -1736,20 +1737,29 @@ public partial class UniverseMapPanel
 
     // ---------------------------------------------------------------------
     // Слой «Аттракторы»: инвертированные галактики −1…−256
+    //
+    // Рисуются как отдельные объекты, а не пузыри: у каждого типа гиперскопления своя
+    // геометрия (форма, палитра, поворот), детализация зависит от зума, а заливных
+    // кругов/ореолов нет вовсе — только обводки, дуги и точки (см. AttractorRenderModel).
     // ---------------------------------------------------------------------
 
     private Vector2 AttractorPointOnMap(AttractorNode node)
     {
+        // Раскладка слоя следует за обзором карты (поворот/панорама) и слегка расходится
+        // при приближении, чтобы соседние объекты не слипались в «пену».
         const double maxRadiusLy = 135000.0;
         double yawRad = (_nav?.YawDegrees ?? 0.0) * Math.PI / 180.0;
         double angle = Math.Atan2(node.Z, node.X) + (yawRad * 0.25);
         double radiusLy = Math.Sqrt((node.X * node.X) + (node.Z * node.Z));
-        float radiusPx = (float)(radiusLy / maxRadiusLy) * (MapSize * 0.44f);
+        double spread = AttractorRenderModel.ProjectionSpread(AttractorZoomScale());
+        float radiusPx = (float)(radiusLy / maxRadiusLy * MapSize * 0.44 * spread);
         float cx = MapCenter.X + (float)(Math.Cos(angle) * radiusPx) + (float)(_viewPanX * 0.35);
         float cy = MapCenter.Y + (float)(Math.Sin(angle) * radiusPx * 0.82) + (float)(node.Y * 0.008)
             + (float)(_viewPanY * 0.35);
         return new Vector2(cx, cy);
     }
+
+    private double AttractorZoomScale() => AttractorRenderModel.ZoomScaleFor(_viewRadius);
 
     private bool IsAttractorVisited(AttractorNode node)
     {
@@ -1804,22 +1814,31 @@ public partial class UniverseMapPanel
         Rect2 bounds = MapRect.Grow(-MapInnerInset);
         bool fog = IsFilterEnabled(MapUxFilter.UnknownFog);
         bool labels = IsFilterEnabled(MapUxFilter.Labels);
+        bool lowSpec = PlatformProfile.LowSpec;
+        double zoom = AttractorZoomScale();
         float pulse = 0.5f + (0.5f * Mathf.Sin(_animTime * 4.6f));
         IReadOnlyList<AttractorNode> nodes = _attractors.Nodes;
 
         for (int i = 0; i < nodes.Count; i++)
         {
             AttractorNode node = nodes[i];
+            bool selected = _selectedAttractorOrdinal == node.Index.Ordinal;
             Vector2 point = AttractorPointOnMap(node);
+            if (selected)
+            {
+                // Выбранный Аттрактор остаётся видимым даже у края кадра: подсветка выбора
+                // не должна теряться при сильном зуме.
+                point = new Vector2(
+                    Mathf.Clamp(point.X, bounds.Position.X + 6f, bounds.End.X - 6f),
+                    Mathf.Clamp(point.Y, bounds.Position.Y + 6f, bounds.End.Y - 6f));
+            }
+
             if (!bounds.HasPoint(point))
             {
                 continue;
             }
 
-            bool selected = _selectedAttractorOrdinal == node.Index.Ordinal;
-            bool visited = IsAttractorVisited(node) || selected;
-            Color accent = ParseHexColor(node.AccentHex, ErrorColor);
-            Color core = ParseHexColor(node.ColorHex, new Color(0.45f, 0.2f, 0.6f));
+            bool visited = IsAttractorVisited(node);
             if (_creativeMode)
             {
                 point += new Vector2(
@@ -1831,66 +1850,33 @@ public partial class UniverseMapPanel
                 }
             }
 
-            float radius = 1.1f + (node.DangerLevel * 0.16f) + (selected ? 1.0f : 0f);
-            if (!visited && fog && !selected)
+            var context = new AttractorRenderContext(zoom, visited, selected, fog, _creativeMode, lowSpec);
+            AttractorGlyphModel glyph = AttractorRenderModel.Build(node, context);
+            if (glyph.ClusterLinkVisible)
             {
-                // Туман неизвестности: инвертированная галактика видна только как мутное пятно.
-                DrawCircle(point, radius + 2.6f, WithAlpha(FogColor, 0.09f));
-                DrawArc(point, radius + 2.2f, 0.2f, 2.6f, 8, WithAlpha(accent, 0.28f), 1f);
-                continue;
+                DrawAttractorClusterLink(nodes, i, point, glyph);
             }
 
-            DrawCircle(point, radius + 0.9f, WithAlpha(new Color(0f, 0f, 0f), 0.88f));
-            DrawCircle(point, radius, visited ? accent : WithAlpha(accent, 0.6f));
-            DrawCircle(point + new Vector2(-radius * 0.3f, -radius * 0.3f), Mathf.Max(0.6f, radius * 0.35f), core);
-
-            // Вывернутая дуга (анти-спираль) и разлом — визуальный код инвертированной галактики.
-            float swirl = (_animTime * 0.7f) * (i % 2 == 0 ? 1f : -1f);
-            DrawArc(point, radius + 2.4f, swirl + 2.4f, swirl + 4.2f, 8, WithAlpha(accent, 0.65f), 1f);
-            if (node.RiftSeverity > 0.45f)
-            {
-                float len = radius + 4.5f;
-                DrawLine(
-                    point + new Vector2(-len * 0.7f, len * 0.5f),
-                    point + new Vector2(len * 0.7f, -len * 0.5f),
-                    WithAlpha(ErrorColor, 0.45f),
-                    1f);
-            }
-
-            if (_creativeMode)
-            {
-                DrawArc(point, radius + 5.5f + (pulse * 2f), _animTime * 2.2f, (_animTime * 2.2f) + 2.8f, 10, WithAlpha(BlackHoleColor, 0.65f), 1.2f);
-            }
+            DrawAttractorGlyph(point, glyph, pulse);
 
             VisitedPlace? visitedAttractor = _showVisited ? FindVisitedAttractor(node.SignedIndex) : null;
             if (visitedAttractor is not null)
             {
-                var visitedPoint = point + new Vector2(-radius - 5f, radius + 5f);
-                DrawCircle(visitedPoint, 2.4f, MarkerOutline);
-                DrawCircle(visitedPoint, 1.6f, VisitedColor);
+                var visitedPoint = point + new Vector2(-(float)glyph.RadiusPx - 4f, (float)glyph.RadiusPx + 4f);
+                DrawDiamond(visitedPoint, 2.4f, MarkerOutline, 1.6f);
+                DrawDiamond(visitedPoint, 1.6f, VisitedColor, 1f);
                 if (string.Equals(_visitedLedger?.ReturnPinId, visitedAttractor.Id, StringComparison.Ordinal))
                 {
-                    DrawArc(point, radius + 9f, 0f, Mathf.Tau, 20, ReturnPinColor, 1.4f);
-                    DrawDiamond(visitedPoint, 3.8f, ReturnPinColor, 1.2f);
+                    DrawDiamond(visitedPoint, 4.4f, ReturnPinColor, 1.2f);
                 }
             }
 
-            if (selected)
+            if (glyph.SelectionBrackets)
             {
-                DrawGlow(point, radius + 10f + (pulse * 2f), accent, 3, 0.18f + (0.08f * pulse));
-                DrawArc(point, radius + 7f + (pulse * 1.6f), 0f, Mathf.Tau, 22, WithAlpha(SelectionColor, 0.5f + (0.25f * pulse)), 1.2f);
-                DrawArc(point, radius + 4.5f, 0f, Mathf.Tau, 18, SelectionColor, 1.8f);
-                DrawLine(point + new Vector2(-radius - 11f, 0f), point + new Vector2(-radius - 6f, 0f), SelectionColor, 1.5f);
-                DrawLine(point + new Vector2(radius + 6f, 0f), point + new Vector2(radius + 11f, 0f), SelectionColor, 1.5f);
-
-                if (labels)
+                DrawAttractorSelection(point, glyph, pulse);
+                if (labels && glyph.LabelVisible)
                 {
-                    string label = "⊘ −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " " + node.Name;
-                    float width = Measure(font, label, HelpSmallFontSize);
-                    float lx = Mathf.Clamp(point.X + 10f, MapLeft + 4f, MapLeft + MapSize - width - 8f);
-                    float ly = Mathf.Clamp(point.Y - 8f, MapTop + 15f, MapTop + MapSize - 6f);
-                    DrawRect(new Rect2(lx - 3f, ly - 10f, width + 6f, 13f), LabelBackdrop);
-                    DrawString(font, new Vector2(lx, ly), label, HorizontalAlignment.Left, -1f, HelpSmallFontSize, SelectionColor);
+                    DrawAttractorLabel(font, point, glyph, node);
                 }
             }
         }
@@ -1903,6 +1889,198 @@ public partial class UniverseMapPanel
             DrawRect(new Rect2(bx - 4f, by - 11f, MapSize - 8f, 15f), WithAlpha(new Color(0.1f, 0.02f, 0.12f), 0.86f));
             DrawString(font, new Vector2(bx, by), fittedBanner, HorizontalAlignment.Left, -1f, HelpSmallFontSize, Yellow);
         }
+    }
+
+    /// <summary>Рисует глиф Аттрактора строго по чистой модели (обводки/дуги/точки, без заливок).</summary>
+    private void DrawAttractorGlyph(Vector2 center, AttractorGlyphModel glyph, float pulse)
+    {
+        float scale = (float)glyph.RadiusPx;
+        float rotation = (float)(glyph.RotationDegrees * Math.PI / 180.0);
+        IReadOnlyList<AttractorGlyphPrimitive> primitives = glyph.Primitives;
+        for (int i = 0; i < primitives.Count; i++)
+        {
+            AttractorGlyphPrimitive primitive = primitives[i];
+            Color color = AttractorInkColor(glyph, primitive.Ink);
+            float width = (float)primitive.Width;
+            switch (primitive.Kind)
+            {
+                case AttractorGlyphPrimitiveKind.Line:
+                case AttractorGlyphPrimitiveKind.Polyline:
+                    DrawAttractorStroke(center, scale, rotation, primitive.Points, color, width);
+                    break;
+                case AttractorGlyphPrimitiveKind.Arc:
+                    float start = rotation + (float)(primitive.StartAngleDegrees * Math.PI / 180.0);
+                    float end = rotation + (float)(primitive.EndAngleDegrees * Math.PI / 180.0);
+                    int segments = Mathf.Max(5, (int)(Mathf.Abs(end - start) * 6f));
+                    DrawArc(center, scale * (float)primitive.Radius, start, end, segments, color, width);
+                    break;
+                case AttractorGlyphPrimitiveKind.Point:
+                    DrawAttractorPoint(center, scale, rotation, primitive.Points, color);
+                    break;
+            }
+        }
+
+        if (glyph.AnomalyTickCount > 0)
+        {
+            // Геометрия аномалий: короткие засечки по числу аномалий узла.
+            Color tickColor = ParseHexColor(glyph.RiftHex, ErrorColor);
+            for (int i = 0; i < glyph.AnomalyTickCount; i++)
+            {
+                double angleDegrees = glyph.AnomalyTickStartDegrees
+                    + (i * (360.0 / glyph.AnomalyTickCount));
+                float angle = (float)(angleDegrees * Math.PI / 180.0);
+                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                DrawLine(
+                    center + (direction * (scale + 1.0f)),
+                    center + (direction * (scale + 2.2f)),
+                    tickColor,
+                    1f);
+            }
+        }
+
+        if (glyph.RiftShard > 0.0)
+        {
+            float shard = scale * (1.1f + ((float)glyph.RiftShard * 0.9f));
+            DrawLine(
+                center + new Vector2(-shard * 0.8f, shard * 0.55f),
+                center + new Vector2(shard * 0.8f, -shard * 0.55f),
+                WithAlpha(ParseHexColor(glyph.RiftHex, ErrorColor), 0.55f),
+                1f);
+        }
+
+        if (glyph.CreativeHalo)
+        {
+            float sweep = (_animTime * 2.2f) % Mathf.Tau;
+            DrawArc(
+                center,
+                scale + 4.5f + (pulse * 2f),
+                sweep,
+                sweep + 2.4f,
+                10,
+                WithAlpha(BlackHoleColor, 0.6f),
+                1.2f);
+        }
+    }
+
+    private void DrawAttractorStroke(
+        Vector2 center,
+        float scale,
+        float rotation,
+        IReadOnlyList<AttractorGlyphPoint> points,
+        Color color,
+        float width)
+    {
+        if (points.Count < 2)
+        {
+            return;
+        }
+
+        float cos = Mathf.Cos(rotation);
+        float sin = Mathf.Sin(rotation);
+        Vector2 previous = AttractorLocalPoint(center, scale, cos, sin, points[0]);
+        for (int i = 1; i < points.Count; i++)
+        {
+            Vector2 current = AttractorLocalPoint(center, scale, cos, sin, points[i]);
+            DrawLine(previous, current, color, width);
+            previous = current;
+        }
+    }
+
+    private static Vector2 AttractorLocalPoint(
+        Vector2 center,
+        float scale,
+        float cos,
+        float sin,
+        AttractorGlyphPoint point)
+    {
+        float x = (float)point.X * scale;
+        float y = (float)point.Y * scale;
+        return center + new Vector2((x * cos) - (y * sin), (x * sin) + (y * cos));
+    }
+
+    private void DrawAttractorPoint(
+        Vector2 center,
+        float scale,
+        float rotation,
+        IReadOnlyList<AttractorGlyphPoint> points,
+        Color color)
+    {
+        Vector2 position = center;
+        if (points.Count > 0)
+        {
+            float cos = Mathf.Cos(rotation);
+            float sin = Mathf.Sin(rotation);
+            position = AttractorLocalPoint(center, scale, cos, sin, points[0]);
+        }
+
+        // 1 px точка, а не заливной круг: объект не «замыливает» карту.
+        DrawRect(new Rect2(position - new Vector2(0.5f, 0.5f), Vector2.One), color);
+    }
+
+    private void DrawAttractorClusterLink(
+        IReadOnlyList<AttractorNode> nodes,
+        int index,
+        Vector2 point,
+        AttractorGlyphModel glyph)
+    {
+        if (index + 1 >= nodes.Count)
+        {
+            return;
+        }
+
+        AttractorNode next = nodes[index + 1];
+        if (AttractorRenderModel.RingIndexFor(next) != glyph.RingIndex)
+        {
+            return;
+        }
+
+        Vector2 nextPoint = AttractorPointOnMap(next);
+        if (!MapRect.Grow(-MapInnerInset).HasPoint(nextPoint))
+        {
+            return;
+        }
+
+        DrawLine(point, nextPoint, WithAlpha(ParseHexColor(glyph.RingHex, ClusterColor), 0.28f), 0.8f);
+    }
+
+    private void DrawAttractorSelection(Vector2 center, AttractorGlyphModel glyph, float pulse)
+    {
+        float radius = (float)glyph.RadiusPx + 3.5f + (pulse * 1.2f);
+        float arm = Mathf.Max(2.2f, radius * 0.34f);
+        Color color = WithAlpha(SelectionColor, 0.75f + (0.25f * pulse));
+        for (int corner = 0; corner < 4; corner++)
+        {
+            float signX = (corner & 1) == 0 ? -1f : 1f;
+            float signY = (corner & 2) == 0 ? -1f : 1f;
+            var cornerPoint = new Vector2(center.X + (signX * radius), center.Y + (signY * radius));
+            DrawLine(cornerPoint, cornerPoint + new Vector2(-signX * arm, 0f), color, 1.4f);
+            DrawLine(cornerPoint, cornerPoint + new Vector2(0f, -signY * arm), color, 1.4f);
+        }
+    }
+
+    private void DrawAttractorLabel(Font font, Vector2 point, AttractorGlyphModel glyph, AttractorNode node)
+    {
+        string label = "⊘ −" + node.Index.Ordinal.ToString(CultureInfo.InvariantCulture) + " " + node.Name;
+        float width = Measure(font, label, HelpSmallFontSize);
+        float radius = (float)glyph.RadiusPx;
+        float lx = Mathf.Clamp(point.X + radius + 6f, MapLeft + 4f, MapLeft + MapSize - width - 8f);
+        float ly = Mathf.Clamp(point.Y - 8f, MapTop + 15f, MapTop + MapSize - 6f);
+        DrawRect(new Rect2(lx - 3f, ly - 10f, width + 6f, 13f), LabelBackdrop);
+        DrawString(font, new Vector2(lx, ly), label, HorizontalAlignment.Left, -1f, HelpSmallFontSize, SelectionColor);
+    }
+
+    private Color AttractorInkColor(AttractorGlyphModel glyph, AttractorGlyphInk ink)
+    {
+        Color color = ink switch
+        {
+            AttractorGlyphInk.Accent => ParseHexColor(glyph.AccentHex, ErrorColor),
+            AttractorGlyphInk.Rift => ParseHexColor(glyph.RiftHex, ErrorColor),
+            AttractorGlyphInk.Ring => ParseHexColor(glyph.RingHex, ClusterColor),
+            _ => ParseHexColor(glyph.CoreHex, ErrorColor),
+        };
+
+        // Неисследованные узлы приглушены, посещённые и выбранный — в полную яркость.
+        return glyph.Visited ? color : WithAlpha(color, 0.72f);
     }
 
     private static Color ParseHexColor(string? hex, Color fallback)
