@@ -170,6 +170,7 @@
 | [`bugfix-wave5.md`](bugfix-wave5.md) | исправления | 13 веток: HUD (полёт/хаб/пауза) и настройки HUD, дневник, док/отстыковка, карты системы и мироздания, вёрстка путеводителя, Stretch/Pixel Perfect и сохранение окна, бесшовная посадка и бесшовный старт в доке |
 | [`shader-presets-wave6.md`](shader-presets-wave6.md) | реализовано | 9 веток: 18 Serious-пресетов, Base/Add/Detail/MultiLayer/Specular/Reflection/LavaDisplace/Translucent, интеграция в хаб и полёт, QA-доки |
 | [`replication-state-sync.md`](replication-state-sync.md) | план | дельта-репликация сущностей: поля/диапазоны, full/delta-пакеты, digest, шаги и интерполяция, forwarding, формат и фазы R0–R3 |
+| [`replication-core.md`](replication-core.md) | реализовано | чистое ядро репликации: поля/клампы, VLQ/fixed codec, digest, full/delta, StepStream-интерполяция, Forwarding, группы элементов |
 | [`liquid-flow-3d.md`](liquid-flow-3d.md) | план | перенос 2D FlowingLiquidAgent в 3D: формулы, вода/лава/кислота, dirty set и бюджет, стриминг чанков, снимки/сеть |
 | [`animation-core.md`](animation-core.md) | реализовано | детерминированное ядро анимаций: кадры/правила/переходы, JSON schema 1, server/client драйвер, события для репликации |
 | [`text-utils.md`](text-utils.md) | реализовано | StringList/StringMap-утилиты: Python-срезы, case-insensitive карта, стабильный FNV-1a хэш |
