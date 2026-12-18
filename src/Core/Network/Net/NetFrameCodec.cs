@@ -40,6 +40,26 @@ public static class NetDefaults
 
     /// <summary>Максимальная длина сообщения чата после санитизации.</summary>
     public const int MaxChatLength = 200;
+
+    /// <summary>
+    /// Максимум кадров в исходящей очереди одного соединения (backpressure-предохранитель).
+    /// </summary>
+    /// <remarks>
+    /// Очередь заполняется, только если принимающая сторона перестала читать сокет. Без лимита
+    /// один «залипший» клиент копил бы снимки хоста (20 Гц) до исчерпания памяти всего процесса.
+    /// При переполнении соединение закрывается с причиной <c>queue_overflow</c>.
+    /// </remarks>
+    public const int MaxQueuedOutboundFrames = 1024;
+
+    /// <summary>
+    /// Максимум соединений хоста, которые ещё не прислали <c>hello</c> (pending).
+    /// </summary>
+    /// <remarks>
+    /// Такие соединения не занимают слот игрока, но держат сокет, поток чтения и сессию.
+    /// Лимит защищает хост от потока «пустых» подключений: самое старое молчащее соединение
+    /// вытесняется с причиной <c>pending_evicted</c>, поэтому новые игроки входят всегда.
+    /// </remarks>
+    public const int MaxPendingPeers = 16;
 }
 
 /// <summary>
@@ -59,10 +79,23 @@ public static class NetFrameCodec
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+    /// <summary>
+    /// Терпимый UTF-8-кодировщик исходящих кадров: непарный суррогат в строке заменяется
+    /// на U+FFFD вместо исключения (см. <see cref="EncodeFrame(string)"/>).
+    /// </summary>
+    private static readonly UTF8Encoding LenientUtf8 = new(false, false);
+
     /// <summary>Кодирует JSON-строку в кадр (префикс длины + UTF-8).</summary>
     /// <param name="json">Текст JSON-объекта.</param>
     /// <exception cref="ArgumentException">Строка пуста или <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Размер JSON превышает <see cref="MaxFrameBytes"/>.</exception>
+    /// <remarks>
+    /// Исходящая строка может содержать непарный суррогат (например, имя игрока, обрезанное
+    /// посреди эмодзи, или управляющий символ из чужого JSON). Раньше строгий кодировщик бросал
+    /// <c>EncoderFallbackException</c>, и один такой кадр навсегда ломал широковещание лобби хоста.
+    /// Теперь такой символ кодируется как U+FFFD: кадр остаётся валидным UTF-8, а битый текст
+    /// виден как «заменитель», но не ломает соединение.
+    /// </remarks>
     public static byte[] EncodeFrame(string json)
     {
         if (string.IsNullOrEmpty(json))
@@ -70,7 +103,7 @@ public static class NetFrameCodec
             throw new ArgumentException("Кадр не может быть пустым.", nameof(json));
         }
 
-        byte[] payload = StrictUtf8.GetBytes(json);
+        byte[] payload = LenientUtf8.GetBytes(json);
         return EncodeFrame(payload);
     }
 

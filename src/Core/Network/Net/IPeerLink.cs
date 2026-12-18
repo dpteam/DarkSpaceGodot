@@ -72,8 +72,13 @@ public interface IRoomLink : IDisposable
 internal sealed class FramedDuplex : IDisposable
 {
     private readonly FramedTcpConnection _connection;
-    private readonly Channel<byte[]> _outbound = Channel.CreateUnbounded<byte[]>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly Channel<byte[]> _outbound = Channel.CreateBounded<byte[]>(
+        new BoundedChannelOptions(NetDefaults.MaxQueuedOutboundFrames)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
     private readonly CancellationTokenSource _cts = new();
     private readonly object _reasonLock = new();
     private int _started;
@@ -124,7 +129,51 @@ internal sealed class FramedDuplex : IDisposable
 
         if (!_outbound.Writer.TryWrite(encodedFrame))
         {
-            throw new InvalidOperationException("Соединение закрыто.");
+            if (Volatile.Read(ref _closed) != 0)
+            {
+                throw new InvalidOperationException("Соединение закрыто.");
+            }
+
+            // Переполнение = принимающая сторона не читает сокет. Раньше очередь росла без
+            // границы (утечка памяти хоста на одном медленном клиенте); теперь соединение
+            // закрывается, а мир продолжает работать для остальных.
+            CloseStalled("queue_overflow");
+            throw new InvalidOperationException(
+                $"Очередь отправки переполнена (> {NetDefaults.MaxQueuedOutboundFrames} кадров), соединение закрыто.");
+        }
+    }
+
+    /// <summary>
+    /// Немедленно обрывает «залипшее» соединение: очередь переполнена, значит цикл записи стоит
+    /// в <c>WriteAsync</c> на сокете, и обычный <see cref="Close"/> (дождаться очереди) не сработает.
+    /// </summary>
+    /// <param name="reason">Причина закрытия для события <see cref="Closed"/>.</param>
+    private void CloseStalled(string reason)
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        {
+            return;
+        }
+
+        lock (_reasonLock)
+        {
+            _closeReason = reason;
+        }
+
+        _outbound.Writer.TryComplete();
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Токен уже освобождён.
+        }
+
+        _connection.Close();
+        if (Volatile.Read(ref _started) == 0)
+        {
+            RaiseClosed(reason);
         }
     }
 

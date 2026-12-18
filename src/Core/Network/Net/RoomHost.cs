@@ -309,15 +309,31 @@ public sealed class RoomHost : IDisposable
     public void AddPeer(IPeerLink link)
     {
         ArgumentNullException.ThrowIfNull(link);
-        bool closeImmediately = false;
+        string? closeReason = null;
+        IPeerLink? evicted = null;
         lock (_sync)
         {
             if (_closed)
             {
-                closeImmediately = true;
+                closeReason = "host_closed";
+            }
+            else if (FindSessionLocked(link) is not null)
+            {
+                // Та же ссылка уже зарегистрирована: вторая сессия осталась бы «сиротой»
+                // (её нельзя найти по ссылке), а кадры обрабатывались бы дважды.
+                Log.Warning("RoomHost", $"Peer {link.PeerId} уже зарегистрирован — повторная регистрация проигнорирована.");
             }
             else
             {
+                // Молчащее соединение (не прислало hello) не занимает слот, но занимает сокет
+                // и задачу чтения. Без лимита поток «пустых» подключений копил бы сессии вечно,
+                // а уперевшись в лимит — навсегда закрыл бы вход живым игрокам. Поэтому
+                // вытесняем самое старое молчащее соединение: новый игрок входит всегда.
+                if (CountPendingPeersLocked() >= NetDefaults.MaxPendingPeers)
+                {
+                    evicted = EvictOldestPendingLocked();
+                }
+
                 var session = new PeerSession(link);
                 _sessions.Add(session);
                 link.FrameReceived += OnPeerFrame;
@@ -325,17 +341,69 @@ public sealed class RoomHost : IDisposable
             }
         }
 
-        if (closeImmediately)
+        if (evicted is not null)
         {
             try
             {
-                link.Close("host_closed");
+                evicted.Close("pending_evicted");
             }
             catch (Exception ex)
             {
-                Log.Warning("RoomHost", $"Не удалось закрыть peer после закрытия комнаты: {ex.Message}");
+                Log.Warning("RoomHost", $"Не удалось закрыть вытесненный peer: {ex.Message}");
             }
         }
+
+        if (closeReason is not null)
+        {
+            try
+            {
+                link.Close(closeReason);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("RoomHost", $"Не удалось закрыть peer ({closeReason}): {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Считает соединения, которые ещё не прошли <c>hello</c> (не занимают слот).</summary>
+    private int CountPendingPeersLocked()
+    {
+        int pending = 0;
+        for (int i = 0; i < _sessions.Count; i++)
+        {
+            PeerSession session = _sessions[i];
+            if (!session.Joined && !session.IsClosed)
+            {
+                pending++;
+            }
+        }
+
+        return pending;
+    }
+
+    /// <summary>Убирает из комнаты самое старое соединение без <c>hello</c> и возвращает его ссылку.</summary>
+    private IPeerLink? EvictOldestPendingLocked()
+    {
+        for (int i = 0; i < _sessions.Count; i++)
+        {
+            PeerSession session = _sessions[i];
+            if (session.Joined || session.IsClosed)
+            {
+                continue;
+            }
+
+            _sessions.RemoveAt(i);
+            session.Link.FrameReceived -= OnPeerFrame;
+            session.Link.Closed -= OnPeerClosed;
+            session.IsClosed = true;
+            Log.Warning(
+                "RoomHost",
+                $"Peer {session.Link.PeerId} вытеснен: превышен лимит соединений без hello ({NetDefaults.MaxPendingPeers}).");
+            return session.Link;
+        }
+
+        return null;
     }
 
     /// <summary>
