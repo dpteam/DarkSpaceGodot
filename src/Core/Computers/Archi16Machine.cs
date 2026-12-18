@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DarkSpace.Core.Computers;
 
 /// <summary>Входные сигналы, защёлкиваемые БЦВМ «Архитектор-16» на один вызов <see cref="Archi16Machine.Step"/>.</summary>
@@ -205,6 +207,7 @@ public sealed class Archi16Machine
     private readonly ushort[] _ram = new ushort[RamSize];
     private readonly ushort[] _registers = new ushort[RegistersCount];
     private readonly ushort[] _callStack = new ushort[CallStackDepth];
+    private readonly Archi16Terminal _terminal = new();
 
     private int _stackPointer;
     private ushort _pc;
@@ -261,8 +264,16 @@ public sealed class Archi16Machine
     /// <summary>Значение отладочного порта.</summary>
     public ushort DebugRegister => _debugPort;
 
+    /// <summary>Телетерминал с загрузкой, страницами, историей команд и строкой статуса.</summary>
+    public Archi16Terminal Terminal => _terminal;
+
     /// <summary>Полностью сбрасывает состояние машины: регистры, флаги, PC, стек, RAM, экран, порты и счётчики.</summary>
     public void Reset()
+    {
+        ResetCore(resetTerminal: true);
+    }
+
+    private void ResetCore(bool resetTerminal)
     {
         Array.Clear(_registers);
         Array.Clear(_callStack);
@@ -290,10 +301,16 @@ public sealed class Archi16Machine
         {
             _ram[address] = BlankScreenCell;
         }
+
+        if (resetTerminal)
+        {
+            _terminal.Reset();
+        }
     }
 
     /// <summary>
-    /// Полностью сбрасывает машину, запоминает программу и копирует её слова в RAM с адреса 0.
+    /// Сбрасывает процессор и RAM и копирует слова программы с адреса 0. Прокрутка терминала
+    /// (загрузочный текст, история команд) сохраняется, а экран переходит к прошивке.
     /// </summary>
     /// <param name="programId">Идентификатор программы для снимков и UI.</param>
     /// <param name="program">Загружаемая программа.</param>
@@ -314,12 +331,13 @@ public sealed class Archi16Machine
                 nameof(program));
         }
 
-        Reset();
+        ResetCore(resetTerminal: false);
         _loadedProgramId = programId;
         _loadedProgramName = program.Name ?? string.Empty;
 
         // Экран хранится прямо в окне RAM, поэтому копирование слов в это окно сразу обновляет клетки экрана.
         Array.Copy(program.Words, _ram, program.Words.Length);
+        _terminal.EnterProgram();
     }
 
     /// <summary>Загружает встроенную прошивку по её идентификатору.</summary>
@@ -351,12 +369,47 @@ public sealed class Archi16Machine
         _pc = 0;
         _stackPointer = 0;
         Array.Clear(_callStack);
+        _terminal.EnterProgram();
     }
 
     /// <summary>Останавливает выполнение программы до следующего вызова <see cref="Run"/>.</summary>
+    /// <remarks>
+    /// Видимый экран прошивки копируется в прокрутку терминала, после чего терминал показывает
+    /// приглашение: так игрок видит и последний кадр прошивки, и строку ввода.
+    /// </remarks>
     public void Stop()
     {
+        if (_terminal.Mode == Archi16TerminalMode.Program)
+        {
+            _terminal.CaptureProgramScreen(_ram);
+        }
+
         _halted = true;
+        _terminal.EnterShell();
+    }
+
+    /// <summary>Передаёт клавишу телетерминалу и применяет запрошенные эффекты (загрузка прошивки, остановка).</summary>
+    /// <param name="key">Печатный ASCII (32..126) или служебный код из <see cref="Archi16Keys"/>.</param>
+    /// <returns><c>true</c>, если клавиша обработана терминалом.</returns>
+    /// <remarks>
+    /// Единственный путь ввода терминала: UI отправляет клавиши командой <c>ComputerKeyCommand</c>,
+    /// поэтому состояние мира меняется только через очередь команд и остаётся детерминированным.
+    /// </remarks>
+    public bool HandleTerminalKey(int key)
+    {
+        Archi16TerminalInputResult result = _terminal.HandleKey(key);
+        if (result.LoadProgramId >= 0 && !TryLoadBuiltIn(result.LoadProgramId))
+        {
+            string message = "? LOAD FAILED " + result.LoadProgramId.ToString(CultureInfo.InvariantCulture);
+            _terminal.WriteLine(message, Archi16Terminal.ErrorAttribute);
+        }
+
+        if (result.StopRequested)
+        {
+            Stop();
+        }
+
+        return result.Consumed;
     }
 
     /// <summary>
@@ -410,6 +463,21 @@ public sealed class Archi16Machine
         {
             _jumpCharge++;
         }
+
+        // Терминал обновляет загрузку/курсор и в режимах Boot/Shell рисует сетку;
+        // в режиме Program экран прошивки не трогается (совместимость golden-снимков).
+        var status = new Archi16TerminalStatus(
+            _tickInput,
+            _speedInput,
+            _fuelInput,
+            _dockedInput != 0,
+            _loadedProgramId,
+            _halted,
+            _faulted,
+            _jumpCharge,
+            _alarm,
+            _cycles);
+        _terminal.Update(_ram, status);
     }
 
     /// <summary>Создаёт глубокую копию состояния машины для сохранения и UI.</summary>

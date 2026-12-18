@@ -21,6 +21,9 @@ public sealed class CommandCodecTests
         yield return new object[] { new ComputerLoadCommand(1, 60, 0) };
         yield return new object[] { new ComputerRunCommand(1, 61) };
         yield return new object[] { new ComputerStopCommand(1, 62) };
+        yield return new object[] { new ComputerKeyCommand(1, 63, 'A') };
+        yield return new object[] { new ComputerKeyCommand(1, 64, 13) };
+        yield return new object[] { new ComputerKeyCommand(1, 65, -1) };
         yield return new object[] { new SetSupercruiseCommand(1, 70, true) };
         yield return new object[] { new SetSupercruiseCommand(1, 71, false) };
         yield return new object[] { new TakeOffCommand(1, 72) };
@@ -48,6 +51,19 @@ public sealed class CommandCodecTests
         Assert.Contains("\"itemId\":2", json);
         Assert.Contains("\"takeaway\":true", json);
         Assert.Equal(command, CommandCodec.Decode(json));
+    }
+
+    [Fact]
+    public void ComputerKeyCommand_RoundTripsKey()
+    {
+        var command = new ComputerKeyCommand(1, 91, 'Z');
+        string json = CommandCodec.Encode(command);
+        Assert.Contains("\"type\":\"ComputerKey\"", json);
+        Assert.Contains("\"key\":90", json);
+        Assert.Equal(command, CommandCodec.Decode(json));
+
+        var special = new ComputerKeyCommand(2, 92, -5);
+        Assert.Equal(special, CommandCodec.Decode(CommandCodec.Encode(special)));
     }
 
     [Theory]

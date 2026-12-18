@@ -31,6 +31,7 @@ internal static class NetCommandHelper
             ComputerLoadCommand c => new ComputerLoadCommand(playerId, c.Sequence, c.ProgramId),
             ComputerRunCommand c => new ComputerRunCommand(playerId, c.Sequence),
             ComputerStopCommand c => new ComputerStopCommand(playerId, c.Sequence),
+            ComputerKeyCommand c => new ComputerKeyCommand(playerId, c.Sequence, c.Key),
             SetSupercruiseCommand c => new SetSupercruiseCommand(playerId, c.Sequence, c.Engage),
             TakeOffCommand c => new TakeOffCommand(playerId, c.Sequence),
             AcceptMissionCommand c => new AcceptMissionCommand(playerId, c.Sequence, c.OfferIndex),

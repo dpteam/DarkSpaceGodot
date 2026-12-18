@@ -80,4 +80,7 @@ public enum CommandType
 
     /// <summary>Передать управление движением на поверхности.</summary>
     SurfaceMove,
+
+    /// <summary>Передать клавишу в телетерминал бортового ПК (печатный ASCII или служебный код).</summary>
+    ComputerKey,
 }

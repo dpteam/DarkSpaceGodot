@@ -104,6 +104,7 @@ public static class RolePolicy
         CommandType.ComputerLoad,
         CommandType.ComputerRun,
         CommandType.ComputerStop,
+        CommandType.ComputerKey,
     };
 
     /// <summary>Команды, доступные роли <see cref="NetRole.Quartermaster"/>.</summary>

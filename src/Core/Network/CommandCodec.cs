@@ -82,6 +82,9 @@ public static class CommandCodec
                 break;
             case ComputerStopCommand:
                 break;
+            case ComputerKeyCommand computerKey:
+                obj["key"] = computerKey.Key;
+                break;
             case SetSupercruiseCommand supercruise:
                 obj["engage"] = supercruise.Engage;
                 break;
@@ -179,6 +182,7 @@ public static class CommandCodec
                 CommandType.ComputerLoad => new ComputerLoadCommand(playerId, sequence, (int?)obj["programId"] ?? -1),
                 CommandType.ComputerRun => new ComputerRunCommand(playerId, sequence),
                 CommandType.ComputerStop => new ComputerStopCommand(playerId, sequence),
+                CommandType.ComputerKey => new ComputerKeyCommand(playerId, sequence, (int?)obj["key"] ?? 0),
                 CommandType.SetSupercruise => new SetSupercruiseCommand(playerId, sequence, (bool?)obj["engage"] ?? false),
                 CommandType.TakeOff => new TakeOffCommand(playerId, sequence),
                 CommandType.AcceptMission => new AcceptMissionCommand(playerId, sequence, (int?)obj["offerIndex"] ?? -1),

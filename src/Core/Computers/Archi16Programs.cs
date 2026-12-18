@@ -8,19 +8,55 @@ namespace DarkSpace.Core.Computers;
 public static class Archi16Programs
 {
     /// <summary>Количество встроенных прошивок.</summary>
-    public const int Count = 3;
+    public const int Count = 6;
 
     private const string ChargeName = "ПРП-1 Заряд";
     private const string ScreenTestName = "Тест экрана";
     private const string WatchdogName = "Сторож";
+    private const string DiagnosticName = "Диагностика";
+    private const string TimerName = "Секундомер";
+    private const string ScopeName = "Осциллограф";
 
     private static readonly Archi16Program[] Programs = BuildPrograms();
 
-    private static readonly IReadOnlyList<string> ProgramNames = Array.AsReadOnly(
-        new[] { Programs[0].Name, Programs[1].Name, Programs[2].Name });
+    private static readonly IReadOnlyList<string> ProgramNames = BuildNames();
+
+    // Телетекст-имена только из печатного ASCII: экран 32x12 не умеет кириллицу,
+    // поэтому DIR/справка терминала показывают эти строки, а Names — человеческие имена для UI.
+    private static readonly IReadOnlyList<string> AsciiNames = Array.AsReadOnly(new[]
+    {
+        "PRP-1 CHARGE",
+        "SCREEN TEST",
+        "WATCHDOG",
+        "DIAG-16",
+        "TIMER-16",
+        "SCOPE-16",
+    });
 
     /// <summary>Имена встроенных прошивок в порядке идентификаторов.</summary>
     public static IReadOnlyList<string> Names => ProgramNames;
+
+    /// <summary>ASCII-имена прошивок для телетекста (экран поддерживает только печатный ASCII).</summary>
+    public static IReadOnlyList<string> TeletextNames => AsciiNames;
+
+    /// <summary>Возвращает ASCII-имя прошивки для телетекста или пустую строку.</summary>
+    /// <param name="programId">Идентификатор прошивки.</param>
+    /// <returns>Имя из печатного ASCII либо пустая строка.</returns>
+    public static string GetAsciiName(int programId)
+    {
+        return programId >= 0 && programId < AsciiNames.Count ? AsciiNames[programId] : string.Empty;
+    }
+
+    private static IReadOnlyList<string> BuildNames()
+    {
+        var names = new string[Programs.Length];
+        for (int i = 0; i < Programs.Length; i++)
+        {
+            names[i] = Programs[i].Name;
+        }
+
+        return Array.AsReadOnly(names);
+    }
 
     /// <summary>Возвращает встроенную прошивку по идентификатору.</summary>
     /// <param name="programId">Идентификатор прошивки (0..<see cref="Count"/> - 1).</param>
@@ -58,6 +94,9 @@ public static class Archi16Programs
             Archi16Assembler.Assemble(ChargeName, ChargeSource),
             Archi16Assembler.Assemble(ScreenTestName, ScreenTestSource),
             Archi16Assembler.Assemble(WatchdogName, WatchdogSource),
+            Archi16Assembler.Assemble(DiagnosticName, DiagnosticSource),
+            Archi16Assembler.Assemble(TimerName, TimerSource),
+            Archi16Assembler.Assemble(ScopeName, ScopeSource),
         };
     }
 
@@ -391,6 +430,403 @@ public static class Archi16Programs
         row10:
             .str "1 TICK = 1 CHECK   WAIT LOOP    ", 8
         row11:
+            .str "                                ", 10
+        """;
+
+    // Прошивка 3: «Диагностика» — прогон RAM паттернами 0x5555/0xAAAA и отчёт PASS/FAIL.
+    // Экран: строки 0..10 (строка 11 — статус терминала). После проверки HLT: кадр остаётся на экране.
+    private const string DiagnosticSource = """
+        start:
+            JMP run_diag
+        ; PrintNum: печатает Y (0..65535) в Z знакомест с адреса X; атрибут клеток — в [_numAttr].
+        ; Ведущие нули заменяются пробелами. Портит A, B, I, J, X, Y, Z.
+        PrintNum:
+            CMP Z, 0
+            JZ _print_num_ret
+            MOV J, Z
+            MOV I, X
+            ADD I, Z
+            SUB I, 1
+        _print_num_fill:
+            MOV A, Y
+            MOD A, 10
+            DIV Y, 10
+            ADD A, 48
+            OR A, [_numAttr]
+            MOV [I], A
+            SUB I, 1
+            SUB Z, 1
+            CMP Z, 0
+            JNZ _print_num_fill
+            MOV B, X
+        _print_num_trim:
+            CMP J, 1
+            JZ _print_num_ret
+            MOV A, [B]
+            AND A, 0x00FF
+            CMP A, 48
+            JNZ _print_num_ret
+            MOV A, 32
+            OR A, [_numAttr]
+            MOV [B], A
+            ADD B, 1
+            SUB J, 1
+            JMP _print_num_trim
+        _print_num_ret:
+            RET
+        ; CopyStr: копирует строку с нулевым терминатором из RAM[Y] в RAM[X] вместе с атрибутами.
+        CopyStr:
+            MOV A, [Y]
+            CMP A, 0
+            JZ _copy_str_ret
+            MOV [X], A
+            ADD X, 1
+            ADD Y, 1
+            JMP CopyStr
+        _copy_str_ret:
+            RET
+        run_diag:
+            MOV I, 0x0200
+            MOV J, 0
+            MOV C, 0x5555
+            MOV X, 0xAAAA
+        test_loop:
+            MOV [I], C
+            MOV A, [I]
+            CMP A, C
+            JZ ok_one
+            ADD J, 1
+        ok_one:
+            MOV [I], X
+            MOV A, [I]
+            CMP A, X
+            JZ ok_two
+            ADD J, 1
+        ok_two:
+            ADD I, 1
+            MOV A, I
+            CMP A, 0x0800
+            JB test_loop
+            MOV [_numAttr], 0x0F00
+            MOV [_errors], J
+            MOV X, row3
+            ADD X, 13
+            MOV Y, J
+            MOV Z, 5
+            CALL PrintNum
+            MOV A, [_errors]
+            CMP A, 0
+            JNZ failed
+            MOV Y, str_pass
+            JMP set_result
+        failed:
+            MOV Y, str_fail
+        set_result:
+            MOV X, row2
+            ADD X, 8
+            CALL CopyStr
+            IN A, 0
+            MOV [_numAttr], 0x0B00
+            MOV X, row4
+            ADD X, 12
+            MOV Y, A
+            MOV Z, 5
+            CALL PrintNum
+            HLT
+        _numAttr:
+            .word 0
+        _errors:
+            .word 0
+        str_pass:
+            .str "PASS", 10
+            .word 0
+        str_fail:
+            .str "FAIL", 12
+            .word 0
+        .org 0x0E00
+        row0:
+            .str "ARCHITECTOR-16 // DIAG-16       ", 14, 1
+        row1:
+            .str "--------------------------------", 8
+        row2:
+            .str "RESULT:                         ", 10
+        row3:
+            .str "ERRORS:                         ", 10
+        row4:
+            .str "TICKS:                          ", 11
+        row5:
+            .str "RAM 0x0200..0x07FF TESTED       ", 10
+        row6:
+            .str "PATTERNS 0x5555 / 0xAAAA        ", 10
+        row7:
+            .str "NO DATA LOSS. NO WARRANTY.      ", 10
+        row8:
+            .str "--------------------------------", 8
+        row9:
+            .str "HALTED AFTER DIAGNOSTIC         ", 14
+        row10:
+            .str "1 TICK = 1 UPDATE               ", 7
+        """;
+
+    // Прошивка 4: «Секундомер» — детерминированные часы от порта TICK (60 тактов = 1 секунда).
+    // Порт 0 читается каждый цикл, поэтому показания совпадают на хосте и в реплее.
+    private const string TimerSource = """
+        start:
+            JMP main_loop
+        ; PrintPad: печатает Y в Z знакомест с адреса X с ведущими нулями; атрибут — в [_numAttr].
+        ; Портит A, I, Y, Z.
+        PrintPad:
+            CMP Z, 0
+            JZ _pad_ret
+            MOV I, X
+            ADD I, Z
+            SUB I, 1
+        _pad_fill:
+            MOV A, Y
+            MOD A, 10
+            DIV Y, 10
+            ADD A, 48
+            OR A, [_numAttr]
+            MOV [I], A
+            SUB I, 1
+            SUB Z, 1
+            CMP Z, 0
+            JNZ _pad_fill
+        _pad_ret:
+            RET
+        main_loop:
+            IN A, 0
+            MOV [_tick], A
+            MOV B, A
+            DIV B, 60
+            MOV C, B
+            MOD C, 60
+            MOV [_seconds], C
+            MOV X, B
+            DIV X, 60
+            MOV [_minutes], X
+            DIV X, 60
+            MOV [_hours], X
+            MOV [_numAttr], 0x0F00
+            MOV X, row3
+            ADD X, 5
+            MOV Y, [_hours]
+            MOV Z, 2
+            CALL PrintPad
+            MOV X, row3
+            ADD X, 8
+            MOV Y, [_minutes]
+            MOV Z, 2
+            CALL PrintPad
+            MOV X, row3
+            ADD X, 11
+            MOV Y, [_seconds]
+            MOV Z, 2
+            CALL PrintPad
+            MOV [_numAttr], 0x0E00
+            MOV X, row3
+            ADD X, 20
+            MOV Y, [_tick]
+            MOV Z, 5
+            CALL PrintPad
+            WAIT
+            JMP main_loop
+        _numAttr:
+            .word 0
+        _tick:
+            .word 0
+        _hours:
+            .word 0
+        _minutes:
+            .word 0
+        _seconds:
+            .word 0
+        .org 0x0E00
+        row0:
+            .str "ARCHITECTOR-16 // TIMER-16      ", 14, 1
+        row1:
+            .str "--------------------------------", 8
+        row2:
+            .str "SHIP TIME SINCE BOOT            ", 10
+        row3:
+            .str "TIME 00:00:00  TICK 00000       ", 15
+        row4:
+            .str "60 HZ TICKS => 1 SEC = 60 TICKS ", 10
+        row5:
+            .str "CLOCK IS DETERMINISTIC, NOT UTC ", 10
+        row6:
+            .str "NO TIMEZONES IN DEEP SPACE      ", 10
+        row7:
+            .str "--------------------------------", 8
+        row8:
+            .str "TASK: WATCH THE NUMBERS GROW    ", 10
+        row9:
+            .str "WARP CLOCK: STABLE              ", 11
+        row10:
+            .str "1 TICK = 1 UPDATE   WAIT LOOP   ", 7
+        """;
+
+    // Прошивка 5: «Осциллограф» — история скорости из 16 выборок, столбцы на телетекст-поле.
+    // Выборки хранятся в RAM 0x0800..0x080F (выше кода и ниже экрана) и сдвигаются каждый цикл.
+    private const string ScopeSource = """
+        start:
+            JMP main_loop
+        ; CopyStr: копирует строку с нулевым терминатором из RAM[Y] в RAM[X] вместе с атрибутами.
+        CopyStr:
+            MOV A, [Y]
+            CMP A, 0
+            JZ _copy_str_ret
+            MOV [X], A
+            ADD X, 1
+            ADD Y, 1
+            JMP CopyStr
+        _copy_str_ret:
+            RET
+        ; PrintNum: печатает Y в Z знакомест с адреса X; ведущие нули — пробелами. Портит A, B, I, J, X, Y, Z.
+        PrintNum:
+            CMP Z, 0
+            JZ _print_num_ret
+            MOV J, Z
+            MOV I, X
+            ADD I, Z
+            SUB I, 1
+        _print_num_fill:
+            MOV A, Y
+            MOD A, 10
+            DIV Y, 10
+            ADD A, 48
+            OR A, [_numAttr]
+            MOV [I], A
+            SUB I, 1
+            SUB Z, 1
+            CMP Z, 0
+            JNZ _print_num_fill
+            MOV B, X
+        _print_num_trim:
+            CMP J, 1
+            JZ _print_num_ret
+            MOV A, [B]
+            AND A, 0x00FF
+            CMP A, 48
+            JNZ _print_num_ret
+            MOV A, 32
+            OR A, [_numAttr]
+            MOV [B], A
+            ADD B, 1
+            SUB J, 1
+            JMP _print_num_trim
+        _print_num_ret:
+            RET
+        main_loop:
+            MOV X, 0x0800
+            MOV I, 0x0801
+            MOV J, 15
+        shift_loop:
+            MOV A, [I]
+            MOV [X], A
+            ADD X, 1
+            ADD I, 1
+            SUB J, 1
+            CMP J, 0
+            JNZ shift_loop
+            IN A, 1
+            DIV A, 100
+            CMP A, 8
+            JB store_sample
+            MOV A, 8
+        store_sample:
+            MOV [0x080F], A
+            ; CopyStr продвигает Y до терминатора, поэтому перед каждой строкой Y задаётся заново.
+            MOV Y, str_blank
+            MOV X, row2
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row3
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row4
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row5
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row6
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row7
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row8
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row9
+            CALL CopyStr
+            MOV Y, str_blank
+            MOV X, row10
+            CALL CopyStr
+            IN A, 1
+            MOV [_numAttr], 0x0F00
+            MOV X, row1
+            ADD X, 7
+            MOV Y, A
+            MOV Z, 4
+            CALL PrintNum
+            MOV I, 0x0800
+            MOV J, 16
+        draw_loop:
+            MOV A, [I]
+            MOV B, A
+            MUL B, 32
+            MOV C, row10
+            SUB C, B
+            MOV B, 16
+            SUB B, J
+            ADD C, B
+            ADD C, 8
+            MOV Z, 0x0A00
+            CMP A, 4
+            JB color_ready
+            MOV Z, 0x0E00
+            CMP A, 7
+            JB color_ready
+            MOV Z, 0x0C00
+        color_ready:
+            MOV B, 42
+            OR B, Z
+            MOV [C], B
+            ADD I, 1
+            SUB J, 1
+            CMP J, 0
+            JNZ draw_loop
+            WAIT
+            JMP main_loop
+        _numAttr:
+            .word 0
+        str_blank:
+            .str "                                ", 10
+            .word 0
+        .org 0x0E00
+        row0:
+            .str "ARCHITECTOR-16 // SCOPE-16      ", 14, 1
+        row1:
+            .str "SPEED:      UNITS 16 SAMPLES    ", 10
+        row2:
+            .str "                                ", 10
+        row3:
+            .str "                                ", 10
+        row4:
+            .str "                                ", 10
+        row5:
+            .str "                                ", 10
+        row6:
+            .str "                                ", 10
+        row7:
+            .str "                                ", 10
+        row8:
+            .str "                                ", 10
+        row9:
+            .str "                                ", 10
+        row10:
             .str "                                ", 10
         """;
 }
