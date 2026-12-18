@@ -88,11 +88,13 @@ public partial class CrewOverlay : Control
     private const float ChatInputWidth = 304.0f;
     private const float ChatInputHeight = 23.0f;
 
-    private static readonly float CompactStatusBaselineOffline = ChatZone.Y + 11.0f;
+    private static readonly float CompactStatusBaselineOffline = ChatZone.Y + 10.0f;
     private static readonly float CompactStatusBaselineOnline = ChatZone.Y + 24.0f;
-    private static readonly float CompactBottomBaselineOffline = ChatZone.Y + 33.0f;
-    private static readonly float CompactBottomBaselineOnline = ChatZone.Y + 34.0f;
+    private static readonly float CompactFirstMessageBaselineOffline = ChatZone.Y + 23.0f;
+    private static readonly float CompactFirstMessageBaselineOnline = ChatZone.Y + 34.0f;
     private const float CompactLineHeight = 11.0f;
+    private const int CompactMessageLinesOffline = 2;
+    private const int CompactMessageLinesOnline = 1;
     private const int ExpandedCharsPerLine = 48;
     private const int CompactCharsPerLine = 30;
 
@@ -1376,17 +1378,21 @@ public partial class CrewOverlay : Control
             }
         }
 
+        int drawn = 0;
         bool online = _session is { IsActive: true };
         float statusBaseline = online ? CompactStatusBaselineOnline : CompactStatusBaselineOffline;
-        float bottomBaseline = online ? CompactBottomBaselineOnline : CompactBottomBaselineOffline;
-        int maxLines = online ? 1 : 2;
-        int drawn = 0;
+        float firstBaseline = online ? CompactFirstMessageBaselineOnline : CompactFirstMessageBaselineOffline;
+        int maxLines = online ? CompactMessageLinesOnline : CompactMessageLinesOffline;
         if (visibleMessages.Count > 0)
         {
             visibleMessages.Reverse();
+
+            // Перенос по словам вместо обрезки: два системных уведомления (стыковка/отстыковка)
+            // помещаются двумя строками и не наезжают друг на друга и на строку-статус.
             IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(visibleMessages, CompactCharsPerLine);
             const double fadeEdge = 1.5;
-            for (int i = lines.Count - 1; i >= 0 && drawn < maxLines; i--)
+            int start = Math.Max(0, lines.Count - maxLines);
+            for (int i = start; i < lines.Count; i++)
             {
                 ChatDisplayLine line = lines[i];
                 double life = CompactLineLifeSeconds(line.Kind);
@@ -1401,7 +1407,7 @@ public partial class CrewOverlay : Control
                 color = new Color(color.R, color.G, color.B, alpha);
                 string fitted = FitText(font, line.Text, ChatWidth - 10f, ChatFontSize);
                 float width = Math.Min(ChatWidth, font.GetStringSize(fitted, HorizontalAlignment.Left, -1f, ChatFontSize).X + 10f);
-                float baseline = bottomBaseline - (drawn * CompactLineHeight);
+                float baseline = firstBaseline + ((i - start) * CompactLineHeight);
                 DrawRect(new Rect2(ChatX, baseline - 9f, width, 11f), new Color(0.01f, 0.015f, 0.03f, 0.62f * alpha));
                 DrawString(font, new Vector2(ChatX + 4f, baseline), fitted, HorizontalAlignment.Left, -1f, ChatFontSize, color);
                 drawn++;
@@ -1579,8 +1585,8 @@ public partial class CrewOverlay : Control
 
     private Rect2 CompactStatusRect()
     {
-        float baseline = _session is { IsActive: true } ? CompactStatusBaselineOnline : CompactStatusBaselineOffline;
-        return new Rect2(ChatX, baseline - 11f, ChatWidth, 14f);
+        // Вся компактная карточка кликабельна (статус + строки уведомлений) в пределах зоны.
+        return new Rect2(ChatX, ChatZone.Y, ChatWidth, ChatZone.Height);
     }
 
     private static Rect2 InputFieldRect()
@@ -1769,18 +1775,11 @@ public partial class CrewOverlay : Control
             return text;
         }
 
-        if (font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X <= maxWidth)
-        {
-            return text;
-        }
-
-        string trimmed = text;
-        while (trimmed.Length > 1 && font.GetStringSize(trimmed + "…", HorizontalAlignment.Left, -1f, fontSize).X > maxWidth)
-        {
-            trimmed = trimmed[..^1];
-        }
-
-        return trimmed + "…";
+        // Обрезка по словам: длинная системная строка не превращается в «Стыковка со станцие…».
+        return HudTextLayout.FitWordsMeasured(
+            text,
+            value => font.GetStringSize(value, HorizontalAlignment.Left, -1f, fontSize).X,
+            maxWidth);
     }
 
     private static StyleBoxFlat CreateInputBox(bool focused)

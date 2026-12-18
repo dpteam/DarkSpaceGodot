@@ -265,7 +265,8 @@ public sealed class HudSettingsTests
 
         string hubChat = ReadSource("src/UI/Gameplay/Hub/HubChatOverlay.cs");
         Assert.Contains("CompactVisible", hubChat, StringComparison.Ordinal);
-        Assert.Contains("HudVisibilityPolicy.AmbientIdle", hubChat, StringComparison.Ordinal);
+        // Видимость компактной плашки считает чистая политика: пустой активный канал её прячет.
+        Assert.Contains("HubChatCompactPolicy.ShouldShowCompact", hubChat, StringComparison.Ordinal);
 
         string flight = ReadSource("src/Gameplay/Ship/SystemFlightView.cs");
         Assert.Contains("HudVisibilityPolicy.ShowSystemsPanel", flight, StringComparison.Ordinal);

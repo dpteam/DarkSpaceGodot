@@ -227,6 +227,15 @@ public static class HudLayoutZones
     /// <summary>Компактный чат станции справа внизу (закрытая панель: канал, 2 строки, счётчик).</summary>
     public static HudRect StationChat { get; } = new(408f, 316f, 224f, 62f);
 
+    /// <summary>
+    /// Нижняя граница растущей карточки станции: карточка переносит длинные строки по словам и
+    /// может стать выше <see cref="StationInfo"/>, но не заходит на баннер и чат (зазор 4 px).
+    /// </summary>
+    public static float StationCardBottomLimit { get; } = Math.Min(StationBanner.Y, StationChat.Y) - 4f;
+
+    /// <summary>Максимальная высота карточки станции от её верхней границы до лимита.</summary>
+    public static float StationCardMaxHeight => StationCardBottomLimit - StationInfo.Y;
+
     /// <summary>Полоса удержания выхода в меню.</summary>
     public static HudRect StationHold { get; } = new(200f, 382f, 240f, 20f);
 

@@ -867,13 +867,19 @@ public partial class RunHudOverlay : Control
             }
 
             float alpha = (float)Math.Clamp(entry.Remaining / NoticeFadeSeconds, 0.0, 1.0);
-            string fitted = RunUiFormat.FitMultiline(
-                font,
+            // Перенос по словам: два уведомления (стыковка/отстыковка) не обрезаются посреди
+            // слова и не выходят за ширину ленты; в последней строке — многоточие.
+            IReadOnlyList<string> lines = HudTextLayout.WrapWordsMeasured(
                 entry.Text,
+                text => font.GetStringSize(text, HorizontalAlignment.Left, -1f, FeedFontSize).X,
                 textWidth,
-                FeedFontSize,
-                MaxNoticeLines,
-                out _);
+                MaxNoticeLines);
+            if (lines.Count == 0)
+            {
+                continue;
+            }
+
+            string fitted = string.Join("\n", lines);
             float textHeight = font.GetMultilineStringSize(fitted, HorizontalAlignment.Left, textWidth, FeedFontSize).Y;
             float boxHeight = textHeight + (FeedPadY * 2f);
             if (y + boxHeight > bottomLimit)
