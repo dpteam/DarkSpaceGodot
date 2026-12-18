@@ -42,6 +42,7 @@ public partial class SystemFlightView
         var panel = new PauseMenuPanel { Name = "DockedHubPauseMenu", Visible = false };
         layer.AddChild(panel);
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        panel.WorldSeed = _worldSeed;
         panel.ResumeRequested += OnDockedHubPauseResumeRequested;
         panel.LeaveRequested += OnDockedHubPauseLeaveRequested;
         _hubPauseLayer = layer;

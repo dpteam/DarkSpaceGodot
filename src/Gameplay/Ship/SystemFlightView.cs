@@ -26,6 +26,7 @@ using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Emotes;
 using DarkSpace.UI.Gameplay.Hub;
+using DarkSpace.UI.Gameplay.Ranks;
 using DarkSpace.UI.Guide;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
@@ -324,6 +325,7 @@ public partial class SystemFlightView : Node3D
 
         GameContext.StartNew(worldSeed);
         _worldSeed = worldSeed;
+        SetupRanksUi();
         _commandSequence = 0;
         _accumulator = 0.0;
         _prevSnapshot = null;
@@ -759,6 +761,7 @@ public partial class SystemFlightView : Node3D
         _pauseMenu.LeaveRequested += OnPauseLeaveRequested;
         _pauseMenu.FinishRunRequested += OnPauseFinishRunRequested;
         SetupAchievementsUi();
+        SetupRanksUi();
         SetupPhotoModeUi();
     }
 
@@ -767,6 +770,7 @@ public partial class SystemFlightView : Node3D
         GameSession session = GameContext.GetOrCreate();
         ulong worldSeed = session.WorldSeed;
         _worldSeed = worldSeed;
+        SetupRanksUi();
         int? pendingOfferIndex = GameContext.ConsumePendingMissionOffer();
         PreRunHubState hubState = GameContext.ConsumeHubStateForFlight();
 
@@ -1316,6 +1320,7 @@ public partial class SystemFlightView : Node3D
         _qualityFrame++;
         SyncFlightQuality(delta);
         TrackAchievements(LatestSnapshot ?? _currSnapshot);
+        Ranks.Tick(delta);
         DiagnosticsRuntime.TrackSnapshot(LatestSnapshot ?? _currSnapshot);
         SyncHudOverlayPolicy();
         UpdateTts(delta);
@@ -2398,6 +2403,7 @@ public partial class SystemFlightView : Node3D
         SetHoldVisuals(0f, string.Empty);
         bool runActive = LatestSnapshot?.Run.Status == RunStatus.Active;
         BindWantedToPause(_pauseMenu);
+        _pauseMenu.WorldSeed = _worldSeed;
         _pauseMenu.Open(PauseMenuModeForNet, PauseSessionInfo(), runActive);
         // Пауза должна быть выше строки экипажа/чата CrewOverlay, добавленного позже остальных.
         _hudLayer.MoveChild(_pauseMenu, _hudLayer.GetChildCount() - 1);
@@ -2704,6 +2710,11 @@ public partial class SystemFlightView : Node3D
     public override void _UnhandledInput(InputEvent @event)
     {
         if (HandleOnboardingRawEvent(@event))
+        {
+            return;
+        }
+
+        if (TryHandleRanksHotkey(@event))
         {
             return;
         }

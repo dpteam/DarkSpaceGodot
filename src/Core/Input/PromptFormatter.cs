@@ -526,7 +526,7 @@ public static class PromptFormatter
         if (!IsGamepad(device))
         {
 return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
-                + " [Z] · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
+                + " [Z] · [M] — карта · [J] — ранги · [F2] — что дальше? · [H] — путеводитель";
         }
 
         return Format(

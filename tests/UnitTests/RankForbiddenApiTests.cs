@@ -133,27 +133,44 @@ public sealed class RankForbiddenApiTests
     }
 
     [Fact]
-    public void RankBadgesPanel_IsNotWiredIntoScenesOrGameplayYet()
+    public void RankBadgesPanel_IsWiredThroughHostIntoPauseFlightAndHub()
     {
         string root = RepoRoot();
-        string panelPath = Path.Combine(root, "src", "UI", "Gameplay", "RankBadgesPanel.cs");
-        string[] files = Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories);
-        foreach (string file in files)
-        {
-            if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(panelPath), StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+        string hostPath = Path.Combine(root, "src", "UI", "Gameplay", "Ranks", "RankBadgesHost.cs");
+        Assert.True(File.Exists(hostPath), "Нет хоста панели знаков отличия.");
+        string host = File.ReadAllText(hostPath);
+        Assert.Contains("public partial class RankBadgesHost : Control", host, StringComparison.Ordinal);
+        Assert.Contains("new RankBadgesPanel", host, StringComparison.Ordinal);
+        Assert.Contains("TitleRequested", host, StringComparison.Ordinal);
+        Assert.Contains("SetActiveTitle", host, StringComparison.Ordinal);
+        Assert.Contains("user://ranks.json", File.ReadAllText(Path.Combine(root, "src", "UI", "Gameplay", "Ranks", "Ranks.cs")), StringComparison.Ordinal);
 
-            string text = File.ReadAllText(file);
-            Assert.DoesNotContain("RankBadgesPanel", text, StringComparison.Ordinal);
-        }
+        string pause = File.ReadAllText(Path.Combine(root, "src", "UI", "Gameplay", "PauseMenuPanel.cs"));
+        Assert.Contains("RankBadgesHost", pause, StringComparison.Ordinal);
+        Assert.Contains("Знаки и ранги", pause, StringComparison.Ordinal);
+        Assert.Contains("OpenRanks", pause, StringComparison.Ordinal);
+        Assert.Contains("PauseItem.Ranks", pause, StringComparison.Ordinal);
 
-        string[] scenes = Directory.GetFiles(root, "*.tscn", SearchOption.AllDirectories);
-        foreach (string scene in scenes)
+        string flightPath = Path.Combine(root, "src", "Gameplay", "Ship", "SystemFlightView.Ranks.cs");
+        Assert.True(File.Exists(flightPath), "Полёт не передаёт события в знаки отличия.");
+        string flight = File.ReadAllText(flightPath);
+        Assert.Contains("TryHandleRanksHotkey", flight, StringComparison.Ordinal);
+        Assert.Contains("RankEventMapper", flight, StringComparison.Ordinal);
+        Assert.Contains("Key.J", flight, StringComparison.Ordinal);
+        Assert.Contains("Ranks.ApplyEvent", flight, StringComparison.Ordinal);
+
+        string hub = File.ReadAllText(Path.Combine(root, "src", "Gameplay", "Station", "StationHubView.cs"));
+        Assert.Contains("RanksRequested", hub, StringComparison.Ordinal);
+
+        string menu = File.ReadAllText(Path.Combine(root, "src", "UI", "Menus", "MainMenu.cs"));
+        Assert.Contains("OnHubRanksRequested", menu, StringComparison.Ordinal);
+
+        // Новых сцен нет: панель и хост собираются кодом, бесшовный мир не разделяется экранами.
+        foreach (string scene in Directory.GetFiles(root, "*.tscn", SearchOption.AllDirectories))
         {
             string text = File.ReadAllText(scene);
             Assert.DoesNotContain("RankBadgesPanel", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("RankBadgesHost", text, StringComparison.Ordinal);
         }
     }
 

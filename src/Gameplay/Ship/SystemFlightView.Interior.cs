@@ -54,6 +54,7 @@ public partial class SystemFlightView
         _interiorPauseLayer = null;
         _interiorPauseMenu = null;
         TeardownTts();
+        TeardownRanks();
     }
 
     /// <summary>Создаёт отдельный CanvasLayer и PS1-оверлей интерьера (скрыт до входа в прогулку).</summary>
@@ -89,6 +90,7 @@ public partial class SystemFlightView
         var panel = new PauseMenuPanel { Name = "ShipInteriorPauseMenu", Visible = false };
         layer.AddChild(panel);
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        panel.WorldSeed = _worldSeed;
         panel.ResumeRequested += OnShipInteriorPauseResumeRequested;
         panel.LeaveRequested += OnShipInteriorPauseLeaveRequested;
         panel.FinishRunRequested += OnShipInteriorPauseFinishRunRequested;

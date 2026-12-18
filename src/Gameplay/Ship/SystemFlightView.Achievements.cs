@@ -67,6 +67,7 @@ public partial class SystemFlightView
             RewardsEvaluationResult result = svc.RecordCuriosityDiscovered(1, second);
             return planet ? svc.RecordPlanetDiscovered(1, second) : result;
         });
+        RecordRankCuriosity(planet, second);
     }
 
     /// <summary>Учитывает секретную находку как услышанный тихий сигнал (тайное достижение).</summary>
@@ -200,6 +201,7 @@ public partial class SystemFlightView
         {
             double delta = profit - _achRunProfitPeak;
             Achievements.Apply(svc => svc.RecordTradeProfit(delta, second));
+            RecordRankTradeProfit(delta, second);
             _achRunProfitPeak = profit;
         }
 
@@ -243,6 +245,7 @@ public partial class SystemFlightView
             int commodityId = id;
             double dealVolume = volume;
             Achievements.Apply(svc => svc.RecordTradeDeal(commodityId, dealVolume, second));
+            RecordRankTradeDeal(second);
         }
 
         _achTradeCargo.Clear();
@@ -259,11 +262,13 @@ public partial class SystemFlightView
             _achGalaxyIndex = snapshot.GalaxyIndex;
             _achSystemIndex = snapshot.SystemIndex;
             Achievements.Apply(svc => svc.RecordJump(1, second));
+            RecordRankSystemVisited(second);
         }
 
         if (snapshot.DockedStation && !_achDocked)
         {
             Achievements.Apply(svc => svc.RecordDocking(1, second));
+            RecordRankMegaStationDocked(second);
         }
 
         _achDocked = snapshot.DockedStation;
@@ -271,6 +276,7 @@ public partial class SystemFlightView
         if (snapshot.Landing.Phase == LandingPhase.Landed && _achLandingPhase != LandingPhase.Landed)
         {
             Achievements.Apply(svc => svc.RecordLanding(1, second));
+            RecordRankPlanetLanded(second);
         }
 
         _achLandingPhase = snapshot.Landing.Phase;
