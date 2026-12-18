@@ -1942,6 +1942,12 @@ public sealed partial class WorldSimulation
     /// не действие игрока, а стартовое состояние (аналог <see cref="InitializeShip(Vector3D, Vector3D)"/>).
     /// </para>
     /// <para>
+    /// Активная посадка/взлёт и вылазка на поверхность при этом сбрасываются (как при смене системы):
+    /// в снимке не остаётся <see cref="LandingPhase.Landed"/> от старой площадки, поэтому следующая
+    /// команда взлёта уже не запускает таймлайн от чужой планеты. Топливо за отменённую посадку
+    /// не возвращается.
+    /// </para>
+    /// <para>
     /// Детерминирован: результат зависит только от мирового сида, текущей системы и <see cref="SimTime"/>.
     /// </para>
     /// </remarks>
@@ -1973,6 +1979,10 @@ public sealed partial class WorldSimulation
     /// </summary>
     private void PlaceAtStationDock(string noticeCode, string noticeText)
     {
+        // Административная постановка в док завершает любую посадку/взлёт и вылазку: иначе в снимке
+        // остался бы Landing = Landed с планетой (DockedStation = true), а TakeOffCommand запустил бы
+        // таймлайн взлёта от старой площадки и телепортировал корабль к планете.
+        ResetLanding();
         Vector3D stationPosition = SystemModel.StationPosition(SimTime);
         Vector3D outward = _position - stationPosition;
         outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
@@ -2664,14 +2674,18 @@ public sealed partial class WorldSimulation
         }
 
         // Прогресс разведки: удержание в зоне сканирования (или посадка на цель обрабатывается OnLandedOnBody).
+        // Сканирование — полётное действие: из дока станции прогресс не идёт, даже если станция
+        // находится внутри зоны цели. Иначе контракт «Разведка» на планету-хозяина закрывался бы
+        // за 3 с стоя в доке, а выплата приходила бы сразу на станции (обход квоты смены).
         if (_activeMission is { } survey
             && survey.Status is MissionStatus.Accepted or MissionStatus.InTransit
             && survey.Offer.Type == MissionType.Survey
             && survey.Offer.HoldSeconds > 0.0)
         {
-            bool inZone = DockedBodyIndex == survey.Offer.TargetBodyIndex
-                || SystemModel.DistanceToBody(survey.Offer.TargetBodyIndex, _position, SimTime)
-                    <= SurveyRadiusFor(SystemModel, survey.Offer.TargetBodyIndex);
+            bool inZone = !DockedStation
+                && (DockedBodyIndex == survey.Offer.TargetBodyIndex
+                    || SystemModel.DistanceToBody(survey.Offer.TargetBodyIndex, _position, SimTime)
+                        <= SurveyRadiusFor(SystemModel, survey.Offer.TargetBodyIndex));
             if (inZone)
             {
                 double progress = Math.Min(survey.Offer.HoldSeconds, survey.ProgressSeconds + deltaSeconds);
