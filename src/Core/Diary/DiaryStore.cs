@@ -87,7 +87,13 @@ public sealed class DiaryStore
 
     /// <summary>Резервирует идентификатор для новой записи.</summary>
     /// <returns>Уникальный идентификатор, который ещё не встречается в хранилище.</returns>
-    public ulong ReserveId() => _nextId++;
+    public ulong ReserveId()
+    {
+        SeekFreeId();
+        ulong id = _nextId;
+        _nextId = _nextId == ulong.MaxValue ? 1UL : _nextId + 1UL;
+        return id;
+    }
 
     /// <summary>
     /// Добавляет запись: нормализует, проверяет, вставляет и при переполнении вытесняет старые.
@@ -110,7 +116,7 @@ public sealed class DiaryStore
         _addedTotal++;
         if (normalized.Id >= _nextId)
         {
-            _nextId = normalized.Id + 1;
+            _nextId = normalized.Id == ulong.MaxValue ? ulong.MaxValue : normalized.Id + 1UL;
         }
 
         Trim();
@@ -466,8 +472,9 @@ public sealed class DiaryStore
             }
         }
 
-        ulong computed = maxId + 1;
+        ulong computed = maxId == ulong.MaxValue ? 1UL : maxId + 1UL;
         store._nextId = Math.Max(Math.Max(1UL, nextId), computed);
+        store.SeekFreeId();
 
         // Счётчики — часть истории дневника: восстановление не должно их «накручивать».
         store._addedTotal = Math.Max(0L, addedTotal);
@@ -498,6 +505,20 @@ public sealed class DiaryStore
         }
 
         return -1;
+    }
+
+    // Переполнение ulong.MaxValue не должно давать 0 или уже занятый идентификатор.
+    private void SeekFreeId()
+    {
+        if (_nextId == 0UL)
+        {
+            _nextId = 1UL;
+        }
+
+        while (_ids.Contains(_nextId))
+        {
+            _nextId = _nextId == ulong.MaxValue ? 1UL : _nextId + 1UL;
+        }
     }
 
     private void Trim()
