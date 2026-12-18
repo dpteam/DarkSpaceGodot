@@ -273,6 +273,14 @@ public partial class SystemFlightView : Node3D
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
         SetupSurfaceUi();
+
+        // Компаньон-питомец для пешей прогулки по поверхности (issue #3): standalone-узел,
+        // сам находит Kolobok и переживает перестройку участка, не меняя логику полёта.
+        if (FindChild("PetCompanion", recursive: false, owned: false) is null)
+        {
+            AddChild(new DarkSpace.Gameplay.Pets.PetCompanionHost { Name = "PetCompanion" });
+        }
+
         SetupInventory();
 
         SetupCrewOverlay();
