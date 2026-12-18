@@ -154,16 +154,24 @@ public static class QuestDeadline
         return false;
     }
 
+    /// <summary>Максимальное отображаемое значение срока, с; дальше формат насыщается.</summary>
+    /// <remarks>
+    /// Предохранитель от переполнения при приведении к целому: битый сейв может хранить
+    /// <c>DeadlineSimTime</c> порядка 1e300, и без границы часы/int давали бы «00:00» —
+    /// то есть срок выглядел бы истёкшим, хотя задание ещё активно.
+    /// </remarks>
+    public const double MaxDisplaySeconds = 359_999_999_999.0;
+
     /// <summary>Форматирует срок как <c>мм:сс</c>, а от часа — <c>ч:мм:сс</c> (округление вверх).</summary>
     /// <param name="seconds">Секунды (отрицательные/нечисловые трактуются как 0).</param>
     /// <returns><c>12:00</c> или <c>1:05:30</c>.</returns>
     public static string Format(double seconds)
     {
-        int total = Math.Max(0, (int)Math.Ceiling(FiniteOrZero(seconds) - 1e-9));
-        int hours = total / 3600;
-        int minutes = (total % 3600) / 60;
-        int remainder = total % 60;
-        if (hours > 0)
+        long total = TotalSeconds(seconds);
+        long hours = total / 3600L;
+        long minutes = (total % 3600L) / 60L;
+        long remainder = total % 60L;
+        if (hours > 0L)
         {
             return hours.ToString(CultureInfo.InvariantCulture)
                 + ":" + minutes.ToString("00", CultureInfo.InvariantCulture)
@@ -179,22 +187,22 @@ public static class QuestDeadline
     /// <returns><c>45 с</c>, <c>12 мин</c>, <c>1 ч</c> или <c>1 ч 05 мин</c>.</returns>
     public static string FormatSpan(double seconds)
     {
-        int total = Math.Max(0, (int)Math.Ceiling(FiniteOrZero(seconds) - 1e-9));
-        if (total < 60)
+        long total = TotalSeconds(seconds);
+        if (total < 60L)
         {
             return total.ToString(CultureInfo.InvariantCulture) + " с";
         }
 
         // Минуты округляются вверх: «≈7 мин» не должно занижать запас времени.
-        int minutes = (total + 59) / 60;
-        if (minutes < 60)
+        long minutes = (total + 59L) / 60L;
+        if (minutes < 60L)
         {
             return minutes.ToString(CultureInfo.InvariantCulture) + " мин";
         }
 
-        int hours = minutes / 60;
-        int rest = minutes % 60;
-        return rest == 0
+        long hours = minutes / 60L;
+        long rest = minutes % 60L;
+        return rest == 0L
             ? hours.ToString(CultureInfo.InvariantCulture) + " ч"
             : hours.ToString(CultureInfo.InvariantCulture)
                 + " ч " + rest.ToString("00", CultureInfo.InvariantCulture) + " мин";
@@ -240,4 +248,16 @@ public static class QuestDeadline
     }
 
     private static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0.0;
+
+    /// <summary>Целые секунды с округлением вверх, зажатые в <c>0..MaxDisplaySeconds</c>.</summary>
+    private static long TotalSeconds(double seconds)
+    {
+        double value = Math.Min(FiniteOrZero(seconds), MaxDisplaySeconds);
+        if (value <= 0.0)
+        {
+            return 0L;
+        }
+
+        return (long)Math.Ceiling(value - 1e-9);
+    }
 }
