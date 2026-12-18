@@ -11,6 +11,21 @@
 Главное меню — текущий визуальный эталон планеты. Следующий шаг — перенести тот же seed-stable
 подход на 3D-сферы планет (см. `ROADMAP.md`, P3).
 
+## Материалы Serious Engine (`materials/`)
+
+Пресеты-материалы (`src/UI/Rendering/MaterialPresets.*.cs`) собирают `ShaderMaterial` из этих
+шейдеров; имена uniform'ов общие (`base_texture`, `base_color`, `overbright`, `full_bright`,
+`double_sided`, `time_seconds`, …) и объявлены в `MaterialPresets.cs`.
+
+- **Base** — `base.gdshader` (opaque, alpha-scissor), `base_transparent.gdshader` (alpha blend,
+  без записи глубины), `base_ds.gdshader` / `base_transparent_ds.gdshader` (те же два, но
+  `cull_disabled` + `FRONT_FACING`-discard: одна изнанка-плоскость, ноль дублей материала).
+- Двухсторонность в рантайме — флаг `double_sided`, полная яркость — `full_bright` через
+  `EMISSION`, переяркость — `overbright` (1…2). Туман Environment встроенный (`fog_disabled`
+  не ставится).
+- Бюджет LowSpec: ни `SCREEN_TEXTURE`/`DEPTH_TEXTURE`, ни кубмапов, ни циклов — одна выборка
+  текстуры на слой; анимации (там, где они есть) идут от `time_seconds`, а не от `TIME`.
+
 ## Планируется (`SCENARIO.md`, `MEMORY.md`)
 
 - `star.gdshader` — звёзды по спектральному классу (цвет, корона, протуберанцы).
