@@ -93,6 +93,25 @@ changelog ниже сохраняются как история и не счит
 - **Проверки:** сборка 0/0; **7514 unit + 48 integration**; golden `darkspace-snapshot-v9`
   (`7dcd9848…`) не изменился; подробности — `docs/bugfix-wave3.md`.
 
+#### Режимы экрана «Вписать/Растянуть/Пиксели/Вручную» — 2026-12-18
+
+- **Причина:** в полноэкранном режиме кадр 640×480 с `keep` + целым масштабом оставлял чёрные
+  полосы, а понятного переключателя «залить экран» не было.
+- **`DisplaySettings` (схема v2):** новые `ScaleMode` (`DisplayScaleMode`: Custom/Fit/Stretch/
+  PixelPerfect) и `StretchAxis` (`Auto/Width/Height/Free`); разрешение режима — чистые
+  `ResolveAspect(windowWidth, windowHeight)` / `ResolveIntegerScale()`; `SetScaleMode` поднимает
+  `stretchMode=Disabled` до `CanvasItems`, циклы `CycleScaleMode`/`CycleStretchAxis`.
+- **Миграция:** файл без `scaleMode` выводит режим из `aspect`+`pixelPerfect`
+  (`Keep+integer → PixelPerfect`, `Keep+дробный → Fit`, прочие аспекты → `Custom`), поведение
+  старых настроек не меняется; `aspect`/`pixelPerfect`/`stretchMode` и все пять аспектов живы.
+- **`DisplayLayout.ComputeForSettings`** — раскладка по настройкам; `DisplaySettingsApplier`
+  применяет разрешённые аспект/целочисленность, `DisplayManager` логирует режим, аспект, scale и полосы.
+- **UI:** секция «ЭКРАН» — новая строка `ScaleModeButton` + `AxisButton` с русскими подсказками,
+  живое применение, сохранение в JSON; нажатие ручных «аспект»/«пиксели» переводит в «ВРУЧНУЮ».
+- **Проверки:** сборка 0/0; **7543 unit** (+29 на режимы/ось/миграцию/JSON/раскладку);
+  headless smoke (`--headless --quit-after 240`) — 0; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не тронут; подробности — `docs/display-scale-modes.md`.
+
 #### Раунд багфиксов и интеграций (wave 4) — 2026-12-18
 
 - **20 параллельных веток** (CI/release zip, `F1`-тоггл, торможение у планет, Archi-16 телетекст,

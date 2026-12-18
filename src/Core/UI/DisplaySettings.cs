@@ -56,6 +56,48 @@ public enum DisplayStretchAspect
     Expand = 4,
 }
 
+/// <summary>
+/// Высокоуровневый режим подгонки кадра 640×480 под окно/монитор: понятный игроку пресет,
+/// который разрешается в пару «аспект + целочисленность масштаба».
+/// </summary>
+/// <remarks>
+/// Пресеты не заменяют низкоуровневые поля <see cref="DisplaySettings.Aspect"/> и
+/// <see cref="DisplaySettings.PixelPerfect"/>: в <see cref="Custom"/> используются они как есть,
+/// в остальных режимах они вычисляются, поэтому старые настройки ведут себя ровно как раньше.
+/// </remarks>
+public enum DisplayScaleMode
+{
+    /// <summary>Ручной режим: аспект и пиксель-перфект берутся из полей без изменений.</summary>
+    Custom = 0,
+
+    /// <summary>Вписать кадр целиком с сохранением пропорций: дробный масштаб и чёрные полосы.</summary>
+    Fit = 1,
+
+    /// <summary>Растянуть на весь экран по выбранной оси (<see cref="DisplaySettings.StretchAxis"/>).</summary>
+    Stretch = 2,
+
+    /// <summary>Целочисленный масштаб 640×480 и чёрные поля (пиксель-перфект, PS1-вид).</summary>
+    PixelPerfect = 3,
+}
+
+/// <summary>
+/// По какой оси заполнять экран в режиме <see cref="DisplayScaleMode.Stretch"/>.
+/// </summary>
+public enum DisplayStretchAxis
+{
+    /// <summary>Заполнить экран целиком: масштаб по большей оси, лишнее по другой обрезается.</summary>
+    Auto = 0,
+
+    /// <summary>Точно по ширине: пропорции сохранены, лишняя высота обрезается.</summary>
+    Width = 1,
+
+    /// <summary>Точно по высоте: пропорции сохранены, по бокам чёрные полосы.</summary>
+    Height = 2,
+
+    /// <summary>На весь экран без сохранения пропорций (кадр искажается).</summary>
+    Free = 3,
+}
+
 /// <summary>Разрешение окна в физических пикселях.</summary>
 /// <param name="Width">Ширина, px.</param>
 /// <param name="Height">Высота, px.</param>
@@ -151,7 +193,7 @@ public static class DisplayResolutions
 }
 
 /// <summary>
-/// Пользовательские настройки экрана: режим окна, разрешение, режим/аспект растяжения,
+/// Пользовательские настройки экрана: режим окна, разрешение, режим и аспект растяжения,
 /// пиксель-перфект масштаб, вертикальная синхронизация и масштаб интерфейса.
 /// </summary>
 /// <remarks>
@@ -161,6 +203,13 @@ public static class DisplayResolutions
 /// (<c>DisplaySettingsApplier</c>), поэтому модель можно проверять без запуска игры.
 /// </para>
 /// <para>
+/// Схема v2 добавила понятный игроку режим экрана (<see cref="ScaleMode"/>: «Вписать»,
+/// «Растянуть», «Пиксель-перфект», «Вручную») и ось растяжения (<see cref="StretchAxis"/>). Режим
+/// разрешается в пару «аспект + целочисленность» методами <see cref="ResolveAspect"/> и
+/// <see cref="ResolveIntegerScale"/>, а низкоуровневые <see cref="Aspect"/> и
+/// <see cref="PixelPerfect"/> остаются рабочими для ручного режима.
+/// </para>
+/// <para>
 /// Старые файлы хранили только <c>fullscreen: true|false</c>; <c>GameSettings.Fullscreen</c>
 /// остаётся совместимым фасадом и переписывает <see cref="WindowMode"/>.
 /// </para>
@@ -168,7 +217,7 @@ public static class DisplayResolutions
 public sealed class DisplaySettings
 {
     /// <summary>Текущая версия схемы JSON.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     /// <summary>Базовая ширина логического кадра PS1-интерфейса, px.</summary>
     public const int BaseWidth = 640;
@@ -218,6 +267,28 @@ public sealed class DisplaySettings
         DisplayStretchAspect.Ignore,
     };
 
+    /// <summary>
+    /// Порядок переключения режимов экрана в интерфейсе. Начинается с
+    /// <see cref="DisplayScaleMode.PixelPerfect"/>, чтобы из режима по умолчанию одно нажатие
+    /// давало «Растянуть» — самый частый запрос игрока на весь экран.
+    /// </summary>
+    public static readonly IReadOnlyList<DisplayScaleMode> ScaleModeCycle = new[]
+    {
+        DisplayScaleMode.PixelPerfect,
+        DisplayScaleMode.Stretch,
+        DisplayScaleMode.Fit,
+        DisplayScaleMode.Custom,
+    };
+
+    /// <summary>Порядок переключения оси растяжения в интерфейсе.</summary>
+    public static readonly IReadOnlyList<DisplayStretchAxis> StretchAxisCycle = new[]
+    {
+        DisplayStretchAxis.Auto,
+        DisplayStretchAxis.Width,
+        DisplayStretchAxis.Height,
+        DisplayStretchAxis.Free,
+    };
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -226,6 +297,9 @@ public sealed class DisplaySettings
         AllowTrailingCommas = true,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
     };
+
+    // null — поля "scaleMode" в файле не было; значение выводится из легаси-пары аспект/пиксели.
+    private DisplayScaleMode? _scaleMode;
 
     /// <summary>Версия схемы настроек экрана.</summary>
     public int Version { get; set; } = CurrentVersion;
@@ -244,6 +318,24 @@ public sealed class DisplaySettings
 
     /// <summary>Как вписывать кадр в окно (<see cref="DisplayStretchAspect"/>).</summary>
     public DisplayStretchAspect Aspect { get; set; } = DisplayStretchAspect.Keep;
+
+    /// <summary>
+    /// Режим подгонки кадра (<see cref="DisplayScaleMode"/>): «Вписать», «Растянуть»,
+    /// «Пиксель-перфект» или «Вручную».
+    /// </summary>
+    /// <remarks>
+    /// Поле появилось в схеме v2. Если в JSON его нет (файл старее), режим выводится из прежней
+    /// пары «аспект + пиксель-перфект» через <see cref="InferLegacyScaleMode"/>, поэтому поведение
+    /// старых настроек не меняется, а в интерфейсе показывается понятное имя режима.
+    /// </remarks>
+    public DisplayScaleMode ScaleMode
+    {
+        get => _scaleMode ?? InferLegacyScaleMode();
+        set => _scaleMode = value;
+    }
+
+    /// <summary>По какой оси заполнять экран в режиме <see cref="DisplayScaleMode.Stretch"/>.</summary>
+    public DisplayStretchAxis StretchAxis { get; set; } = DisplayStretchAxis.Auto;
 
     /// <summary>
     /// Пиксель-перфект масштаб: целые множители 640×480 и чёрные полосы вместо дробного
@@ -267,11 +359,64 @@ public sealed class DisplaySettings
 
     /// <summary>true, если кадр занимает весь экран без сохранения пропорций.</summary>
     [JsonIgnore]
-    public bool StretchesWithoutAspect => Aspect == DisplayStretchAspect.Ignore;
+    public bool StretchesWithoutAspect => Aspect == DisplayStretchAspect.Ignore
+        || (ScaleMode == DisplayScaleMode.Stretch && StretchAxis == DisplayStretchAxis.Free);
 
     /// <summary>Множитель масштаба интерфейса (0.75..2.0) для <c>content_scale_factor</c>.</summary>
     [JsonIgnore]
     public float ContentScaleFactor => Math.Clamp(UiScale, MinUiScale, MaxUiScale) / 100f;
+
+    /// <summary>
+    /// Аспект, который реально применяется к окну: в <see cref="DisplayScaleMode.Custom"/> —
+    /// <see cref="Aspect"/> как есть, в пресетах — вычисленный из режима и оси.
+    /// </summary>
+    /// <param name="windowWidth">Ширина окна/экрана, px (не больше 0 трактуется как 1).</param>
+    /// <param name="windowHeight">Высота окна/экрана, px (не больше 0 трактуется как 1).</param>
+    /// <remarks>
+    /// Размер нужен только режиму <see cref="DisplayScaleMode.Stretch"/> с осью
+    /// <see cref="DisplayStretchAxis.Auto"/>: чтобы залить экран целиком, ось выбирается по
+    /// соотношению сторон окна. Метод детерминирован и не меняет настройки.
+    /// </remarks>
+    public DisplayStretchAspect ResolveAspect(int windowWidth, int windowHeight)
+    {
+        switch (ScaleMode)
+        {
+            case DisplayScaleMode.Fit:
+            case DisplayScaleMode.PixelPerfect:
+                return DisplayStretchAspect.Keep;
+            case DisplayScaleMode.Stretch:
+                return ResolveStretchAxisAspect(windowWidth, windowHeight);
+            default:
+                return Aspect;
+        }
+    }
+
+    /// <summary>
+    /// Нужен ли целочисленный масштаб: <see cref="DisplayScaleMode.PixelPerfect"/> — всегда да,
+    /// «Вписать»/«Растянуть» — дробный (иначе экран не залить), «Вручную» — флаг
+    /// <see cref="PixelPerfect"/>.
+    /// </summary>
+    public bool ResolveIntegerScale() => ScaleMode switch
+    {
+        DisplayScaleMode.PixelPerfect => true,
+        DisplayScaleMode.Fit or DisplayScaleMode.Stretch => false,
+        _ => PixelPerfect,
+    };
+
+    /// <summary>
+    /// Переключает режим экрана с защитой от «мёртвых» комбинаций: пресет подразумевает
+    /// масштабирование, поэтому <see cref="DisplayStretchMode.Disabled"/> сбрасывается в
+    /// <see cref="DisplayStretchMode.CanvasItems"/>.
+    /// </summary>
+    /// <param name="mode">Новый режим (неизвестное значение заменяется на «Вручную»).</param>
+    public void SetScaleMode(DisplayScaleMode mode)
+    {
+        ScaleMode = Enum.IsDefined(mode) ? mode : DisplayScaleMode.Custom;
+        if (ScaleMode != DisplayScaleMode.Custom && StretchMode == DisplayStretchMode.Disabled)
+        {
+            StretchMode = DisplayStretchMode.CanvasItems;
+        }
+    }
 
     /// <summary>Возвращает глубокую копию настроек экрана.</summary>
     public DisplaySettings Clone() => new()
@@ -282,6 +427,8 @@ public sealed class DisplaySettings
         WindowHeight = WindowHeight,
         StretchMode = StretchMode,
         Aspect = Aspect,
+        ScaleMode = ScaleMode,
+        StretchAxis = StretchAxis,
         PixelPerfect = PixelPerfect,
         VSync = VSync,
         UiScale = UiScale,
@@ -298,6 +445,8 @@ public sealed class DisplaySettings
         WindowHeight = other.WindowHeight;
         StretchMode = other.StretchMode;
         Aspect = other.Aspect;
+        ScaleMode = other.ScaleMode;
+        StretchAxis = other.StretchAxis;
         PixelPerfect = other.PixelPerfect;
         VSync = other.VSync;
         UiScale = other.UiScale;
@@ -325,6 +474,16 @@ public sealed class DisplaySettings
             Aspect = DisplayStretchAspect.Keep;
         }
 
+        if (!Enum.IsDefined(ScaleMode))
+        {
+            ScaleMode = DisplayScaleMode.Custom;
+        }
+
+        if (!Enum.IsDefined(StretchAxis))
+        {
+            StretchAxis = DisplayStretchAxis.Auto;
+        }
+
         WindowWidth = Math.Clamp(WindowWidth, DisplayResolutions.MinWidth, DisplayResolutions.MaxWidth);
         WindowHeight = Math.Clamp(WindowHeight, DisplayResolutions.MinHeight, DisplayResolutions.MaxHeight);
         UiScale = Math.Clamp(UiScale, MinUiScale, MaxUiScale);
@@ -344,6 +503,16 @@ public sealed class DisplaySettings
     /// <param name="step">Шаг переключения.</param>
     public void CycleAspect(int step)
         => Aspect = Cycle(AspectCycle, Aspect, step, DisplayStretchAspect.Keep);
+
+    /// <summary>Следующий режим экрана по кругу (пиксели → растянуть → вписать → вручную).</summary>
+    /// <param name="step">Шаг переключения.</param>
+    public void CycleScaleMode(int step)
+        => SetScaleMode(Cycle(ScaleModeCycle, ScaleMode, step, DisplayScaleMode.PixelPerfect));
+
+    /// <summary>Следующая ось растяжения по кругу (авто → ширина → высота → без пропорций).</summary>
+    /// <param name="step">Шаг переключения.</param>
+    public void CycleStretchAxis(int step)
+        => StretchAxis = Cycle(StretchAxisCycle, StretchAxis, step, DisplayStretchAxis.Auto);
 
     /// <summary>Следующее разрешение из каталога по кругу; текущее вне каталога — ближайшее.</summary>
     /// <param name="step">Шаг переключения (+1 — крупнее, −1 — мельче).</param>
@@ -439,5 +608,43 @@ public sealed class DisplaySettings
         int count = cycle.Count;
         index = ((index + step) % count + count) % count;
         return cycle[index];
+    }
+
+    /// <summary>
+    /// Выводит режим экрана для файлов схемы v1, где поля <c>scaleMode</c> ещё не было.
+    /// </summary>
+    /// <remarks>
+    /// «Вписать целиком + целые пиксели» — это <see cref="DisplayScaleMode.PixelPerfect"/>,
+    /// «вписать + дробный масштаб» — <see cref="DisplayScaleMode.Fit"/>; остальные аспекты
+    /// (Expand/KeepWidth/KeepHeight/Ignore) пресетами не покрываются и остаются ручными, чтобы
+    /// поведение старых настроек не изменилось.
+    /// </remarks>
+    private DisplayScaleMode InferLegacyScaleMode()
+    {
+        if (Aspect != DisplayStretchAspect.Keep)
+        {
+            return DisplayScaleMode.Custom;
+        }
+
+        return PixelPerfect ? DisplayScaleMode.PixelPerfect : DisplayScaleMode.Fit;
+    }
+
+    private DisplayStretchAspect ResolveStretchAxisAspect(int windowWidth, int windowHeight)
+    {
+        switch (StretchAxis)
+        {
+            case DisplayStretchAxis.Width:
+                return DisplayStretchAspect.KeepWidth;
+            case DisplayStretchAxis.Height:
+                return DisplayStretchAspect.KeepHeight;
+            case DisplayStretchAxis.Free:
+                return DisplayStretchAspect.Ignore;
+            default:
+                // «Заполнить экран» = масштаб по большей оси (cover): лишнее по другой оси
+                // обрезается, поэтому полос не остаётся.
+                double scaleX = Math.Max(1, windowWidth) / (double)BaseWidth;
+                double scaleY = Math.Max(1, windowHeight) / (double)BaseHeight;
+                return scaleX >= scaleY ? DisplayStretchAspect.KeepWidth : DisplayStretchAspect.KeepHeight;
+        }
     }
 }

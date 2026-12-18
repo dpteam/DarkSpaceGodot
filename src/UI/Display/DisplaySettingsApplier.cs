@@ -81,11 +81,18 @@ public static class DisplaySettingsApplier
     /// </summary>
     /// <param name="window">Корневое окно.</param>
     /// <param name="settings">Настройки экрана.</param>
+    /// <remarks>
+    /// Аспект и целочисленность берутся из режима экрана
+    /// (<see cref="DisplaySettings.ResolveAspect"/> / <see cref="DisplaySettings.ResolveIntegerScale"/>),
+    /// поэтому «Растянуть» заливает окно и в полноэкранном режиме, а «Пиксели» оставляет целый
+    /// масштаб с чёрными полями. Размер окна нужен только оси «Авто» в режиме «Растянуть».
+    /// </remarks>
     public static void ApplyContentScale(Window window, DisplaySettings settings)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(settings);
 
+        Vector2I size = window.Size;
         window.ContentScaleSize = new Vector2I(DisplaySettings.BaseWidth, DisplaySettings.BaseHeight);
         window.ContentScaleMode = settings.StretchMode switch
         {
@@ -93,7 +100,7 @@ public static class DisplaySettingsApplier
             DisplayStretchMode.Viewport => Window.ContentScaleModeEnum.Viewport,
             _ => Window.ContentScaleModeEnum.CanvasItems,
         };
-        window.ContentScaleAspect = settings.Aspect switch
+        window.ContentScaleAspect = settings.ResolveAspect(size.X, size.Y) switch
         {
             DisplayStretchAspect.Ignore => Window.ContentScaleAspectEnum.Ignore,
             DisplayStretchAspect.KeepWidth => Window.ContentScaleAspectEnum.KeepWidth,
@@ -101,7 +108,7 @@ public static class DisplaySettingsApplier
             DisplayStretchAspect.Expand => Window.ContentScaleAspectEnum.Expand,
             _ => Window.ContentScaleAspectEnum.Keep,
         };
-        window.ContentScaleStretch = settings.PixelPerfect
+        window.ContentScaleStretch = settings.ResolveIntegerScale()
             ? Window.ContentScaleStretchEnum.Integer
             : Window.ContentScaleStretchEnum.Fractional;
         window.ContentScaleFactor = settings.ContentScaleFactor;
@@ -142,7 +149,7 @@ public static class DisplaySettingsApplier
     {
         ArgumentNullException.ThrowIfNull(settings);
         Vector2I size = window?.Size ?? new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight);
-        return DisplayLayout.ComputeDefault(size.X, size.Y, settings.Aspect, settings.PixelPerfect);
+        return DisplayLayout.ComputeForSettings(settings, size.X, size.Y);
     }
 
     private static void ApplyBorderless(DisplaySettings settings)
