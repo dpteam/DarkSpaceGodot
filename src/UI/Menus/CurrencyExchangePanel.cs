@@ -11,7 +11,8 @@ namespace DarkSpace.UI.Menus;
 /// <summary>
 /// Автономная PS1-панель валютной биржи (640×480): вкладки «Кошелёк», «Курсы», «Обмен»
 /// и «Архикоин». Рисует себя сама через <c>_Draw</c>, без сцен, ассетов и
-/// внешних шрифтов (<see cref="ThemeDB.FallbackFont"/>), и не подключена к хабу/меню.
+/// внешних шрифтов (<see cref="ThemeDB.FallbackFont"/>); в игре её открывает обменный
+/// терминал хаба станции (тонкая интеграция <c>StationHubCurrency</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -116,6 +117,8 @@ public partial class CurrencyExchangePanel : Control, IUiHandTarget
     private int _joyXState;
     private int _joyYState;
     private ulong _openedFrame;
+    private string _notice = string.Empty;
+    private bool _noticeError;
 
     /// <summary>Панель закрыта (<c>Esc</c>, <c>B</c>, ПКМ или кнопка закрытия).</summary>
     public event Action? Closed;
@@ -191,11 +194,28 @@ public partial class CurrencyExchangePanel : Control, IUiHandTarget
     /// <summary>Перерисовывает панель после изменения моделей хостом.</summary>
     public void Refresh() => QueueRedraw();
 
+    /// <summary>
+    /// Показывает строку результата операции (успех/отказ) под содержимым вкладки.
+    /// </summary>
+    /// <param name="text">Текст строки; пустая строка убирает её.</param>
+    /// <param name="error"><see langword="true"/> — отказ (красный), <see langword="false"/> — успех (зелёный).</param>
+    public void SetNotice(string? text, bool error = false)
+    {
+        _notice = string.IsNullOrWhiteSpace(text) ? string.Empty : text!.Trim();
+        _noticeError = error;
+        QueueRedraw();
+    }
+
+    /// <summary>Текущая строка результата операции (пустая, если её нет).</summary>
+    public string Notice => _notice;
+
     /// <summary>Открывает панель и ставит фокус на текущую вкладку.</summary>
     public void Open()
     {
         _isOpen = true;
         _openedFrame = Engine.GetProcessFrames();
+        _notice = string.Empty;
+        _noticeError = false;
         Visible = true;
         ClampAllSelections();
         QueueRedraw();
@@ -371,6 +391,18 @@ public partial class CurrencyExchangePanel : Control, IUiHandTarget
             case ArchicoinTab:
                 DrawArchicoinTab(font, content);
                 break;
+        }
+
+        if (_notice.Length > 0)
+        {
+            DrawString(
+                font,
+                new Vector2(content.Position.X, content.Position.Y + content.Size.Y - 4f),
+                FitShort(_notice, 96),
+                HorizontalAlignment.Left,
+                content.Size.X,
+                SmallFont,
+                _noticeError ? Red : Green);
         }
 
         float footerLineY = panel.Position.Y + panel.Size.Y - FooterFromBottom;

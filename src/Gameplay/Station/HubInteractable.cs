@@ -33,6 +33,12 @@ public enum HubInteractableKind
     ShipyardTerminal,
 
     /// <summary>
+    /// Обменный терминал у стойки буфета (событие <c>InteractableActivated</c>, id <c>currency_terminal</c>):
+    /// открывает валютную биржу хаба станции.
+    /// </summary>
+    CurrencyTerminal,
+
+    /// <summary>
     /// Точка сохранения (событие <c>SavePointActivated</c>): «тихий угол» в храме
     /// (<c>save_altar</c>), терминал сохранения в зале (<c>save_terminal</c>) и койка в кубрике
     /// (<c>save_bunk</c>). Подпись зависит от крестика пилота (см. <c>SaveSitePolicy</c>).

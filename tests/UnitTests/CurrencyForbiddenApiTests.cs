@@ -197,11 +197,15 @@ public sealed class CurrencyForbiddenApiTests
         Assert.DoesNotContain("PackedScene", panel, StringComparison.Ordinal);
         Assert.DoesNotContain("GetNode", panel, StringComparison.Ordinal);
 
-        // Панель автономна и не подключена к хабу/меню/сценам.
+        // Панель не тянет сцены/ассеты сама, а к хабу её подключает только интеграция
+        // StationHubCurrency.cs (обменный терминал). За её пределами панель упоминаться не должна,
+        // иначе она снова расползётся по сценам и меню.
         string sourceRoot = Path.Combine(root, "src");
+        string[] wiringAllowList = { "StationHubCurrency.cs" };
         foreach (string file in Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories))
         {
-            if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(panelPath), StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(panelPath), StringComparison.OrdinalIgnoreCase)
+                || wiringAllowList.Contains(Path.GetFileName(file), StringComparer.Ordinal))
             {
                 continue;
             }
@@ -213,5 +217,18 @@ public sealed class CurrencyForbiddenApiTests
         {
             Assert.DoesNotContain("CurrencyExchangePanel", File.ReadAllText(file), StringComparison.Ordinal);
         }
+
+        // Подключение к хабу: точка «Обменный терминал» в сцене станции и открытие панели интеграцией.
+        string integration = File.ReadAllText(
+            Path.Combine(sourceRoot, "UI", "Gameplay", "Hub", "StationHubCurrency.cs"));
+        Assert.Contains("CurrencyExchangePanel", integration, StringComparison.Ordinal);
+        Assert.Contains("OpenCurrencyExchange", integration, StringComparison.Ordinal);
+        string controller = File.ReadAllText(
+            Path.Combine(sourceRoot, "UI", "Gameplay", "Hub", "StationHubController.cs"));
+        Assert.Contains("SetupCurrencyExchange()", controller, StringComparison.Ordinal);
+        string world = File.ReadAllText(
+            Path.Combine(sourceRoot, "Gameplay", "Station", "StationHubView.World.cs"));
+        Assert.Contains("currency_terminal", world, StringComparison.Ordinal);
+        Assert.Contains("HubInteractableKind.CurrencyTerminal", world, StringComparison.Ordinal);
     }
 }

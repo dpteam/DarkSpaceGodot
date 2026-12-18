@@ -300,6 +300,7 @@ public sealed partial class StationHubController
         _onboarding.Attach(hub, OnboardingCanvasLayer);
 
         SetupHubChat();
+        SetupCurrencyExchange();
 
         Refresh(force: true);
         ApplyLivingStationToHub();
@@ -673,6 +674,7 @@ public sealed partial class StationHubController
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
         _megaMap.Opened -= OnMegaMapOpened;
         _megaMap.Closed -= OnMegaMapClosed;
+        TearDownCurrencyExchange();
         if (_onboarding != null && GodotObject.IsInstanceValid(_onboarding))
         {
             _onboarding.Detach();
@@ -758,6 +760,13 @@ public sealed partial class StationHubController
         if (string.Equals(item.Id, "arcade_terminal", StringComparison.Ordinal))
         {
             OpenArcade();
+            return;
+        }
+
+        if (item.Kind == HubInteractableKind.CurrencyTerminal
+            || string.Equals(item.Id, CurrencyTerminalId, StringComparison.Ordinal))
+        {
+            OpenCurrencyExchange();
             return;
         }
 
