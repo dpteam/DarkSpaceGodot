@@ -26,7 +26,7 @@ public partial class SystemFlightView
     private HyperjumpOverlay _hyperjumpOverlay = null!;
     private readonly HyperjumpTimeline _hyperjumpTimeline = new();
     private PendingHyperjump? _pendingHyperjump;
-    private CreativeTravelOutcome _hyperjumpOutcome = CreativeTravelOutcome.ContractOnly;
+    private CreativeTravelOutcome _hyperjumpOutcome = CreativeTravelOutcome.Local;
     private string _hyperjumpResultMessage = string.Empty;
     private string _hyperjumpTargetName = string.Empty;
 
@@ -124,7 +124,7 @@ public partial class SystemFlightView
             lowSpec: PlatformProfile.LowSpec);
 
         _pendingHyperjump = new PendingHyperjump(intent, plan, latest, local, targetGalaxy, targetSystem);
-        _hyperjumpOutcome = CreativeTravelOutcome.ContractOnly;
+        _hyperjumpOutcome = CreativeTravelOutcome.Local;
         _hyperjumpResultMessage = string.Empty;
         _hyperjumpTargetName = intent.Target.Name;
         _hyperjumpTimeline.Start(duration, HandleHyperjumpArrival);

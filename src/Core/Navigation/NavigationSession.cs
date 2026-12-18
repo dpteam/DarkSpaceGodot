@@ -404,7 +404,16 @@ public sealed partial class NavigationSession
         bool canAutoPilot = active && !destroyed && local && !(reading?.DockedStation ?? false);
         bool creative = Intent.Plan.IsCreative;
         bool instant = Intent.Plan.IsInstant;
-        string hint = BuildHint(active, destroyed, local, needsTurn, reading, creative, instant, step);
+        string hint = BuildHint(
+            active,
+            destroyed,
+            local,
+            needsTurn,
+            reading,
+            creative,
+            instant,
+            Intent.Plan.IsReposition,
+            step);
         string contract = creative
             ? (Intent.Plan.SandboxCommand.Length > 0 ? CreativeTravel.SandboxCommandName + ": " + Intent.Plan.SandboxCommand : CreativeTravel.SandboxCommandName)
             : string.Empty;
@@ -444,6 +453,7 @@ public sealed partial class NavigationSession
         NavigationReading? reading,
         bool creative,
         bool instant,
+        bool reposition,
         TravelStep? step)
     {
         if (destroyed)
@@ -454,6 +464,11 @@ public sealed partial class NavigationSession
         if (!active)
         {
             return string.Empty;
+        }
+
+        if (creative && reposition)
+        {
+            return "КРЕАТИВ: ПЕРЕСТАНОВКА В СИСТЕМЕ · ТОЧКА ПРИБЫТИЯ";
         }
 
         if (creative && instant && local)

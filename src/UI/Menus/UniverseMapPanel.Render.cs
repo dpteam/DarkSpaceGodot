@@ -1223,7 +1223,10 @@ public partial class UniverseMapPanel
 
         if (_creativeMode && y <= bottom)
         {
-            DrawString(font, new Vector2(x, y), FitText(font, "КРЕАТИВ: бесплатно и мгновенно", InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
+            string creativeLine = plan.IsReposition
+                ? "КРЕАТИВ: вы уже здесь — свободная перестановка"
+                : "КРЕАТИВ: бесплатно и мгновенно";
+            DrawString(font, new Vector2(x, y), FitText(font, creativeLine, InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
             y += LineStep;
         }
 
@@ -1232,25 +1235,30 @@ public partial class UniverseMapPanel
 
     private void DrawFlightButtons(Font font)
     {
+        TravelPlan? plan = EnsureFlightPlan(_creativeMode);
+        bool enabled = NavigationActionRules.CanTravel(_flightTarget, plan);
+        Color labelColor = enabled ? ReachableColor : TextDisabledColor;
         Rect2 fly = FlyButtonRect();
-        DrawRect(fly, new Color(0.02f, 0.11f, 0.08f, 0.96f));
-        DrawRect(fly, ReachableColor, false, 1.2f);
+        DrawRect(fly, enabled ? new Color(0.02f, 0.11f, 0.08f, 0.96f) : new Color(0.03f, 0.04f, 0.05f, 0.9f));
+        DrawRect(fly, labelColor, false, 1.2f);
         DrawString(
             font,
             new Vector2(fly.Position.X + 4f, fly.Position.Y + 14f),
-            FitText(font, "ЛЕТЕТЬ СЮДА  [Enter/X]", fly.Size.X - 8f, BodyFontSize),
+            FitText(font, NavigationActionRules.ActionLabel(plan), fly.Size.X - 8f, BodyFontSize),
             HorizontalAlignment.Center,
             fly.Size.X - 8f,
             BodyFontSize,
-            ReachableColor);
+            labelColor);
         if (!_creativeMode)
         {
             return;
         }
 
+        bool creativeEnabled = NavigationActionRules.CanTravelCreative(_flightTarget, plan, _creativeMode);
+        Color creativeColor = creativeEnabled ? Yellow : TextDisabledColor;
         Rect2 creative = CreativeButtonRect;
-        DrawRect(creative, new Color(0.12f, 0.09f, 0.02f, 0.96f));
-        DrawRect(creative, Yellow, false, 1.2f);
+        DrawRect(creative, creativeEnabled ? new Color(0.12f, 0.09f, 0.02f, 0.96f) : new Color(0.03f, 0.04f, 0.05f, 0.9f));
+        DrawRect(creative, creativeColor, false, 1.2f);
         DrawString(
             font,
             new Vector2(creative.Position.X + 4f, creative.Position.Y + 14f),
@@ -1258,7 +1266,7 @@ public partial class UniverseMapPanel
             HorizontalAlignment.Center,
             creative.Size.X - 8f,
             BodyFontSize,
-            Yellow);
+            creativeColor);
     }
 
     private MapUxCardInput BuildCardInput(UniverseNode selected, MapUxRouteResult? route)

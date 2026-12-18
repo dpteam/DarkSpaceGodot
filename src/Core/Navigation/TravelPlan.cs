@@ -174,6 +174,13 @@ public sealed record TravelPlan
     /// <summary>Мгновенный переход (креатив/песочница).</summary>
     public bool IsInstant { get; init; }
 
+    /// <summary>
+    /// Креативная перестановка внутри текущей системы: цель уже здесь (система/узел/координаты),
+    /// поэтому вместо отказа «цель совпадает с текущим положением» корабль бесплатно ставится
+    /// в точку прибытия той же системы. Смена системы при этом не выполняется.
+    /// </summary>
+    public bool IsReposition { get; init; }
+
     /// <summary>Стабильный ключ якоря бесшовного мира для цели.</summary>
     public string AnchorKey { get; init; } = string.Empty;
 

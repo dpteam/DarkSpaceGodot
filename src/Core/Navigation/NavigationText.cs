@@ -104,6 +104,11 @@ public static class NavigationText
                 ? " · прибытие " + plan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)
                     + ":" + plan.ArrivalSystemIndex.ToString(CultureInfo.InvariantCulture)
                 : string.Empty;
+            if (plan.IsReposition)
+            {
+                return "КРЕАТИВ: вы уже здесь · перестановка к точке прибытия" + arrival;
+            }
+
             return "КРЕАТИВ: бесплатно и мгновенно · " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture)
                 + " шаг. · " + (plan.IsInstant ? "мгновенный переход" : "свободный маршрут") + arrival;
         }

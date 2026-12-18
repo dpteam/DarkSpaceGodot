@@ -21,21 +21,26 @@ namespace DarkSpace.Gameplay.Ship;
 // бесшовный rig/якоря, освещение, диковинки и журнал посещённых мест. HUD/UI переживают переход.
 // Куда прибывать, решает CreativeTransitionPlanner (ядро): точная система для звёзд/чёрных дыр,
 // порт-система для галактик/скоплений и Аттракторов, ближайшая система для координат.
+// Цель в текущей системе — не отказ: креатив переставляет корабль к точке прибытия той же системы
+// (TravelPlan.IsReposition) или выбирает конкретное тело, оставаясь в той же бесшовной сцене.
 public partial class SystemFlightView
 {
     private const string SystemTravelLogCategory = "SystemTravel";
 
     private enum CreativeTravelOutcome
     {
-        ContractOnly = 0,
-        Switched = 1,
-        Denied = 2,
+        Local = 0,
+        Repositioned = 1,
+        Switched = 2,
+        Denied = 3,
     }
 
     /// <summary>
-    /// Выполняет креативный план: локальную цель оставляет обычному выбору/автопилоту,
-    /// межсистемную цель (система, чёрная дыра, галактика, Аттрактор, координаты) в креативе
-    /// переводит на месте (локальный сервер или хост) в систему прибытия плана.
+    /// Выполняет креативный план по-настоящему, без путей «только сообщение»: локальную цель
+    /// (планета/тело/станция/Аттрактор в текущей системе) оставляет обычному выбору цели,
+    /// перестановку (система/узел/координаты в текущей системе) и межсистемный переход
+    /// (система, чёрная дыра, галактика, Аттрактор, координаты) выполняет на месте через
+    /// авторитетную симуляцию и пересборку мира в той же сцене.
     /// </summary>
     private CreativeTravelOutcome ExecuteCreativeTravel(
         NavigationIntent intent,
@@ -49,27 +54,34 @@ public partial class SystemFlightView
             ? CreativeTravel.SandboxCommandName + ": " + plan.SandboxCommand
             : CreativeTravel.SandboxCommandName;
         bool hasTargetSystem = TryResolveArrivalSystem(plan, target, out int targetGalaxy, out int targetSystem);
-
-        if (!hasTargetSystem || (targetGalaxy == _galaxyIndex && targetSystem == _systemIndex))
+        if (!hasTargetSystem)
         {
-            message = "КРЕАТИВ: КУРС «" + target.Name + "» · " + contract + " · якорь " + plan.AnchorKey;
-            if (plan.HasArrivalSystem)
-            {
-                message += " · " + ArrivalText(plan);
-            }
-
-            if (local.IsLocal && local.HasConcreteTarget)
-            {
-                message += " · ЦЕЛЬ ВЫБРАНА" + (intent.AutoPilot ? " · АВТОПИЛОТ" : string.Empty);
-            }
-
-            return CreativeTravelOutcome.ContractOnly;
+            message = "КРЕАТИВ: «" + target.Name + "» · " + LocalSelectionText(local, intent)
+                + " · точки прибытия нет: выберите систему или координаты на карте";
+            return CreativeTravelOutcome.Local;
         }
 
+        bool sameSystem = targetGalaxy == _galaxyIndex && targetSystem == _systemIndex;
+        if (sameSystem && !plan.IsReposition)
+        {
+            // Цель уже здесь и у неё есть конкретный объект (тело/станция) либо это Аттрактор,
+            // чья порт-система совпала с текущей: перехода нет, но и отказа тоже нет.
+            string what = target.Kind is NavigationTargetKind.Attractor or NavigationTargetKind.NegativeIndex
+                ? " · АТТРАКТОР В ЭТОЙ СИСТЕМЕ: ЛЕТИТЕ К ЯКОРЮ · " + plan.AnchorKey
+                : " · " + LocalSelectionText(local, intent);
+            message = "КРЕАТИВ: ЦЕЛЬ «" + target.Name + "» В ТЕКУЩЕЙ СИСТЕМЕ «" + _model.System.Name + "»" + what;
+            return CreativeTravelOutcome.Local;
+        }
+
+        bool reposition = sameSystem && plan.IsReposition;
         if (_netMode == NetSessionMode.Client)
         {
-            message = "КРЕАТИВ: ПЕРЕХОД К «" + target.Name + "» НЕДОСТУПЕН КЛИЕНТУ · СМЕНУ СИСТЕМЫ ВЫПОЛНЯЕТ ХОСТ";
-            Log.Warning(SystemTravelLogCategory, $"Клиент запросил креативный переход в {targetGalaxy}:{targetSystem}; отклонено (нужен хост).");
+            message = reposition
+                ? "КРЕАТИВ: ПЕРЕСТАНОВКУ В СИСТЕМЕ ВЫПОЛНЯЕТ ХОСТ · клиент не меняет положение корабля"
+                : "КРЕАТИВ: ПЕРЕХОД К «" + target.Name + "» НЕДОСТУПЕН КЛИЕНТУ · СМЕНУ СИСТЕМЫ ВЫПОЛНЯЕТ ХОСТ";
+            Log.Warning(
+                SystemTravelLogCategory,
+                $"Клиент запросил креативный переход в {targetGalaxy}:{targetSystem}; отклонено (нужен хост).");
             return CreativeTravelOutcome.Denied;
         }
 
@@ -99,7 +111,20 @@ public partial class SystemFlightView
             UpdateVisitedPlaces(fresh, fresh);
         }
 
-        if (target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station)
+        if (reposition)
+        {
+            // Точка прибытия перестановки — станция системы (или первое тело): выбираем её целью,
+            // чтобы игрок видел, куда именно он попал. Автопилот не включаем без явного запроса.
+            NavigationLocalResolution arrival = NavigationContextRules.ResolveLocalTarget(
+                target,
+                BuildCurrentSystemContext(),
+                CurrentSystemNodeId(targetGalaxy, targetSystem));
+            if (arrival.HasConcreteTarget && fresh is not null && !fresh.Destroyed)
+            {
+                ApplyLocalTargetSelection(arrival, fresh, engageAutoPilot: false);
+            }
+        }
+        else if (target.Kind is NavigationTargetKind.Planet or NavigationTargetKind.Body or NavigationTargetKind.Station)
         {
             NavigationLocalResolution arrivalLocal = NavigationContextRules.ResolveLocalTarget(
                 target,
@@ -117,20 +142,31 @@ public partial class SystemFlightView
             _navigationCompletedAtSimTime = fresh?.SimTime ?? 0.0;
         }
 
-        message = "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + target.Name + "» → система «" + _model.System.Name
-            + "» · прибытие галактика " + targetGalaxy.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            + " · система " + targetSystem.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            + " · " + contract + " · якорь " + plan.AnchorKey;
+        message = reposition
+            ? "КРЕАТИВ: ПЕРЕСТАНОВКА В СИСТЕМЕ «" + _model.System.Name + "» · корабль у точки прибытия · цель «"
+                + target.Name + "»"
+            : "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + target.Name + "» → система «" + _model.System.Name
+                + "» · прибытие галактика " + targetGalaxy.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " · система " + targetSystem.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " · якорь " + plan.AnchorKey;
         Log.Info(
             SystemTravelLogCategory,
-            $"Креативный переход на месте ({plan.TransitionKind}): «{target.Name}» → галактика {targetGalaxy}, система {targetSystem} «{_model.System.Name}»; {contract}; якорь {plan.AnchorKey}.");
-        return CreativeTravelOutcome.Switched;
+            (reposition ? "Креативная перестановка на месте" : "Креативный переход на месте")
+            + $" ({plan.TransitionKind}): «{target.Name}» → галактика {targetGalaxy}, система {targetSystem}"
+            + $" «{_model.System.Name}»; {contract}; якорь {plan.AnchorKey}.");
+        return reposition ? CreativeTravelOutcome.Repositioned : CreativeTravelOutcome.Switched;
     }
 
-    private static string ArrivalText(TravelPlan plan)
-        => "прибытие галактика " + plan.ArrivalGalaxyIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            + " · система " + plan.ArrivalSystemIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            + (string.IsNullOrWhiteSpace(plan.ArrivalSystemName) ? string.Empty : " «" + plan.ArrivalSystemName + "»");
+    /// <summary>Текст выбора локальной цели: цель выбрана, автопилот запрошен или цель без объекта.</summary>
+    private static string LocalSelectionText(NavigationLocalResolution local, NavigationIntent intent)
+    {
+        if (!local.IsLocal || !local.HasConcreteTarget)
+        {
+            return "ЦЕЛЬ БЕЗ КОНКРЕТНОГО ОБЪЕКТА: ВЫБЕРИТЕ ТЕЛО ИЛИ СТАНЦИЮ";
+        }
+
+        return intent.AutoPilot ? "ЦЕЛЬ ВЫБРАНА · АВТОПИЛОТ" : "ЦЕЛЬ ВЫБРАНА";
+    }
 
     /// <summary>
     /// Определяет систему прибытия плана: точную из креативного планировщика (система, порт

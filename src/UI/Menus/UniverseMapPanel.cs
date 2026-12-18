@@ -817,7 +817,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (!keyboard && Controls.PressedOnce(InputAction.MissionAbandon))
         {
-            FlyToSelected(false);
+            TryFlySelected(false);
             return false;
         }
 
@@ -833,7 +833,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         if (Controls.PressedOnce(InputAction.UiConfirm))
         {
-            FlyToSelected(false);
+            TryFlySelected(false);
         }
         else if (keyboard && Controls.PressedOnce(InputAction.MapSetTarget))
         {
@@ -1182,7 +1182,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 {
                     _dragging = false;
                     SelectAt(button.Position);
-                    FlyToSelected(false);
+                    TryFlySelected(false);
                     AcceptEvent();
                     return;
                 }
@@ -1242,13 +1242,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         {
             if (HasFlightTarget() && CreativeButtonRect.HasPoint(position) && _creativeMode)
             {
-                FlyToSelected(true);
+                TryFlySelected(true);
                 return;
             }
 
-            if (HasFlightTarget() && FlyButtonRect().HasPoint(position))
+            if (FlyButtonRect().HasPoint(position))
             {
-                FlyToSelected(false);
+                TryFlySelected(false);
                 return;
             }
 
@@ -2411,6 +2411,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         string waypointKey = string.Join(",", _waypoints);
         string key = target.StableKey() + "|" + target.Name + "|" + ((int)_tech).ToString(CultureInfo.InvariantCulture)
             + "|" + fuelKey + "|" + waypointKey + "|" + (creative ? "c" : "n")
+            + "|" + _homeGalaxyIndex.ToString(CultureInfo.InvariantCulture)
+            + ":" + _homeSystemIndex.ToString(CultureInfo.InvariantCulture)
             + "|" + AttractorIndexKey(target);
         if (_flightPlan is not null && string.Equals(key, _flightPlanKey, StringComparison.Ordinal))
         {
@@ -2435,6 +2437,26 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _ => "креатив",
     };
 
+    /// <summary>
+    /// Проверяет доступность действия полёта по правилам ядра (кнопка карты, Enter, геймпад):
+    /// в креативе цель в текущей системе не блокирует действие, а вне креатива — блокирует.
+    /// </summary>
+    private void TryFlySelected(bool creative)
+    {
+        TravelPlan? plan = EnsureFlightPlan(creative || _creativeMode);
+        if (NavigationActionRules.CanTravel(_flightTarget, plan))
+        {
+            FlyToSelected(creative);
+            return;
+        }
+
+        string text = plan is null
+            ? "ЦЕЛЬ НЕ ВЫБРАНА: выберите узел карты или Аттрактор"
+            : "ДЕЙСТВИЕ НЕДОСТУПНО: " + plan.Message
+                + (plan.DenialHint.Length > 0 ? " · " + plan.DenialHint : string.Empty);
+        ShowStatus(text, ErrorColor);
+    }
+
     private void FlyToSelected(bool creative)
     {
         if (_map is null)
@@ -2458,7 +2480,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _flightTarget = target;
         _flightPlan = plan;
         _flightPlanKey = string.Empty;
-        if (!plan.IsFeasible)
+        if (!NavigationActionRules.CanTravel(target, plan))
         {
             string hint = plan.DenialHint.Length > 0 ? " · " + plan.DenialHint : string.Empty;
             ShowStatus("ЦЕЛЬ НЕДОСТУПНА: " + plan.Message + hint, ErrorColor);
@@ -2468,7 +2490,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         NavigationIntent intent = NavigationIntent.FromOrder(order, plan, "map");
         _preparedTargetId = target.NodeId ?? target.Id;
-        string prefix = plan.IsCreative ? "КРЕАТИВ: КУРС" : "КУРС ПРОЛОЖЕН";
+        string prefix = plan.IsReposition ? "КРЕАТИВ: ПЕРЕСТАНОВКА" : plan.IsCreative ? "КРЕАТИВ: КУРС" : "КУРС ПРОЛОЖЕН";
         string suffix = plan.IsCreative && plan.SandboxCommand.Length > 0 ? " · " + plan.SandboxCommand : string.Empty;
         string arrival = plan.IsCreative && plan.HasArrivalSystem
             ? " · прибытие: " + plan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)

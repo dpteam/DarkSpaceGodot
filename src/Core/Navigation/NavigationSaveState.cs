@@ -163,6 +163,9 @@ public sealed class NavigationSavePlan
     /// <summary>Мгновенный переход.</summary>
     public bool IsInstant { get; set; }
 
+    /// <summary>Креативная перестановка внутри текущей системы.</summary>
+    public bool IsReposition { get; set; }
+
     /// <summary>Якорь цели.</summary>
     public string AnchorKey { get; set; } = string.Empty;
 
@@ -608,6 +611,7 @@ public sealed partial class NavigationSession
                 RequiredTech = plan.RequiredTech,
                 IsCreative = plan.IsCreative,
                 IsInstant = plan.IsInstant,
+                IsReposition = plan.IsReposition,
                 AnchorKey = plan.AnchorKey,
                 SandboxCommand = plan.SandboxCommand,
                 TransitionKind = plan.TransitionKind,
@@ -668,6 +672,7 @@ public sealed partial class NavigationSession
             RequiredTech = p.RequiredTech,
             IsCreative = p.IsCreative,
             IsInstant = p.IsInstant,
+            IsReposition = p.IsReposition,
             AnchorKey = p.AnchorKey,
             SandboxCommand = p.SandboxCommand,
             TransitionKind = p.TransitionKind,
