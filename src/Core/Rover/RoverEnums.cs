@@ -103,4 +103,16 @@ public enum RoverErrorCode
 
     /// <summary>Корпус разрушен: действие недоступно до ремонта.</summary>
     Wrecked,
+
+    /// <summary>Ровер ещё не выгружен на поверхность планеты.</summary>
+    NotDeployed,
+
+    /// <summary>Ровер уже выгружен на поверхность.</summary>
+    AlreadyDeployed,
+
+    /// <summary>Операция относится к другой планете, чем та, где находится ровер.</summary>
+    WrongPlanet,
+
+    /// <summary>Ровер не в зоне возврата к кораблю (нужно подъехать к площадке).</summary>
+    NotAtShip,
 }
