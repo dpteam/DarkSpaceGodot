@@ -50,6 +50,12 @@ public sealed record SaveSlotMetadata(
     bool Corrupted,
     string? Error)
 {
+    /// <summary>
+    /// Верхняя граница правдоподобного игрового времени, с (100 000 часов). Всё, что больше,
+    /// считается битыми метаданными: <see cref="TimeSpan.FromSeconds"/> иначе переполняется.
+    /// </summary>
+    public const double MaxPlayTimeSeconds = 360_000_000.0;
+
     /// <summary>Короткое имя слота («СЛОТ 2», «АВТО 4», «БЫСТРЫЙ (F5)»).</summary>
     public string DisplayName => Slot.DisplayName;
 
@@ -111,7 +117,7 @@ public sealed record SaveSlotMetadata(
         return new SaveSlotMetadata(
             slot,
             meta.SavedAtUtc,
-            Math.Max(0.0, meta.PlayTimeSeconds),
+            NormalizePlayTime(meta.PlayTimeSeconds),
             meta.GalaxyIndex,
             meta.SystemIndex,
             meta.SystemName ?? string.Empty,
@@ -134,12 +140,21 @@ public sealed record SaveSlotMetadata(
     }
 
     /// <summary>Игровое время в формате «чч:мм:сс».</summary>
+    /// <remarks>
+    /// Значение санитизируется повторно: метаданные могут прийти и не из <see cref="From"/>
+    /// (например, из теста или старого кода), а NaN/∞/огромное время роняет
+    /// <see cref="TimeSpan.FromSeconds"/> прямо во время отрисовки панели слотов.
+    /// </remarks>
     public string PlayTimeLabel()
     {
-        TimeSpan span = TimeSpan.FromSeconds(Math.Max(0.0, PlayTimeSeconds));
+        TimeSpan span = TimeSpan.FromSeconds(NormalizePlayTime(PlayTimeSeconds));
         int hours = (int)span.TotalHours;
         return string.Create(CultureInfo.InvariantCulture, $"{hours:00}:{span.Minutes:00}:{span.Seconds:00}");
     }
+
+    /// <summary>Приводит игровое время к правдоподобному неотрицательному значению.</summary>
+    private static double NormalizePlayTime(double seconds)
+        => double.IsFinite(seconds) ? Math.Clamp(seconds, 0.0, MaxPlayTimeSeconds) : 0.0;
 
     /// <summary>Короткий отпечаток снимка (8 символов) или пустая строка.</summary>
     public string ShortDigest => SnapshotDigest.Length <= 8 ? SnapshotDigest : SnapshotDigest[..8];

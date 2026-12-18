@@ -86,6 +86,12 @@ public sealed class SaveBackupManager
     /// Возвращает список бэкапов, отсортированный от самого нового к самому старому.
     /// </summary>
     /// <param name="backupDirectory">Каталог с бэкапами.</param>
+    /// <remarks>
+    /// Порядок: метка времени из имени, затем время записи файла, затем номер дубля. Имя файла
+    /// само по себе не задаёт возраст: после ротации освободившееся базовое имя используется снова,
+    /// поэтому файл без суффикса может быть новее файла <c>-1</c>. Иначе <see cref="Rotate"/>
+    /// удалял бы самый свежий бэкап, а восстановление брало бы более старый.
+    /// </remarks>
     public IReadOnlyList<string> ListBackups(string backupDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(backupDirectory);
@@ -97,7 +103,11 @@ public sealed class SaveBackupManager
 
         return Directory
             .EnumerateFiles(backupDirectory, $"{BackupPrefix}*{BackupExtension}")
-            .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal)
+            .Select(path => (Path: path, Key: ParseBackupName(Path.GetFileName(path)), Written: LastWriteUtc(path)))
+            .OrderByDescending(entry => entry.Key.Stamp, StringComparer.Ordinal)
+            .ThenByDescending(entry => entry.Written)
+            .ThenByDescending(entry => entry.Key.Suffix)
+            .Select(entry => entry.Path)
             .ToList();
     }
 
@@ -130,5 +140,50 @@ public sealed class SaveBackupManager
         }
 
         return removed;
+    }
+
+    /// <summary>
+    /// Разбирает имя бэкапа на метку времени и номер дубля. Имена, не совпавшие с шаблоном,
+    /// всё равно остаются в списке: метка берётся как есть, номер дубля — 0.
+    /// </summary>
+    private static (string Stamp, int Suffix) ParseBackupName(string fileName)
+    {
+        if (!fileName.StartsWith(BackupPrefix, StringComparison.OrdinalIgnoreCase)
+            || !fileName.EndsWith(BackupExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            return (fileName, 0);
+        }
+
+        string body = fileName[BackupPrefix.Length..^BackupExtension.Length];
+        int dash = body.LastIndexOf('-');
+        if (dash <= 0)
+        {
+            return (body, 0);
+        }
+
+        string suffixText = body[(dash + 1)..];
+        if (!int.TryParse(suffixText, NumberStyles.None, CultureInfo.InvariantCulture, out int suffix))
+        {
+            return (body, 0);
+        }
+
+        return (body[..dash], suffix);
+    }
+
+    /// <summary>Время записи файла (UTC); при ошибке — минимум, чтобы файл ушёл в конец списка.</summary>
+    private static DateTime LastWriteUtc(string path)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(path);
+        }
+        catch (IOException)
+        {
+            return DateTime.MinValue;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
+        }
     }
 }

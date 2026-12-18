@@ -275,7 +275,7 @@ public static class DisplaySettingsMigration
 
                 if (element.TryGetDouble(out double number) && double.IsFinite(number))
                 {
-                    value = (int)Math.Round(number, MidpointRounding.AwayFromZero);
+                    value = ToInt32Saturating(number);
                     return true;
                 }
 
@@ -291,7 +291,7 @@ public static class DisplaySettingsMigration
                 if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
                     && double.IsFinite(parsed))
                 {
-                    value = (int)Math.Round(parsed, MidpointRounding.AwayFromZero);
+                    value = ToInt32Saturating(parsed);
                     return true;
                 }
 
@@ -300,6 +300,27 @@ public static class DisplaySettingsMigration
 
         value = 0;
         return false;
+    }
+
+    /// <summary>
+    /// Округляет число до <see cref="int"/> с насыщением. Приведение не влезающего в int
+    /// <see cref="double"/> в C# даёт «мусор» (обычно <see cref="int.MinValue"/>), из-за чего
+    /// огромный <c>windowWidth</c> зажимался бы в минимум окна вместо максимума.
+    /// </summary>
+    private static int ToInt32Saturating(double number)
+    {
+        double rounded = Math.Round(number, MidpointRounding.AwayFromZero);
+        if (rounded >= int.MaxValue)
+        {
+            return int.MaxValue;
+        }
+
+        if (rounded <= int.MinValue)
+        {
+            return int.MinValue;
+        }
+
+        return (int)rounded;
     }
 
     private static bool TryReadBool(JsonElement element, out bool value)
