@@ -428,6 +428,7 @@ public partial class StationHubView : Node3D
     {
         EnsureBuilt();
 
+        DismissPhotoSession();
         _worldSeed = worldSeed;
         _stationName = NormalizeStationName(stationName);
         _planetType = planetType;
@@ -636,6 +637,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        DismissPhotoSession();
         Action? callback = _onCancel;
         IsPlaying = false;
         _phase = HubPhase.Idle;
@@ -678,6 +680,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        DismissPhotoSession();
         _phase = HubPhase.Launch;
         _launchTime = 0.0f;
         _jumpQueued = false;
@@ -933,6 +936,15 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        // F10 — фоторежим станции: камера облетает колобка, кадр уходит в общий альбом.
+        if (Controls.PressedOnce(InputAction.PhotoMode))
+        {
+            if (TryOpenPhotoSession())
+            {
+                return;
+            }
+        }
+
         if (Controls.PressedOnce(InputAction.UiInteract))
         {
             if (_currentInteractable != null)
@@ -1049,6 +1061,12 @@ public partial class StationHubView : Node3D
 
         if (_phase == HubPhase.Roam)
         {
+            // Фоторежим станции: кадр/камера заморожены, ввод и отрисовку ведёт слой фоторежима.
+            if (PhotoSessionOpen)
+            {
+                return;
+            }
+
             UpdateEmoteWheelInput(dt);
             if (_guideOpen)
             {
@@ -1254,6 +1272,7 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        DismissPhotoSession();
         IsPlaying = false;
         _phase = HubPhase.Done;
         _elapsed = 0.0f;

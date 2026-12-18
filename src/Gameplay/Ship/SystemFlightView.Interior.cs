@@ -41,6 +41,17 @@ public partial class SystemFlightView
     /// <inheritdoc />
     public override void _ExitTree()
     {
+        // Фотосессия вне полёта снимает свой контекст ввода, иначе он остался бы в стеке Controls.
+        CloseOutsidePhoto(playSound: false);
+        if (_outsidePhotoOpen)
+        {
+            _outsidePhotoOpen = false;
+            if (Controls.In(InputContext.PhotoMode))
+            {
+                Controls.Pop(InputContext.PhotoMode);
+            }
+        }
+
         // Интерьер снимается с дерева на время полёта; при выходе из сцены освобождаем его вручную,
         // иначе StaticBody3D/меши/Environment остались бы висеть в памяти до выхода из игры.
         if (_interiorView != null && GodotObject.IsInstanceValid(_interiorView) && _interiorView.GetParent() == null)
@@ -341,6 +352,7 @@ public partial class SystemFlightView
             return;
         }
 
+        CloseOutsidePhoto(playSound: false);
         CloseShipInteriorPanel(playSound: false);
         CloseShipInteriorPause(playSound: false);
         _interiorOpen = false;
@@ -428,6 +440,28 @@ public partial class SystemFlightView
         // В сети симуляция обязана продолжаться (хост тикает, клиент принимает снимки).
         if (_interiorModel.PauseOpen && _netMode == NetSessionMode.Off)
         {
+            return;
+        }
+
+        if (_outsidePhotoOpen)
+        {
+            // Фоторежим интерьера: ввод и HUD принадлежат слою фотосессии. В одиночке мир уже
+            // заморожен вызывающим кодом; в сети продолжаем тикать смену и фон, но без управления.
+            if (_netMode == NetSessionMode.Off)
+            {
+                return;
+            }
+
+            StepShipInteriorSimulation(delta);
+            SimulationSnapshot? photoLatest = LatestSnapshot ?? _currSnapshot;
+            if (photoLatest is not null)
+            {
+                ShipInteriorView photoView = EnsureShipInteriorView();
+                photoView.UpdateSpaceContext(BuildShipInteriorBackdrop(photoLatest));
+                photoView.UpdateDockState(photoLatest.DockedStation);
+                UpdateFlightAudio(photoLatest, delta);
+            }
+
             return;
         }
 
@@ -758,6 +792,12 @@ public partial class SystemFlightView
 
         if (!_interiorOpen)
         {
+            return;
+        }
+
+        if (_outsidePhotoOpen)
+        {
+            // Фоторежим интерьера сам обрабатывает ввод слоя (обзор/зум/фильтр/скриншот).
             return;
         }
 

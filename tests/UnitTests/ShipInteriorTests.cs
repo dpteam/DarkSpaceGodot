@@ -346,7 +346,9 @@ public sealed class ShipInteriorTests
         Assert.True(ContextResolver.IsActionAllowed(InputContext.ShipInterior, InputAction.UiPause));
         Assert.False(ContextResolver.IsActionAllowed(InputContext.ShipInterior, InputAction.FlightSupercruise));
         Assert.False(ContextResolver.IsActionAllowed(InputContext.ShipInterior, InputAction.FlightCascade));
-        Assert.False(ContextResolver.IsActionAllowed(InputContext.ShipInterior, InputAction.PhotoMode));
+        // Фоторежим доступен и вне полёта (станция/поверхность/интерьер): тот же F10 и общий альбом.
+        Assert.True(ContextResolver.IsActionAllowed(InputContext.ShipInterior, InputAction.PhotoMode));
+        Assert.True(ContextResolver.IsActionAllowed(InputContext.StationRoam, InputAction.PhotoMode));
         Assert.Equal(PointerMode.Captured, InputContext.ShipInterior.PointerModeFor());
         Assert.False(InputContext.ShipInterior.IsModal());
 

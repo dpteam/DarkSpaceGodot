@@ -21,6 +21,9 @@ public partial class ShipInteriorView
     /// <summary>Выбран ли вид от первого лица (режим, а не доля перехода).</summary>
     public bool IsFirstPerson => _cameraRig?.IsFirstPerson ?? false;
 
+    /// <summary>Камера интерьера (та же, что в прогулке): фоторежим ставит её без смены сцены.</summary>
+    public Camera3D Camera => _camera;
+
     /// <summary>
     /// Переключает вид от первого/третьего лица: плавный переход камеры, модель игрока скрывается
     /// в первом лице. Коллизии, двери, взаимодействия и пауза продолжают работать как раньше.

@@ -40,7 +40,8 @@ public partial class PhotoModeOverlay : Control
 
     private readonly PhotoModeModel _model = new();
     private readonly PhotoStyleState _style = new();
-    private readonly PhotoGalleryModel _album = new();
+    // Общий на сессию альбом: кадры полёта, станции, поверхности и интерьера видны в одной галерее.
+    private readonly PhotoGalleryModel _album = PhotoAlbumSession.Shared;
     private bool _open;
     private bool _captureHidden;
     private float _openAnim;
