@@ -10,10 +10,29 @@ namespace DarkSpace.Core.Generation;
 /// </summary>
 /// <remarks>
 /// Генерация детерминирована по паре (systemSeed, planetIndex). Описание планеты включает
-/// элементы чёрного юмора (см. <see cref="DescriptionGenerator"/>).
+/// элементы чёрного юмора (см. <see cref="DescriptionGenerator"/>). В стартовом районе
+/// (<see cref="StarterNeighborhood"/>) смертельные биомы смягчаются детерминированно:
+/// так рядом с хабом есть пригодные для высадки миры, а не только лава и радиация.
 /// </remarks>
 public static class PlanetGenerator
 {
+    /// <summary>Шанс смягчить смертельный биом в стартовом районе (70 %), базисные пункты.</summary>
+    public const int StarterBandSoftenChanceBasisPoints = 7000;
+
+    private const string StarterBandSeedTag = "starter-band";
+
+    // Куда смягчаются лава/токсика/радиация/аномалия: пригодные для высадки биомы.
+    private static readonly PlanetType[] StarterBandBiomes =
+    {
+        PlanetType.Rocky,
+        PlanetType.Oceanic,
+        PlanetType.Jungle,
+        PlanetType.Desert,
+        PlanetType.Ice,
+    };
+
+    private static readonly int[] StarterBandBiomeWeights = { 32, 26, 20, 12, 10 };
+
     private static readonly string[] Atmospheres =
     {
         "азота и метана", "углекислого газа", "кислорода и аргона", "серы и аммиака",
@@ -55,6 +74,11 @@ public static class PlanetGenerator
 
         string name = $"{system.Name} {RomanNumeral(planetIndex + 1)}";
         PlanetType type = PickPlanetType(random, system.Star);
+        if (StarterNeighborhood.Contains(system))
+        {
+            type = SoftenForStarterBand(type, seed);
+        }
+
         // V2: гравитация поверхности детерминированно следует из типа (радиус и плотность → μ/R²),
         // а не из случайной величины. В единицах g (1.0 = земная).
         double gravity = Math.Round(ScaleModelV2.PlanetSurfaceGravityG(type), 2);
@@ -138,6 +162,49 @@ public static class PlanetGenerator
             _ => PlanetType.Exotic,
         };
     }
+
+    /// <summary>
+    /// Смягчает смертельный биом в стартовом районе отдельным детерминированным броском.
+    /// </summary>
+    /// <remarks>
+    /// Используется собственный <see cref="DeterministicRandom"/> от тега <c>"starter-band"</c>,
+    /// поэтому основной поток генерации (атмосфера, температура, жизнь) не сдвигается.
+    /// За пределами района метод не вызывается и старые планеты не меняются.
+    /// </remarks>
+    private static PlanetType SoftenForStarterBand(PlanetType type, ulong planetSeed)
+    {
+        if (!IsExtremeHazardBiome(type))
+        {
+            return type;
+        }
+
+        var random = new DeterministicRandom(SeedHelper.Combine(planetSeed, StarterBandSeedTag));
+        if (random.NextInt(10_000) >= StarterBandSoftenChanceBasisPoints)
+        {
+            return type;
+        }
+
+        int total = 0;
+        foreach (int weight in StarterBandBiomeWeights)
+        {
+            total += weight;
+        }
+
+        int roll = random.NextInt(total);
+        for (int i = 0; i < StarterBandBiomes.Length; i++)
+        {
+            roll -= StarterBandBiomeWeights[i];
+            if (roll < 0)
+            {
+                return StarterBandBiomes[i];
+            }
+        }
+
+        return StarterBandBiomes[StarterBandBiomes.Length - 1];
+    }
+
+    private static bool IsExtremeHazardBiome(PlanetType type)
+        => type is PlanetType.Volcanic or PlanetType.Toxic or PlanetType.Radioactive or PlanetType.Exotic;
 
     private static double BaseTemperature(PlanetType type) => type switch
     {

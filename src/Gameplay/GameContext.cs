@@ -45,6 +45,9 @@ public static partial class GameContext
 
     private static BarLedger _hubBar = new();
 
+    private static readonly object StartProfileLock = new();
+    private static StartProfile? _startProfile;
+
     /// <summary>
     /// Состояние редкого компаньона «Фанат Архитектора» в рамках текущей сессии:
     /// переживает переход «хаб станции → полёт → доковый хаб», сбрасывается в
@@ -136,23 +139,18 @@ public static partial class GameContext
     }
 
     /// <summary>
-    /// Находит индекс первой системы галактики 0 со станцией — той же, с которой стартует
-    /// <c>SystemFlightView</c> и хаб «Новой игры». Детерминирован от мирового сида.
+    /// Находит индекс стартовой системы галактики 0 — той же, с которой стартует
+    /// <c>SystemFlightView</c> и хаб «Новой игры». Детерминирован от мирового сида:
+    /// выбор идёт по <see cref="StartingSystemSelector"/> (приоритет — обжитой умеренный мир
+    /// в стартовом районе, см. <see cref="StarterNeighborhood"/>).
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
-    /// <returns>Индекс системы (0, если станций не найдено или произошла ошибка генерации).</returns>
+    /// <returns>Индекс системы (0, если стартовый профиль не удалось построить).</returns>
     public static int FindFirstStationSystemIndex(ulong worldSeed)
     {
         try
         {
-            GalaxyData galaxy = GalaxyGenerator.GenerateGalaxy(worldSeed, 0);
-            for (int s = 0; s < galaxy.StarCount; s++)
-            {
-                if (StarSystemGenerator.GenerateSystem(galaxy, s).HasStation)
-                {
-                    return s;
-                }
-            }
+            return GetStartProfile(worldSeed).SystemIndex;
         }
         catch (Exception ex)
         {
@@ -161,6 +159,31 @@ public static partial class GameContext
 
         return 0;
     }
+
+    /// <summary>
+    /// Возвращает (и кеширует) профиль старта: систему, планету у хаба, биом, развитие и опасность.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <returns>Детерминированный профиль старта.</returns>
+    public static StartProfile GetStartProfile(ulong worldSeed)
+    {
+        lock (StartProfileLock)
+        {
+            if (_startProfile is null || _startProfile.WorldSeed != worldSeed)
+            {
+                _startProfile = StartingSystemSelector.Select(worldSeed);
+            }
+
+            return _startProfile;
+        }
+    }
+
+    /// <summary>
+    /// Короткая сводка старта для HUD (биом, развитие, опасность) или пустая строка,
+    /// если сессия ещё не создана.
+    /// </summary>
+    public static string StartProfileSummary =>
+        Session is null ? string.Empty : GetStartProfile(Session.WorldSeed).Summary;
 
     /// <summary>
     /// Гарантирует, что каталог сохранений задан, даже если сцена запущена напрямую
