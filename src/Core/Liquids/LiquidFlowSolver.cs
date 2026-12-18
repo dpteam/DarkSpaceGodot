@@ -37,6 +37,14 @@ namespace DarkSpace.Core.Liquids;
 /// на тик-два больше (см. TODO: [TECH] в конце класса).
 /// </para>
 /// <para>
+/// Повторная проверка клеток идёт через <see cref="CheckBuffer"/> — порт <c>checkingLiquid</c> из
+/// DarkSpaceXna: изменённая клетка и её соседи встают в кольцевую очередь с кулдауном
+/// (<see cref="LiquidCheckBuffer.DefaultCooldownTicks"/> тиков) и возвращаются в грязный набор
+/// порциями. Поэтому устоявшаяся лужа не пересчитывается каждый тик, а свежая правка мира всё
+/// равно доживает до проверки. Грязный набор при этом остаётся основным списком работы: буфер
+/// только откладывает повтор.
+/// </para>
+/// <para>
 /// Формулы перетоков (адаптация прототипа):
 /// <list type="bullet">
 /// <item><description>вниз: <c>min(Level, свободное место, DownUnits)</c> — в обычную ячейку
@@ -58,6 +66,9 @@ public sealed class LiquidFlowSolver
 {
     /// <summary>Бюджет посещений ячеек на каждую фазу тика по умолчанию (LowSpec-профиль).</summary>
     public const int DefaultCellBudgetPerTick = 4096;
+
+    /// <summary>Бюджет разбора буфера проверки за тик по умолчанию (LowSpec-профиль).</summary>
+    public const int DefaultCheckBudgetPerTick = 64;
 
     /// <summary>Предел кеша предпочтительных направлений (ячеек), чтобы кеш не рос бесконечно.</summary>
     private const int PreferredCacheLimit = 4096;
@@ -83,6 +94,12 @@ public sealed class LiquidFlowSolver
     private readonly ILiquidWorldSink _sink;
     private readonly ulong _seed;
     private readonly Dictionary<int, LiquidSide> _preferred = new();
+
+    /// <summary>Кольцевая очередь повторной проверки клеток (порт <c>checkingLiquid</c>).</summary>
+    private readonly LiquidCheckBuffer _checks;
+
+    /// <summary>Буфер под забранные из очереди координаты: без аллокаций в горячем цикле.</summary>
+    private (int X, int Y, int Z)[] _checkScratch = [];
 
     /// <summary>Пакет работы: отсортированные индексы ячеек, которые надо обработать.</summary>
     private int[] _batch = [];
@@ -115,6 +132,7 @@ public sealed class LiquidFlowSolver
     private int _evaporated;
     private int _reacted;
     private int _blocks;
+    private int _rechecked;
     private bool _exhausted;
     private LiquidBounds _changed = LiquidBounds.Empty;
 
@@ -124,14 +142,18 @@ public sealed class LiquidFlowSolver
     /// <param name="seed">Сид предпочтительных направлений и бросков (испарение, блоки).</param>
     /// <param name="sink">Приёмник изменений мира; по умолчанию — пустой.</param>
     /// <param name="cellBudgetPerTick">Бюджет посещений ячеек на каждую фазу тика (не меньше 1).</param>
+    /// <param name="checkBudgetPerTick">Бюджет разбора буфера проверки за тик (не меньше 1).</param>
+    /// <param name="checkBufferCapacity">Ёмкость кольцевого буфера проверки (не меньше 1).</param>
     /// <exception cref="ArgumentNullException">Если сетка или каталог равны <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">Если бюджет меньше единицы.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Если бюджет или ёмкость меньше единицы.</exception>
     public LiquidFlowSolver(
         LiquidGrid3D grid,
         LiquidCatalog catalog,
         ulong seed,
         ILiquidWorldSink? sink = null,
-        int cellBudgetPerTick = DefaultCellBudgetPerTick)
+        int cellBudgetPerTick = DefaultCellBudgetPerTick,
+        int checkBudgetPerTick = DefaultCheckBudgetPerTick,
+        int checkBufferCapacity = LiquidCheckBuffer.DefaultCapacity)
     {
         ArgumentNullException.ThrowIfNull(grid);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -143,11 +165,21 @@ public sealed class LiquidFlowSolver
                 "Бюджет должен быть не меньше одной ячейки на фазу.");
         }
 
+        if (checkBudgetPerTick < 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(checkBudgetPerTick),
+                checkBudgetPerTick,
+                "Бюджет проверки должен быть не меньше одной клетки за тик.");
+        }
+
         _grid = grid;
         _catalog = catalog;
         _seed = seed;
         _sink = sink ?? NullLiquidWorldSink.Instance;
         CellBudgetPerTick = cellBudgetPerTick;
+        CheckBudgetPerTick = checkBudgetPerTick;
+        _checks = new LiquidCheckBuffer(grid, checkBufferCapacity);
     }
 
     /// <summary>Сетка, которой владеет солвер.</summary>
@@ -161,6 +193,15 @@ public sealed class LiquidFlowSolver
 
     /// <summary>Бюджет посещений ячеек на каждую фазу тика.</summary>
     public int CellBudgetPerTick { get; }
+
+    /// <summary>Бюджет разбора кольцевого буфера проверки за тик.</summary>
+    public int CheckBudgetPerTick { get; }
+
+    /// <summary>Кольцевая очередь повторной проверки изменённых клеток и их соседей.</summary>
+    public LiquidCheckBuffer CheckBuffer => _checks;
+
+    /// <summary>Сколько клеток ждёт повторной проверки (не путать с <see cref="PendingWork"/>).</summary>
+    public int PendingChecks => _checks.Count;
 
     /// <summary>Номер следующего тика (нумерация с нуля).</summary>
     public long Tick => _tick;
@@ -216,10 +257,15 @@ public sealed class LiquidFlowSolver
         _evaporated = 0;
         _reacted = 0;
         _blocks = 0;
+        _rechecked = 0;
         _exhausted = false;
         _changed = LiquidBounds.Empty;
         _tickCellCount = 0;
         _tickCellSet.Clear();
+
+        // Клетки, чей кулдаун проверки истёк, возвращаются в грязный набор порциями: устоявшаяся
+        // лужа не пересчитывается каждый тик, но и не забывается навсегда.
+        DrainChecks();
 
         if (_batchCount == 0)
         {
@@ -265,7 +311,32 @@ public sealed class LiquidFlowSolver
             _reacted,
             _blocks,
             _exhausted,
-            _changed);
+            _changed,
+            _rechecked);
+    }
+
+    /// <summary>Возвращает в грязный набор готовые клетки из кольцевого буфера проверки.</summary>
+    private void DrainChecks()
+    {
+        if (_checks.IsEmpty)
+        {
+            return;
+        }
+
+        int budget = CheckBudgetPerTick;
+        if (_checkScratch.Length < budget)
+        {
+            _checkScratch = new (int X, int Y, int Z)[budget];
+        }
+
+        int taken = _checks.TakeBatch(_checkScratch.AsSpan(0, budget), _tick, budget);
+        for (int i = 0; i < taken; i++)
+        {
+            (int x, int y, int z) = _checkScratch[i];
+            _grid.MarkDirty(x, y, z);
+        }
+
+        _rechecked += taken;
     }
 
     /// <summary>Собирает новый пакет работы из грязного набора сетки.</summary>
@@ -729,23 +800,34 @@ public sealed class LiquidFlowSolver
         return min < c ? min : c;
     }
 
-    /// <summary>Помечает шесть соседей ячейки грязными, чтобы волна продолжалась следующим тиком.</summary>
+    /// <summary>
+    /// Помечает шесть соседей ячейки грязными, чтобы волна продолжалась следующим тиком,
+    /// и ставит их в кольцевой буфер проверки с кулдауном.
+    /// </summary>
     private void MarkNeighbors(int index)
     {
         _grid.Coordinates(index, out int x, out int y, out int z);
-        _grid.MarkDirty(x + 1, y, z);
-        _grid.MarkDirty(x - 1, y, z);
-        _grid.MarkDirty(x, y + 1, z);
-        _grid.MarkDirty(x, y - 1, z);
-        _grid.MarkDirty(x, y, z + 1);
-        _grid.MarkDirty(x, y, z - 1);
+        MarkNeighbor(x + 1, y, z);
+        MarkNeighbor(x - 1, y, z);
+        MarkNeighbor(x, y + 1, z);
+        MarkNeighbor(x, y - 1, z);
+        MarkNeighbor(x, y, z + 1);
+        MarkNeighbor(x, y, z - 1);
     }
 
-    /// <summary>Расширяет границы изменённого за тик региона.</summary>
+    /// <summary>Помечает одну клетку грязной и ставит в очередь проверки; вне границ — игнор.</summary>
+    private void MarkNeighbor(int x, int y, int z)
+    {
+        _grid.MarkDirty(x, y, z);
+        _checks.Add(x, y, z, _tick);
+    }
+
+    /// <summary>Расширяет границы изменённого за тик региона и ставит саму клетку в очередь проверки.</summary>
     private void NoteChanged(int index)
     {
         _grid.Coordinates(index, out int x, out int y, out int z);
         _changed = _changed.Union(new LiquidBounds(x, y, z, x, y, z));
+        _checks.Add(x, y, z, _tick);
     }
 
     /// <summary>Предпочтительное направление ячейки с небольшим кешем (значение зависит только от индекса).</summary>

@@ -14,6 +14,11 @@ namespace DarkSpace.Core.Liquids;
 /// остаток ячеек остался грязным и будет обработан следующим вызовом. Симуляция при этом
 /// не блокируется и не «догоняет» мир одним кадром.
 /// </para>
+/// <para>
+/// <see cref="CheckedCells"/> — работа повторной проверки: клетки, у которых истёк кулдаун
+/// (<see cref="LiquidCheckBuffer"/>), вернулись в грязный набор. Это не поток и не объём, а
+/// отдельная строка диагностики: устоявшийся регион показывает 0, всплеск после правки мира — 1+.
+/// </para>
 /// </remarks>
 public readonly record struct LiquidFlowStats
 {
@@ -27,6 +32,7 @@ public readonly record struct LiquidFlowStats
     /// <param name="blocksFormed">Сколько твёрдых блоков образовалось.</param>
     /// <param name="budgetExhausted">Бюджет тика исчерпан, работа перенесена на следующий тик.</param>
     /// <param name="changedBounds">Границы изменённых ячеек за тик.</param>
+    /// <param name="checkedCells">Сколько клеток забрано из буфера проверки (кулдаун истёк).</param>
     public LiquidFlowStats(
         long tick,
         int visitedCells,
@@ -36,7 +42,8 @@ public readonly record struct LiquidFlowStats
         int reactedUnits,
         int blocksFormed,
         bool budgetExhausted,
-        LiquidBounds changedBounds)
+        LiquidBounds changedBounds,
+        int checkedCells = 0)
     {
         Tick = tick;
         VisitedCells = visitedCells;
@@ -47,6 +54,7 @@ public readonly record struct LiquidFlowStats
         BlocksFormed = blocksFormed;
         BudgetExhausted = budgetExhausted;
         ChangedBounds = changedBounds;
+        CheckedCells = checkedCells;
     }
 
     /// <summary>Номер завершённого тика (нумерация с нуля).</summary>
@@ -75,6 +83,17 @@ public readonly record struct LiquidFlowStats
 
     /// <summary>Границы изменённых за тик ячеек (<see cref="LiquidBounds.Empty"/>, если изменений нет).</summary>
     public LiquidBounds ChangedBounds { get; }
+
+    /// <summary>
+    /// Сколько клеток забрано из кольцевого буфера проверки за тик: у них истёк кулдаун
+    /// (<see cref="LiquidCheckBuffer.DefaultCooldownTicks"/>), и они вернулись в грязный набор.
+    /// </summary>
+    /// <remarks>
+    /// Ноль — обычное дело: устоявшийся регион проверяется редко, и именно поэтому тик не тратит
+    /// время на пересчёт стабильных клеток. Ненулевое значение видно диагностике/HUD как «работа
+    /// по проверке», а не как поток жидкости.
+    /// </remarks>
+    public int CheckedCells { get; }
 
     /// <summary>За тик что-то изменилось.</summary>
     public bool HasChanges => !ChangedBounds.IsEmpty;
