@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using Godot;
 
@@ -22,6 +23,12 @@ public partial class StationHubView
 
     /// <summary>Отступ вывески и внутренней таблички от плоскости стены (стена 0.30 м делится пополам), метры.</summary>
     private const float MegaDoorSignInset = 0.22f;
+
+    /// <summary>Кегль внутренней вывески отсека (как у остальных табличек мега-хаба).</summary>
+    private const int MegaRoomSignFontSize = 30;
+
+    /// <summary>Размер пикселя вывески отсека, метры (соответствует <c>PixelSize</c> у табличек хаба).</summary>
+    private const float MegaRoomSignPixelSize = 0.0034f;
 
     /// <summary>Идентификатор терминала-справочника отсеков в зале.</summary>
     public const string MegaDirectoryInteractableId = "mega_directory";
@@ -481,8 +488,8 @@ public partial class StationHubView
         {
             Name = "MegaRoomLabel",
             Text = $"{room.Code}\n{room.SignText}\n{room.DeckLine}",
-            FontSize = 30,
-            PixelSize = 0.0034f,
+            FontSize = MegaRoomSignFontSize,
+            PixelSize = MegaRoomSignPixelSize,
             Modulate = room.IsSecret ? ColRed : light.Lerp(ColWhite, 0.35f),
             OutlineSize = 0,
             Shaded = false,
@@ -490,7 +497,12 @@ public partial class StationHubView
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Width = width,
+            // Label3D.Width задаётся в пикселях: метровую ширину таблички переводим через PixelSize,
+            // иначе перенос идёт уже одного символа и вывеска рисуется вертикальным столбиком букв.
+            Width = HubSignMetrics.WrapWidthPixels(
+                width,
+                MegaRoomSignPixelSize,
+                MegaRoomSignFontSize),
             Position = position,
             RotationDegrees = new Vector3(0.0f, yaw, 0.0f),
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,

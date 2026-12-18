@@ -223,10 +223,15 @@ public sealed partial class StationHubController
         _lifeOverlay = new StationLifeOverlay { Name = "HubStationLife" };
         _uiLayer.AddChild(_lifeOverlay);
         _lifeOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _lifeOverlay.SuppressedProvider = IsHubChromeSuppressed;
 
         _info = new StationHubInfoOverlay { Name = "HubInfo" };
         _uiLayer.AddChild(_info);
         _info.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        // Фоновые карточки уступают модалке/паузе/путеводителю и сворачиваются при долгом простое.
+        _info.SuppressedProvider = IsHubChromeSuppressed;
+        _info.ActivityProvider = () => GodotObject.IsInstanceValid(_hub) ? _hub.ActivitySequence : 0L;
 
         _dialogue = new StationDialoguePanel { Name = "HubDialogue" };
         _uiLayer.AddChild(_dialogue);
@@ -980,6 +985,21 @@ TearDownCurrencyExchange();
         => _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen
             || _mediaHost.IsOpen || _drawingBoardPanel.IsOpen;
+
+    /// <summary>
+    /// Должен ли фоновый HUD хаба (карточка станции, плашка «Пока вас не было», чат-плашка,
+    /// трекер заданий) уступить экран модалке. Одна точка истины: панели хаба, пауза, экран
+    /// рангов, путеводитель, колесо эмоций и сцена старта. Хаб сам знает про блокировку ввода,
+    /// путеводитель и старт, поэтому контроллер не дублирует список панелей.
+    /// </summary>
+    /// <returns><see langword="true"/> — фоновые карточки хаба нужно скрыть.</returns>
+    private bool IsHubChromeSuppressed()
+        // Освобождённый хаб (закрытие дока) считаем модалкой: карточки не должны лезть на экран.
+        => !GodotObject.IsInstanceValid(_hub)
+            || _hub.IsInputBlocked
+            || _hub.IsGuideOpen
+            || _hub.EmoteWheelOpen
+            || _hub.IsLaunching;
 
     // ------------------------------------------------------------------ Стенная доска буфета
 

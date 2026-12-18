@@ -410,6 +410,8 @@ private HubCrtScreen _crtMedia = null!;
             DoubleSided = false,
             HorizontalAlignment = alignment,
             VerticalAlignment = VerticalAlignment.Center,
+            // Label3D.Width — в пикселях (для переноса и fill-выравнивания), не в метрах.
+            // Автоперенос здесь выключен, поэтому 0 — «ширина по тексту».
             Width = width,
             Position = position,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,

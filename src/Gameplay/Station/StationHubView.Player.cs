@@ -30,6 +30,9 @@ public partial class StationHubView
     private const float GamepadLookRate = 2.4f;
     private const float CompanionSnapDistance = 7.5f;
 
+    /// <summary>Скорость, выше которой игрок считается идущим (сбрасывает простой карточек хаба), м/с.</summary>
+    private const float ActivityMoveSpeed = 0.35f;
+
     /// <summary>Перепад высоты, после которого спутник мгновенно переносится на ярус игрока, метры.</summary>
     private const float CompanionStairSnapHeight = 1.4f;
 
@@ -413,6 +416,12 @@ public partial class StationHubView
         float targetBlend = Mathf.Clamp(planarSpeed / WalkSpeed, 0.0f, 1.25f);
         _playerMoveBlend = Mathf.Lerp(_playerMoveBlend, targetBlend, 1.0f - Mathf.Exp(-14.0f * dt));
         _walkPhase += planarSpeed * dt * 3.4f;
+        if (planarSpeed > ActivityMoveSpeed)
+        {
+            // Игрок реально идёт/бежит: счётчик действий сбрасывает простой фоновых карточек хаба.
+            _activitySequence++;
+        }
+
         PoseRig(_playerRig, Vector3.Zero, _playerFacingYaw, _elapsed, _walkPhase, _playerMoveBlend, _grounded, _player.Velocity.Y);
         UpdateEmotePlayback(dt, planarSpeed > 0.35f || !_grounded);
         ApplyEmotePose(_playerRig);

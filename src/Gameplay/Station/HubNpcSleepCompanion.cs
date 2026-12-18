@@ -222,7 +222,8 @@ public partial class HubNpcSleepCompanion : Node
             return;
         }
 
-        if (!_hub.IsPlaying || !_hub.IsInsideTree() || _hub.IsInputBlocked || _hub.IsLaunching)
+        if (!_hub.IsPlaying || !_hub.IsInsideTree() || _hub.IsInputBlocked || _hub.IsLaunching
+            || _hub.IsGuideOpen || _hub.EmoteWheelOpen)
         {
             _panel.Present(null);
             NpcSleepSettingsStore.SaveNowIfDirty();

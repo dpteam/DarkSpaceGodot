@@ -144,6 +144,9 @@ public sealed partial class StationHubController
             && GodotObject.IsInstanceValid(_hub)
             && _hub.IsPlaying
             && !_hub.IsInputBlocked
+            && !_hub.IsGuideOpen
+            && !_hub.EmoteWheelOpen
+            && !_hub.IsLaunching
             && !IsQuestOfferOpen;
 
     private bool CanToggleQuestJournal()
