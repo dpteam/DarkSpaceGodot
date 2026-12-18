@@ -255,7 +255,11 @@ public partial class DiagnosticsOverlay : Control, IUiHandTarget
         return code is Key.F3 or Key.F12;
     }
 
-    private void Open()
+    /// <summary>
+    /// Открывает журнал: пауза (если разрешена), пуш <see cref="InputContext.Pause"/>, звук и
+    /// обновление выборки. Повторный вызов при открытом журнале — no-op.
+    /// </summary>
+    public void Open()
     {
         if (_open)
         {
@@ -297,7 +301,11 @@ public partial class DiagnosticsOverlay : Control, IUiHandTarget
         QueueRedraw();
     }
 
-    private void Close()
+    /// <summary>
+    /// Закрывает журнал: снимает паузу и контекст, если их ставил оверлей, пишет запись и звук.
+    /// Повторный вызов при закрытом журнале — no-op.
+    /// </summary>
+    public void Close()
     {
         if (!_open)
         {

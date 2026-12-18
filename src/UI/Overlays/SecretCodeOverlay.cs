@@ -21,10 +21,11 @@ namespace DarkSpace.UI.Overlays;
 /// A/B/X/Y, Start/Back, LB/RB, R3 — сетка букв), мышь (закрыть, экранные кнопки, сетка букв).
 /// </para>
 /// <para>
-/// Технический долг: оверлей автономен и намеренно не подключён к полёту/игре; в бесшовном
-/// мире его нужно вызывать из единого UI-слоя поверх того же мира (без смены сцены) и передавать
-/// контекст одиночной игры. Эффекты возвращаются как <see cref="SecretEffectIntent"/> и не
-/// мутируют мир — применяющий слой появится при интеграции.
+/// Технический долг: оверлей — представление без правил мира; в полёте/хабе его ставит и
+/// настраивает <see cref="SecretCodeBridge"/> (тот же мир, без смены сцены), а эффекты
+/// возвращаются как <see cref="SecretEffectIntent"/>, маршрутизируются
+/// <see cref="SecretEffectRouting"/> и применяются мостом через
+/// <see cref="RedemptionResolved"/>. Сам оверлей мир не мутирует.
 /// </para>
 /// </remarks>
 public partial class SecretCodeOverlay : Control
@@ -79,6 +80,7 @@ public partial class SecretCodeOverlay : Control
     private static readonly Color Scanline = new(1f, 1f, 1f, 0.035f);
 
     private SecretCodeController _controller = new();
+    private SecretCodeTheme _theme = SecretCodeTheme.Default;
     private bool _open;
     private double _gameSeconds;
     private string _toastTitle = string.Empty;
@@ -97,6 +99,28 @@ public partial class SecretCodeOverlay : Control
 
     /// <summary>Активный каталог секретных кодов.</summary>
     public SecretCodeCatalog Catalog => _controller.Catalog;
+
+    /// <summary>
+    /// Событие разрешённой или отклонённой попытки ввода: внешний слой (мост полёта/хаба)
+    /// превращает <see cref="SecretCodeRedemption.Effect"/> в применение эффекта.
+    /// </summary>
+    public event Action<SecretCodeRedemption>? RedemptionResolved;
+
+    /// <summary>Тема акцента оверлея (переключается кодами-эффектами, только представление).</summary>
+    public SecretCodeTheme AccentTheme
+    {
+        get => _theme;
+        set
+        {
+            if (_theme == value)
+            {
+                return;
+            }
+
+            _theme = value;
+            QueueRedraw();
+        }
+    }
 
     /// <summary>Контроллер ввода/состояния/аудита.</summary>
     public SecretCodeController Controller => _controller;
@@ -289,7 +313,7 @@ public partial class SecretCodeOverlay : Control
         DrawRect(new Rect2(Vector2.Zero, size), Backdrop);
         var panel = new Rect2(origin.X, origin.Y, PanelWidth, PanelHeight);
         DrawRect(panel, PanelBg);
-        DrawRect(panel, Border, false, 2f);
+        DrawRect(panel, ThemeAccent, false, 2f);
         DrawRect(panel.Grow(-3f), DimBorder, false, 1f);
         for (float y = 4f; y < PanelHeight; y += 4f)
         {
@@ -311,6 +335,15 @@ public partial class SecretCodeOverlay : Control
         WorldSeed = WorldSeed,
         ActorId = ActorId,
     };
+
+    private Color ThemeAccent
+    {
+        get
+        {
+            (byte red, byte green, byte blue) = SecretCodeThemes.Accent(_theme);
+            return Color.Color8(red, green, blue);
+        }
+    }
 
     private Vector2 PanelOrigin()
     {
@@ -348,6 +381,12 @@ public partial class SecretCodeOverlay : Control
 
         if (code == Key.F9)
         {
+            // Открытие не отбирает клавишу у чата/диалога/паузы; закрытие разрешено всегда.
+            if (!SecretCodeOverlayInput.AllowsToggle(_open, InputBlocked))
+            {
+                return false;
+            }
+
             Toggle();
             return true;
         }
@@ -629,6 +668,7 @@ public partial class SecretCodeOverlay : Control
         }
 
         _toastUntil = _gameSeconds + ToastSeconds;
+        RedemptionResolved?.Invoke(redemption);
     }
 
     private void ToggleGridFocus()
@@ -854,7 +894,7 @@ public partial class SecretCodeOverlay : Control
     private void DrawHeader(Font font, Vector2 origin)
     {
         Vector2 at = origin + new Vector2(16f, 27f);
-        DrawString(font, at, "СЕКРЕТНЫЕ КОДЫ", HorizontalAlignment.Left, -1f, 16, Green);
+        DrawString(font, at, "СЕКРЕТНЫЕ КОДЫ", HorizontalAlignment.Left, -1f, 16, ThemeAccent);
         DrawString(
             font,
             origin + new Vector2(16f, 43f),

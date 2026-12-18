@@ -41,6 +41,17 @@ public static class Achievements
     /// <summary>Номер версии состояния в текущем процессе (увеличивается при каждом изменении).</summary>
     public static int Revision => _revision;
 
+    /// <summary>
+    /// Прогресс достижений заморожен: включён флаг «без достижений/без влияния на прогресс»
+    /// (сработал секретный код с <c>DisablesAchievements</c>). Пока флаг стоит, оценки событий
+    /// возвращают <see cref="RewardsEvaluationResult.Empty"/> и ничего не открывают.
+    /// </summary>
+    /// <remarks>
+    /// Флаг — часть состояния сессии, а не файла достижений: сброс происходит при старте нового
+    /// мира/перезагрузке секретных кодов, чтобы не блокировать прогресс навсегда.
+    /// </remarks>
+    public static bool Suppressed { get; set; }
+
     /// <summary>Последняя игровая секунда, переданная событиями (для UI-прогресса).</summary>
     public static long LastGameSecond => _lastGameSecond;
 
@@ -90,6 +101,12 @@ public static class Achievements
     public static RewardsEvaluationResult Apply(Func<AchievementService, RewardsEvaluationResult> action)
     {
         ArgumentNullException.ThrowIfNull(action);
+        if (Suppressed)
+        {
+            // Чит-код пометил прогресс: события не оцениваем вовсе, чтобы не выдать награды «задним числом».
+            return RewardsEvaluationResult.Empty;
+        }
+
         AchievementFileStore store = Store;
         RewardsEvaluationResult result = action(store.Service);
         store.MarkDirty();

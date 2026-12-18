@@ -439,6 +439,7 @@ public partial class StationHubView : Node3D
         _elapsed = 0.0f;
         _launchTime = 0.0f;
         _phase = HubPhase.Roam;
+        ConfigureSecretCodes(worldSeed);
         _inputBlocked = false;
         ResetEmoteState();
         ClearRemotePlayers();
