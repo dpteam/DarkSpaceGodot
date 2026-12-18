@@ -23,10 +23,16 @@ namespace DarkSpace.UI.Gameplay;
 /// <remarks>
 /// <para>
 /// Панель целиком помещается в зону <see cref="HudLayoutZones.LeftSystems"/> (x = 8..288,
-/// y = 158..246): компактные высоты блоков подобраны так, чтобы не залезать на компас,
+/// y = 130..218): компактные высоты блоков подобраны так, чтобы не залезать на компас,
 /// онбординг, трекер/ленту справа, главный промпт и приборную панель. Все данные берутся из
 /// <see cref="SimulationSnapshot"/> (поля v7 <c>SpeedMode</c>, <c>AutoNav</c>, <c>CascadeDrive</c>)
 /// и <see cref="StarSystemModel"/>; никаких правил игры здесь нет.
+/// </para>
+/// <para>
+/// Минимализм: в обычном полёте постоянно видны только режим/скорость и топливо. Автонавигация,
+/// заряд/транзит/кулдаун «Каскадёра» и предупреждение об автосбросе рисуются только когда
+/// действительно активны, а «Каскадёр готов» — только если прошлый прыжок был отклонён.
+/// Полный список клавиш и расчёты — в путеводителе (H/F1).
 /// </para>
 /// <para>
 /// Ввод не перехватывается (<see cref="Control.MouseFilter"/> = <c>Ignore</c>); видимостью управляет
@@ -208,11 +214,16 @@ public partial class FlightSystemsOverlay : Control
         double fraction = QuickWinUi.FuelFraction(fuel);
         Color fuelColor = QuickWinUi.FuelColor(fuel);
         int percent = (int)Math.Round(fraction * 100.0);
-        int refuelCost = QuickWinUi.RefuelCost(fuel);
-        string refuelText = refuelCost > 0
-            ? Controls.Format("{refuel}: ") + refuelCost.ToString(CultureInfo.InvariantCulture) + " кр."
-            : "бак полон";
-        string fuelLine = $"ТОПЛИВО {QuickWinUi.Number1(fuel)}/{QuickWinUi.Number1(maxFuel)} ед · {percent}% · {refuelText}";
+
+        // В обычном полёте цена заправки — шум: её показывает трекер/станция и путеводитель.
+        string fuelLine = $"ТОПЛИВО {QuickWinUi.Number1(fuel)}/{QuickWinUi.Number1(maxFuel)} ед · {percent}%";
+        if (snapshot.DockedStation)
+        {
+            int refuelCost = QuickWinUi.RefuelCost(fuel);
+            fuelLine += refuelCost > 0
+                ? " · " + Controls.Format("{refuel}: ") + refuelCost.ToString(CultureInfo.InvariantCulture) + " кр."
+                : " · бак полон";
+        }
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 22.0f),
@@ -336,75 +347,42 @@ public partial class FlightSystemsOverlay : Control
             case CascadeDrivePhase.Cooldown:
                 return DrawCascadeCooldown(font, snapshot, cascade, y);
             default:
-                return DrawCascadeIdle(font, snapshot, cascade, y);
+                return DrawCascadeIdle(font, cascade, y);
         }
     }
 
-    /// <summary>«Каскадёр» готов: цена прыжка в массе и % бака или причина последнего отказа.</summary>
-    private float DrawCascadeIdle(Font font, SimulationSnapshot snapshot, CascadeDriveSnapshot cascade, float y)
+    /// <summary>
+    /// «Каскадёр» в покое: показываем только причину прошлого отказа (это предупреждение).
+    /// Готовая панель с ценой прыжка в обычном полёте не нужна — режим виден в строке режима,
+    /// а расчёт цены и клавиши живут в путеводителе (H/F1).
+    /// </summary>
+    private float DrawCascadeIdle(Font font, CascadeDriveSnapshot cascade, float y)
     {
+        string reason = cascade.Reason;
+        bool hasDenialReason = reason.Length > 0
+            && reason is not ("charging" or "arrived" or "jump" or "cancelled" or "target-changed" or "dock-command" or "system-changed" or "run-abandoned");
+        if (!hasDenialReason)
+        {
+            return y;
+        }
+
         const float height = 30.0f;
         DrawPanel(new Rect2(PanelX, y, PanelWidth, height));
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 11.0f),
-            "КАСКАДЁР: ГОТОВ",
+            "КАСКАДЁР · " + QuickWinUi.CascadeReasonText(reason).ToUpperInvariant(),
             HorizontalAlignment.Left,
             -1.0f,
             TitleFont,
-            RunUiFormat.Green);
-        bool hasTarget = snapshot.TargetBodyIndex >= 0 || snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex;
-        string hint = hasTarget ? Controls.Format("{cascade} — прыжок") : Controls.Format("{cascade} — нужна цель ({target_next})");
-        DrawStringRight(font, PanelX + PanelWidth - PadX, y + 11.0f, hint, SmallFont, RunUiFormat.Cyan);
+            RunUiFormat.Yellow);
 
-        string reason = cascade.Reason;
-        bool hasDenialReason = reason.Length > 0
-            && reason is not ("charging" or "arrived" or "jump" or "cancelled" or "target-changed" or "dock-command" or "system-changed" or "run-abandoned");
-        string secondLine;
-        Color secondColor;
-        if (hasDenialReason)
+        string secondLine = reason switch
         {
-            secondLine = "Причина: " + QuickWinUi.CascadeReasonText(reason);
-            if (reason == "mass-lock")
-            {
-                secondLine += " · отойдите от тела (≥ 0.05 а.е.)";
-            }
-            else if (reason == "insufficient-fuel")
-            {
-                secondLine += " · заправка на станции (" + Controls.Format("{refuel}") + ")";
-            }
-
-            secondColor = RunUiFormat.Yellow;
-        }
-        else if (hasTarget && Model is not null && TryEstimateCascadeCost(snapshot, out double cost, out string targetName))
-        {
-            double maxFuel = ShipPhysicsProfile.Default.FuelMass;
-            int costPct = (int)Math.Round(Math.Clamp(cost / Math.Max(1e-9, maxFuel), 0.0, 1.0) * 100.0);
-            double after = snapshot.Fuel - cost;
-            if (after < -1e-9)
-            {
-                secondLine = "Цена ≈" + QuickWinUi.Number1(cost) + " ед (" + costPct.ToString(CultureInfo.InvariantCulture)
-                    + "% бака) · НЕ ХВАТИТ " + QuickWinUi.Number1(Math.Max(0.0, -after)) + " ед — нужна заправка";
-                secondColor = RunUiFormat.Red;
-            }
-            else
-            {
-                secondLine = "Цена ≈" + QuickWinUi.Number1(cost) + " ед (" + costPct.ToString(CultureInfo.InvariantCulture)
-                    + "% бака) · останется " + QuickWinUi.Number1(after) + " ед · " + targetName;
-                secondColor = costPct >= 25 ? RunUiFormat.Yellow : RunUiFormat.TextMain;
-            }
-        }
-        else if (hasTarget)
-        {
-            secondLine = "Цена прыжка зависит от дистанции до цели.";
-            secondColor = RunUiFormat.TextDim;
-        }
-        else
-        {
-            secondLine = "Выберите цель (" + Controls.Format("{target_next}") + " / карта) — покажу цену и % бака.";
-            secondColor = RunUiFormat.TextDim;
-        }
-
+            "mass-lock" => "Отойдите от тела (≥ 0.05 а.е.)",
+            "insufficient-fuel" => "Заправка на станции (" + Controls.Format("{refuel}") + ")",
+            _ => "Подробности — в путеводителе (" + Controls.Format("{guide}") + ")",
+        };
         DrawString(
             font,
             new Vector2(PanelX + PadX, y + 23.0f),
@@ -412,7 +390,7 @@ public partial class FlightSystemsOverlay : Control
             HorizontalAlignment.Left,
             -1.0f,
             LineFont,
-            secondColor);
+            RunUiFormat.TextDim);
         return y + height;
     }
 
@@ -604,37 +582,6 @@ public partial class FlightSystemsOverlay : Control
             -1.0f,
             SmallFont,
             RunUiFormat.TextMain);
-    }
-
-    private bool TryEstimateCascadeCost(SimulationSnapshot snapshot, out double cost, out string targetName)
-    {
-        cost = 0.0;
-        targetName = string.Empty;
-        if (Model is null)
-        {
-            return false;
-        }
-
-        SimulationSnapshot source = Present ?? snapshot;
-        if (snapshot.TargetBodyIndex == WorldSimulation.StationTargetIndex && Model.HasStation)
-        {
-            double distance = Model.DistanceToStation(source.Position, source.SimTime);
-            double standoff = WorldSimulation.AutoNavStationStandoff(Model);
-            cost = WorldSimulation.CascadeFuelCost(Math.Max(0.0, distance - standoff));
-            targetName = Model.Station?.Name is { Length: > 0 } stationName ? stationName : "станция";
-            return true;
-        }
-
-        if (snapshot.TargetBodyIndex >= 0 && snapshot.TargetBodyIndex < Model.BodyCount)
-        {
-            double distance = Model.DistanceToBody(snapshot.TargetBodyIndex, source.Position, source.SimTime);
-            double standoff = WorldSimulation.AutoNavPlanetStandoff(Model, snapshot.TargetBodyIndex);
-            cost = WorldSimulation.CascadeFuelCost(Math.Max(0.0, distance - standoff));
-            targetName = Model.Body(snapshot.TargetBodyIndex).Planet.Name;
-            return true;
-        }
-
-        return false;
     }
 
     private string TargetName(NavigationTargetKind kind, int bodyIndex, SimulationSnapshot snapshot)

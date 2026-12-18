@@ -327,6 +327,65 @@ Assert.Equal(14, HudLayoutZones.AllSurface.Count);
         }
     }
 
+    [Fact]
+    public void FlightLeftColumn_IsCompactAndOrderedTopToBottom()
+    {
+        // Минималистичный HUD: компактный статус (одна строка) и колонка вторичных панелей,
+        // которые рисуются только при данных (розыск/компас/системы/онбординг).
+        HudRect status = HudLayoutZones.LeftStatus;
+        Assert.True(status.Height <= 26f, $"статус должен быть однострочным: {status}");
+        Assert.True(status.Bottom <= HudLayoutZones.LeftWanted.Top);
+        Assert.True(HudLayoutZones.LeftWanted.Bottom <= HudLayoutZones.LeftCompass.Top);
+        Assert.True(HudLayoutZones.LeftCompass.Bottom <= HudLayoutZones.LeftSystems.Top);
+        Assert.True(HudLayoutZones.LeftSystems.Bottom <= HudLayoutZones.LeftOnboarding.Top);
+        Assert.True(HudLayoutZones.LeftOnboarding.Bottom <= HudLayoutZones.BottomCenterPrompt.Top);
+
+        // Плашка розыска не залезает на верхний тост достижения.
+        Assert.True(HudLayoutZones.LeftWanted.Right <= HudLayoutZones.TopToast.Left);
+    }
+
+    [Fact]
+    public void LandingStatusZone_HoldsThreeLines_AndStaysClearOfFlightPanels()
+    {
+        // В посадке статус — три строки; он режим-исключающий и не пересекает тост/трекер.
+        HudRect landing = HudLayoutZones.LeftLandingStatus;
+        Assert.True(landing.Height >= 48f, $"высокий статус посадки слишком мал: {landing}");
+        Assert.True(landing.X >= 0f && landing.Y >= 0f);
+        Assert.True(landing.Right <= HudLayoutZones.DesignWidth);
+        Assert.True(landing.Bottom <= HudLayoutZones.LeftCompass.Top);
+        Assert.False(landing.Intersects(HudLayoutZones.TopToast));
+        Assert.False(landing.Intersects(HudLayoutZones.RightTracker));
+    }
+
+    [Fact]
+    public void FlightZones_KeepOnePromptZoneAndAllCriticalReadouts()
+    {
+        // Критичное в обычном полёте: скорость/топливо (Dashboard + LeftSystems), цель (RightTarget),
+        // контракт/смена (TopBar + RightTracker) и один главный контекстный промпт.
+        HudRect[] critical =
+        {
+            HudLayoutZones.TopBar,
+            HudLayoutZones.Dashboard,
+            HudLayoutZones.LeftSystems,
+            HudLayoutZones.RightTarget,
+            HudLayoutZones.RightTracker,
+            HudLayoutZones.BottomCenterPrompt,
+        };
+        foreach (HudRect zone in critical)
+        {
+            Assert.False(zone.IsEmpty);
+            Assert.True(zone.X >= 0f && zone.Y >= 0f, $"критичная зона вне экрана: {zone}");
+            Assert.True(zone.Right <= HudLayoutZones.DesignWidth);
+            Assert.True(zone.Bottom <= HudLayoutZones.DesignHeight);
+        }
+
+        // Промпт один и не пересекает приборную панель, ленту и трекер.
+        HudRect prompt = HudLayoutZones.BottomCenterPrompt;
+        Assert.False(prompt.Intersects(HudLayoutZones.Dashboard));
+        Assert.False(prompt.Intersects(HudLayoutZones.RightFeed));
+        Assert.False(prompt.Intersects(HudLayoutZones.RightTracker));
+    }
+
     private static HudLayoutContext FlightContext(
         bool guidance = false,
         bool navigation = false,

@@ -213,6 +213,16 @@ public partial class SystemFlightView : Node3D
     private readonly HoldTracker _exitHold = new();
     private readonly HoldTracker _abandonHold = new();
     private string _lastHelpText = string.Empty;
+
+    // Краткие подсказки HUD живут 4–6 с и не повторяются в той же ситуации (см. HudHintLifetime):
+    // постоянных строк помощи больше нет — полный список клавиш в «Путеводителе» (H/F1).
+    private const string FlightPromptHintId = "flight.prompt";
+    private const string FlightGuideHintId = "flight.guide";
+    private const string FlightGuideHintContext = "flight-start";
+    private readonly HudHintSchedule _hudHints = new();
+    private double _hudHintClock;
+    private bool _statusZoneApplied;
+    private bool _statusZoneLanding;
     private static readonly InputAction[] GuideActions =
     {
         InputAction.UiLeft, InputAction.UiRight, InputAction.UiPageUp, InputAction.UiPageDown,
@@ -261,8 +271,8 @@ public partial class SystemFlightView : Node3D
         Controls.SetFlightMode(CurrentFlightMode);
         // Розыск Phase 1: локальная сессия после выбора системы/сети (сид и юрисдикция уже известны).
         InitializeWanted();
-        _lastHelpText = Controls.FlightHelpCompact();
-        _help.Text = _lastHelpText;
+        _lastHelpText = string.Empty;
+        _help.Text = string.Empty;
         SetupFlightQuality();
         SetupSeamlessWorld();
         BuildScene();
@@ -663,20 +673,16 @@ public partial class SystemFlightView : Node3D
     {
         // Сдвигаем штатные подписи ниже верхней строки смены (y 0..26), чтобы не пересекались с ней.
         // Читаемость на 640×480: чуть крупнее шрифт, ярче цвет и тёмная обводка — HUD не тонет
-        // в звёздной пыли. Подробные клавиши уезжают в три короткие строки внизу, а полный
-        // список — в путеводитель (H).
+        // в звёздной пыли. Постоянных строк помощи нет: полный список клавиш — в путеводителе (H/F1),
+        // а краткие подсказки появляются на 4–6 с и сами исчезают (HudHintLifetime).
         // Раскладка 640×480 из HudLayoutZones: статус, цель и главный контекстный промпт
         // занимают свои непересекающиеся зоны (раньше цель шириной 436 px залезала на тост,
         // а подсказка — на чат/субтитры).
-        var statusZone = DarkSpace.Core.UI.HudLayoutZones.LeftStatus;
-        _status.OffsetLeft = statusZone.X;
-        _status.OffsetTop = statusZone.Y;
-        _status.OffsetRight = statusZone.Right;
-        _status.OffsetBottom = statusZone.Bottom;
         _status.AddThemeFontSizeOverride("font_size", 11);
         _status.AddThemeColorOverride("font_color", new Color(0.58f, 1.0f, 0.30f));
         _status.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.92f));
         _status.AddThemeConstantOverride("outline_size", 2);
+        ApplyStatusZone(landing: false);
         var targetZone = DarkSpace.Core.UI.HudLayoutZones.RightTarget;
         _targetInfo.OffsetLeft = targetZone.X - 640f;
         _targetInfo.OffsetTop = targetZone.Y;
@@ -789,6 +795,8 @@ public partial class SystemFlightView : Node3D
         _scannerContactMask = 0u;
         _scannerModel = null;
         _audioState = AudioState.None;
+        _hudHints.Clear();
+        _hudHintClock = 0.0;
         ResetNetworkPresentationState();
 
         // Стартовая система — та же, что выбрал хаб «Новой игры» (профиль старта по мировому сиду).
@@ -1605,12 +1613,6 @@ public partial class SystemFlightView : Node3D
         _systemsHud.Present = present;
         _systemsHud.Model = _model;
         _systemsHud.Visible = !inputBlocked && !_leaving;
-        string helpText = Controls.FlightHelpCompact();
-        if (!string.Equals(helpText, _lastHelpText, StringComparison.Ordinal))
-        {
-            _lastHelpText = helpText;
-            _help.Text = helpText;
-        }
 
         UpdateWantedHud(delta);
         UpdateFlightChat(currentSnapshot);
@@ -4835,8 +4837,69 @@ public partial class SystemFlightView : Node3D
         return Controls.Format("Цель не выбрана ({target_next})");
     }
 
+    /// <summary>
+    /// Короткий контекстный призыв для нижней зоны промпта: только когда действие реально
+    /// доступно (станция в зоне стыковки/доводки, планета в зоне посадки). Пустой текст —
+    /// подсказывать нечего, и HUD остаётся чистым.
+    /// </summary>
+    /// <param name="s">Интерполированный снимок текущего кадра.</param>
+    /// <returns>Текст промпта и подпись ситуации для <see cref="HudHintSchedule"/>.</returns>
+    private (string Text, string Context) BuildFlightContextPrompt(SimulationSnapshot s)
+    {
+        if (_model.HasStation)
+        {
+            double stationDistance = _model.DistanceToStation(s.Position, s.SimTime);
+            if (stationDistance <= _model.StationCaptureRadius)
+            {
+                return (Controls.Format("{dock} — стыковка"), "dock");
+            }
+
+            if (CurrentFlightMode == FlightMode.EliteAligned && stationDistance <= StationDockAssistRadius)
+            {
+                return (Controls.Format("{dock} — авто-доводка"), "dock-assist");
+            }
+        }
+
+        int targetIndex = s.TargetBodyIndex;
+        if (targetIndex >= 0 && targetIndex < _model.BodyCount)
+        {
+            SystemBody body = _model.Body(targetIndex);
+            double distance = _model.DistanceToBody(targetIndex, s.Position, s.SimTime);
+            if (body.Planet.Type != PlanetType.GasGiant && distance <= _model.LandingApproachRadius(targetIndex))
+            {
+                return (Controls.Format("{land} — посадка"), "land");
+            }
+        }
+
+        return (string.Empty, "idle");
+    }
+
+    /// <summary>
+    /// Ставит строку статуса в компактную зону полёта или в высокую зону автопосадки.
+    /// Смещения меняются только при смене режима, чтобы не дёргать раскладку каждый кадр.
+    /// </summary>
+    /// <param name="landing">Активен ли автопилот посадки/взлёта.</param>
+    private void ApplyStatusZone(bool landing)
+    {
+        if (_statusZoneApplied && _statusZoneLanding == landing)
+        {
+            return;
+        }
+
+        _statusZoneApplied = true;
+        _statusZoneLanding = landing;
+        HudRect zone = landing ? HudLayoutZones.LeftLandingStatus : HudLayoutZones.LeftStatus;
+        _status.OffsetLeft = zone.X;
+        _status.OffsetTop = zone.Y;
+        _status.OffsetRight = zone.Right;
+        _status.OffsetBottom = zone.Bottom;
+    }
+
     private void UpdateHud(SimulationSnapshot s, SimulationSnapshot latest, double delta)
     {
+        // Часы кратких подсказок HUD: идут только пока HUD реально обновляется, поэтому пауза
+        // и модалки «замораживают» окно показа, а не съедают его.
+        _hudHintClock += Math.Max(0.0, delta);
         UpdateStationDockAssist(latest);
         LandingSnapshot landing = s.Landing;
         bool inLanding = landing.Phase != LandingPhase.None;
@@ -4916,10 +4979,12 @@ public partial class SystemFlightView : Node3D
 
         if (landingState is { Visible: true })
         {
+            ApplyStatusZone(landing: true);
             _status.Text = landingState.StatusLine;
         }
         else
         {
+            ApplyStatusZone(landing: false);
             string speedLine;
             if (s.SpeedMode == FlightSpeedMode.Cascade)
             {
@@ -4942,16 +5007,15 @@ public partial class SystemFlightView : Node3D
             }
             else
             {
-                speedLine = $"Скорость {FlightScaleBands.FormatSpeedAu(s.Speed, false)}";
+                speedLine = FlightScaleBands.FormatSpeedAu(s.Speed, false);
             }
 
-            string thrustLine = sixDof
-                ? $"Frontier6DOF · тяга {_hud.ThrustLevel * 100.0:0}%"
-                : $"ClassicElite · тяга {s.Thrust.X * 100.0:0}%";
-            _status.Text =
-                thrustLine + "\n" +
-                speedLine + "\n" +
-                $"Топливо {s.Fuel:0.0}";
+            // Одна строка вместо трёх: режим полёта (в импульсе) и скорость. Тяга/топливо уже
+            // есть на приборной панели и в панели систем, дублировать их в статусе незачем.
+            string modeLine = sixDof ? "6DOF" : "ELITE";
+            _status.Text = s.SpeedMode == FlightSpeedMode.Impulse
+                ? modeLine + " · " + speedLine
+                : speedLine;
         }
 
         // Рынок и доска контрактов: доступны только на состыкованном со станцией корабле.
@@ -4984,9 +5048,9 @@ public partial class SystemFlightView : Node3D
         }
         else if (s.DockedStation)
         {
-            // Рынок/доска уже дублируются трекером контракта справа — в строке цели оставляем
-            // только главный глагол, чтобы 12-px строка не растягивалась на весь экран.
-            targetText = Controls.Format($"СТЫКОВКА: «{s.StationName}» · {{interact}} — станция · {{thrust_forward}} — отход");
+            // Рынок/доска/заправка уже в трекере контракта и в путеводителе (H) — в строке цели
+            // остаётся только состояние стыковки без постоянной строки клавиш.
+            targetText = $"СТЫКОВКА: «{s.StationName}»";
         }
         else
         {
@@ -4999,9 +5063,37 @@ public partial class SystemFlightView : Node3D
         }
 
         _targetInfo.Text = targetText;
-        string desiredHelp = landingState is { Visible: true }
-            ? landingState.HelpLine
-            : Controls.FlightHelpCompact();
+
+        // Нижняя зона промпта: только один короткий контекстный призыв, который сам исчезает
+        // через 4–6 секунд и не возвращается в той же ситуации. Полный список клавиш — в
+        // путеводителе (H/F1), поэтому постоянной строки помощи на HUD больше нет.
+        string desiredHelp;
+        if (landingState is { Visible: true })
+        {
+            desiredHelp = landingState.HelpLine;
+        }
+        else if (!s.Destroyed)
+        {
+            (string promptText, string promptContext) = BuildFlightContextPrompt(s);
+            if (promptText.Length > 0)
+            {
+                desiredHelp = _hudHints.Present(FlightPromptHintId, promptContext, _hudHintClock)
+                    ? promptText
+                    : string.Empty;
+            }
+            else
+            {
+                // Один раз за рейс: куда унесли подробности. Через 5 секунд HUD снова чист.
+                desiredHelp = _hudHints.Present(FlightGuideHintId, FlightGuideHintContext, _hudHintClock)
+                    ? Controls.Format("{guide} — руководство · {onboarding} — помощь")
+                    : string.Empty;
+            }
+        }
+        else
+        {
+            desiredHelp = string.Empty;
+        }
+
         if (!string.Equals(_help.Text, desiredHelp, StringComparison.Ordinal))
         {
             _help.Text = desiredHelp;
