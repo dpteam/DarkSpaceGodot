@@ -14,6 +14,7 @@ using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Simulation.Start;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.Systems.Planets;
@@ -156,6 +157,8 @@ public partial class SystemFlightView : Node3D
     private StationHubView? _dockedHub;
     private StationHubController? _hubController;
     private bool _dockedHubOpen;
+    private RunStartPlan? _startPlan;
+    private bool _currDockedAtStart;
     private bool _hasInitialMission;
     private ulong _worldSeed;
     private int _systemIndex;
@@ -265,6 +268,9 @@ public partial class SystemFlightView : Node3D
 
         _netSession = NetSession.Instance;
         _netMode = _netSession?.Mode ?? NetSessionMode.Off;
+        // План бесшовного старта забираем один раз на сцену: главное меню просит начать смену
+        // в доке станции (3D-хаб поверх этого же полёта), без отдельной сцены и карточки.
+        _startPlan = GameContext.ConsumeStartPlan();
         if (_netMode == NetSessionMode.Off)
         {
             StartLocalHost();
@@ -312,6 +318,8 @@ public partial class SystemFlightView : Node3D
         }
 
         UpdateFlightAudio(_currSnapshot ?? LatestSnapshot, 0.0);
+        // Бесшовный старт смены: первая же сцена — мир в доке станции с 3D-хабом поверх полёта.
+        TryOpenSeamlessStartHub();
         Log.Info("SystemFlightView", $"Полёт запущен. Модель: {CurrentFlightMode}. Режим сети: {_netMode}.");
         SetupDiagnostics();
         SetupSecretCodes();
@@ -843,6 +851,10 @@ ConfigureDiary(worldSeed);
             _server.SetCurrentSystem(0, systemIndex);
         }
 
+        // Бесшовный старт смены: корабль сразу в доке станции, а 3D-хаб откроется поверх этого же
+        // полёта (см. TryOpenSeamlessStartHub). Ни сцены, ни карточки «СМЕНА НАЧАЛАСЬ» здесь нет.
+        ApplySeamlessStartDock(systemIndex);
+
         LoopbackTransport.CreatePair(out LoopbackTransport clientEnd, out LoopbackTransport serverEnd);
         _client = new GameClient(clientEnd);
         _server.AddConnection(1, serverEnd);
@@ -865,9 +877,19 @@ ConfigureDiary(worldSeed);
             // в доке, а initialMissionOfferIndex конструктора действует лишь на доску системы 0.
             // В одном тике: стыкуемся (спавн и так в зоне захвата станции), принимаем контракт и
             // микро-тягой снимаемся с дока — корабль снова в обычном стартовом положении у станции.
-            SendCommand(new DockStationCommand(1, _commandSequence++));
+            // При бесшовном старте корабль уже в доке и должен в нём остаться: без Dock/Move.
+            bool alreadyDocked = _startPlan is { StartDocked: true } && _currDockedAtStart;
+            if (!alreadyDocked)
+            {
+                SendCommand(new DockStationCommand(1, _commandSequence++));
+            }
+
             SendCommand(new AcceptMissionCommand(1, _commandSequence++, offerIndex));
-            SendCommand(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
+            if (!alreadyDocked)
+            {
+                SendCommand(new MoveCommand(1, _commandSequence++, UndockKickThrust, 0.0, 0.0));
+            }
+
             _hasInitialMission = true;
             Log.Info(
                 "SystemFlightView",
@@ -2053,12 +2075,16 @@ ConfigureDiary(worldSeed);
             stationName: stationName,
             planetType: planetType,
             crewCount: 1,
-            onBoardShip: CloseDockedHub,
+            onBoardShip: CloseDockedHubAfterBoarding,
             onCancel: CloseDockedHub,
             systemIndex: _systemIndex,
-            hostPlanetSeed: hostPlanetSeed);
+            hostPlanetSeed: hostPlanetSeed,
+            // В доке посадка сразу возвращает в кабину той же сцены: карточка «СМЕНА НАЧАЛАСЬ»
+            // и подсказка «пропустить» здесь не нужны (бесшовный мир, AGENT.md §3.2).
+            boardingCutscene: false);
         _dockedHub.BoardingRequested += OnDockedBoardingRequested;
         _dockedHub.PauseRequested += OnDockedHubPauseRequested;
+        _dockedHub.RanksRequested += OnDockedHubRanksRequested;
         OpenHubPresence();
 
         _hubController = new StationHubController(
@@ -2131,6 +2157,22 @@ ConfigureDiary(worldSeed);
         CloseDockedHubCore(fadeToFlight: true);
     }
 
+    /// <summary>
+    /// Посадка на корабль в доковом хабе: сразу возвращает в кабину той же сцены, без кат-сцены
+    /// старта и без шторки перехода. Корабль остаётся в доке — отойти можно тягой вперёд.
+    /// </summary>
+    private void CloseDockedHubAfterBoarding()
+    {
+        CloseDockedHubCore(fadeToFlight: false);
+        if (_startPlan is { StartDocked: true })
+        {
+            Log.Info(
+                "SystemFlightView",
+                $"Бесшовный старт: фаза {RunStartPlan.ResolvePhase(stationHubOpen: false, dockedAtStation: true)} — "
+                + "игрок в кабине, корабль в доке; тяга вперёд отходит от станции.");
+        }
+    }
+
     private void CloseDockedHubCore(bool fadeToFlight)
     {
         if (!_dockedHubOpen && _dockedHub is null)
@@ -2148,6 +2190,7 @@ ConfigureDiary(worldSeed);
             hub.DismissPhotoSession();
             hub.BoardingRequested -= OnDockedBoardingRequested;
             hub.PauseRequested -= OnDockedHubPauseRequested;
+            hub.RanksRequested -= OnDockedHubRanksRequested;
             _hubController?.Dispose();
             _hubController = null;
             if (hub.GetParent() == this)
@@ -2276,6 +2319,13 @@ ConfigureDiary(worldSeed);
         if (snapshot.DockedStation && !_prevDockedStation)
         {
             AudioDirector.PlayUi(UiCue.DockingComplete);
+        }
+        else if (!snapshot.DockedStation && _prevDockedStation && _startPlan is not null)
+        {
+            // Бесшовный старт завершён: корабль отошёл от станции, полёт продолжается в той же сцене.
+            Log.Info(
+                "SystemFlightView",
+                $"Бесшовный старт: фаза {RunStartPlan.ResolvePhase(stationHubOpen: false, dockedAtStation: false)} — корабль отошёл от станции.");
         }
 
         _prevDockedStation = snapshot.DockedStation;

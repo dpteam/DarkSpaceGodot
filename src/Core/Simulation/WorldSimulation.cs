@@ -1853,6 +1853,60 @@ public sealed partial class WorldSimulation
             return;
         }
 
+        PlaceAtStationDock(
+            "station-docked",
+            "Стыковка выполнена: «" + StationName + "». M — рынок · L — контракты · R — заправиться.");
+
+        if (_runStatus == RunStatus.Active && _activeMission is { Status: MissionStatus.ReadyToReport })
+        {
+            CompleteMissionAtStation();
+        }
+    }
+
+    /// <summary>
+    /// Ставит корабль в док текущей станции детерминированно, без проверки дистанции:
+    /// используется только как административное размещение на старте смены (бесшовный старт —
+    /// игрок начинает в 3D-хабе станции, а не в открытом космосе у станции).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Позиция — док-точка станции на текущем <see cref="SimTime"/>, скорость и вращение обнулены,
+    /// нос смотрит от станции (по нормали дока): тяга вперёд сразу снимает корабль с дока.
+    /// В отличие от <see cref="DockStationCommand"/>, дистанция до станции не проверяется: это
+    /// не действие игрока, а стартовое состояние (аналог <see cref="InitializeShip(Vector3D, Vector3D)"/>).
+    /// </para>
+    /// <para>
+    /// Детерминирован: результат зависит только от мирового сида, текущей системы и <see cref="SimTime"/>.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// <see langword="true"/>, если в системе есть станция и корабль стоит в доке;
+    /// <see langword="false"/>, если станции нет или корабль уничтожен.
+    /// </returns>
+    public bool StartDockedAtStation()
+    {
+        if (Destroyed || !SystemModel.HasStation)
+        {
+            return false;
+        }
+
+        if (DockedStation)
+        {
+            return true;
+        }
+
+        PlaceAtStationDock(
+            "station-start-docked",
+            "Смена начинается в доке станции «" + StationName + "». E — станция · тяга вперёд — отойти.");
+        return true;
+    }
+
+    /// <summary>
+    /// Общая посадка корабля в док-точку станции: обнуляет кинематику, ставит нос от станции
+    /// и добавляет уведомление. Дистанцию и допустимость проверяет вызывающая сторона.
+    /// </summary>
+    private void PlaceAtStationDock(string noticeCode, string noticeText)
+    {
         Vector3D stationPosition = SystemModel.StationPosition(SimTime);
         Vector3D outward = _position - stationPosition;
         outward = outward.Length > 1e-9 ? outward.Normalized() : ShipAxes.Up;
@@ -1864,15 +1918,7 @@ public sealed partial class WorldSimulation
         // Guided capture разворачивает корабль носом от станции (по нормали дока): отход тягой
         // вперёд не приводит к мгновенному столкновению с 2-км станцией при V2-масштабе.
         _orientation = Quaternion.FromToRotation(ShipAxes.Forward, outward);
-        AddNotice(
-            NoticeKind.Success,
-            "station-docked",
-            "Стыковка выполнена: «" + StationName + "». M — рынок · L — контракты · R — заправиться.");
-
-        if (_runStatus == RunStatus.Active && _activeMission is { Status: MissionStatus.ReadyToReport })
-        {
-            CompleteMissionAtStation();
-        }
+        AddNotice(NoticeKind.Success, noticeCode, noticeText);
     }
 
     private void ApplyBuyCommodity(BuyCommodityCommand buy)

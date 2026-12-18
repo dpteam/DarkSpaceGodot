@@ -1,6 +1,7 @@
 using System;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Simulation.Start;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
@@ -30,6 +31,71 @@ public partial class SystemFlightView
     private ColorRect? _dockFadeRect;
     private float _dockFadeAlpha;
 
+    /// <summary>
+    /// Применяет запрошенный главным меню бесшовный старт: ставит корабль в док станции на тике 0,
+    /// чтобы первая же сцена уже была миром в доке (3D-хаб открывается поверх неё).
+    /// </summary>
+    /// <param name="systemIndex">Индекс стартовой системы полёта.</param>
+    /// <remarks>
+    /// Ничего не создаёт и не меняет, если план не запрошен или в системе нет станции: тогда
+    /// смена начинается обычным стартом в открытом космосе у станции (как раньше).
+    /// </remarks>
+    private void ApplySeamlessStartDock(int systemIndex)
+    {
+        if (_startPlan is not { StartDocked: true } plan)
+        {
+            return;
+        }
+
+        if (!_server.StartDockedAtStation())
+        {
+            Log.Warning(
+                "SystemFlightView",
+                $"Бесшовный старт недоступен: в системе {systemIndex} нет станции. Смена начинается в полёте у точки спавна.");
+            return;
+        }
+
+        _currDockedAtStart = true;
+        if (plan.SystemIndex != systemIndex)
+        {
+            Log.Warning(
+                "SystemFlightView",
+                $"План старта указывает систему {plan.SystemIndex}, а полёт стартует в {systemIndex}: используется система полёта.");
+        }
+
+        Log.Info(
+            "SystemFlightView",
+            $"Бесшовный старт смены: корабль в доке станции «{plan.StationName}» (система {systemIndex}), планета {plan.PlanetType}. "
+            + "Фаза "
+            + RunStartPlan.ResolvePhase(stationHubOpen: true, dockedAtStation: true)
+            + ": 3D-хаб станции открывается поверх этого же полёта.");
+    }
+
+    /// <summary>
+    /// Открывает 3D-хаб станции сразу при бесшовном старте: игрок оказывается в том же мире,
+    /// внутри станции, и идёт к кораблю сам — без отдельной сцены, интро-карточки и шторки.
+    /// </summary>
+    private void TryOpenSeamlessStartHub()
+    {
+        if (_startPlan is not { OpenStationHub: true } plan || !_currDockedAtStart)
+        {
+            return;
+        }
+
+        SimulationSnapshot? latest = _currSnapshot ?? LatestSnapshot;
+        if (latest is not { DockedStation: true })
+        {
+            Log.Warning("SystemFlightView", "Бесшовный старт: снимок тика 0 не в доке, хаб станции не открыт.");
+            return;
+        }
+
+        OpenDockedHub(latest);
+        Log.Info(
+            "SystemFlightView",
+            $"Бесшовный старт: фаза {RunStartPlan.ResolvePhase(stationHubOpen: _dockedHubOpen, dockedAtStation: true)} — "
+            + $"игрок на станции «{plan.StationName}». Выход к кораблю — через шлюз, без смены сцены.");
+    }
+
     private void EnsureDockedHubPauseUi()
     {
         if (_hubPauseLayer != null || _hubPauseMenu != null)
@@ -52,6 +118,20 @@ public partial class SystemFlightView
 
     private void OnDockedHubPauseRequested()
     {
+        OpenDockedHubPause(openRanks: false);
+    }
+
+    /// <summary>
+    /// Быстрая клавиша <c>J</c> в доковом хабе: пауза станции сразу с экраном «Знаки и ранги»
+    /// (паритет с прежним хабом в главном меню, который закрыт в пользу бесшовного старта).
+    /// </summary>
+    private void OnDockedHubRanksRequested()
+    {
+        OpenDockedHubPause(openRanks: true);
+    }
+
+    private void OpenDockedHubPause(bool openRanks)
+    {
         if (_dockedHub is null || _hubPauseOpen || _leaving || _warp.IsTransitioning
             || !_dockedHub.IsPlaying || _dockedHub.IsInputBlocked || _dockedHub.IsLaunching)
         {
@@ -64,7 +144,16 @@ public partial class SystemFlightView
         BindWantedToPause(_hubPauseMenu);
         _hubPauseMenu!.OpenForStation(_dockedHub.StationName, PauseMenuModeForNet, PauseSessionInfo(), dockedRun: true);
         Controls.Push(InputContext.Pause);
-        Log.Info("SystemFlightView", $"Пауза в доковом хабе станции открыта (режим сети: {_netMode}).");
+        if (openRanks)
+        {
+            _hubPauseMenu.OpenRanks();
+        }
+
+        Log.Info(
+            "SystemFlightView",
+            openRanks
+                ? $"Экран знаков и рангов открыт из докового хаба «{_dockedHub.StationName}» (режим сети: {_netMode})."
+                : $"Пауза в доковом хабе станции открыта (режим сети: {_netMode}).");
     }
 
     private void OnDockedHubPauseResumeRequested()

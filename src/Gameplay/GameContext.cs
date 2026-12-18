@@ -5,6 +5,7 @@ using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
+using DarkSpace.Core.Simulation.Start;
 using DarkSpace.Core.Utils.Logging;
 using Godot;
 
@@ -39,6 +40,16 @@ public static partial class GameContext
     /// <see langword="null"/> для «Продолжить», сети и сессии по умолчанию.
     /// </summary>
     public static NewGameStartPlan? CurrentStartPlan { get; private set; }
+
+    /// <summary>
+    /// Запрошенный главным меню план бесшовного старта смены (док станции + 3D-хаб поверх полёта),
+    /// который забирает первая же сцена мира. <see langword="null"/> — обычный старт в полёте.
+    /// </summary>
+    /// <remarks>
+    /// Заменяет прежнюю отдельную сцену хаба в меню: «Новая игра» и одиночное «Продолжить»
+    /// открывают сразу полётную сцену, где смена начинается в доке станции (AGENT.md §3.2).
+    /// </remarks>
+    public static RunStartPlan? PendingStartPlan { get; private set; }
 
     /// <summary>Каталог сохранений (в слое движка — путь к <c>user://saves</c>).</summary>
     public static string SaveDirectory { get; set; } = string.Empty;
@@ -152,6 +163,34 @@ public static partial class GameContext
         int? value = PendingMissionOfferIndex;
         PendingMissionOfferIndex = null;
         return value;
+    }
+
+    /// <summary>
+    /// Запрашивает бесшовный старт смены: главное меню открывает полётную сцену, а мир
+    /// начинается в доке станции с 3D-хабом поверх той же сцены (без интро-карточки и шторки).
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной новой/продолжаемой сессии.</param>
+    public static void RequestSeamlessStart(ulong worldSeed)
+    {
+        // Индекс стартовой системы берём из общего кэша профиля старта (тем же путём, что полёт),
+        // чтобы не генерировать стартовый район второй раз на кнопке «Новая игра».
+        RunStartPlan plan = RunStartPlan.Seamless(worldSeed, FindFirstStationSystemIndex(worldSeed));
+        PendingStartPlan = plan;
+        Log.Info(
+            "GameContext",
+            $"Запрошен бесшовный старт смены: док станции «{plan.StationName}», система {plan.SystemIndex}, планета {plan.PlanetType}.");
+    }
+
+    /// <summary>
+    /// Забирает запрошенный план старта (однократно): полётная сцена применяет его на тике 0
+    /// и сбрасывает, чтобы станция/док не открывались повторно.
+    /// </summary>
+    /// <returns>План старта или <see langword="null"/>, если запроса не было.</returns>
+    public static RunStartPlan? ConsumeStartPlan()
+    {
+        RunStartPlan? plan = PendingStartPlan;
+        PendingStartPlan = null;
+        return plan;
     }
 
     /// <summary>
@@ -282,6 +321,7 @@ public static partial class GameContext
     {
         Session = null;
         CurrentStartPlan = null;
+        PendingStartPlan = null;
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
         ResetQuestRewards();
