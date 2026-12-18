@@ -28,7 +28,7 @@
   держать запущенным в фоне постоянно. Останавливать только когда нужно обновить серверный EXE/код или
   выпустить релиз, затем сразу перезапускать (`servers\restart-server.cmd` / `servers\stop-server.cmd`).
   Брандмауэр: правило «Dark Space Multiplayer (TCP 27500-27502)» добавлено. На 2026-12-15 сервер работает.
-- Последняя локальная проверка: **7746 unit + 50 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
+- Последняя локальная проверка: **7883 unit + 50 integration tests**, сборка без предупреждений и ошибок (Windows, Debug); golden `darkspace-snapshot-v9` (`7dcd9848…`). Версия: **0.3.0**.
 - Сильная часть: процедурное главное меню с планетой и first-person Elite cockpit.
 - Реализовано: детерминированная процедурка, физика/орбиты, масштаб системы, станции, рынок Elite `QQ23`,
   loopback client/server.
@@ -45,6 +45,20 @@ changelog ниже сохраняются как история и не счит
 ## 1. История изменений (Changelog)
 
 ### [Unreleased]
+
+#### Шейдерные пресеты Serious Engine (wave 6) — 2026-12-19
+
+- **9 веток:** Core-каталог 18 пресетов, Base/DS, Add/Color/Invisible/Translucent, Detail/MultiLayer,
+  Specular/Reflection (+DS), LavaDisplace, интеграция в хаб и полёт, QA-доки.
+- **Шейдеры:** `assets/shaders/materials/*.gdshader` — PS1-совместимые (Compatibility/ANGLE,
+  `filter_nearest`, без SCREEN/DEPTH-текстур и cubemap), full bright через EMISSION, overbright 1…2,
+  двусторонность через `cull_disabled` + `FRONT_FACING` discard, LavaDisplace ≤0.75 и `time_seconds`
+  из симуляции. Единый контракт — `src/UI/Rendering/MaterialPresets.cs` + partial-файлы семейств.
+- **Интеграция:** `HubMaterialTheme` (CRT/неон/стекло/пол/стены/якоря) и `FlightMaterialTheme`
+  (корпус Base+Specular, панели Detail, кольца MultiLayer+Reflection, маяки Add, лава LavaDisplace)
+  с fallback на `StandardMaterial3D`; LowSpec переприменяет материалы без пересборки геометрии.
+- **Проверки:** сборка 0/0; **7883 unit + 50 integration**; golden `darkspace-snapshot-v9`
+  (`7dcd9848…`) не изменился; подробности — `docs/shader-presets.md` и `docs/shader-presets-wave6.md`.
 
 #### Материалы Serious Engine: пресеты Detail и MultiLayer — 2026-12-18
 
