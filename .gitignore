@@ -52,6 +52,9 @@ tmp/
 .env
 *.local
 secrets/
+# Игровая подсистема DarkSpace.Core.Secrets — исходники, а не локальные токены.
+!src/Core/Secrets/
+!src/Core/Secrets/**
 .local/
 
 # --- Р›РѕРєР°Р»СЊРЅС‹Рµ РЅР°СЃС‚СЂРѕР№РєРё РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ ---
