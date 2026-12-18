@@ -41,6 +41,12 @@ public static class PromptFormatter
             return "RS";
         }
 
+        if (IsGamepad(device) && action == InputAction.Diary)
+        {
+            // Прямой кнопки дневника на геймпаде нет: вход через паузу, поэтому глиф пустой.
+            return asciiOnly ? "--" : "—";
+        }
+
         if (device == InputDeviceKind.KeyboardMouse)
         {
             return action switch
@@ -68,6 +74,7 @@ public static class PromptFormatter
                 InputAction.QuickLoad => "F9",
                 InputAction.ShipInterior => "K",
                 InputAction.Inventory => "I",
+                InputAction.Diary => "U",
                 InputAction.SurfaceView => "Z",
                 InputAction.SurfaceSneak => "Ctrl",
                 InputAction.SurfaceHeadBob => "B",
@@ -293,6 +300,7 @@ public static class PromptFormatter
         InputAction.QuickLoad => "быстрая загрузка",
         InputAction.ShipInterior => "прогулка по кораблю",
         InputAction.Inventory => "рюкзак",
+        InputAction.Diary => "дневник",
         InputAction.FlightPitchUp => "тангаж вверх",
         InputAction.FlightPitchDown => "тангаж вниз",
         InputAction.FlightYawLeft => "рыскание влево",
@@ -526,7 +534,7 @@ public static class PromptFormatter
         if (!IsGamepad(device))
         {
 return "WASD — идти · [Shift] — бег · [E] — действие · [Y] — чат · вид " + view
-                + " [Z] · [M] — карта · [F2] — что дальше? · [H] — путеводитель";
+                + " [Z] · [M] — карта · [U] — дневник · [F2] — что дальше? · [H] — путеводитель";
         }
 
         return Format(
@@ -637,7 +645,7 @@ return "WASD — идти · [Shift] — бег · [E] — действие · [
     {
         if (!IsGamepad(device))
         {
-            return "[1]-[4] — прошивка · [R] — пуск · [S] — стоп · [C]/[Esc] — выход";
+            return "[1]-[4] — прошивка · [R] — пуск · [S] — стоп · [U] — дневник · [C]/[Esc] — выход";
         }
 
         return Format(
@@ -760,6 +768,7 @@ return "WASD — идти · [Shift] — бег · [E] — действие · [
             ["view"] = InputAction.SurfaceView,
             ["sneak"] = InputAction.SurfaceSneak,
             ["headbob"] = InputAction.SurfaceHeadBob,
+            ["diary"] = InputAction.Diary,
             ["onboarding"] = InputAction.OnboardingHelp,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,

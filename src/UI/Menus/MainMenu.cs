@@ -7,6 +7,7 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.CharacterCreation;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Diary;
 using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Station.Mega;
@@ -1470,7 +1471,10 @@ public partial class MainMenu : Control
             runIndex: 0,
             model: model,
             dockedMode: false,
-            acceptOffer: offer => GameContext.SetPendingMissionOffer(offer.OfferIndex));
+            acceptOffer: offer => GameContext.SetPendingMissionOffer(offer.OfferIndex),
+            diary: DiaryRuntime.Journal(seed));
+
+        _hubPauseMenu.Diary = _hubController.Diary;
 
         if (_hubController is not null)
         {

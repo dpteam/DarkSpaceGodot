@@ -44,6 +44,7 @@ public partial class SystemFlightView
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         panel.ResumeRequested += OnDockedHubPauseResumeRequested;
         panel.LeaveRequested += OnDockedHubPauseLeaveRequested;
+        panel.Diary = _diaryHost;
         _hubPauseLayer = layer;
         _hubPauseMenu = panel;
     }

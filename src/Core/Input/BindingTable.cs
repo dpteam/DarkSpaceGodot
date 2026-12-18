@@ -295,6 +295,8 @@ public static class BindingTable
         Add(InputAction.QuickLoad, Binding.Key(KeyId.F9));
         Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
         Add(InputAction.Inventory, Binding.Key(KeyId.I));
+        // U — дневник пилота: доступен в полёте, хабе, паузе и на бортовом ПК (см. DiaryPanel).
+        Add(InputAction.Diary, Binding.Key(KeyId.U));
         // Поверхность планеты: Z — вид, Ctrl — красться, B — покачивание камеры (B занят только рынком/доской).
         Add(InputAction.SurfaceView, Binding.Key(KeyId.Z));
         Add(InputAction.SurfaceSneak, Binding.Key(KeyId.Ctrl));

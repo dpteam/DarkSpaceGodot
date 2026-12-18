@@ -158,6 +158,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         LoadAction,
         Settings,
         Guide,
+        Diary,
         Achievements,
         Wanted,
         FinishRun,
@@ -187,6 +188,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private GuidePanel? _guide;
     private WantedPanel? _wantedPanel;
     private AchievementPanel? _achievementsPanel;
+    private DiaryHost? _diaryHost;
     private WantedSession? _wanted;
 
     /// <summary>
@@ -227,7 +229,42 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
     /// <summary>Открыт вложенный оверлей («Настройки», «Путеводитель» или слоты).</summary>
     public bool SubpanelOpen => (_settings?.IsOpen ?? false) || (_guide?.IsOpen ?? false)
-        || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false);
+        || (_wantedPanel?.IsOpen ?? false) || (_achievementsPanel?.IsOpen ?? false) || (_slots?.IsOpen ?? false)
+        || (_diaryHost?.IsOpen ?? false);
+
+    /// <summary>
+    /// Дневник пилота, общий с полётом и хабом. <see langword="null"/> — пункт «Дневник» не
+    /// показывается (например, экран без игрового мира).
+    /// </summary>
+    public DiaryHost? Diary
+    {
+        get => _diaryHost;
+        set
+        {
+            if (ReferenceEquals(_diaryHost, value))
+            {
+                return;
+            }
+
+            if (_diaryHost is not null)
+            {
+                _diaryHost.Closed -= OnDiaryHostClosed;
+            }
+
+            _diaryHost = value;
+            if (value is not null)
+            {
+                value.Closed += OnDiaryHostClosed;
+            }
+
+            if (_open)
+            {
+                BuildItems();
+                _selected = Math.Clamp(_selected, 0, Math.Max(0, _items.Count - 1));
+                QueueRedraw();
+            }
+        }
+    }
 
     /// <summary>Игрок выбрал «Продолжить» (Esc/B/Start в списке).</summary>
     public event Action? ResumeRequested;
@@ -495,7 +532,8 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         // Настройки, путеводитель и слоты — модальные дочерние оверлеи: их ввод обрабатывают они сами.
         if (_settings is { IsOpen: true } || _guide is { IsOpen: true }
-            || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true } || _slots is { IsOpen: true })
+            || _wantedPanel is { IsOpen: true } || _achievementsPanel is { IsOpen: true } || _slots is { IsOpen: true }
+            || _diaryHost is { IsOpen: true })
         {
             _touch.Reset();
             if (_guide is { IsOpen: true })
@@ -1167,6 +1205,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 OpenGuide();
                 break;
 
+            case PauseItem.Diary:
+                OpenDiary();
+                break;
+
             case PauseItem.Achievements:
                 OpenAchievements();
                 break;
@@ -1224,6 +1266,11 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
 
         _items.Add(PauseItem.Settings);
         _items.Add(PauseItem.Guide);
+        if (_diaryHost is not null)
+        {
+            _items.Add(PauseItem.Diary);
+        }
+
         _items.Add(PauseItem.Achievements);
         if (_wanted is not null)
         {
@@ -1247,6 +1294,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         PauseItem.LoadAction => _mode == PauseMenuMode.Single ? "Загрузить" : "Загрузить (только одиночная)",
         PauseItem.Settings => "Настройки",
         PauseItem.Guide => "Путеводитель",
+        PauseItem.Diary => "Дневник пилота",
         PauseItem.Achievements => "Достижения",
         PauseItem.Wanted => "Розыск",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
@@ -1279,6 +1327,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             : "Загрузка мира — только в одиночной игре: мир принадлежит хосту.",
         PauseItem.Settings => "Звук, вид и управление. Изменения применяются сразу.",
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
+        PauseItem.Diary => "Записи рейса, ручные заметки, поиск и сводка смены. Клавиша U.",
         PauseItem.Achievements => "Открытые достижения, награды и прогресс пилота.",
         PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
@@ -1316,6 +1365,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             PauseItem.SaveAction => !_saveDecision.Allowed ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.LoadAction => _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.TextDim,
             PauseItem.Achievements => RunUiFormat.Cyan,
+            PauseItem.Diary => RunUiFormat.Cyan,
             PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
             PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
@@ -1687,6 +1737,11 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         {
             CloseGuide();
         }
+
+        if (_diaryHost is { IsOpen: true })
+        {
+            _diaryHost.Close();
+        }
     }
     /// <summary>
     /// Открывает экран «Розыск»: модель строится из сессии розыска (или из хоста через
@@ -1794,6 +1849,37 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         }
 
         _achievementsPanel.Close();
+        if (Controls.In(InputContext.MenuModal))
+        {
+            Controls.Pop(InputContext.MenuModal);
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// Открывает дневник пилота поверх паузы: ввод уходит в панель, пауза остаётся фоном.
+    /// </summary>
+    private void OpenDiary()
+    {
+        if (_diaryHost is null)
+        {
+            return;
+        }
+
+        _diaryHost.Open();
+        if (_diaryHost.IsOpen)
+        {
+            Controls.Push(InputContext.MenuModal);
+        }
+        else
+        {
+            AudioDirector.PlayUi(UiCue.Denied);
+        }
+    }
+
+    private void OnDiaryHostClosed()
+    {
         if (Controls.In(InputContext.MenuModal))
         {
             Controls.Pop(InputContext.MenuModal);

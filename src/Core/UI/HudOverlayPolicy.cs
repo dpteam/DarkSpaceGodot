@@ -110,6 +110,9 @@ public enum HudOverlayKind
     /// <summary>Диагностический журнал (F3): отладочная модалка поверх HUD и панелей.</summary>
     Diagnostics = 122,
 
+    /// <summary>Дневник пилота (U): записи рейса, заметки, поиск и сводка смены.</summary>
+    Diary = 123,
+
     /// <summary>Модалка потери связи/закрытия комнаты — выше остальных панелей.</summary>
     DisconnectModal = 130,
 }
@@ -164,6 +167,7 @@ public static class HudOverlayPolicy
             or HudOverlayKind.ShipInterior
             or HudOverlayKind.PhotoMode
             or HudOverlayKind.Diagnostics
+            or HudOverlayKind.Diary
             or HudOverlayKind.DisconnectModal => true,
         _ => false,
     };
