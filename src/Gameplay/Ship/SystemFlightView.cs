@@ -314,6 +314,7 @@ public partial class SystemFlightView : Node3D
         UpdateFlightAudio(_currSnapshot ?? LatestSnapshot, 0.0);
         Log.Info("SystemFlightView", $"Полёт запущен. Модель: {CurrentFlightMode}. Режим сети: {_netMode}.");
         SetupDiagnostics();
+        SetupSecretCodes();
     }
 
     /// <summary>
