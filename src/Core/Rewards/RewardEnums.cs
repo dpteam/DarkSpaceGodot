@@ -203,6 +203,9 @@ public enum AchievementMetric
     /// <summary>Услышано тихих сигналов (сюжетная/секретная запись) всего.</summary>
     QuietSignalsFound = 39,
 
+    /// <summary>Попыток тарана чёрной дыры на полной скорости всего.</summary>
+    BlackHoleRamTricks = 40,
+
     /// <summary>Рейсовых: выполнено контрактов.</summary>
     RunMissionsCompleted = 1000,
 

@@ -34,7 +34,7 @@ public static class PlatinumCompletion
     /// <summary>Описание платиновой ачивки.</summary>
     public const string PlatinumDescription = "Все основные достижения открыты. Аттракторы — личное дело хардкорных спринтеров, для платины они не нужны.";
 
-    /// <summary>Описание-определение платиновой ачивки (не входит в основной каталог из 43 записей).</summary>
+    /// <summary>Описание-определение платиновой ачивки (не входит в основной каталог из 44 записей).</summary>
     public static AchievementDefinition PlatinumDefinition { get; } = new(
         PlatinumAchievementId,
         PlatinumTitle,

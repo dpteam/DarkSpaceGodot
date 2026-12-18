@@ -79,6 +79,9 @@ public sealed class GameServer
     /// <summary>Текущий снимок состояния мира.</summary>
     public SimulationSnapshot CurrentSnapshot => _simulation.CaptureSnapshot();
 
+    /// <summary>Счётчик попыток тарана чёрной дыры на полной скорости (для достижения «Бонус за безумный трюк»).</summary>
+    public int BlackHoleRamAttempts => _simulation.BlackHoleRamAttempts;
+
     /// <summary>Кредиты текущей смены (лёгкое чтение без сборки снимка).</summary>
     public double Credits => _simulation.Credits;
 

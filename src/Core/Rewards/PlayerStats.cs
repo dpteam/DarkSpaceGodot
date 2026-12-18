@@ -149,6 +149,9 @@ public sealed class PlayerStats
     /// <summary>Услышано тихих сигналов всего.</summary>
     public long QuietSignalsFound { get; set; }
 
+    /// <summary>Попыток тарана чёрной дыры на полной скорости всего.</summary>
+    public long BlackHoleRamTricks { get; set; }
+
     /// <summary>Суммарное изменение репутации (знаковое).</summary>
     public long TotalReputationDelta { get; set; }
 
@@ -207,6 +210,7 @@ public sealed class PlayerStats
         GuideArticlesRead = GuideArticlesRead,
         StoryMilestones = StoryMilestones,
         QuietSignalsFound = QuietSignalsFound,
+        BlackHoleRamTricks = BlackHoleRamTricks,
         TotalReputationDelta = TotalReputationDelta,
     };
 
@@ -261,6 +265,7 @@ public sealed class PlayerStats
         GuideArticlesRead = ClampCounter(GuideArticlesRead);
         StoryMilestones = ClampCounter(StoryMilestones);
         QuietSignalsFound = ClampCounter(QuietSignalsFound);
+        BlackHoleRamTricks = ClampCounter(BlackHoleRamTricks);
         TotalReputationDelta = ClampSigned(TotalReputationDelta);
     }
 
@@ -434,6 +439,7 @@ public sealed class PlayerStats
         GuideArticlesRead = Math.Max(GuideArticlesRead, other.GuideArticlesRead);
         StoryMilestones = Math.Max(StoryMilestones, other.StoryMilestones);
         QuietSignalsFound = Math.Max(QuietSignalsFound, other.QuietSignalsFound);
+        BlackHoleRamTricks = Math.Max(BlackHoleRamTricks, other.BlackHoleRamTricks);
         TotalReputationDelta = Math.Max(TotalReputationDelta, other.TotalReputationDelta);
         Normalize();
     }
@@ -538,5 +544,6 @@ public sealed class PlayerStats
             || GuideArticlesRead != 0
             || StoryMilestones != 0
             || QuietSignalsFound != 0
+            || BlackHoleRamTricks != 0
             || TotalReputationDelta != 0;
 }

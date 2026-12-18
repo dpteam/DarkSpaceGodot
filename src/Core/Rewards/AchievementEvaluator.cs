@@ -280,6 +280,7 @@ public static class AchievementEvaluator
             AchievementMetric.GuideArticlesRead => PlayerStats.ClampCounter(stats.GuideArticlesRead),
             AchievementMetric.StoryMilestones => PlayerStats.ClampCounter(stats.StoryMilestones),
             AchievementMetric.QuietSignalsFound => PlayerStats.ClampCounter(stats.QuietSignalsFound),
+            AchievementMetric.BlackHoleRamTricks => PlayerStats.ClampCounter(stats.BlackHoleRamTricks),
             _ => throw new ArgumentOutOfRangeException(nameof(metric), metric, "Метрика не является накопительной."),
         };
     }

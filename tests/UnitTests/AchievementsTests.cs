@@ -281,9 +281,9 @@ public sealed class AchievementsTests
         service.RecordTradeProfit(120.0, 70);
         HonorBoard board = service.BuildBoard();
 
-        Assert.Equal(43, board.TotalCount);
+        Assert.Equal(44, board.TotalCount);
         Assert.Equal(3, board.UnlockedCount);
-        Assert.Equal(43, AchievementText.CountTotal(board.Entries));
+        Assert.Equal(44, AchievementText.CountTotal(board.Entries));
         Assert.Equal(3, AchievementText.CountUnlocked(board.Entries));
         Assert.Equal(9, AchievementText.CountTotal(board.Entries, AchievementCategory.Contracts));
         Assert.Equal(1, AchievementText.CountUnlocked(board.Entries, AchievementCategory.Contracts));
@@ -376,7 +376,7 @@ public sealed class AchievementsTests
             Assert.NotNull(service);
             Assert.Equal(0, service.UnlockedCount);
             Assert.True(service.Stats.IsEmpty);
-            Assert.Equal("0 / 43", AchievementText.FormatCategoryCounter(service.UnlockedCount, service.TotalCount));
+            Assert.Equal("0 / 44", AchievementText.FormatCategoryCounter(service.UnlockedCount, service.TotalCount));
         }
     }
 

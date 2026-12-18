@@ -4,6 +4,7 @@ using DarkSpace.Core.Computers;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Rewards;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
@@ -369,6 +370,16 @@ public sealed partial class WorldSimulation
 
     /// <summary>Уничтожен ли корабль (после неудачного прыжка или жёсткого столкновения).</summary>
     public bool Destroyed { get; private set; }
+
+    /// <summary>
+    /// Счётчик попыток тарана чёрной дыры на полной скорости в этой симуляции.
+    /// </summary>
+    /// <remarks>
+    /// Считается детерминированно в момент контакта со звездой
+    /// (<see cref="BlackHoleRamRule"/>) и не входит в снимок мира, поэтому digest и golden не меняются.
+    /// Представление читает счётчик и передаёт прирост в сервис достижений.
+    /// </remarks>
+    public int BlackHoleRamAttempts { get; private set; }
 
     /// <summary>Сколько команд находится в очереди на обработку.</summary>
     public int PendingCommandCount => _pending.Count;
@@ -1160,6 +1171,7 @@ public sealed partial class WorldSimulation
         switch (contact.Kind)
         {
             case ContactKind.Star:
+                RegisterBlackHoleRamAttempt(contact);
                 DestroyShip(position);
                 break;
             case ContactKind.Planet:
@@ -1168,6 +1180,28 @@ public sealed partial class WorldSimulation
             case ContactKind.Station:
                 ResolveStationContact(contact, position, t1);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Фиксирует попытку тарана чёрной дыры на полной скорости перед разрушением корабля.
+    /// </summary>
+    /// <param name="contact">Контакт со звездой (всегда завершается разрушением корабля).</param>
+    private void RegisterBlackHoleRamAttempt(Contact contact)
+    {
+        if (!BlackHoleRamRule.IsFullSpeedBlackHoleRam(
+                SystemModel.System.Star,
+                contact.Kind,
+                contact.ClosingSpeed,
+                _profile.MaxSpeed,
+                shipDestroyed: true))
+        {
+            return;
+        }
+
+        if (BlackHoleRamAttempts < int.MaxValue)
+        {
+            BlackHoleRamAttempts++;
         }
     }
 

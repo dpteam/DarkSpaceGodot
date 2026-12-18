@@ -465,6 +465,22 @@ public static class AchievementCatalog
                 TitleReward("title_keeper", "Хранитель Тишины", "Титул для тех, кто слышит то, что не значится в ведомостях."),
                 "Услышать тихий сигнал",
                 Stat(AchievementMetric.QuietSignalsFound, 1)),
+
+            // --- Безумные трюки ---
+            Def(
+                "ach-trick-blackhole",
+                "Бонус за безумный трюк",
+                "Вы разогнались до полной и попытались протаранить чёрную дыру. Дыра не заметила, корпус не выжил, " +
+                "а Архитектор открыл отдельную графу: «безумие, подтверждённое телеметрией».",
+                AchievementTier.Silver,
+                "☠",
+                AchievementCategory.Survival,
+                RecordReward(
+                    "record_trick_blackhole",
+                    "Таран чёрной дыры",
+                    "Запись в журнале: попытка тарана чёрной дыры на полной скорости."),
+                "Попытаться протаранить чёрную дыру на полной скорости",
+                Stat(AchievementMetric.BlackHoleRamTricks, 1)),
         };
     }
 

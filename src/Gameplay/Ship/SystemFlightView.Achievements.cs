@@ -35,6 +35,7 @@ public partial class SystemFlightView
     private LandingPhase _achLandingPhase;
     private int _achEvacuations;
     private int _achBuffetOrders;
+    private int _achBlackHoleRams;
     private bool _achMissionRare;
     private readonly Dictionary<int, int> _achTradeCargo = new();
 
@@ -149,6 +150,7 @@ public partial class SystemFlightView
         _achLandingPhase = snapshot.Landing.Phase;
         _achEvacuations = snapshot.Expedition?.Survival?.EvacuationCount ?? 0;
         _achBuffetOrders = snapshot.Buffet.OrdersHere + snapshot.Buffet.OrdersTakeaway;
+        _achBlackHoleRams = CurrentBlackHoleRamAttempts();
         _achMissionRare = snapshot.Mission is { } mission && RareContractWrappers.IsRare(mission.Offer);
         _achTradeCargo.Clear();
         CopyTradeCargo(snapshot, _achTradeCargo);
@@ -292,6 +294,40 @@ public partial class SystemFlightView
         }
 
         _achBuffetOrders = buffetOrders;
+        UpdateAchievementBlackHoleRam(second);
+    }
+
+    /// <summary>
+    /// Учитывает попытки тарана чёрной дыры на полной скорости: симуляция фиксирует их детерминированно
+    /// в момент контакта со звездой, а представление передаёт прирост в сервис достижений.
+    /// </summary>
+    /// <param name="second">Игровая секунда события.</param>
+    private void UpdateAchievementBlackHoleRam(long second)
+    {
+        int attempts = CurrentBlackHoleRamAttempts();
+        if (attempts > _achBlackHoleRams)
+        {
+            int delta = attempts - _achBlackHoleRams;
+            Achievements.Apply(svc => svc.RecordBlackHoleRamTrick(delta, second));
+        }
+
+        _achBlackHoleRams = attempts;
+    }
+
+    /// <summary>
+    /// Счётчик таранов чёрной дыры текущей авторитарной симуляции. Удалённый клиент не симулирует мир
+    /// и получает ноль; в хосте и одиночной игре читается счётчик сервера/комнаты.
+    /// </summary>
+    private int CurrentBlackHoleRamAttempts()
+    {
+        if (_netMode == NetSessionMode.Client)
+        {
+            return 0;
+        }
+
+        return _netMode is NetSessionMode.HostingRelay or NetSessionMode.HostingDirect
+            ? _netSession?.Host?.BlackHoleRamAttempts ?? 0
+            : _server.BlackHoleRamAttempts;
     }
 
     private void CompleteAchievementRun(SimulationSnapshot snapshot, long second)
