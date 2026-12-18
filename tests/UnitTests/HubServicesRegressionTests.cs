@@ -108,6 +108,30 @@ public sealed class HubServicesRegressionTests
         Assert.Contains("_rawKeyHandledFrame = false;", source, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void MegaMap_HubSchemeViewIsWiredAndRefreshesOnOpen()
+    {
+        // Карта обязана уметь показывать реальную геометрию хаба: схема приходит из 3D-сцены,
+        // маркер «вы здесь» — из текущей зоны, а не из абстрактной сетки палуб мега-плана.
+        string panel = ReadSource("src/UI/Gameplay/Hub/StationMegaMapPanel.cs");
+        Assert.Contains("HubSchemeProvider", panel, StringComparison.Ordinal);
+        Assert.Contains("HubZoneProvider", panel, StringComparison.Ordinal);
+        Assert.Contains("ToggleHubScheme", panel, StringComparison.Ordinal);
+        Assert.Contains("HubCapsuleWalk", ReadSource("src/Core/Station/Mega/HubAsBuiltScheme.cs"), StringComparison.Ordinal);
+
+        int open = panel.IndexOf("public void Open(MegaStationPlan plan", StringComparison.Ordinal);
+        int refresh = panel.IndexOf("RefreshHubScheme();", open, StringComparison.Ordinal);
+        Assert.True(open >= 0 && refresh > open, "Open должен пересобирать схему хаба.");
+
+        string controller = ReadSource("src/UI/Gameplay/Hub/StationHubController.cs");
+        Assert.Contains("HubSchemeProvider = () => _hub.HubScheme", controller, StringComparison.Ordinal);
+        Assert.Contains("HubZoneProvider = () => _hub.CurrentRoomId", controller, StringComparison.Ordinal);
+
+        string hub = ReadSource("src/Gameplay/Station/StationHubView.Mega.cs");
+        Assert.Contains("HubAsBuiltSchemeBuilder.Build(plan, layout, _megaDistrictPlan)", hub, StringComparison.Ordinal);
+        Assert.Contains("public HubAsBuiltScheme? HubScheme", hub, StringComparison.Ordinal);
+    }
+
     private static string ExtractMethod(string source, string signature)
     {
         int start = source.IndexOf(signature, StringComparison.Ordinal);

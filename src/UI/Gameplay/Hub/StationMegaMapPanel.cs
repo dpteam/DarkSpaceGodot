@@ -82,6 +82,16 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     private readonly List<(int RoomA, int RoomB)> _routeEdges = new();
     private readonly PointerGestureTracker _touch = new();
 
+    // «СХЕМА ХАБА»: реальная геометрия той же сцены (зал, коридоры, комнаты, отсеки, район, галерея).
+    private HubAsBuiltScheme? _hubScheme;
+    private bool _showHubScheme;
+    private int _hubSelectedArea = -1;
+    private int _hubPlayerArea = -1;
+    private int _hubHoverArea = -1;
+    private readonly List<string> _hubRoute = new();
+    private readonly HashSet<string> _hubRouteAreas = new(StringComparer.Ordinal);
+    private readonly List<(string A, string B)> _hubRouteEdges = new();
+
     // Клавиатура приходит двумя путями: сырые клавиши в _Input и действия Controls (опрос в _Process).
     // SetInputAsHandled не отключает опрос Controls, поэтому без этого флага один тап двигал бы
     // выбор на две комнаты (а E — менял палубу и «вставал» в комнате одновременно).
@@ -128,6 +138,27 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
     /// <summary>Поставщик текущей комнаты игрока (индекс комнаты мега-плана) для шортката.</summary>
     public Func<int>? PlayerRoomProvider { get; set; }
+
+    /// <summary>Поставщик схемы хаба «как построено» (зоны и проёмы реальной геометрии сцены).</summary>
+    public Func<HubAsBuiltScheme?>? HubSchemeProvider { get; set; }
+
+    /// <summary>Поставщик текущей зоны хаба (<c>StationHubView.CurrentRoomId</c>) для маркера «вы здесь».</summary>
+    public Func<string?>? HubZoneProvider { get; set; }
+
+    /// <summary>Показана ли схема хаба «как построено» (иначе — план палуб мега-плана).</summary>
+    public bool ShowHubScheme => _showHubScheme;
+
+    /// <summary>Схема хаба, по которой сейчас рисуется карта (или <see langword="null"/>).</summary>
+    public HubAsBuiltScheme? HubScheme => _hubScheme;
+
+    /// <summary>Выбранная зона схемы хаба или -1.</summary>
+    public int HubSelectedAreaIndex => _hubSelectedArea;
+
+    /// <summary>Зона схемы, в которой стоит игрок, или -1.</summary>
+    public int HubPlayerAreaIndex => _hubPlayerArea;
+
+    /// <summary>Маршрут по реальным проёмам от зоны игрока до выбранной зоны (идентификаторы зон).</summary>
+    public IReadOnlyList<string> HubRoute => _hubRoute;
 
     /// <summary>Панель открыта (для интегратора: заблокировать ввод хаба и показать мышь).</summary>
     public event Action? Opened;
@@ -183,6 +214,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             : PickDefaultRoomOnDeck(_selectedDeckIndex);
         _hoverRoomId = -1;
         _hoverDeckIndex = -1;
+        RefreshHubScheme();
         _openedFrame = Engine.GetProcessFrames();
         _rawKeyHandledFrame = false;
         _isOpen = true;
@@ -191,6 +223,72 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         RebuildRoute();
         QueueRedraw();
         Opened?.Invoke();
+    }
+
+    /// <summary>
+    /// Переключает карту между планом палуб мега-плана и схемой хаба «как построено».
+    /// </summary>
+    /// <returns><see langword="true"/>, если режим переключён (схема доступна).</returns>
+    public bool ToggleHubScheme()
+    {
+        if (!_isOpen)
+        {
+            return false;
+        }
+
+        if (!_showHubScheme)
+        {
+            RefreshHubScheme();
+            if (_hubScheme is null)
+            {
+                _statusLine = "Схема хаба недоступна: геометрия ещё не построена";
+                QueueRedraw();
+                return false;
+            }
+
+            _showHubScheme = true;
+            _hubSelectedArea = _hubPlayerArea >= 0 ? _hubPlayerArea : 0;
+            _statusLine = "СХЕМА ХАБА · проходы и маршрут по реальной геометрии";
+        }
+        else
+        {
+            _showHubScheme = false;
+            _statusLine = "ПЛАН СТАНЦИЙ · палубы и комнаты мега-плана";
+        }
+
+        _hubHoverArea = -1;
+        _hoverRoomId = -1;
+        RebuildHubRoute();
+        QueueRedraw();
+        return true;
+    }
+
+    /// <summary>Пересобирает схему хаба из поставщика и обновляет маркер «вы здесь» и маршрут.</summary>
+    public void RefreshHubScheme()
+    {
+        _hubScheme = HubSchemeProvider?.Invoke();
+        _hubPlayerArea = -1;
+        if (_hubScheme is null)
+        {
+            _showHubScheme = false;
+            _hubSelectedArea = -1;
+            _hubHoverArea = -1;
+            RebuildHubRoute();
+            return;
+        }
+
+        HubAreaSpec? area = _hubScheme.FindAreaByZone(HubZoneProvider?.Invoke());
+        if (area is not null)
+        {
+            _hubPlayerArea = area.Index;
+        }
+
+        if (_hubSelectedArea < 0 || _hubSelectedArea >= _hubScheme.Areas.Count)
+        {
+            _hubSelectedArea = _hubPlayerArea >= 0 ? _hubPlayerArea : 0;
+        }
+
+        RebuildHubRoute();
     }
 
     /// <summary>Закрывает карту и поднимает <see cref="Closed"/> (повторный вызов безопасен).</summary>
@@ -204,6 +302,8 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _isOpen = false;
         Visible = false;
         _statusLine = string.Empty;
+        _showHubScheme = false;
+        _hubHoverArea = -1;
         _onClosed?.Invoke();
         Closed?.Invoke();
     }
@@ -218,6 +318,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return false;
         }
 
+        _showHubScheme = false;
         _selectedDeckIndex = deckIndex;
         _selectedRoomId = PickDefaultRoomOnDeck(deckIndex);
         _hoverRoomId = -1;
@@ -233,6 +334,12 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     {
         if (_plan is null)
         {
+            return;
+        }
+
+        if (_showHubScheme)
+        {
+            CycleHubArea(delta);
             return;
         }
 
@@ -283,6 +390,12 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     {
         if (_plan is null || (dx == 0 && dy == 0))
         {
+            return;
+        }
+
+        if (_showHubScheme)
+        {
+            MoveHubSelection(dx, dy);
             return;
         }
 
@@ -339,6 +452,19 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (_showHubScheme)
+        {
+            if (_hubScheme is not null && _hubPlayerArea >= 0)
+            {
+                _hubSelectedArea = _hubPlayerArea;
+                _statusLine = "ВЫ ЗДЕСЬ: " + _hubScheme.Areas[_hubPlayerArea].Title;
+                RebuildHubRoute();
+                QueueRedraw();
+            }
+
+            return;
+        }
+
         SelectRoom(_playerRoomId);
     }
 
@@ -347,6 +473,13 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     {
         if (_plan is null)
         {
+            return;
+        }
+
+        if (_showHubScheme)
+        {
+            _statusLine = "ФИЛЬТР СЛУЖБ доступен на плане станций [G]";
+            QueueRedraw();
             return;
         }
 
@@ -432,6 +565,9 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             case Key.F:
                 CycleFilter();
                 return;
+            case Key.G:
+                ToggleHubScheme();
+                return;
             case Key.Enter:
             case Key.KpEnter:
             case Key.Space:
@@ -467,6 +603,14 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             {
                 Close();
                 return;
+            }
+
+            // Геймпад в схеме хаба: MapToggle (D-pad вправо / Y) переключает «план ↔ схема».
+            if (Controls.LastDevice != InputDeviceKind.KeyboardMouse
+                && Controls.PressedOnce(InputAction.MapToggle))
+            {
+                Controls.Consume(InputAction.MapToggle);
+                ToggleHubScheme();
             }
 
             if (Controls.PressedOnce(InputAction.UiTabNext) || Controls.RepeatPressed(InputAction.UiPageDown))
@@ -681,6 +825,18 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
     private void HandleClick(Vector2 local)
     {
+        if (HubModeButtonRect().HasPoint(local))
+        {
+            ToggleHubScheme();
+            return;
+        }
+
+        if (_showHubScheme)
+        {
+            HandleHubSchemeClick(local);
+            return;
+        }
+
         if (FilterButtonRect().HasPoint(local))
         {
             CycleFilter();
@@ -732,6 +888,18 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     {
         int newHoverRoom = -1;
         int newHoverDeck = -1;
+        if (_showHubScheme)
+        {
+            int newHoverArea = HubAreaAtPoint(local);
+            if (newHoverArea != _hubHoverArea)
+            {
+                _hubHoverArea = newHoverArea;
+                QueueRedraw();
+            }
+
+            return;
+        }
+
         List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
         for (int i = 0; i < tabs.Count; i++)
         {
@@ -1106,8 +1274,18 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
         DrawHeader(font);
         DrawTabs(font);
-        DrawMap(font);
-        DrawInfoPanel(font);
+        if (_showHubScheme && _hubScheme is not null)
+        {
+            DrawHubScheme(font);
+            DrawHubInfoPanel(font);
+        }
+        else
+        {
+            DrawMap(font);
+            DrawInfoPanel(font);
+        }
+
+        DrawHubModeButton(font);
         DrawLegend(font);
         DrawFooter(font);
     }
@@ -1132,13 +1310,39 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             StationHubUiTheme.TextDim);
 
         int secretRooms = _plan.SecretRoomCount;
-        string info = $"{_plan.StationTypeName} · {TierTitle(_plan.Tier)} · палуб {_plan.Decks.Count} · комнат {_plan.Rooms.Count} (скрытых {secretRooms}) · служб {_serviceCount} · тайн {_plan.Secrets.Count} · население {_plan.Population} · {_plan.ReligionName}";
+        string info = _showHubScheme && _hubScheme is not null
+            ? $"СХЕМА ХАБА · зон {_hubScheme.Areas.Count} · проёмов {_hubScheme.Passages.Count} · комнат {_hubScheme.RoomCount} · связана из зала: {(_hubScheme.IsConnectedFrom(_hubScheme.EntryAreaId) ? "да" : "нет")} · якорей {_hubScheme.Areas.Count(area => area.AnchorValue != 0UL)}"
+            : $"{_plan.StationTypeName} · {TierTitle(_plan.Tier)} · палуб {_plan.Decks.Count} · комнат {_plan.Rooms.Count} (скрытых {secretRooms}) · служб {_serviceCount} · тайн {_plan.Secrets.Count} · население {_plan.Population} · {_plan.ReligionName}";
         info = StationHubUiTheme.FitSingleLine(font, info, PanelW - 22f, HeaderFont);
         DrawString(font, new Vector2(PanelX + 9f, PanelY + 35f), info, HorizontalAlignment.Left, -1f, HeaderFont, StationHubUiTheme.Cyan);
     }
 
+    private static Rect2 HubModeButtonRect() => new(MapX + MapW - 118f, MapY + 4f, 110f, 16f);
+
+    private void DrawHubModeButton(Font font)
+    {
+        Rect2 rect = HubModeButtonRect();
+        bool available = _hubScheme is not null || HubSchemeProvider is not null;
+        DrawRect(rect, StationHubUiTheme.CardBg);
+        DrawRect(rect, _showHubScheme ? StationHubUiTheme.Green : StationHubUiTheme.DimBorder, false, 1f);
+        string label = _showHubScheme ? "ПЛАН [G]" : "СХЕМА ХАБА [G]";
+        label = StationHubUiTheme.FitSingleLine(font, label, rect.Size.X - 8f, SmallFont);
+        Color color = !available
+            ? StationHubUiTheme.WithAlpha(StationHubUiTheme.TextDim, 0.6f)
+            : _showHubScheme ? StationHubUiTheme.Green : StationHubUiTheme.TextMain;
+        DrawString(font, new Vector2(rect.Position.X + 4f, rect.Position.Y + 12f), label, HorizontalAlignment.Left, rect.Size.X - 8f, SmallFont, color);
+    }
+
     private void DrawTabs(Font font)
     {
+        if (_showHubScheme && _hubScheme is not null)
+        {
+            string caption = $"СХЕМА ХАБА · ЗОН {_hubScheme.Areas.Count} · ПРОЁМОВ {_hubScheme.Passages.Count} · ЯРУСОВ {_hubScheme.LevelCount}";
+            caption = StationHubUiTheme.FitSingleLine(font, caption, PanelW - 20f, HeaderFont);
+            DrawString(font, new Vector2(PanelX + 16f, TabsY + 14f), caption, HorizontalAlignment.Left, PanelW - 32f, HeaderFont, StationHubUiTheme.Green);
+            return;
+        }
+
         List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
         for (int i = 0; i < tabs.Count; i++)
         {
@@ -1529,6 +1733,17 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     {
         float x = MapX;
         float y = LegendY + 10f;
+        if (_showHubScheme)
+        {
+            DrawLegendItem(font, ref x, y, "ВЫ", StationHubUiTheme.Yellow);
+            DrawLegendItem(font, ref x, y, "маршрут", Orange);
+            DrawLegendItem(font, ref x, y, "дверь", new Color(1.0f, 0.78f, 0.4f));
+            DrawLegendItem(font, ref x, y, "проход", new Color(0.35f, 0.85f, 1.0f));
+            DrawLegendItem(font, ref x, y, "ворота", new Color(1.0f, 0.58f, 0.22f));
+            DrawLegendItem(font, ref x, y, "пандус", Violet);
+            return;
+        }
+
         DrawLegendItem(font, ref x, y, "ВЫ", StationHubUiTheme.Yellow);
         DrawLegendItem(font, ref x, y, "маршрут", Orange);
         DrawLegendItem(font, ref x, y, "служба", StationHubUiTheme.Cyan);
@@ -1553,19 +1768,490 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
     private void DrawFooter(Font font)
     {
-        string firstLine = _statusLine.Length > 0
-            ? _statusLine
-            : "WASD/стрелки — выбор · Q/E, Tab, LB/RB, колесо — палуба · F — фильтр · ЛКМ/тап — выбрать · Esc/B — закрыть";
-        firstLine = StationHubUiTheme.FitSingleLine(font, firstLine, PanelW - 20f, SmallFont);
-        DrawString(font, new Vector2(PanelX + 10f, PanelY + 438f), firstLine, HorizontalAlignment.Left, PanelW - 20f, SmallFont, _statusLine.Length > 0 ? StationHubUiTheme.Yellow : StationHubUiTheme.TextDim);
-        string second = "Enter/A — к комнате игрока · ПКМ/долгий тап — закрыть · маршрут строится по графу коридоров и лифтов";
-        if (_plan is not null)
+        string firstLine;
+        string second;
+        if (_showHubScheme)
         {
-            second += $" · сид 0x{_plan.StationSeed:X16}";
+            firstLine = _statusLine.Length > 0
+                ? _statusLine
+                : "СХЕМА ХАБА · ЛКМ/тап — зона · WASD/стрелки — выбор · Q/E, Tab — зона · G — план станций";
+            second = "Маршрут строится по реальным проёмам сцены: зал ↔ коридоры ↔ комнаты ↔ район ↔ галерея";
+            if (_hubScheme is not null)
+            {
+                second += $" · зон {_hubScheme.Areas.Count}, проёмов {_hubScheme.Passages.Count}";
+            }
+        }
+        else
+        {
+            firstLine = _statusLine.Length > 0
+                ? _statusLine
+                : "WASD/стрелки — выбор · Q/E, Tab, LB/RB, колесо — палуба · F — фильтр · G — схема хаба · ЛКМ/тап — выбрать · Esc/B — закрыть";
+            second = "Enter/A — к комнате игрока · ПКМ/долгий тап — закрыть · маршрут строится по графу коридоров и лифтов";
+            if (_plan is not null)
+            {
+                second += $" · сид 0x{_plan.StationSeed:X16}";
+            }
         }
 
+        firstLine = StationHubUiTheme.FitSingleLine(font, firstLine, PanelW - 20f, SmallFont);
+        DrawString(font, new Vector2(PanelX + 10f, PanelY + 438f), firstLine, HorizontalAlignment.Left, PanelW - 20f, SmallFont, _statusLine.Length > 0 ? StationHubUiTheme.Yellow : StationHubUiTheme.TextDim);
         second = StationHubUiTheme.FitSingleLine(font, second, PanelW - 20f, SmallFont);
         DrawString(font, new Vector2(PanelX + 10f, PanelY + 452f), second, HorizontalAlignment.Left, PanelW - 20f, SmallFont, StationHubUiTheme.TextDim);
+    }
+
+    // ------------------------------------------------------------------ Схема хаба «как построено»
+
+    /// <summary>Масштаб схемы: метры мира → пиксели карты.</summary>
+    private static float HubScale(HubAsBuiltScheme scheme)
+    {
+        float width = Math.Max(1f, scheme.Bounds.Width);
+        float depth = Math.Max(1f, scheme.Bounds.Depth);
+        return Math.Min((MapW - 28f) / width, (MapH - 32f) / depth);
+    }
+
+    private static Vector2 HubOrigin(HubAsBuiltScheme scheme)
+    {
+        float scale = HubScale(scheme);
+        float usedW = scheme.Bounds.Width * scale;
+        float usedH = scheme.Bounds.Depth * scale;
+        return new Vector2(
+            MapX + ((MapW - usedW) * 0.5f),
+            MapY + ((MapH - usedH) * 0.5f) + 6f);
+    }
+
+    private static Rect2 HubAreaRect(HubAsBuiltScheme scheme, HubAreaSpec area, Vector2 origin, float scale)
+    {
+        float x = origin.X + ((area.Rect.MinX - scheme.Bounds.MinX) * scale);
+        float y = origin.Y + ((area.Rect.MinZ - scheme.Bounds.MinZ) * scale);
+        return new Rect2(x, y, Math.Max(3f, area.Rect.Width * scale), Math.Max(3f, area.Rect.Depth * scale));
+    }
+
+    private static Vector2 HubWorldToScreen(HubAsBuiltScheme scheme, Vector2 origin, float scale, float x, float z)
+        => new(origin.X + ((x - scheme.Bounds.MinX) * scale), origin.Y + ((z - scheme.Bounds.MinZ) * scale));
+
+    private static Color HubAreaColor(HubAreaSpec area) => area.Kind switch
+    {
+        HubAreaKind.Hall => new Color(0.35f, 0.85f, 1.0f),
+        HubAreaKind.Corridor => new Color(0.28f, 0.62f, 0.9f),
+        HubAreaKind.Ramp => new Color(0.72f, 0.55f, 1.0f),
+        HubAreaKind.Gallery => new Color(0.42f, 0.92f, 0.92f),
+        _ => area.IsSecret ? Violet : new Color(1.0f, 0.72f, 0.36f),
+    };
+
+    private static Color HubPassageColor(HubPassageSpec passage) => passage.Kind switch
+    {
+        HubPassageKind.Opening => new Color(0.35f, 0.85f, 1.0f),
+        HubPassageKind.Gate => new Color(1.0f, 0.58f, 0.22f),
+        HubPassageKind.Ramp => Violet,
+        _ => new Color(1.0f, 0.78f, 0.4f),
+    };
+
+    /// <summary>Рисует схему хаба по реальным зонам и проёмам сцены (без абстрактной сетки палуб).</summary>
+    private void DrawHubScheme(Font font)
+    {
+        if (_hubScheme is null)
+        {
+            return;
+        }
+
+        var mapRect = new Rect2(MapX, MapY, MapW, MapH);
+        DrawRect(mapRect, MapBg);
+        DrawRect(mapRect, StationHubUiTheme.DimBorder, false, 1f);
+
+        HubAsBuiltScheme scheme = _hubScheme;
+        float scale = HubScale(scheme);
+        Vector2 origin = HubOrigin(scheme);
+
+        // Маршрут по проёмам — из реальных центров зон и дверей.
+        if (_hubRoute.Count > 1)
+        {
+            for (int i = 1; i < _hubRoute.Count; i++)
+            {
+                HubAreaSpec? from = scheme.FindArea(_hubRoute[i - 1]);
+                HubAreaSpec? to = scheme.FindArea(_hubRoute[i]);
+                if (from is null || to is null)
+                {
+                    continue;
+                }
+
+                HubPassageSpec? passage = scheme.FindPassage(from.AreaId, to.AreaId);
+                Vector2 start = HubWorldToScreen(scheme, origin, scale, from.CenterX, from.CenterZ);
+                Vector2 end = HubWorldToScreen(scheme, origin, scale, to.CenterX, to.CenterZ);
+                if (passage is not null)
+                {
+                    Vector2 door = HubWorldToScreen(scheme, origin, scale, passage.CenterX, passage.CenterZ);
+                    DrawLine(start, door, RouteEdge, 1.8f);
+                    DrawLine(door, end, RouteEdge, 1.8f);
+                }
+                else
+                {
+                    DrawLine(start, end, RouteEdge, 1.6f);
+                }
+            }
+        }
+
+        // Зоны: сначала нижний ярус, поверх — галерея, чтобы верх читался отдельно.
+        for (int level = 0; level < Math.Max(2, scheme.LevelCount); level++)
+        {
+            for (int i = 0; i < scheme.Areas.Count; i++)
+            {
+                HubAreaSpec area = scheme.Areas[i];
+                if (area.Level != level)
+                {
+                    continue;
+                }
+
+                Rect2 rect = HubAreaRect(scheme, area, origin, scale);
+                Color color = HubAreaColor(area);
+                bool selected = i == _hubSelectedArea;
+                bool player = i == _hubPlayerArea;
+                bool hovered = i == _hubHoverArea;
+                bool onRoute = _hubRouteAreas.Contains(area.AreaId);
+                float fillAlpha = level > 0 ? 0.12f : 0.20f;
+                DrawRect(rect, new Color(color.R, color.G, color.B, area.IsSecret ? fillAlpha * 0.6f : fillAlpha));
+
+                Color border;
+                float borderWidth;
+                if (player)
+                {
+                    border = StationHubUiTheme.Yellow;
+                    borderWidth = 2.4f;
+                }
+                else if (selected)
+                {
+                    border = StationHubUiTheme.Green;
+                    borderWidth = 2.2f;
+                }
+                else if (onRoute)
+                {
+                    border = Orange;
+                    borderWidth = 1.6f;
+                }
+                else if (area.IsSecret)
+                {
+                    border = Violet;
+                    borderWidth = 1.2f;
+                }
+                else
+                {
+                    border = StationHubUiTheme.WithAlpha(color, 0.85f);
+                    borderWidth = 1f;
+                }
+
+                if (hovered && !selected && !player)
+                {
+                    border = StationHubUiTheme.Cyan;
+                    borderWidth = 1.4f;
+                }
+
+                DrawRect(rect, border, false, borderWidth);
+                if (rect.Size.X >= 22f && rect.Size.Y >= 12f)
+                {
+                    DrawString(
+                        font,
+                        new Vector2(rect.Position.X + 2f, rect.Position.Y + 8f),
+                        area.Code,
+                        HorizontalAlignment.Left,
+                        rect.Size.X - 3f,
+                        RoomCodeFont,
+                        StationHubUiTheme.WithAlpha(StationHubUiTheme.TextMain, 0.85f));
+                }
+
+                if (level > 0 && rect.Size.X >= 26f && rect.Size.Y >= 18f)
+                {
+                    DrawString(
+                        font,
+                        new Vector2(rect.Position.X + 2f, rect.Position.Y + rect.Size.Y - 2f),
+                        "ЯРУС 2",
+                        HorizontalAlignment.Left,
+                        rect.Size.X - 3f,
+                        7,
+                        StationHubUiTheme.WithAlpha(StationHubUiTheme.Cyan, 0.8f));
+                }
+
+                if (player)
+                {
+                    DrawCircle(rect.Position + new Vector2(4f, 4f), 2.6f, StationHubUiTheme.Yellow);
+                    if (rect.Size.X >= 32f && rect.Size.Y >= 20f)
+                    {
+                        DrawString(font, new Vector2(rect.Position.X + 2f, rect.Position.Y + rect.Size.Y - 2f), "ВЫ", HorizontalAlignment.Left, rect.Size.X - 3f, 7, StationHubUiTheme.Yellow);
+                    }
+                }
+            }
+        }
+
+        // Проёмы: короткая перекладина поперёк стены в реальном центре двери.
+        for (int i = 0; i < scheme.Passages.Count; i++)
+        {
+            HubPassageSpec passage = scheme.Passages[i];
+            float half = passage.Width * 0.5f;
+            Vector2 a;
+            Vector2 b;
+            if (passage.IsAcrossX)
+            {
+                a = HubWorldToScreen(scheme, origin, scale, passage.CenterX, passage.CenterZ - half);
+                b = HubWorldToScreen(scheme, origin, scale, passage.CenterX, passage.CenterZ + half);
+            }
+            else
+            {
+                a = HubWorldToScreen(scheme, origin, scale, passage.CenterX - half, passage.CenterZ);
+                b = HubWorldToScreen(scheme, origin, scale, passage.CenterX + half, passage.CenterZ);
+            }
+
+            bool onRoute = IsHubRouteEdge(passage.FromAreaId, passage.ToAreaId);
+            DrawLine(a, b, onRoute ? RouteEdge : HubPassageColor(passage), onRoute ? 3.0f : 1.6f);
+        }
+    }
+
+    /// <summary>Информационная колонка схемы: зона, ярус, якорь, служба и реальные проёмы.</summary>
+    private void DrawHubInfoPanel(Font font)
+    {
+        var infoRect = new Rect2(InfoX, InfoY, InfoW, InfoH);
+        DrawRect(infoRect, StationHubUiTheme.InsetBg);
+        DrawRect(infoRect, StationHubUiTheme.DimBorder, false, 1f);
+        if (_hubScheme is null)
+        {
+            return;
+        }
+
+        float x = InfoX + 8f;
+        float width = InfoW - 16f;
+        float y = InfoY + 14f;
+        if (_hubSelectedArea < 0 || _hubSelectedArea >= _hubScheme.Areas.Count)
+        {
+            DrawString(font, new Vector2(x, y), "Зона не выбрана", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextDim);
+            return;
+        }
+
+        HubAreaSpec area = _hubScheme.Areas[_hubSelectedArea];
+        Color titleColor = area.IsSecret ? Violet : StationHubUiTheme.Green;
+        string title = StationHubUiTheme.FitMultiline(font, area.Title, width, InfoTitleFont, 2, out _);
+        DrawMultilineString(font, new Vector2(x, y), title, HorizontalAlignment.Left, width, InfoTitleFont, 2, titleColor);
+        y += 28f;
+
+        string deck = area.DeckCode.Length > 0 ? " · палуба " + area.DeckCode : string.Empty;
+        string badge = area.IsSecret ? " · ТАЙНА" : string.Empty;
+        string codeLine = $"{area.Code} · ярус {area.Level + 1}{deck}{badge}";
+        DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, codeLine, width, SmallFont), HorizontalAlignment.Left, width, SmallFont, area.IsSecret ? Violet : StationHubUiTheme.Cyan);
+        y += 13f;
+
+        if (area.AnchorValue != 0UL)
+        {
+            string anchor = "ЯКОРЬ: " + (area.AnchorStableKey.Length > 0
+                ? StationHubUiTheme.FitSingleLine(font, area.AnchorStableKey, width - 40f, SmallFont)
+                : $"0x{area.AnchorValue:X16}");
+            DrawString(font, new Vector2(x, y), anchor, HorizontalAlignment.Left, width, SmallFont, StationHubUiTheme.Green);
+            y += 11f;
+        }
+
+        string kind = area.Kind switch
+        {
+            HubAreaKind.Hall => "ЗАЛ",
+            HubAreaKind.Corridor => "КОРИДОР",
+            HubAreaKind.Ramp => "ПАНДУС",
+            HubAreaKind.Gallery => "ГАЛЕРЕЯ",
+            _ => "КОМНАТА",
+        };
+        string service = area.ServiceLabel.Length > 0 ? " · " + area.ServiceLabel.ToUpperInvariant() : string.Empty;
+        DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, kind + service, width, InfoFont), HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.Yellow);
+        y += 12f;
+
+        string size = $"ГАБАРИТ: {area.Rect.Width:0.0}×{area.Rect.Depth:0.0} м · ПОТОЛОК {area.HeightMeters:0.0} м";
+        DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, size, width, SmallFont), HorizontalAlignment.Left, width, SmallFont, StationHubUiTheme.TextDim);
+        y += 14f;
+
+        List<HubPassageSpec> passages = _hubScheme.PassagesOf(area.AreaId);
+        string header = $"ПРОХОДЫ: {passages.Count}";
+        DrawString(font, new Vector2(x, y), header, HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextMain);
+        y += 12f;
+        for (int i = 0; i < passages.Count && i < 5; i++)
+        {
+            HubPassageSpec passage = passages[i];
+            string otherId = string.Equals(passage.FromAreaId, area.AreaId, StringComparison.Ordinal)
+                ? passage.ToAreaId
+                : passage.FromAreaId;
+            HubAreaSpec? other = _hubScheme.FindArea(otherId);
+            string label = other is null ? otherId : other.Code + " · " + other.Title;
+            string kindText = passage.Kind switch
+            {
+                HubPassageKind.Opening => "проход",
+                HubPassageKind.Gate => "ворота",
+                HubPassageKind.Ramp => "пандус",
+                _ => "дверь",
+            };
+            string line = $"→ {kindText} {passage.Width:0.0} м · {label}";
+            line = StationHubUiTheme.FitSingleLine(font, line, width, SmallFont);
+            DrawString(font, new Vector2(x, y), line, HorizontalAlignment.Left, width, SmallFont, HubPassageColor(passage));
+            y += 11f;
+            if (y > InfoY + InfoH - 40f)
+            {
+                break;
+            }
+        }
+
+        y = Math.Min(y, InfoY + InfoH - 34f);
+        if (area.Index == _hubPlayerArea)
+        {
+            DrawString(font, new Vector2(x, y), "ВЫ ЗДЕСЬ · проходы ведут дальше без загрузок", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.Yellow);
+        }
+        else if (_hubRoute.Count > 1)
+        {
+            DrawString(
+                font,
+                new Vector2(x, y),
+                StationHubUiTheme.FitSingleLine(font, $"МАРШРУТ: {_hubRoute.Count - 1} проходов по геометрии", width, InfoFont),
+                HorizontalAlignment.Left,
+                width,
+                InfoFont,
+                Orange);
+        }
+        else
+        {
+            DrawString(font, new Vector2(x, y), "Маршрут не найден", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextDim);
+        }
+    }
+
+    private int HubAreaAtPoint(Vector2 local)
+    {
+        if (_hubScheme is null || !new Rect2(MapX, MapY, MapW, MapH).HasPoint(local))
+        {
+            return -1;
+        }
+
+        HubAsBuiltScheme scheme = _hubScheme;
+        float scale = HubScale(scheme);
+        Vector2 origin = HubOrigin(scheme);
+        for (int level = 0; level < Math.Max(2, scheme.LevelCount); level++)
+        {
+            for (int i = 0; i < scheme.Areas.Count; i++)
+            {
+                HubAreaSpec area = scheme.Areas[i];
+                if (area.Level == level && HubAreaRect(scheme, area, origin, scale).HasPoint(local))
+                {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private void HandleHubSchemeClick(Vector2 local)
+    {
+        int area = HubAreaAtPoint(local);
+        if (area < 0)
+        {
+            return;
+        }
+
+        _hubSelectedArea = area;
+        _statusLine = string.Empty;
+        RebuildHubRoute();
+        QueueRedraw();
+    }
+
+    private void CycleHubArea(int delta)
+    {
+        if (_hubScheme is null || _hubScheme.Areas.Count == 0)
+        {
+            return;
+        }
+
+        int count = _hubScheme.Areas.Count;
+        _hubSelectedArea = ((_hubSelectedArea + delta) % count + count) % count;
+        _statusLine = string.Empty;
+        RebuildHubRoute();
+        QueueRedraw();
+    }
+
+    private void MoveHubSelection(int dx, int dy)
+    {
+        if (_hubScheme is null || (dx == 0 && dy == 0))
+        {
+            return;
+        }
+
+        HubAreaSpec? current = _hubSelectedArea >= 0 && _hubSelectedArea < _hubScheme.Areas.Count
+            ? _hubScheme.Areas[_hubSelectedArea]
+            : null;
+        float currentX = current?.CenterX ?? 0f;
+        float currentZ = current?.CenterZ ?? 0f;
+        int bestIndex = -1;
+        double bestScore = double.MaxValue;
+        for (int i = 0; i < _hubScheme.Areas.Count; i++)
+        {
+            HubAreaSpec candidate = _hubScheme.Areas[i];
+            if (candidate.Index == _hubSelectedArea)
+            {
+                continue;
+            }
+
+            float vx = candidate.CenterX - currentX;
+            float vz = candidate.CenterZ - currentZ;
+            float along = (vx * dx) + (vz * dy);
+            if (along <= 0f)
+            {
+                continue;
+            }
+
+            float side = Math.Abs((vx * dy) - (vz * dx));
+            double score = along + (side * 2.5);
+            if (score < bestScore || (Math.Abs(score - bestScore) < 0.0001 && candidate.Index < bestIndex))
+            {
+                bestScore = score;
+                bestIndex = candidate.Index;
+            }
+        }
+
+        if (bestIndex >= 0)
+        {
+            _hubSelectedArea = bestIndex;
+            _statusLine = string.Empty;
+            RebuildHubRoute();
+            QueueRedraw();
+        }
+    }
+
+    private void RebuildHubRoute()
+    {
+        _hubRoute.Clear();
+        _hubRouteAreas.Clear();
+        _hubRouteEdges.Clear();
+        if (_hubScheme is null || _hubSelectedArea < 0 || _hubSelectedArea >= _hubScheme.Areas.Count)
+        {
+            return;
+        }
+
+        string from = _hubPlayerArea >= 0 && _hubPlayerArea < _hubScheme.Areas.Count
+            ? _hubScheme.Areas[_hubPlayerArea].AreaId
+            : _hubScheme.EntryAreaId;
+        string to = _hubScheme.Areas[_hubSelectedArea].AreaId;
+        List<string> route = _hubScheme.Route(from, to);
+        _hubRoute.AddRange(route);
+        for (int i = 0; i < route.Count; i++)
+        {
+            _hubRouteAreas.Add(route[i]);
+            if (i + 1 < route.Count)
+            {
+                _hubRouteEdges.Add((route[i], route[i + 1]));
+            }
+        }
+    }
+
+    private bool IsHubRouteEdge(string a, string b)
+    {
+        for (int i = 0; i < _hubRouteEdges.Count; i++)
+        {
+            if ((string.Equals(_hubRouteEdges[i].A, a, StringComparison.Ordinal)
+                    && string.Equals(_hubRouteEdges[i].B, b, StringComparison.Ordinal))
+                || (string.Equals(_hubRouteEdges[i].A, b, StringComparison.Ordinal)
+                    && string.Equals(_hubRouteEdges[i].B, a, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ------------------------------------------------------------------ Палитра/подписи

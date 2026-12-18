@@ -44,11 +44,22 @@ public partial class StationHubView
     private MegaStationSeamlessBinding? _megaAnnexBinding;
     private MegaHubLayout? _megaAnnexLayout;
     private Node3D? _megaAnnexRoot;
+    private HubAsBuiltScheme? _hubScheme;
     private readonly List<RoomZone> _megaAnnexZones = new();
     private readonly List<HubInteractable> _megaAnnexInteractables = new();
 
     /// <summary>План процедурных отсеков вокруг хаба (или <see langword="null"/> до первого запуска).</summary>
     public MegaHubLayout? HubAnnexLayout => _megaAnnexLayout;
+
+    /// <summary>
+    /// Схема хаба «как построено»: реальные зоны (зал, коридоры, комнаты, отсеки, район, галерея),
+    /// их проёмы, маршрут и «вы здесь» по фактической геометрии сцены (или <see langword="null"/>).
+    /// </summary>
+    /// <remarks>
+    /// Схема строится из тех же планов, по которым возводится геометрия, и живёт в той же сцене:
+    /// карта станции показывает реальные проходы, а не абстрактную сетку палуб.
+    /// </remarks>
+    public HubAsBuiltScheme? HubScheme => _hubScheme;
 
     /// <summary>Бесшовная привязка якорей, на которой построены отсеки (или <see langword="null"/>).</summary>
     public MegaStationSeamlessBinding? HubAnnexBinding => _megaAnnexBinding;
@@ -113,6 +124,14 @@ public partial class StationHubView
             ClearMegaHubDistrict();
             Log.Warning("StationHub", $"Не удалось построить район мега-хаба: {districtEx.Message}");
         }
+
+        // Схема «как построено»: зоны и проёмы фактической геометрии этой же сцены. По ней карта
+        // станции рисует реальные коридоры/двери и строит маршрут, а тесты проверяют связность.
+        _hubScheme = HubAsBuiltSchemeBuilder.Build(plan, layout, _megaDistrictPlan);
+        Log.Info(
+            "StationHub",
+            $"Схема хаба: зон {_hubScheme.Areas.Count}, проёмов {_hubScheme.Passages.Count}, "
+            + $"комнат {_hubScheme.RoomCount}, связана из зала: {_hubScheme.IsConnectedFrom(_hubScheme.EntryAreaId)}.");
     }
 
     /// <summary>Удаляет отсеки прошлого запуска, их зоны, терминалы и интерактивные точки.</summary>
@@ -137,6 +156,7 @@ public partial class StationHubView
         _megaAnnexHubPlan = null;
         _megaAnnexBinding = null;
         _megaAnnexPlan = null;
+        _hubScheme = null;
     }
 
     private void BuildMegaPocket(MegaHubPocketSpec pocket)

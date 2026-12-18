@@ -315,6 +315,10 @@ public sealed partial class StationHubController
             ShortcutState = _megaState,
             HandleShortcut = true,
             PlayerRoomProvider = ResolveMegaPlayerRoom,
+            // Схема хаба «как построено»: реальные зоны и проёмы той же 3D-сцены (без загрузок).
+            // Карта по G показывает её вместо абстрактной сетки палуб и строит маршрут по проёмам.
+            HubSchemeProvider = () => _hub.HubScheme,
+            HubZoneProvider = () => _hub.CurrentRoomId,
             CanOpenShortcut = CanOpenMegaMapShortcut,
         };
         _uiLayer.AddChild(_megaMap);
