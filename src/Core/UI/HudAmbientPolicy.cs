@@ -48,6 +48,22 @@ public static class HudAmbientPolicy
     public static bool ShowEmptyQuestHint(int activeQuests, int trackedQuests, bool hintWindowActive)
         => activeQuests <= 0 && trackedQuests <= 0 && hintWindowActive;
 
+    /// <summary>
+    /// Показывать ли HUD-плашку журнала заданий целиком: трекер с активными заданиями или короткий
+    /// намёк пустого журнала. Функция решает только «есть что показать», поэтому не зависит от
+    /// прошлой видимости самой плашки: иначе плашка, один раз скрывшись после истечения намёка,
+    /// не вернулась бы и при появлении задания.
+    /// </summary>
+    /// <param name="hostAllowed">Хост разрешает плашку (нет модалок, паузы и открытого журнала).</param>
+    /// <param name="activeQuests">Сколько заданий активно.</param>
+    /// <param name="trackedQuests">Сколько активных заданий отслеживается.</param>
+    /// <param name="hintWindowActive">Не истекло ли окно намёка пустого журнала.</param>
+    /// <returns><see langword="true"/>, если в этом кадре есть что рисовать и хост не против.</returns>
+    public static bool ShowQuestPanel(bool hostAllowed, int activeQuests, int trackedQuests, bool hintWindowActive)
+        => hostAllowed
+            && (ShowQuestTracker(activeQuests, trackedQuests)
+                || ShowEmptyQuestHint(activeQuests, trackedQuests, hintWindowActive));
+
     /// <summary>Показывать ли компактную карточку чата: пустая лента не рисует ни плашку, ни строку.</summary>
     /// <param name="visibleLines">Сколько строк чата ещё не истекло по времени жизни.</param>
     /// <returns><see langword="true"/> только при наличии видимых строк.</returns>
