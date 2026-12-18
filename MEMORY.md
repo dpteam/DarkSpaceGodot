@@ -66,6 +66,22 @@ changelog ниже сохраняются как история и не счит
   `cull_disabled`+`discard`, отсутствие screen/depth-текстур, детерминизм partial-методов);
   шейдеры загружаются Godot 4.7.1 (headless) без ошибок парсинга; golden `darkspace-snapshot-v9`
   (`7dcd9848…`) не затронут — в игровой логике ничего не менялось.
+#### Шейдерные пресеты материалов: справочник и QA — 2026-12-18
+
+- **`docs/shader-presets.md`:** таблица Serious Engine → Godot (10 семей, 18 id каталога),
+  что совпадает буквально (blend/cull/depth, full bright, overbright, detail tiling, формула
+  LavaDisplace), что approximated (фейковые Specular/Reflection без cubemap и `SCREEN_TEXTURE`,
+  однопроходный Translucent вместо двух), LowSpec-ограничения, имена uniform'ов, инструкция
+  «как добавить пресет» и смоук headless + витрина на Compatibility без новых сцен.
+- **Тесты:** `ShaderPresetAssetsTests` — каталог 18 id/10 семей, наличие `.gdshader` для каждого
+  id, required uniform'ы, запрет `SCREEN_TEXTURE`/`DEPTH_TEXTURE`/`hint_screen_texture`/
+  кубмапов, бюджет ≤4 текстурных uniform, `double_sided` через `FRONT_FACING`+`discard`,
+  `time_seconds` для анимаций, `amplitude <= 0.75`; `ShaderPresetNamingTests` — общий
+  namespace/`partial`-класс, методы по семьям, `LoadShaderMaterial` только на файлы каталога,
+  отсутствие хардкода `res://` вне общего файла и совпадение `docs/shader-presets.md` с каталогом.
+- **Ограничения:** проверки файлов шейдеров включаются, когда волна шейдеров влита (сейчас
+  каталог `assets/shaders/materials` пуст); имена id в тестах — единая точка, при переименовании
+  синхронно правятся доки и каталог. Golden `darkspace-snapshot-v9` (`7dcd9848…`) не тронут.
 
 #### Раунд бесшовности и UX-багфиксов (wave 5) — 2026-12-18
 
