@@ -346,6 +346,27 @@ public sealed class SeamlessFlightRigTests
     }
 
     [Fact]
+    public void Update_UnknownScaleBand_ThrowsTypedExceptionAndKeepsState()
+    {
+        // Регресс: (SeamlessScaleBand)7 раньше падал IndexOutOfRangeException внутри Update,
+        // потому что полоса индексировала массив полос без проверки диапазона.
+        SeamlessFlightRig rig = CreateRig();
+        Vector3D[] bodies = BodiesAt(new[] { 0.30, 0.29 }, new[] { -0.11, -0.10 }, new[] { 0.06, 0.05 });
+        Vector3D ship = new(0.31, -0.12, 0.07);
+        Assert.True(rig.Update(Frame(1.0, ship, bodies)));
+        Vector3D focusBefore = rig.FocusRenderAu;
+        SeamlessScaleBand bandBefore = rig.CurrentBand;
+        int rebasesBefore = rig.RebaseCount;
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => rig.Update(Frame(2.0, ship, bodies, band: (SeamlessScaleBand)7)));
+
+        Assert.Equal(focusBefore, rig.FocusRenderAu);
+        Assert.Equal(bandBefore, rig.CurrentBand);
+        Assert.Equal(rebasesBefore, rig.RebaseCount);
+    }
+
+    [Fact]
     public void Planner_RunsWithinBudgetAndTracksResidents()
     {
         SeamlessFlightRig rig = CreateRig(bodyCount: 3);
