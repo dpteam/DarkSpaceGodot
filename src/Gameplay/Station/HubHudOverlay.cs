@@ -1,5 +1,4 @@
 using DarkSpace.Core.UI;
-using DarkSpace.UI.Gameplay.Hub;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -188,10 +187,42 @@ public partial class HubHudOverlay : Control
         if (font != null && HeaderAlpha > 0.01f)
         {
             HudRect topZone = HudLayoutZones.StationTopBar;
-            DrawText(font, new Vector2(topZone.X + 12.0f, 20.0f), StationCaption, 12, WithA(ColCyanBright, HeaderAlpha), shadow: true);
-            if (!string.IsNullOrEmpty(RoomTitle))
+            const int stationFont = 12;
+            const int roomFont = 10;
+            const float padX = 12.0f;
+            const float columnGap = 10.0f;
+
+            // Правая колонка (название комнаты) резервируется первой: заголовок станции
+            // получает только остаток ширины и переносится/обрезается по словам, поэтому
+            // «СТАНЦИЯ «Институт «Светлый»»» больше не наезжает на «ЗАЛ ОЖИДАНИЯ».
+            float roomLimit = Math.Max(0.0f, (topZone.Width * 0.45f));
+            string room = string.IsNullOrEmpty(RoomTitle)
+                ? string.Empty
+                : HudTextLayout.FitWordsMeasured(RoomTitle, text => Measure(font, text, roomFont), roomLimit);
+            float roomWidth = Measure(font, room, roomFont);
+            float titleLimit = HudTextLayout.ReserveWidth(topZone.Width, padX, padX, roomWidth, columnGap);
+            string caption = HudTextLayout.FitWordsMeasured(
+                StationCaption,
+                text => Measure(font, text, stationFont),
+                titleLimit);
+
+            DrawText(
+                font,
+                new Vector2(topZone.X + padX, 20.0f),
+                caption,
+                stationFont,
+                WithA(ColCyanBright, HeaderAlpha),
+                shadow: true);
+            if (roomWidth > 0.0f)
             {
-                DrawTextRight(font, topZone.Right - 12.0f, 20.0f, RoomTitle, 10, WithA(ColAmber, HeaderAlpha), shadow: true);
+                DrawTextRight(
+                    font,
+                    topZone.Right - padX,
+                    20.0f,
+                    room,
+                    roomFont,
+                    WithA(ColAmber, HeaderAlpha),
+                    shadow: true);
             }
         }
 
@@ -215,7 +246,10 @@ public partial class HubHudOverlay : Control
 
         const int fontSize = 10;
         HudRect zone = HudLayoutZones.StationBanner;
-        string fitted = StationHubUiTheme.FitSingleLine(font, BannerText, zone.Width - 24.0f, fontSize);
+        string fitted = HudTextLayout.FitWordsMeasured(
+            BannerText,
+            text => Measure(font, text, fontSize),
+            zone.Width - 24.0f);
         float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, fontSize).X;
         float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 24.0f) * 0.5f) * 2.0f);
         float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
@@ -256,7 +290,10 @@ public partial class HubHudOverlay : Control
         }
 
         HudRect zone = HudLayoutZones.StationHint;
-        string fitted = StationHubUiTheme.FitSingleLine(font, text, zone.Width - 26.0f, 9);
+        string fitted = HudTextLayout.FitWordsMeasured(
+            text,
+            value => Measure(font, value, 9),
+            zone.Width - 26.0f);
         float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 9).X;
         float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 26.0f) * 0.5f) * 2.0f);
         float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
@@ -279,7 +316,10 @@ public partial class HubHudOverlay : Control
         const int fontSize = 13;
         float keyBox = 26.0f;
         HudRect zone = HudLayoutZones.StationPrompt;
-        string fitted = StationHubUiTheme.FitSingleLine(font, PromptText, zone.Width - 60.0f, fontSize);
+        string fitted = HudTextLayout.FitWordsMeasured(
+            PromptText,
+            text => Measure(font, text, fontSize),
+            zone.Width - 60.0f);
         float labelWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, fontSize).X;
         float boxWidth = Mathf.Min(zone.Width, Mathf.Ceil((16.0f + keyBox + 10.0f + labelWidth + 16.0f) * 0.5f) * 2.0f);
         float x = Mathf.Round(zone.CenterX - (boxWidth * 0.5f));
@@ -339,7 +379,10 @@ public partial class HubHudOverlay : Control
         }
 
         HudRect zone = HudLayoutZones.StationBottomHint;
-        string fitted = StationHubUiTheme.FitSingleLine(font, text, zone.Width - 28.0f, 11);
+        string fitted = HudTextLayout.FitWordsMeasured(
+            text,
+            value => Measure(font, value, 11),
+            zone.Width - 28.0f);
         float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 11).X;
         float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 28.0f) * 0.5f) * 2.0f);
         float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
@@ -349,6 +392,9 @@ public partial class HubHudOverlay : Control
         DrawRect(new Rect2(x, y + zone.Height - 2.0f, barWidth, 2.0f), WithA(ColCyan, 0.25f * alpha));
         DrawTextCentered(font, zone.CenterX, y + 16.0f, fitted, 11, WithA(ColHudText, alpha), shadow: true);
     }
+
+    private static float Measure(Font font, string text, int fontSize)
+        => string.IsNullOrEmpty(text) ? 0.0f : font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, fontSize).X;
 
     private void DrawText(Font font, Vector2 position, string text, int fontSize, Color color, bool shadow = false)
     {

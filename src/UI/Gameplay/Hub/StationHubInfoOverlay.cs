@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Hud;
@@ -44,6 +45,8 @@ public partial class StationHubInfoOverlay : Control
     private const int StatusFont = 10;
     private const int LineFont = 10;
     private const int SmallFont = 9;
+    private const float TitleLineHeight = 13.0f;
+    private const float BodyLineHeight = 12.0f;
     private static readonly float MaxCardWidth = InfoZone.Width;
 
     private readonly HubChromeIdleTracker _idle = new();
@@ -279,7 +282,7 @@ HudSettingsAccess.ApplyOpacity(this);
         string status = _status;
         string objective = _objective.Length > 0 ? "ЦЕЛЬ: " + _objective : string.Empty;
         string contract = _contract;
-string living = HudVisibilityPolicy.ShowNewsLine(hud) ? _livingLine : string.Empty;
+        string living = HudVisibilityPolicy.ShowNewsLine(hud) ? _livingLine : string.Empty;
 
         // Уровень карточки: модалка/пауза/путеводитель и долгий простой убирают подробности.
         HubStationCardLevel level = _level;
@@ -296,92 +299,167 @@ string living = HudVisibilityPolicy.ShowNewsLine(hud) ? _livingLine : string.Emp
             contract = string.Empty;
             living = string.Empty;
         }
-        if (status.Length == 0 && objective.Length == 0 && contract.Length == 0 && living.Length == 0
-            && stationTitle.Length == 0 && stationDetail.Length == 0 && mapPrompt.Length == 0)
+
+        // Порядок строк карточки; приоритеты и лимит строк живут в HubCardLayout.
+        var rows = new List<CardRow>(7);
+        AddRow(rows, HubCardRowKind.Title, stationTitle, LineFont, TitleLineHeight, RunUiFormat.Green);
+        AddRow(rows, HubCardRowKind.Detail, stationDetail, SmallFont, BodyLineHeight, RunUiFormat.TextMain);
+        AddRow(rows, HubCardRowKind.MapPrompt, mapPrompt, SmallFont, BodyLineHeight, RunUiFormat.Yellow);
+        AddRow(rows, HubCardRowKind.Status, status, StatusFont, TitleLineHeight, RunUiFormat.Cyan);
+        AddRow(rows, HubCardRowKind.Objective, objective, LineFont, TitleLineHeight, RunUiFormat.TextMain);
+        AddRow(rows, HubCardRowKind.Contract, contract, SmallFont, BodyLineHeight, _contractColor);
+        AddRow(rows, HubCardRowKind.Living, living, SmallFont, BodyLineHeight, RunUiFormat.TextDim);
+        if (rows.Count == 0)
         {
             return;
         }
 
-        // Ширина карточки — по самой длинной строке, но не шире отведённой зоны справа.
+        // Ширина текста — по самой длинной строке, но не шире отведённой зоны справа.
+        // Перенос идёт по словам: длинное название/цель/настроение не режется посреди слова.
         float textLimit = MaxCardWidth - (CardPadX * 2.0f);
-        stationTitle = StationHubUiTheme.FitSingleLine(font, stationTitle, textLimit, LineFont);
-        stationDetail = StationHubUiTheme.FitSingleLine(font, stationDetail, textLimit, SmallFont);
-        mapPrompt = StationHubUiTheme.FitSingleLine(font, mapPrompt, textLimit, SmallFont);
-        status = StationHubUiTheme.FitSingleLine(font, status, textLimit, StatusFont);
-        objective = StationHubUiTheme.FitSingleLine(font, objective, textLimit, LineFont);
-        contract = StationHubUiTheme.FitSingleLine(font, contract, textLimit, SmallFont);
-        living = StationHubUiTheme.FitSingleLine(font, living, textLimit, SmallFont);
+        var wrapped = new List<(CardRow Row, IReadOnlyList<string> Lines)>(rows.Count);
+        var requests = new List<HubCardRowRequest>(rows.Count);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            CardRow row = rows[i];
+            IReadOnlyList<string> lines = HudTextLayout.WrapWordsMeasured(
+                row.Text,
+                text => Measure(font, text, row.FontSize),
+                textLimit,
+                HubCardLayout.MaxLines(row.Kind));
+            if (lines.Count == 0)
+            {
+                continue;
+            }
+
+            wrapped.Add((row, lines));
+            requests.Add(new HubCardRowRequest(row.Kind, lines.Count, row.LineHeight));
+        }
+
+        if (wrapped.Count == 0)
+        {
+            return;
+        }
+
+        // Карточка может быть выше StationInfo: перенос получает вертикальный бюджет до баннера
+        // и чата, чтобы не наезжать на соседние элементы и не обрезать строки без нужды.
+        float bodyLimit = HudLayoutZones.StationCardMaxHeight - (CardPadY * 2.0f);
+        IReadOnlyList<HubCardRowPlan> plan = HubCardLayout.Plan(requests, bodyLimit);
+        if (plan.Count == 0)
+        {
+            return;
+        }
+
         float contentWidth = 0.0f;
-        contentWidth = Mathf.Max(contentWidth, Measure(font, stationTitle, LineFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, stationDetail, SmallFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, mapPrompt, SmallFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, status, StatusFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, objective, LineFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, contract, SmallFont));
-        contentWidth = Mathf.Max(contentWidth, Measure(font, living, SmallFont));
+        float bodyHeight = 0.0f;
+        for (int p = 0; p < plan.Count; p++)
+        {
+            HubCardRowPlan rowPlan = plan[p];
+            int index = FindRow(wrapped, rowPlan.Kind);
+            if (index < 0)
+            {
+                continue;
+            }
+
+            CardRow row = wrapped[index].Row;
+            IReadOnlyList<string> lines = wrapped[index].Lines;
+            int count = Math.Min(rowPlan.Lines, lines.Count);
+            for (int i = 0; i < count; i++)
+            {
+                contentWidth = Mathf.Max(contentWidth, Measure(font, lines[i], row.FontSize));
+            }
+
+            bodyHeight += count * row.LineHeight;
+            if (p < plan.Count - 1)
+            {
+                bodyHeight += HubCardLayout.RowGap;
+            }
+        }
+
         float cardWidth = Mathf.Min(MaxCardWidth, contentWidth + (CardPadX * 2.0f));
-        float cardHeight = Mathf.Min(InfoZone.Height, CardPadY * 2.0f + 13.0f + 14.0f
-            + (stationTitle.Length > 0 ? 13.0f : 0.0f)
-            + (stationDetail.Length > 0 ? 12.0f : 0.0f)
-            + (mapPrompt.Length > 0 ? 13.0f : 0.0f)
-            + (contract.Length > 0 ? 12.0f : 0.0f)
-            + (living.Length > 0 ? 12.0f : 0.0f));
+        float cardHeight = Mathf.Min(HudLayoutZones.StationCardMaxHeight, bodyHeight + (CardPadY * 2.0f));
         float cardX = RightEdge - cardWidth;
         var cardRect = new Rect2(cardX, CardTop, cardWidth, cardHeight);
         DrawRect(cardRect, RunUiFormat.HudBg);
         DrawRect(cardRect, RunUiFormat.DimBorder, false, 1.0f);
 
-        float right = cardX + cardWidth - CardPadX;
-        float y = CardTop + CardPadY + 9.0f;
-        if (stationTitle.Length > 0)
+        // Левое выравнивание: перенесённые по словам абзацы читаются ровной колонкой.
+        float textX = cardX + CardPadX;
+        float y = CardTop + CardPadY;
+        for (int p = 0; p < plan.Count; p++)
         {
-            DrawStringRight(font, right, y, stationTitle, LineFont, RunUiFormat.Green);
-            y += 13.0f;
+            HubCardRowPlan rowPlan = plan[p];
+            int index = FindRow(wrapped, rowPlan.Kind);
+            if (index < 0)
+            {
+                continue;
+            }
+
+            CardRow row = wrapped[index].Row;
+            IReadOnlyList<string> lines = wrapped[index].Lines;
+            int count = Math.Min(rowPlan.Lines, lines.Count);
+            for (int i = 0; i < count; i++)
+            {
+                float baseline = y + row.LineHeight - 3.0f;
+                DrawRowLine(font, new Vector2(textX, baseline), lines[i], row.FontSize, row.Color);
+                y += row.LineHeight;
+            }
+
+            if (p < plan.Count - 1)
+            {
+                y += HubCardLayout.RowGap;
+            }
+        }
+    }
+
+    /// <summary>Одна готовая строка карточки до переноса по ширине.</summary>
+    private readonly record struct CardRow(
+        HubCardRowKind Kind,
+        string Text,
+        int FontSize,
+        float LineHeight,
+        Color Color);
+
+    private static void AddRow(
+        List<CardRow> rows,
+        HubCardRowKind kind,
+        string text,
+        int fontSize,
+        float lineHeight,
+        Color color)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            rows.Add(new CardRow(kind, text, fontSize, lineHeight, color));
+        }
+    }
+
+    private static int FindRow(List<(CardRow Row, IReadOnlyList<string> Lines)> rows, HubCardRowKind kind)
+    {
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Row.Kind == kind)
+            {
+                return i;
+            }
         }
 
-        if (stationDetail.Length > 0)
-        {
-            DrawStringRight(font, right, y, stationDetail, SmallFont, RunUiFormat.TextMain);
-            y += 12.0f;
-        }
-
-        if (mapPrompt.Length > 0)
-        {
-            DrawStringRight(font, right, y, mapPrompt, SmallFont, RunUiFormat.Yellow);
-            y += 13.0f;
-        }
-
-        if (status.Length > 0)
-        {
-            DrawStringRight(font, right, y, status, StatusFont, RunUiFormat.Cyan);
-        }
-
-        y += 14.0f;
-        if (objective.Length > 0)
-        {
-            DrawStringRight(font, right, y, objective, LineFont, RunUiFormat.TextMain);
-        }
-
-        if (contract.Length > 0)
-        {
-            y += 12.0f;
-            DrawStringRight(font, right, y, contract, SmallFont, _contractColor);
-        }
-
-        if (living.Length > 0)
-        {
-            y += 12.0f;
-            DrawStringRight(font, right, y, living, SmallFont, RunUiFormat.TextDim);
-        }
+        return -1;
     }
 
     private static float Measure(Font font, string text, int fontSize)
         => text.Length == 0 ? 0.0f : font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, fontSize).X;
 
-    private void DrawStringRight(Font font, float rightX, float baseline, string text, int fontSize, Color color)
+    private void DrawRowLine(Font font, Vector2 position, string text, int fontSize, Color color)
     {
-        float width = Measure(font, text, fontSize);
-        DrawString(font, new Vector2(rightX - width + 1.0f, baseline + 1.0f), text, HorizontalAlignment.Left, -1.0f, fontSize, new Color(0.0f, 0.0f, 0.0f, 0.8f));
-        DrawString(font, new Vector2(rightX - width, baseline), text, HorizontalAlignment.Left, -1.0f, fontSize, color);
+        DrawString(
+            font,
+            position + new Vector2(1.0f, 1.0f),
+            text,
+            HorizontalAlignment.Left,
+            -1.0f,
+            fontSize,
+            new Color(0.0f, 0.0f, 0.0f, 0.8f));
+        DrawString(font, position, text, HorizontalAlignment.Left, -1.0f, fontSize, color);
     }
 }

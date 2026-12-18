@@ -414,32 +414,28 @@ public partial class HubChatOverlay : Control
     }
 
     /// <summary>
-    /// Есть ли в активном канале сообщение свежее окна тишины. Так же ведёт себя полётный
+    /// Есть ли в активном канале что показать в компактной плашке: строки активного канала и
+    /// свежесть/непрочитанное именно этого канала. Так же ведёт себя полётный
     /// <c>CrewOverlay</c>: карточка чата убирается сама, когда новых сообщений нет.
     /// </summary>
-private bool HasRecentActivity(HubChatAdapter adapter)
+    private bool HasRecentActivity(HubChatAdapter adapter)
     {
-        // Настройки HUD («ИНТЕРФЕЙС / HUD»): в минимальном режиме плашки нет, при выключенном
-        // авто-скрытии она видна всегда, непрочитанное держит её на экране.
         HudSettings hud = HudSettingsAccess.Current;
-        if (hud.MinimalHud)
-        {
-            return false;
-        }
+        ChatChannelModel channel = adapter.Model.Channel(adapter.Model.ActiveChannel);
+        IReadOnlyList<ChatMessage> messages = channel.Messages;
+        double sinceLast = messages.Count == 0
+            ? 0.0
+            : _time - messages[messages.Count - 1].TimeSeconds;
 
-        if (!hud.AutoHideAmbient || adapter.Model.UnreadTotal > 0)
-        {
-            return true;
-        }
-
-        IReadOnlyList<ChatMessage> messages = adapter.Model.Channel(adapter.Model.ActiveChannel).Messages;
-        if (messages.Count == 0)
-        {
-            return false;
-        }
-
-        ChatMessage last = messages[messages.Count - 1];
-        return !HudVisibilityPolicy.AmbientIdle(hud, _time - last.TimeSeconds);
+        // Строки именно активного канала: системная строка «канал открыт» в «Системе» больше не
+        // держит пустую плашку «ЧАТ · ОБЩИЙ».
+        return HubChatCompactPolicy.ShouldShowCompact(
+            hud.MinimalHud,
+            hud.AutoHideAmbient,
+            hud.AmbientIdleSeconds,
+            messages.Count,
+            adapter.Model.Unread(adapter.Model.ActiveChannel),
+            sinceLast);
     }
 
     private bool CanOpen() => _canOpen is null ? false : _canOpen();
@@ -836,6 +832,16 @@ private bool HasRecentActivity(HubChatAdapter adapter)
             return;
         }
 
+        // Пустой активный канал не рисует даже рамку: карточка «ЧАТ · ОБЩИЙ» без сообщений
+        // раньше оставалась на экране из-за непрочитанного в другом канале.
+        IReadOnlyList<ChatMessage> messages = adapter.Model.Channel(adapter.Model.ActiveChannel).Messages;
+        IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(messages, CompactCharsPerLine);
+        if (lines.Count == 0)
+        {
+            _compactVisible = false;
+            return;
+        }
+
         DrawRect(new Rect2(CompactZone.X, CompactZone.Y, CompactZone.Width, CompactZone.Height), new Color(0.012f, 0.02f, 0.04f, 0.78f));
         DrawRect(
             new Rect2(CompactZone.X, CompactZone.Y, CompactZone.Width, CompactZone.Height),
@@ -853,7 +859,7 @@ private bool HasRecentActivity(HubChatAdapter adapter)
             HeaderFontSize,
             AccentGreen);
 
-        int unread = adapter.Model.UnreadTotal;
+        int unread = adapter.Model.Unread(adapter.Model.ActiveChannel);
         if (unread > 0)
         {
             DrawString(
@@ -864,13 +870,6 @@ private bool HasRecentActivity(HubChatAdapter adapter)
                 CompactZone.Width - 8f,
                 HeaderFontSize,
                 SystemColor);
-        }
-
-        IReadOnlyList<ChatMessage> messages = adapter.Model.Channel(adapter.Model.ActiveChannel).Messages;
-        IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(messages, CompactCharsPerLine);
-        if (lines.Count == 0)
-        {
-            return;
         }
 
         int start = Math.Max(0, lines.Count - CompactLines);
@@ -1160,18 +1159,10 @@ private bool HasRecentActivity(HubChatAdapter adapter)
             return text;
         }
 
-        if (font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X <= maxWidth)
-        {
-            return text;
-        }
-
-        string trimmed = text;
-        while (trimmed.Length > 1 && font.GetStringSize(trimmed + "…", HorizontalAlignment.Left, -1f, fontSize).X > maxWidth)
-        {
-            trimmed = trimmed[..^1];
-        }
-
-        return trimmed + "…";
+        return HudTextLayout.FitWordsMeasured(
+            text,
+            value => font.GetStringSize(value, HorizontalAlignment.Left, -1f, fontSize).X,
+            maxWidth);
     }
 
     private static StyleBoxFlat CreateInputBox(bool focused)
