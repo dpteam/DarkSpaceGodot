@@ -406,6 +406,7 @@ public partial class SystemFlightView
                 Source = string.IsNullOrWhiteSpace(intent.Source) ? "map" : intent.Source,
                 AutoPilot = intent.AutoPilot,
                 Creative = intent.Plan.IsCreative,
+                WorldSeed = _worldSeed,
             };
             TravelPlan plan = TravelPlanner.Plan(
                 map,

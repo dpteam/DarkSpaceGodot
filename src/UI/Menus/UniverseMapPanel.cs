@@ -475,6 +475,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     {
         _creativeMode = creative;
         _attractorState.SetCreativeMode(creative);
+        if (creative && !MapUxFilters.IsEnabled(_filters, MapUxFilter.Attractors))
+        {
+            // В креативе слой Аттракторов включён сразу: любую инвертированную галактику
+            // можно выбрать кликом и перейти без гейта Архитектора.
+            _filters = MapUxFilters.Toggle(_filters, MapUxFilter.Attractors);
+        }
+
         ShowStatus(creative ? AttractorCreativePolicy.Banner : "АТТРАКТОРЫ: ХАРДКОР · уровень Архитектора", creative ? Yellow : ErrorColor);
         QueueRedraw();
     }
@@ -2045,6 +2052,34 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (_creativeMode)
+        {
+            // В креативе «показать маршрут» не должно упираться в топливо/технологию/дальность:
+            // показываем готовый креативный план с конкретной системой прибытия.
+            TravelPlan? creativePlan = EnsureFlightPlan(true);
+            if (creativePlan is not null)
+            {
+                if (!creativePlan.IsFeasible)
+                {
+                    ShowStatus("ЦЕЛЬ НЕДОСТУПНА: " + creativePlan.Message, ErrorColor);
+                }
+                else
+                {
+                    string arrival = creativePlan.HasArrivalSystem
+                        ? " · прибытие " + creativePlan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)
+                            + ":" + creativePlan.ArrivalSystemIndex.ToString(CultureInfo.InvariantCulture)
+                            + " (" + CreativeTransitionKindText(creativePlan.TransitionKind) + ")"
+                        : string.Empty;
+                    ShowStatus(
+                        "КРЕАТИВ: переход разрешён · " + NavigationText.PlanSummary(creativePlan) + arrival,
+                        Yellow);
+                }
+
+                QueueRedraw();
+                return;
+            }
+        }
+
         if (_homeNodeId is null)
         {
             ShowStatus("ТЕКУЩИЙ УЗЕЛ НЕ ОПРЕДЕЛЁН", ErrorColor);
@@ -2351,6 +2386,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             AutoPilot = true,
             ArchitectProgress = _attractorState.GetArchitectProgress(),
             AttractorNode = attractor is not null && attractor.SignedIndex == target.AttractorIndex ? attractor : null,
+            WorldSeed = _worldSeed,
         };
     }
 
@@ -2389,6 +2425,16 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private static string AttractorIndexKey(NavigationTarget target)
         => target.AttractorIndex != 0 ? target.AttractorIndex.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
+    private static string CreativeTransitionKindText(CreativeTransitionKind kind) => kind switch
+    {
+        CreativeTransitionKind.System => "точная система",
+        CreativeTransitionKind.Galaxy => "порт галактики",
+        CreativeTransitionKind.Attractor => "порт Аттрактора",
+        CreativeTransitionKind.Coordinates => "ближайшая система",
+        CreativeTransitionKind.Local => "текущая система",
+        _ => "креатив",
+    };
+
     private void FlyToSelected(bool creative)
     {
         if (_map is null)
@@ -2424,7 +2470,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _preparedTargetId = target.NodeId ?? target.Id;
         string prefix = plan.IsCreative ? "КРЕАТИВ: КУРС" : "КУРС ПРОЛОЖЕН";
         string suffix = plan.IsCreative && plan.SandboxCommand.Length > 0 ? " · " + plan.SandboxCommand : string.Empty;
-        ShowStatus(prefix + ": «" + target.Name + "» · " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture) + " шаг." + suffix, Green);
+        string arrival = plan.IsCreative && plan.HasArrivalSystem
+            ? " · прибытие: " + plan.ArrivalGalaxyIndex.ToString(CultureInfo.InvariantCulture)
+                + ":" + plan.ArrivalSystemIndex.ToString(CultureInfo.InvariantCulture)
+                + (string.IsNullOrWhiteSpace(plan.ArrivalSystemName) ? string.Empty : " «" + plan.ArrivalSystemName + "»")
+                + " (" + CreativeTransitionKindText(plan.TransitionKind) + ")"
+            : string.Empty;
+        ShowStatus(prefix + ": «" + target.Name + "» · " + plan.Steps.Count.ToString(CultureInfo.InvariantCulture) + " шаг." + suffix + arrival, Green);
         Log.Info("UniverseMap", $"Заказ на полёт к «{target.Name}» ({target.Id}): {plan.Message}; sandbox={plan.SandboxCommand}");
         bool hasHost = TravelRequested is not null;
         TravelRequested?.Invoke(intent);

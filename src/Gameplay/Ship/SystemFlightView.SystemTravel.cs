@@ -19,6 +19,8 @@ namespace DarkSpace.Gameplay.Ship;
 // телепортов-сцен. Авторитетная симуляция (локальный GameServer или RoomHost) переводится
 // в целевую систему, затем в той же сцене детерминированно пересобираются модель, меши,
 // бесшовный rig/якоря, освещение, диковинки и журнал посещённых мест. HUD/UI переживают переход.
+// Куда прибывать, решает CreativeTransitionPlanner (ядро): точная система для звёзд/чёрных дыр,
+// порт-система для галактик/скоплений и Аттракторов, ближайшая система для координат.
 public partial class SystemFlightView
 {
     private const string SystemTravelLogCategory = "SystemTravel";
@@ -32,7 +34,8 @@ public partial class SystemFlightView
 
     /// <summary>
     /// Выполняет креативный план: локальную цель оставляет обычному выбору/автопилоту,
-    /// межсистемную цель в креативе переводит на месте (локальный сервер или хост).
+    /// межсистемную цель (система, чёрная дыра, галактика, Аттрактор, координаты) в креативе
+    /// переводит на месте (локальный сервер или хост) в систему прибытия плана.
     /// </summary>
     private CreativeTravelOutcome ExecuteCreativeTravel(
         NavigationIntent intent,
@@ -45,10 +48,40 @@ public partial class SystemFlightView
         string contract = plan.SandboxCommand.Length > 0
             ? CreativeTravel.SandboxCommandName + ": " + plan.SandboxCommand
             : CreativeTravel.SandboxCommandName;
-        bool hasTargetSystem = NavigationContextRules.TryResolveTargetSystem(target, out int targetGalaxy, out int targetSystem);
+        int targetGalaxy;
+        int targetSystem;
+        if (plan.HasArrivalSystem)
+        {
+            // Креативный планировщик уже решил, куда прибывает корабль
+            // (точная система, порт галактики, порт Аттрактора или ближайшая к координатам система).
+            targetGalaxy = plan.ArrivalGalaxyIndex;
+            targetSystem = plan.ArrivalSystemIndex;
+        }
+        else
+        {
+            // Планы из старых сохранений/иных источников могут не нести систему прибытия:
+            // досчитываем её тем же чистым планировщиком, чтобы не осталось «только сообщение».
+            CreativeTransition transition = CreativeTransitionPlanner.Plan(_worldSeed, target, _galaxyIndex, _systemIndex);
+            if (transition.IsCrossSystem(_galaxyIndex, _systemIndex))
+            {
+                targetGalaxy = transition.GalaxyIndex;
+                targetSystem = transition.SystemIndex;
+            }
+            else
+            {
+                NavigationContextRules.TryResolveTargetSystem(target, out targetGalaxy, out targetSystem);
+            }
+        }
+
+        bool hasTargetSystem = targetGalaxy >= 0 && targetSystem >= 0;
         if (!hasTargetSystem || (targetGalaxy == _galaxyIndex && targetSystem == _systemIndex))
         {
             message = "КРЕАТИВ: КУРС «" + target.Name + "» · " + contract + " · якорь " + plan.AnchorKey;
+            if (plan.HasArrivalSystem)
+            {
+                message += " · " + ArrivalText(plan);
+            }
+
             if (local.IsLocal && local.HasConcreteTarget)
             {
                 message += " · ЦЕЛЬ ВЫБРАНА" + (intent.AutoPilot ? " · АВТОПИЛОТ" : string.Empty);
@@ -109,12 +142,19 @@ public partial class SystemFlightView
         }
 
         message = "КРЕАТИВ: ПЕРЕХОД ВЫПОЛНЕН · «" + target.Name + "» → система «" + _model.System.Name
-            + "» · " + contract + " · якорь " + plan.AnchorKey;
+            + "» · прибытие галактика " + targetGalaxy.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " · система " + targetSystem.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " · " + contract + " · якорь " + plan.AnchorKey;
         Log.Info(
             SystemTravelLogCategory,
-            $"Креативный переход на месте: «{target.Name}» → галактика {targetGalaxy}, система {targetSystem} «{_model.System.Name}»; {contract}; якорь {plan.AnchorKey}.");
+            $"Креативный переход на месте ({plan.TransitionKind}): «{target.Name}» → галактика {targetGalaxy}, система {targetSystem} «{_model.System.Name}»; {contract}; якорь {plan.AnchorKey}.");
         return CreativeTravelOutcome.Switched;
     }
+
+    private static string ArrivalText(TravelPlan plan)
+        => "прибытие галактика " + plan.ArrivalGalaxyIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " · система " + plan.ArrivalSystemIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + (string.IsNullOrWhiteSpace(plan.ArrivalSystemName) ? string.Empty : " «" + plan.ArrivalSystemName + "»");
 
     private bool IsSystemIndexValid(int galaxyIndex, int systemIndex)
     {

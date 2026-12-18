@@ -1037,6 +1037,7 @@ public partial class VisitedPlacesPanel : Control
             Source = source,
             AutoPilot = true,
             Creative = _creativeMode,
+            WorldSeed = _worldSeed,
         };
     }
 
