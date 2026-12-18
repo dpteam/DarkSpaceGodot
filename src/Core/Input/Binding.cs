@@ -96,6 +96,9 @@ public enum JoyButtonId
     DpadDown = 12,
     DpadLeft = 13,
     DpadRight = 14,
+
+    /// <summary>Share/Create (Xbox Share, DualSense Create, Switch Capture): свободная кнопка под вид корабля.</summary>
+    Misc1 = 15,
 }
 
 /// <summary>Оси геймпада (позиции Godot JoyAxis).</summary>

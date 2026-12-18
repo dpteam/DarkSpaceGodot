@@ -80,6 +80,7 @@ public static class PromptFormatter
                 InputAction.SurfaceSneak => "Ctrl",
                 InputAction.SurfaceHeadBob => "B",
                 InputAction.OnboardingHelp => "F2",
+                InputAction.FlightView => "Z",
                 InputAction.FlightPitchUp => "W",
                 InputAction.FlightPitchDown => "S",
                 InputAction.FlightYawLeft => "Q",
@@ -177,6 +178,7 @@ public static class PromptFormatter
                     InputAction.SurfaceSneak => "D↓",
                     InputAction.SurfaceHeadBob => "—",
                     InputAction.OnboardingHelp => "—",
+                    InputAction.FlightView => "Create",
                     _ => "?",
                 };
             }
@@ -225,6 +227,7 @@ public static class PromptFormatter
                 InputAction.SurfaceSneak => "D↓",
                 InputAction.SurfaceHeadBob => "—",
                 InputAction.OnboardingHelp => "—",
+                InputAction.FlightView => "Share",
                 _ => "?",
             };
         }
@@ -274,6 +277,7 @@ public static class PromptFormatter
             InputAction.SurfaceSneak => "D↓",
             InputAction.SurfaceHeadBob => "—",
             InputAction.OnboardingHelp => "—",
+            InputAction.FlightView => "Share",
             _ => "?",
         };
     }
@@ -363,6 +367,7 @@ public static class PromptFormatter
         InputAction.SurfaceSneak => "красться",
         InputAction.SurfaceHeadBob => "покачивание камеры",
         InputAction.OnboardingHelp => "подсказка «что дальше»",
+        InputAction.FlightView => "вид корабля (кабина/снаружи)",
         _ => action.ToString(),
     };
 
@@ -791,6 +796,7 @@ public static class PromptFormatter
             ["headbob"] = InputAction.SurfaceHeadBob,
             ["diary"] = InputAction.Diary,
             ["onboarding"] = InputAction.OnboardingHelp,
+            ["ship_view"] = InputAction.FlightView,
             ["pitch_up"] = InputAction.FlightPitchUp,
             ["pitch_down"] = InputAction.FlightPitchDown,
             ["yaw_left"] = InputAction.FlightYawLeft,

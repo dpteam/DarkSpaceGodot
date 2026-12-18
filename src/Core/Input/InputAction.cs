@@ -125,6 +125,9 @@ public enum InputAction
 
     /// <summary>Карточка «Что дальше?» и краткая помощь по контексту (клавиатура F2).</summary>
     OnboardingHelp,
+
+    /// <summary>Вид корабля в полёте: кабина (первое лицо) или снаружи (третье лицо).</summary>
+    FlightView,
 }
 
 /// <summary>Преобразование <see cref="InputAction"/> в имена InputMap и обратно.</summary>
@@ -215,6 +218,7 @@ InputAction.Diary => "diary",
         InputAction.SurfaceSneak => "surface_sneak",
         InputAction.SurfaceHeadBob => "surface_head_bob",
         InputAction.OnboardingHelp => "onboarding_help",
+        InputAction.FlightView => "flight_view",
         _ => action.ToString().ToLowerInvariant(),
     };
 

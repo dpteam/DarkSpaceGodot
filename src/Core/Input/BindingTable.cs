@@ -189,11 +189,16 @@ public static class BindingTable
     }
 
     /// <summary>Ищет конфликт привязки с другими действиями того же устройства (задел переназначения).</summary>
+    /// <remarks>
+    /// Учитываются только действия, которые вообще могут быть активны в одном и том же контексте
+    /// ввода: Z — вид прогулки на поверхности и вид корабля в полёте, это не конфликт. Иначе
+    /// переназначение предупреждало бы о «пересечении» кнопок из взаимоисключающих экранов.
+    /// </remarks>
     public static InputAction? FindConflict(InputAction action, Binding binding, ControlsSettings? settings = null)
     {
         foreach (InputAction other in Enum.GetValues<InputAction>())
         {
-            if (other == action)
+            if (other == action || !ContextsOverlap(action, other))
             {
                 continue;
             }
@@ -211,6 +216,30 @@ public static class BindingTable
         }
 
         return null;
+    }
+
+    /// <summary>Могут ли два действия быть доступны в одном контексте ввода (хотя бы одном).</summary>
+    /// <remarks>
+    /// Если действие не объявлено ни в одном контексте (например, читается вручную в прогулке),
+    /// пересечение считается возможным: консервативно показываем конфликт, а не прячем его.
+    /// </remarks>
+    private static bool ContextsOverlap(InputAction first, InputAction second)
+    {
+        bool firstKnown = false;
+        bool secondKnown = false;
+        foreach (InputContext context in Enum.GetValues<InputContext>())
+        {
+            bool firstAllowed = ContextResolver.IsActionAllowed(context, first);
+            bool secondAllowed = ContextResolver.IsActionAllowed(context, second);
+            firstKnown |= firstAllowed;
+            secondKnown |= secondAllowed;
+            if (firstAllowed && secondAllowed)
+            {
+                return true;
+            }
+        }
+
+        return !firstKnown || !secondKnown;
     }
 
     /// <summary>Проверяет таблицу привязок: физические коды, отсутствие дублей, полноту.</summary>
@@ -306,6 +335,10 @@ public static class BindingTable
         // F2 — карточка «Что дальше?»/краткая помощь (на геймпаде отдельной свободной кнопки нет:
         // подсказка показывается автоматически, а полный путеводитель открывается по Y/View).
         Add(InputAction.OnboardingHelp, Binding.Key(KeyId.F2));
+        // Вид корабля в полёте: Z свободна в полёте (на поверхности Z — вид прогулки, контексты
+        // не пересекаются). На геймпаде все позиционные кнопки заняты, поэтому вид корабля висит
+        // на Share/Create (Misc1) — отдельной кнопке, которая не отнимает чат/пинг/прогулку.
+        Add(InputAction.FlightView, Binding.Key(KeyId.Z));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Key(KeyId.W), Binding.Key(KeyId.Up));
@@ -403,6 +436,8 @@ public static class BindingTable
         // Поверхность планеты: R3 — вид (чат доступен только в полёте/сети), D-вниз — красться.
         Add(InputAction.SurfaceView, Binding.Joy(JoyButtonId.RightStick));
         Add(InputAction.SurfaceSneak, Binding.Joy(JoyButtonId.DpadDown));
+        // Вид корабля в полёте: Share/Create не занят другими действиями (чат — R3, пинг — Guide).
+        Add(InputAction.FlightView, Binding.Joy(JoyButtonId.Misc1));
 
         // Полёт
         Add(InputAction.FlightPitchUp, Binding.Axis(JoyAxisId.LeftY, -1, stick));
