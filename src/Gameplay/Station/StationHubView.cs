@@ -30,10 +30,11 @@ namespace DarkSpace.Gameplay.Station;
 /// <para>
 /// Интеграция: <c>Begin</c> запускает прогулку; UI-агент подписывается на события
 /// <see cref="MissionTerminalActivated"/>, <see cref="RefuelKioskActivated"/>, <see cref="NpcInteracted"/>,
-/// <see cref="BoardingRequested"/>, <see cref="InteractableActivated"/> и вызывает <see cref="SetInputBlocked"/>,
-/// пока открыта модальная панель. Посадка на корабль запускает короткую сцену старта внутри хаба и затем
-/// вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели поднимает <see cref="PauseRequested"/>
-/// (если есть подписчик — пауза интегратора), иначе вызывает <see cref="Cancel"/>.
+/// <see cref="BoardingRequested"/>, <see cref="MediaTerminalActivated"/>, <see cref="InteractableActivated"/>
+/// и вызывает <see cref="SetInputBlocked"/>, пока открыта модальная панель. Посадка на корабль запускает
+/// короткую сцену старта внутри хаба и затем вызывает <c>onBoardShip</c>. <c>Esc</c> без модальной панели
+/// поднимает <see cref="PauseRequested"/> (если есть подписчик — пауза интегратора), иначе вызывает
+/// <see cref="Cancel"/>.
 /// </para>
 /// </remarks>
 public partial class StationHubView : Node3D
@@ -84,6 +85,7 @@ public partial class StationHubView : Node3D
 
     private const float MaxFrameDelta = 0.1f;
     private const int BoardJokeCount = 4;
+    private const int MediaCrtLineCount = 4;
     private const ulong SeedSalt = 0x4855425354415431UL; // "HUBSTAT1"
     private const string ShipDisplayUpper = "УТРЕННЯЯ ЗВЕЗДА";
 
@@ -136,6 +138,12 @@ public partial class StationHubView : Node3D
     /// управление; подпись точки уже учитывает крестик пилота (см. <see cref="HubInteractable.Label"/>).
     /// </summary>
     public event Action<HubInteractable>? SavePointActivated;
+
+    /// <summary>
+    /// Событие: активирован терминал инопланетных СМИ «Галнет» в зале ожидания (<c>media_terminal</c>).
+    /// UI открывает панель чтения СМИ и вызывает <see cref="SetInputBlocked"/>.
+    /// </summary>
+    public event Action? MediaTerminalActivated;
 
     /// <summary>Событие: запрошена посадка на корабль (шлюз «ШЛЮЗ 3»); сразу после него запускается сцена старта.</summary>
     public event Action? BoardingRequested;
@@ -1251,6 +1259,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.SavePoint:
                 SavePointActivated?.Invoke(item);
+                break;
+            case HubInteractableKind.MediaTerminal:
+                MediaTerminalActivated?.Invoke();
                 break;
             case HubInteractableKind.BoardingGate:
                 BoardingRequested?.Invoke();

@@ -53,10 +53,17 @@ public enum HubInteractableKind
     MegaTerminal,
 
     /// <summary>
-    /// Научный пост в зале ожидания (id <c>science_terminal</c>): открывает панель научных
+/// Научный пост в зале ожидания (id <c>science_terminal</c>): открывает панель научных
     /// лабораторий (событие <c>InteractableActivated</c>, затем модалка хаба).
     /// </summary>
     ScienceTerminal,
+
+    /// <summary>
+    /// Терминал инопланетных СМИ «Галнет» в зале ожидания (<c>media_terminal</c>): событие
+    /// <c>MediaTerminalActivated</c>, UI открывает панель чтения СМИ и вызывает
+    /// <c>StationHubView.SetInputBlocked</c>.
+    /// </summary>
+    MediaTerminal,
 }
 
 /// <summary>
@@ -64,8 +71,9 @@ public enum HubInteractableKind
 /// </summary>
 /// <remarks>
 /// <para>Стабильные <see cref="Id"/>: <c>mission_terminal</c>, <c>refuel_kiosk</c>, <c>boarding_gate</c>,
-/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>shipyard_terminal</c>, точки сохранения <c>save_altar</c>/
-/// <c>save_terminal</c>/<c>save_bunk</c>, а для NPC — <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
+/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>shipyard_terminal</c>, <c>media_terminal</c>, точки
+/// сохранения <c>save_altar</c>/<c>save_terminal</c>/<c>save_bunk</c>, а для NPC — <c>npc:&lt;npcId&gt;</c>
+/// (например, <c>npc:monk</c>).</para>
 /// <para>Каталог NPC (<see cref="NpcId"/> / <see cref="DisplayName"/>): <c>clerk</c> «Клерк контрактов»,
 /// <c>monk</c> «Монах-бухгалтер», <c>confessor</c> «Отец-Настоятель», <c>bartender</c> «Бармен»,
 /// <c>engineer</c> «Инженер-снабженец», <c>passenger</c> «Пассажир с чемоданом».</para>
