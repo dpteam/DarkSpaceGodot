@@ -90,6 +90,11 @@ public static class AudioBank
     /// <param name="songIndex">Индекс песни (нормализуется).</param>
     public static PcmBuffer RenderKaraokeLoop(int songIndex) => KaraokeSynth.SongLoop(songIndex);
 
+    /// <summary>Рендерит бесшовный луп трека встроенного музыкального проигрывателя.</summary>
+    /// <param name="track">Трек каталога.</param>
+    /// <param name="seed">Дополнительный сид (0 — корневой сид каталога).</param>
+    public static PcmBuffer RenderMusic(MusicTrackId track, ulong seed = 0) => MusicSynth.Render(track, seed);
+
     /// <summary>Проверяет, что кью относится к терминальным тикам с вариантами.</summary>
     /// <param name="cue">Кью.</param>
     public static bool HasVariants(UiCue cue) => cue == UiCue.Type;
