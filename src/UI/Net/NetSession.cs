@@ -10,6 +10,7 @@ using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Network.Net;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Social.DrawingBoard;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.UI.Input;
@@ -100,6 +101,7 @@ public partial class NetSession : Node
     private int _reportedMasterPlayers = -1;
     private bool _hubPresenceErrorShown;
     private bool _arcadeUnsupportedShown;
+    private bool _drawingBoardUnsupportedShown;
 
     /// <summary>Экземпляр autoload'а (или <see langword="null"/> вне дерева Godot).</summary>
     public static NetSession? Instance { get; private set; }
@@ -264,6 +266,9 @@ public partial class NetSession : Node
 
     /// <summary>Итог завершённого аркадного матча (главный поток).</summary>
     public event Action<ArcadeResultMessage>? ArcadeResultReceived;
+
+    /// <summary>Хост-авторитетный снимок стенной доски буфета (главный поток, включая действия хоста).</summary>
+    public event Action<DrawingBoardStateMessage>? DrawingBoardStateReceived;
 
     /// <summary>Соединение потеряно/комната закрыта хостом (главный поток, русский текст).</summary>
     public event Action<string>? Disconnected;
@@ -901,6 +906,73 @@ public partial class NetSession : Node
         return false;
     }
 
+    /// <summary>
+    /// Отправляет действие над стенной доской буфета: хост применяет локально (и рассылает снимок),
+    /// клиент шлёт <c>drawing_board_submit</c> хосту. В одиночной игре возвращает
+    /// <see langword="false"/> — панель доски работает на локальном хост-слое.
+    /// </summary>
+    /// <param name="actionWire">Строка действия <see cref="DrawingBoardActionCodec"/>.</param>
+    /// <param name="revision">Ревизия доски на стороне игрока (диагностика).</param>
+    /// <returns><see langword="true"/>, если действие отправлено или выполнено хостом.</returns>
+    public bool SubmitDrawingBoardAction(string actionWire, int revision = 0)
+    {
+        if (!IsActive || string.IsNullOrWhiteSpace(actionWire))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.SubmitDrawingBoardAction(actionWire, revision).Applied;
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendDrawingBoardAction(actionWire, revision);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"SubmitDrawingBoardAction: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Просит актуальный снимок стенной доски буфета: хост публикует свой снимок всем
+    /// (и получает его сам), клиент шлёт <c>drawing_board_request</c> хосту.
+    /// </summary>
+    /// <returns><see langword="true"/>, если запрос выполнен/отправлен.</returns>
+    public bool RequestDrawingBoardSnapshot()
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (IsHost && _host is not null)
+            {
+                return _host.PublishDrawingBoard();
+            }
+
+            if (_client is not null && Mode == NetSessionMode.Client)
+            {
+                return _client.SendDrawingBoardRequest();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("NetSession", $"RequestDrawingBoardSnapshot: {ex.Message}");
+        }
+
+        return false;
+    }
+
     /// <summary>Меняет роль удалённого игрока (только хост, фаза лобби).</summary>
     /// <param name="playerId">PlayerId слота (2..4).</param>
     /// <param name="role">Новая роль.</param>
@@ -1139,6 +1211,7 @@ public partial class NetSession : Node
         _reportedMasterPlayers = -1;
         _hubPresenceErrorShown = false;
         _arcadeUnsupportedShown = false;
+        _drawingBoardUnsupportedShown = false;
         _chatHistory.Clear();
         while (_pendingSnapshots.TryDequeue(out _))
         {
@@ -1266,6 +1339,7 @@ public partial class NetSession : Node
         Mode = NetSessionMode.HostingDirect;
         _gameStarted = false;
         _arcadeUnsupportedShown = false;
+        _drawingBoardUnsupportedShown = false;
         WireHost(host, null);
         Lobby = host.Lobby;
         StatusMessage = $"Прямой хост запущен на порту {NetDefaults.DirectPort}.";
@@ -1286,6 +1360,7 @@ public partial class NetSession : Node
         _gameStarted = false;
         _hubPresenceErrorShown = false;
         _arcadeUnsupportedShown = false;
+        _drawingBoardUnsupportedShown = false;
         WireClient(client);
         Lobby = client.Lobby;
         FreeAccess = client.FreeAccess;
@@ -1378,6 +1453,13 @@ public partial class NetSession : Node
             if (ReferenceEquals(_host, host))
             {
                 ArcadeResultReceived?.Invoke(message);
+            }
+        });
+        host.DrawingBoardStateBroadcast += message => Post(() =>
+        {
+            if (ReferenceEquals(_host, host))
+            {
+                DrawingBoardStateReceived?.Invoke(message);
             }
         });
         host.PeerJoined += (id, name) => Post(() =>
@@ -1509,6 +1591,13 @@ public partial class NetSession : Node
                 ArcadeResultReceived?.Invoke(message);
             }
         });
+        client.DrawingBoardStateReceived += message => Post(() =>
+        {
+            if (ReferenceEquals(_client, client))
+            {
+                DrawingBoardStateReceived?.Invoke(message);
+            }
+        });
         client.ErrorReceived += error => Post(() =>
         {
             if (!ReferenceEquals(_client, client))
@@ -1522,6 +1611,19 @@ public partial class NetSession : Node
                 {
                     _arcadeUnsupportedShown = true;
                     const string unsupported = "Хост не поддерживает сетевые столы (старая версия игры).";
+                    AddChat(0, string.Empty, unsupported, isSystem: true);
+                    ErrorOccurred?.Invoke(unsupported);
+                }
+
+                return;
+            }
+
+            if (error.Message.StartsWith("unexpected:" + NetMessageTypes.DrawingBoardSubmit, StringComparison.Ordinal))
+            {
+                if (!_drawingBoardUnsupportedShown)
+                {
+                    _drawingBoardUnsupportedShown = true;
+                    const string unsupported = "Хост не поддерживает общую доску буфета (старая версия игры).";
                     AddChat(0, string.Empty, unsupported, isSystem: true);
                     ErrorOccurred?.Invoke(unsupported);
                 }

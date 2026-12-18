@@ -14,6 +14,7 @@ using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Simulation.Run;
+using DarkSpace.Core.Social.DrawingBoard;
 using DarkSpace.Core.Station.Mega;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
@@ -93,6 +94,7 @@ public sealed partial class StationHubController
     private readonly ArcadePanel _arcade;
     private readonly ArcadeMatchPanel _arcadeMatch;
     private readonly KaraokePanel _karaoke;
+    private readonly DrawingBoardPanel _drawingBoardPanel;
     private readonly ShipyardPanel _shipyard;
     private readonly SaveSlotsPanel _saveSlots;
     private readonly StationMegaMapPanel _megaMap;
@@ -250,6 +252,10 @@ public sealed partial class StationHubController
         _uiLayer.AddChild(_karaoke);
         _karaoke.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
+        _drawingBoardPanel = new DrawingBoardPanel { Name = "HubDrawingBoard" };
+        _uiLayer.AddChild(_drawingBoardPanel);
+        _drawingBoardPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
         _shipyard = new ShipyardPanel
         {
             Name = "HubShipyard",
@@ -309,6 +315,7 @@ public sealed partial class StationHubController
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
         _hub.JukeboxActivated += OnJukeboxActivated;
+        _hub.DrawingBoardActivated += OnDrawingBoardActivated;
         _hub.ShipyardTerminalActivated += OpenShipyard;
         _hub.MediaTerminalActivated += OpenMediaTerminal;
         _hub.BoardingRequested += OnBoardingRequested;
@@ -331,6 +338,7 @@ public sealed partial class StationHubController
         _arcade.MultiplayerRequested += OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed += OnArcadeMatchClosed;
         _karaoke.Closed += OnKaraokeClosed;
+        _drawingBoardPanel.Closed += OnDrawingBoardClosed;
         _shipyard.Closed += OnShipyardClosed;
 
         // Карточка «Что дальше?» в хабе: подключается к самому хабу и живёт на слое ниже модалок,
@@ -714,6 +722,7 @@ public sealed partial class StationHubController
         _hub.MissionTerminalActivated -= OnMissionTerminal;
         _hub.RefuelKioskActivated -= OnRefuelKiosk;
         _hub.JukeboxActivated -= OnJukeboxActivated;
+        _hub.DrawingBoardActivated -= OnDrawingBoardActivated;
         _hub.ShipyardTerminalActivated -= OpenShipyard;
         _hub.MediaTerminalActivated -= OpenMediaTerminal;
         _hub.BoardingRequested -= OnBoardingRequested;
@@ -731,6 +740,7 @@ public sealed partial class StationHubController
         _arcade.MultiplayerRequested -= OnArcadeMultiplayerRequested;
         _arcadeMatch.Closed -= OnArcadeMatchClosed;
         _karaoke.Closed -= OnKaraokeClosed;
+        _drawingBoardPanel.Closed -= OnDrawingBoardClosed;
         _shipyard.Closed -= OnShipyardClosed;
         _saveSlots.SlotActivated -= OnSaveSlotActivated;
         _saveSlots.CloseRequested -= OnSavePanelCloseRequested;
@@ -855,7 +865,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
         OpenKaraoke();
     }
 
-    // ------------------------------------------------------------------ Терминал инопланетных СМИ
+// ------------------------------------------------------------------ Терминал инопланетных СМИ
 
     private MediaStationDesk CreateMediaDesk()
     {
@@ -965,14 +975,86 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
 
     private bool IsAnyHubModalOpen()
         => _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen || _mediaHost.IsOpen;
+            || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen
+            || _mediaHost.IsOpen || _drawingBoardPanel.IsOpen;
 
+    // ------------------------------------------------------------------ Стенная доска буфета
+
+    private void OnDrawingBoardActivated()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        OpenDrawingBoard();
+    }
+
+    /// <summary>
+    /// Открывает панель стенной доски буфета (без новых сцен и загрузки): хаб остаётся на месте,
+    /// ввод блокируется, рисунок живёт на стене буфета и не пишется в снимок симуляции.
+    /// </summary>
+    private void OpenDrawingBoard()
+    {
+        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        Controls.Push(InputContext.StationModal);
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _drawingBoardPanel.Open(_worldSeed, _stationName, DrawingBoardCritic.BartenderId);
+        ApplyDrawingBoardPreview();
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnDrawingBoardClosed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Controls.Pop(InputContext.StationModal);
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        ApplyDrawingBoardPreview();
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    /// <summary>Переносит свежий рисунок и вердикт бармена на CRT-превью стены в буфете.</summary>
+    private void ApplyDrawingBoardPreview()
+    {
+        DrawingBoardSnapshot snapshot = _drawingBoardPanel.Snapshot;
+        DrawingBoardReview? review = _drawingBoardPanel.Review;
+        if (snapshot.IsEmpty)
+        {
+            _hub.SetDrawingBoardPreview(null, null, null);
+            return;
+        }
+
+        string author = snapshot.LastAuthorId > 1 ? "ЭКИПАЖ" : "КАПИТАН";
+        string caption = "РЕВ. " + snapshot.Revision.ToString(CultureInfo.InvariantCulture) + " · " + author
+            + (review is null
+                ? string.Empty
+                : "\n" + review.Score.ToString(CultureInfo.InvariantCulture) + "/10 · " + review.Headline);
+        string footer = review is null ? string.Empty : review.CriticName + ": " + review.Comment;
+        _hub.SetDrawingBoardPreview(snapshot, caption, footer);
+    }
     // ------------------------------------------------------------------ Верфь и гараж
 
     private void OpenShipyard()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1005,7 +1087,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
     private void OpenKaraoke()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1039,7 +1121,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
     private void OpenArcade()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1068,7 +1150,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
 
     private void OpenArcadeMatch()
     {
-        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen || _karaoke.IsOpen || _shipyard.IsOpen)
+        if (_disposed || _arcadeMatch.IsOpen || _arcade.IsOpen || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1199,7 +1281,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
     private void OnNpcInteracted(string npcId, string displayName)
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1318,7 +1400,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
     private void OnMissionTerminal()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1329,7 +1411,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
     private void OnRefuelKiosk()
     {
         if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
         }
@@ -1799,7 +1881,7 @@ if (item.Kind == HubInteractableKind.CurrencyTerminal
         }
 
         if (_dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
-            || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen)
+            || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen || _saveSlots.IsOpen)
         {
             return;
         }

@@ -46,6 +46,11 @@ public enum HubInteractableKind
     SavePoint,
 
     /// <summary>
+    /// Стенная доска «Рисунки экипажа» в буфете (событие <c>DrawingBoardActivated</c>, id <c>drawing_board</c>).
+    /// </summary>
+    DrawingBoard,
+
+    /// <summary>
     /// Процедурный терминал мега-плана: справочник отсеков в зале (<c>mega_directory</c>) и
     /// терминалы отсеков (<c>mega_room:&lt;code&gt;</c>). Событие <c>MegaTerminalActivated</c>,
     /// модальных панелей не открывает.
@@ -71,9 +76,9 @@ public enum HubInteractableKind
 /// </summary>
 /// <remarks>
 /// <para>Стабильные <see cref="Id"/>: <c>mission_terminal</c>, <c>refuel_kiosk</c>, <c>boarding_gate</c>,
-/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>shipyard_terminal</c>, <c>media_terminal</c>, точки
-/// сохранения <c>save_altar</c>/<c>save_terminal</c>/<c>save_bunk</c>, а для NPC — <c>npc:&lt;npcId&gt;</c>
-/// (например, <c>npc:monk</c>).</para>
+/// <c>arcade_terminal</c>, <c>jukebox</c>, <c>drawing_board</c>, <c>shipyard_terminal</c>, <c>media_terminal</c>,
+/// точки сохранения <c>save_altar</c>/<c>save_terminal</c>/<c>save_bunk</c>, а для NPC —
+/// <c>npc:&lt;npcId&gt;</c> (например, <c>npc:monk</c>).</para>
 /// <para>Каталог NPC (<see cref="NpcId"/> / <see cref="DisplayName"/>): <c>clerk</c> «Клерк контрактов»,
 /// <c>monk</c> «Монах-бухгалтер», <c>confessor</c> «Отец-Настоятель», <c>bartender</c> «Бармен»,
 /// <c>engineer</c> «Инженер-снабженец», <c>passenger</c> «Пассажир с чемоданом».</para>

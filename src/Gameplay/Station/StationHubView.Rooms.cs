@@ -506,6 +506,19 @@ public partial class StationHubView
         }
         AddColliderBox(arcade, "Collider", new Vector3(0.0f, 0.86f, 0.0f), new Vector3(0.90f, 1.72f, 0.62f));
 
+        // Стенная доска «Рисунки экипажа» на западной стене (плоскость стены x = 2.55; корпус прижат,
+// экран смотрит в зал, +Z корня → +X мира). Превью рисует HubCrtScreen.DrawingBoard.
+        var drawingBoard = new Node3D { Name = "DrawingBoard", Position = new Vector3(2.605f, 1.62f, 10.9f), RotationDegrees = new Vector3(0.0f, 90.0f, 0.0f) };
+        room.AddChild(drawingBoard);
+        AddBox(drawingBoard, "Frame", new Vector3(0.0f, 0.0f, -0.015f), new Vector3(1.50f, 0.96f, 0.07f), Lit(new Color(0.34f, 0.22f, 0.13f)));
+        AddBox(drawingBoard, "FrameTrimTop", new Vector3(0.0f, 0.50f, 0.02f), new Vector3(1.56f, 0.05f, 0.09f), Lit(new Color(0.52f, 0.36f, 0.20f)));
+        AddBox(drawingBoard, "FrameTrimBottom", new Vector3(0.0f, -0.50f, 0.02f), new Vector3(1.56f, 0.05f, 0.09f), Lit(new Color(0.30f, 0.19f, 0.11f)));
+        AddBox(drawingBoard, "BoardLabelPlate", new Vector3(0.0f, 0.585f, 0.02f), new Vector3(1.0f, 0.13f, 0.03f), Unshaded(new Color(0.10f, 0.24f, 0.28f)));
+        AddLabel(drawingBoard, "BoardLabel", new Vector3(0.0f, 0.585f, 0.04f), "РИСУНКИ ЭКИПАЖА", 30, 0.0034f, new Color(0.80f, 0.97f, 1.0f), HorizontalAlignment.Center, 0.0f);
+        _crtDrawing = CreateCrt(drawingBoard, "DrawingCrt", new Vector3(0.0f, 0.0f, 0.025f), new Vector2(1.38f, 0.78f), 320, 180, out _);
+        _crtDrawing.ConfigureDrawingBoard(null, null, null);
+        AddOmni(room, "DrawingBoardGlow", new Vector3(3.05f, 1.75f, 10.9f), new Color(0.55f, 0.88f, 1.0f), 0.55f, 3.6f);
+
         // Бочки у западной стены и скамья.
         foreach (var (bx, bz) in new[] { (2.92f, 13.25f), (3.02f, 12.55f) })
         {
