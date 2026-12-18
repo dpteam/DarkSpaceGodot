@@ -82,7 +82,10 @@ public partial class DisplayManager : Node
                 "layout: окно=" + layout.WindowWidth + "×" + layout.WindowHeight
                 + ", кадр=" + layout.Content.Width.ToString("0") + "×" + layout.Content.Height.ToString("0")
                 + " в (" + layout.Content.X.ToString("0") + "," + layout.Content.Y.ToString("0") + ")"
-                + ", scale=" + layout.ScaleX.ToString("0.###")
+                + ", scale=" + layout.ScaleX.ToString("0.###") + "/" + layout.ScaleY.ToString("0.###")
+                + ", viewport=" + layout.ViewportWidth.ToString("0") + "×" + layout.ViewportHeight.ToString("0")
+                + ", кадр UI=" + layout.DesignScale.ToString("0.###")
+                + " в (" + layout.DesignX.ToString("0") + "," + layout.DesignY.ToString("0") + ")"
                 + ", полосы=" + layout.HasBars);
         }
     }

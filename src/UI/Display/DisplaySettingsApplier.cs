@@ -92,7 +92,9 @@ public static class DisplaySettingsApplier
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(settings);
 
-        Vector2I size = window.Size;
+        // Размер берём у DisplayServer: сразу после смены режима Window.Size может быть ещё старым,
+        // и аспект (KeepWidth/KeepHeight/Expand) посчитался бы по прошлому окну.
+        Vector2I size = ResolveWindowSize(window);
         window.ContentScaleSize = new Vector2I(DisplaySettings.BaseWidth, DisplaySettings.BaseHeight);
         window.ContentScaleMode = settings.StretchMode switch
         {
@@ -112,6 +114,30 @@ public static class DisplaySettingsApplier
             ? Window.ContentScaleStretchEnum.Integer
             : Window.ContentScaleStretchEnum.Fractional;
         window.ContentScaleFactor = settings.ContentScaleFactor;
+    }
+
+    /// <summary>
+    /// Реальный размер окна в пикселях: у DisplayServer (актуальный после смены режима),
+    /// с откатом на <see cref="Window.Size"/> и дефолт вне движка.
+    /// </summary>
+    /// <param name="window">Корневое окно или <see langword="null"/>.</param>
+    public static Vector2I ResolveWindowSize(Window? window)
+    {
+        if (window is null)
+        {
+            return new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight);
+        }
+
+        if (!IsHeadless)
+        {
+            Vector2I size = DisplayServer.WindowGetSize(window.GetWindowId());
+            if (size.X > 0 && size.Y > 0)
+            {
+                return size;
+            }
+        }
+
+        return new Vector2I(Math.Max(1, window.Size.X), Math.Max(1, window.Size.Y));
     }
 
     /// <summary>Применяет режим вертикальной синхронизации.</summary>
@@ -148,7 +174,9 @@ public static class DisplaySettingsApplier
     public static DisplayLayoutResult ResolveLayout(DisplaySettings settings, Window? window)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        Vector2I size = window?.Size ?? new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight);
+        Vector2I size = window is null
+            ? new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight)
+            : ResolveWindowSize(window);
         return DisplayLayout.ComputeForSettings(settings, size.X, size.Y);
     }
 

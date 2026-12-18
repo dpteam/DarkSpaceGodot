@@ -317,19 +317,31 @@ public sealed class DisplaySettingsTests
     }
 
     [Theory]
-    [InlineData(1920, 1080, DisplayStretchAspect.KeepWidth)] // шире 4:3 → обрезаем верх/низ
-    [InlineData(2560, 1440, DisplayStretchAspect.KeepWidth)]
-    [InlineData(1000, 1000, DisplayStretchAspect.KeepHeight)] // уже 4:3 → обрезаем бока
-    [InlineData(640, 480, DisplayStretchAspect.KeepWidth)] // точное 4:3 → ось ширины
-    [InlineData(480, 480, DisplayStretchAspect.KeepHeight)]
-    public void ResolveAspect_StretchAuto_CoversWindowWithoutBars(int width, int height, DisplayStretchAspect expected)
+    [InlineData(1920, 1080)]
+    [InlineData(2560, 1440)]
+    [InlineData(3440, 1440)]
+    [InlineData(1000, 1000)]
+    [InlineData(1280, 1024)]
+    [InlineData(640, 480)]
+    [InlineData(480, 480)]
+    public void ResolveAspect_StretchAuto_FillsWindowWithoutBars(int width, int height)
     {
+        // «Растянуть/Авто» обязано заливать окно: в Godot KeepWidth/KeepHeight на широком окне
+        // оставляют чёрные поля, поэтому режим разрешается в Ignore (кадр растягивается целиком).
         var display = new DisplaySettings { StretchAxis = DisplayStretchAxis.Auto };
         display.SetScaleMode(DisplayScaleMode.Stretch);
 
-        Assert.Equal(expected, display.ResolveAspect(width, height));
+        Assert.Equal(DisplayStretchAspect.Ignore, display.ResolveAspect(width, height));
         Assert.False(display.ResolveIntegerScale());
-        Assert.False(DisplayLayout.ComputeForSettings(display, width, height).HasBars);
+        Assert.True(display.StretchesWithoutAspect);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, width, height);
+        Assert.False(layout.HasBars);
+        Assert.False(layout.IsCropped);
+        Assert.Equal((double)width, layout.Content.Width, 6);
+        Assert.Equal((double)height, layout.Content.Height, 6);
+        Assert.Equal(640.0, layout.ViewportWidth, 6);
+        Assert.Equal(480.0, layout.ViewportHeight, 6);
     }
 
     [Theory]

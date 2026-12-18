@@ -83,18 +83,23 @@ public enum DisplayScaleMode
 /// <summary>
 /// По какой оси заполнять экран в режиме <see cref="DisplayScaleMode.Stretch"/>.
 /// </summary>
+/// <remarks>
+/// Значения разрешаются в <see cref="DisplayStretchAspect"/> так, как это понимает Godot:
+/// <c>KeepWidth</c>/<c>KeepHeight</c> не обрезают кадр, а сохраняют его пропорции (при «неподходящем»
+/// окне добавляют поля), поэтому «залить экран» = <c>Ignore</c> (кадр растягивается целиком).
+/// </remarks>
 public enum DisplayStretchAxis
 {
-    /// <summary>Заполнить экран целиком: масштаб по большей оси, лишнее по другой обрезается.</summary>
+    /// <summary>Заполнить окно целиком растяжением кадра (без полей, пропорции кадра растягиваются).</summary>
     Auto = 0,
 
-    /// <summary>Точно по ширине: пропорции сохранены, лишняя высота обрезается.</summary>
+    /// <summary>Вписать по ширине с сохранением пропорций кадра (при широком окне — поля по бокам).</summary>
     Width = 1,
 
-    /// <summary>Точно по высоте: пропорции сохранены, по бокам чёрные полосы.</summary>
+    /// <summary>Вписать по высоте с сохранением пропорций кадра (на 16:9/21:9 заполняет окно).</summary>
     Height = 2,
 
-    /// <summary>На весь экран без сохранения пропорций (кадр искажается).</summary>
+    /// <summary>На весь экран без сохранения пропорций (то же, что <see cref="Auto"/>; оставлено для совместимости).</summary>
     Free = 3,
 }
 
@@ -365,7 +370,8 @@ public sealed class DisplaySettings
     /// <summary>true, если кадр занимает весь экран без сохранения пропорций.</summary>
     [JsonIgnore]
     public bool StretchesWithoutAspect => Aspect == DisplayStretchAspect.Ignore
-        || (ScaleMode == DisplayScaleMode.Stretch && StretchAxis == DisplayStretchAxis.Free);
+        || (ScaleMode == DisplayScaleMode.Stretch
+            && StretchAxis is DisplayStretchAxis.Auto or DisplayStretchAxis.Free);
 
     /// <summary>Множитель масштаба интерфейса (0.75..2.0) для <c>content_scale_factor</c>.</summary>
     [JsonIgnore]
@@ -427,9 +433,10 @@ public sealed class DisplaySettings
     /// <param name="windowWidth">Ширина окна/экрана, px (не больше 0 трактуется как 1).</param>
     /// <param name="windowHeight">Высота окна/экрана, px (не больше 0 трактуется как 1).</param>
     /// <remarks>
-    /// Размер нужен только режиму <see cref="DisplayScaleMode.Stretch"/> с осью
-    /// <see cref="DisplayStretchAxis.Auto"/>: чтобы залить экран целиком, ось выбирается по
-    /// соотношению сторон окна. Метод детерминирован и не меняет настройки.
+    /// Размер окна больше не нужен для выбора оси («Растянуть» = <see cref="DisplayStretchAspect.Ignore"/>
+    /// на любом соотношении), но параметры оставлены: сигнатура стабильна для вызовов и тестов,
+    /// а ручные аспекты (<see cref="DisplayScaleMode.Custom"/>) от размера не зависят.
+    /// Метод детерминирован и не меняет настройки.
     /// </remarks>
     public DisplayStretchAspect ResolveAspect(int windowWidth, int windowHeight)
     {
@@ -669,14 +676,12 @@ public sealed class DisplaySettings
                 return DisplayStretchAspect.KeepWidth;
             case DisplayStretchAxis.Height:
                 return DisplayStretchAspect.KeepHeight;
-            case DisplayStretchAxis.Free:
-                return DisplayStretchAspect.Ignore;
             default:
-                // «Заполнить экран» = масштаб по большей оси (cover): лишнее по другой оси
-                // обрезается, поэтому полос не остаётся.
-                double scaleX = Math.Max(1, windowWidth) / (double)BaseWidth;
-                double scaleY = Math.Max(1, windowHeight) / (double)BaseHeight;
-                return scaleX >= scaleY ? DisplayStretchAspect.KeepWidth : DisplayStretchAspect.KeepHeight;
+                // «Растянуть» обязано залить окно. В Godot KeepWidth/KeepHeight при окне шире
+                // кадра (16:9, 21:9) НЕ заливают его, а оставляют чёрные поля (Window::_update_viewport_size),
+                // поэтому «Авто»/«Без пропорций» разрешаются в Ignore: логический viewport остаётся
+                // 640×480, интерфейс и попадание мыши не смещаются, а кадр занимает всё окно.
+                return DisplayStretchAspect.Ignore;
         }
     }
 }
