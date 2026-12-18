@@ -2,6 +2,7 @@ using System;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Audio.Tts;
 using DarkSpace.Core.UI;
+using DarkSpace.UI.Menus;
 using Godot;
 
 namespace DarkSpace.UI.Gameplay;
@@ -45,6 +46,20 @@ public partial class SubtitleOverlay : Control
     private float _duration;
     private bool _large;
     private bool _suppressed;
+
+    /// <summary>
+    /// Непрозрачность подложки субтитров из настроек графики/интерфейса (0 — без плашки,
+    /// 1 — плотный фон). Значение читается на каждый кадр отрисовки, чтобы ползунок в
+    /// настройках работал без перезапуска.
+    /// </summary>
+    private static float SubtitleBackgroundOpacity
+    {
+        get
+        {
+            SettingsStore.EnsureLoaded();
+            return Mathf.Clamp(SettingsStore.Current.VisualEffects.SubtitleBackgroundOpacity, 0f, 1f);
+        }
+    }
 
     /// <summary>Временно не рисовать субтитры (открыта панель, фоторежим, пауза).</summary>
     public bool Suppressed
@@ -175,7 +190,12 @@ public partial class SubtitleOverlay : Control
         float panelWidth = SubtitleZone.Width;
         float top = SubtitleZone.Bottom - panelHeight;
 
-        DrawRect(new Rect2(panelLeft, top, panelWidth, panelHeight), PanelBackground.Lerp(Colors.Transparent, 1f - alpha));
+        // Плотность подложки — из настроек графики/интерфейса (0 — субтитры без плашки).
+        Color background = PanelBackground with
+        {
+            A = PanelBackground.A * SubtitleBackgroundOpacity,
+        };
+        DrawRect(new Rect2(panelLeft, top, panelWidth, panelHeight), background.Lerp(Colors.Transparent, 1f - alpha));
         DrawRect(
             new Rect2(panelLeft, top, panelWidth, panelHeight),
             PanelBorder.Lerp(Colors.Transparent, 1f - alpha),

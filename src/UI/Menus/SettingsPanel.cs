@@ -12,6 +12,7 @@ using DarkSpace.UI.Display;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
+using DarkSpace.UI.Video;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -22,6 +23,8 @@ namespace DarkSpace.UI.Menus;
 /// «ЗВУК», «ВИД», «МИР», «УПРАВЛЕНИЕ». Вкладки переключаются кликом, Tab/Shift+Tab или LB/RB;
 /// изменения сохраняются в <c>user://settings.json</c>. Профиль полёта применяется при старте новой игры,
 /// настройки качества мира применяются сразу и читаются рендером/симуляцией из <c>SettingsStore</c>.
+/// На вкладке «ВИД» кнопка «ГРАФИКА И ЭФФЕКТЫ» открывает <see cref="VisualEffectsPanel"/> с
+/// PS1-переключателями, пост-эффектами, камерой, экранными и интерфейсными ручками.
 /// </summary>
 public partial class SettingsPanel : PanelContainer
 {
@@ -97,6 +100,8 @@ public partial class SettingsPanel : PanelContainer
     private Label _presetCaption = null!;
     private Label _diagnosticsStatus = null!;
     private Button _copyDiagnosticsButton = null!;
+    private Button _effectsButton = null!;
+    private VisualEffectsPanel _effectsPanel = null!;
     private Ps1Overlay? _ps1Overlay;
     private bool _fullscreenAvailable;
     private bool _open;
@@ -358,6 +363,8 @@ public partial class SettingsPanel : PanelContainer
 
         ApplyPanelStyle();
         WireButtons();
+        SetupEffectsRow();
+        SetupEffectsPanel();
         SetupPs1Row();
         SetupFullscreenRow();
         SetupPageFocusables();
@@ -433,6 +440,7 @@ public partial class SettingsPanel : PanelContainer
         }
 
         _pageFocusables[1].Add(_adhdToggle);
+        _pageFocusables[1].Add(_effectsButton);
         _pageFocusables[2].Add(_worldPresetSlider);
         _pageFocusables[2].Add(_applyWorldPresetButton);
         foreach (WorldSliderRow row in _worldRows)
@@ -632,6 +640,7 @@ public partial class SettingsPanel : PanelContainer
     {
         StopChatter();
         _ttsAdvanced?.CloseImmediate();
+        _effectsPanel?.CloseImmediate();
         SyncFromSettings();
         SyncControlsFromSettings();
         SyncWorldFromSettings();
@@ -662,6 +671,8 @@ public partial class SettingsPanel : PanelContainer
             _ttsAdvanced.CloseImmediate();
         }
 
+        _effectsPanel?.CloseImmediate();
+
         if (!_open)
         {
             if (Visible)
@@ -691,7 +702,11 @@ public partial class SettingsPanel : PanelContainer
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_open || !Visible || _syncing || _ttsAdvanced is { IsOpen: true })
+        if (!_open
+            || !Visible
+            || _syncing
+            || _ttsAdvanced is { IsOpen: true }
+            || _effectsPanel is { IsOpen: true })
         {
             return;
         }
@@ -716,7 +731,11 @@ public partial class SettingsPanel : PanelContainer
     /// <inheritdoc />
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!_open || !Visible || _ttsAdvanced is { IsOpen: true } || !@event.IsActionPressed("ui_cancel"))
+        if (!_open
+            || !Visible
+            || _ttsAdvanced is { IsOpen: true }
+            || _effectsPanel is { IsOpen: true }
+            || !@event.IsActionPressed("ui_cancel"))
         {
             return;
         }
@@ -963,6 +982,57 @@ public partial class SettingsPanel : PanelContainer
         bool available = _ps1Overlay != null;
         _ps1Toggle.Visible = available;
         _ps1Toggle.Disabled = !available;
+    }
+
+    /// <summary>
+    /// Добавляет на вкладку «ВИД» кнопку «ГРАФИКА И ЭФФЕКТЫ» (открывает <see cref="VisualEffectsPanel"/>).
+    /// Кнопка создаётся кодом, чтобы не менять разметку сцены из-за одной строки.
+    /// </summary>
+    private void SetupEffectsRow()
+    {
+        _effectsButton = new Button
+        {
+            Name = "EffectsButton",
+            Text = "ГРАФИКА И ЭФФЕКТЫ ▸",
+            TooltipText = "PS1-стиль, пост-эффекты, камера, экран и интерфейс (FOV, HUD, субтитры).",
+            CustomMinimumSize = new Vector2(0, 24),
+        };
+        _effectsButton.AddThemeFontSizeOverride("font_size", 12);
+        _effectsButton.Pressed += OnEffectsPressed;
+        _pages[1].AddChild(_effectsButton);
+        _pages[1].MoveChild(_effectsButton, _videoHint.GetIndex());
+    }
+
+    private void SetupEffectsPanel()
+    {
+        _effectsPanel = new VisualEffectsPanel { Name = "VisualEffectsPanel", Visible = false };
+        AddChild(_effectsPanel);
+        _effectsPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _effectsPanel.CloseRequested += OnEffectsCloseRequested;
+    }
+
+    private void OnEffectsPressed()
+    {
+        if (_effectsPanel is null || _effectsPanel.IsOpen)
+        {
+            return;
+        }
+
+        StopChatter();
+        UiPortalTransition.ReleaseFocusInside(this);
+        _effectsPanel.Open();
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnEffectsCloseRequested()
+    {
+        _effectsPanel.CloseImmediate();
+        SettingsStore.SaveNowIfDirty();
+        SyncFromSettings();
+        SyncControlsFromSettings();
+        SyncVoiceFromSettings();
+        VisualEffectsApplier.ApplyAll(SettingsStore.Current);
+        _effectsButton.CallDeferred(Control.MethodName.GrabFocus);
     }
 
     private void SetupFullscreenRow()

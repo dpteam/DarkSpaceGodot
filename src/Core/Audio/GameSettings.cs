@@ -7,8 +7,9 @@ using DarkSpace.Core.UI;
 namespace DarkSpace.Core.Audio;
 
 /// <summary>
-/// Пользовательские настройки игры (экран, звук, графика меню, PS1-эффект, управление, качество мира, режим СДВГ)
-/// с культурно-независимой JSON-сериализацией (файл <c>user://settings.json</c>).
+/// Пользовательские настройки игры (экран, звук, графика меню, PS1-постобработка и визуальные
+/// эффекты, управление, качество мира, озвучка, режим СДВГ) с культурно-независимой
+/// JSON-сериализацией (файл <c>user://settings.json</c>).
 /// </summary>
 /// <remarks>
 /// Чистая модель без Godot: IO выполняет <c>SettingsStore</c> в UI-слое, а unit-тесты
@@ -106,6 +107,15 @@ public sealed class GameSettings
     /// </summary>
     public TtsSettings Tts { get; set; } = new();
 
+    /// <summary>
+    /// Визуальные эффекты, экран и интерфейс: независимые PS1-переключатели (дизеринг, палитра,
+    /// скан-линии, Z-глубина, дрожание вершин, фильтрация текстур, изгиб CRT/экрана, виньетка),
+    /// пост-эффекты, камера (тряска/вспышки/виньетка урона), FOV, сглаживание, vsync, масштаб HUD
+    /// и фон субтитров. Старый <c>settings.json</c> без секции получает дефолты, совпадающие
+    /// с прежним видом игры.
+    /// </summary>
+    public VisualEffectsSettings VisualEffects { get; set; } = new();
+
     /// <summary>Возвращает копию настроек.</summary>
     public GameSettings Clone() => new()
     {
@@ -124,6 +134,7 @@ public sealed class GameSettings
         Controls = Controls?.Clone() ?? new ControlsSettings(),
         WorldQuality = WorldQuality?.Clone() ?? new WorldQualitySettings(),
         Tts = Tts?.Clone() ?? new TtsSettings(),
+        VisualEffects = VisualEffects?.Clone() ?? new VisualEffectsSettings(),
     };
 
     /// <summary>Приводит все значения к допустимым диапазонам (NaN/∞ заменяются дефолтами).</summary>
@@ -142,6 +153,8 @@ public sealed class GameSettings
         WorldQuality.Normalize();
         Tts ??= new TtsSettings();
         Tts.Normalize();
+        VisualEffects ??= new VisualEffectsSettings();
+        VisualEffects.Normalize();
     }
 
     /// <summary>Громкость указанной группы (0..1).</summary>
