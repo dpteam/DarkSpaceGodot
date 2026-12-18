@@ -171,6 +171,9 @@ public static class HudLayoutZones
     /// <summary>Локатор находок с подписями.</summary>
     public static HudRect SurfaceLocator { get; } = new(532f, 58f, 96f, 130f);
 
+    /// <summary>Карточка последствий событий неба (удар/находка/помехи) над промптом поверхности.</summary>
+    public static HudRect SurfaceSkyConsequence { get; } = new(8f, 244f, 624f, 62f);
+
     /// <summary>Карточка онбординга на поверхности.</summary>
     public static HudRect SurfaceOnboarding { get; } = new(8f, 190f, 280f, 48f);
 
@@ -235,8 +238,8 @@ public static class HudLayoutZones
     public static IReadOnlyList<HudRect> AllSurface { get; } = new[]
     {
         SurfaceStatus, SurfaceStealth, SurfaceAtmosphere, SurfaceTopRight, SurfaceFeature,
-        SurfaceLocator, SurfaceOnboarding, SurfaceToast, SurfacePrompt, SurfaceHazard,
-        SurfaceSuit, SurfaceJournal, SurfaceHint,
+        SurfaceLocator, SurfaceOnboarding, SurfaceToast, SurfaceSkyConsequence, SurfacePrompt,
+        SurfaceHazard, SurfaceSuit, SurfaceJournal, SurfaceHint,
     };
 
     /// <summary>Все зарезервированные зоны хаба в режиме свободной прогулки.</summary>
