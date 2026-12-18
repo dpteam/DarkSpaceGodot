@@ -182,6 +182,12 @@
 | [`save-start-mode.md`](save-start-mode.md) | реализовано | сохранение режима старта (креатив/песочница) в сейве и восстановление в «Продолжить» |
 | [`liquid-check-buffer.md`](liquid-check-buffer.md) | реализовано | checkingLiquid-буфер 3D: кулдаун 64 тика, dedupe, бюджет, переполнение drop-oldest |
 | [`issue-3-status.md`](issue-3-status.md) | аудит | статусы 15 пунктов issue #3: сделано/частично/не сделано, приоритеты и файлы |
+| [`music-player.md`](music-player.md) | реализовано | процедурный музыкальный проигрыватель: 4 трека, панель в настройках, кроссфейд, авто-режим |
+| [`audio-sound-profiles.md`](audio-sound-profiles.md) | реализовано | профили звука и секретный режим «всё TTS-буквами» |
+| [`quest-deadlines.md`](quest-deadlines.md) | реализовано | единая политика сроков заданий: масштаб, клампы, форматирование, HUD/журнал |
+| [`xna-prototype-mapping.md`](xna-prototype-mapping.md) | аудит | карта переноса модулей DarkSpaceXna: адаптируем/откладываем/отклоняем |
+| [`liquid3d-core.md`](liquid3d-core.md) | реализовано | детерминированное 3D-ядро жидкости: уровни/давление, dirty set, бюджет, block interactions |
+| [`bugfix-wave7.md`](bugfix-wave7.md) | исправления | 31 ветка: баг-хант 16 подсистем, освещение хаба/полёта, stretch, HUD, Issue #3 и переносы прототипов |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`sandbox-phase0.md`](sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`cosmic-events-phase0.md`](cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
