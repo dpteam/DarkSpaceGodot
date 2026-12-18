@@ -127,6 +127,9 @@ public partial class StationHubView : Node3D
     /// <summary>Событие: активирован музыкальный автомат «Хиты смены» в буфете (id <c>jukebox</c>). UI открывает панель караоке и вызывает <see cref="SetInputBlocked"/>.</summary>
     public event Action? JukeboxActivated;
 
+    /// <summary>Событие: активирована стенная доска «Рисунки экипажа» в буфете (id <c>drawing_board</c>). UI открывает панель рисования и вызывает <see cref="SetInputBlocked"/>.</summary>
+    public event Action? DrawingBoardActivated;
+
     /// <summary>Событие: активирован терминал верфи/гаража в кубрике (id <c>shipyard_terminal</c>). UI открывает панель верфи и вызывает <see cref="SetInputBlocked"/>.</summary>
     public event Action? ShipyardTerminalActivated;
 
@@ -1218,6 +1221,9 @@ public partial class StationHubView : Node3D
                 break;
             case HubInteractableKind.Jukebox:
                 JukeboxActivated?.Invoke();
+                break;
+            case HubInteractableKind.DrawingBoard:
+                DrawingBoardActivated?.Invoke();
                 break;
             case HubInteractableKind.ShipyardTerminal:
                 ShipyardTerminalActivated?.Invoke();

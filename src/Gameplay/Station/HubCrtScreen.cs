@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Core.ALife;
+using DarkSpace.Core.Social.DrawingBoard;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -32,6 +33,9 @@ public partial class HubCrtScreen : Control
 
         /// <summary>Табло «живой станции»: настроение, свежие новости и слухи рынка.</summary>
         StationNews,
+
+        /// <summary>Превью стенной доски «Рисунки экипажа» в буфете.</summary>
+        DrawingBoard,
     }
 
     private const float BoardWidth = 320.0f;
@@ -56,6 +60,11 @@ public partial class HubCrtScreen : Control
     private StationMood _newsMood = StationMood.Calm;
     private string _footer = string.Empty;
     private float _time;
+    private DrawingBoardSnapshot? _boardSnapshot;
+    private ImageTexture? _boardTexture;
+    private ulong _boardTextureHash;
+    private bool _boardHasTexture;
+    private string _boardCaption = string.Empty;
 
     /// <summary>Задаёт текст табло рейсов (режим <see cref="ScreenMode.Departure"/>).</summary>
     /// <param name="registry">Код борта, например «7K2».</param>
@@ -132,11 +141,71 @@ public partial class HubCrtScreen : Control
         QueueRedraw();
     }
 
+    /// <summary>
+    /// Задаёт превью стенной доски «Рисунки экипажа» (режим <see cref="ScreenMode.DrawingBoard"/>):
+    /// сетка рисунка (кэшируется по хешу), подпись в правой колонке (строки через <c>\n</c>) и
+    /// бегущая строка вердикта. <see langword="null"/> — стена пуста.
+    /// </summary>
+    /// <param name="snapshot">Снимок рисунка или <see langword="null"/>.</param>
+    /// <param name="caption">Подпись (например, «РЕВ. 12 · ЭКИПАЖ\n9/10 · ИКОНА СМЕНЫ»); может быть пустой.</param>
+    /// <param name="footer">Строка вердикта/подсказки (может быть пустой).</param>
+    public void ConfigureDrawingBoard(DrawingBoardSnapshot? snapshot, string? caption, string? footer)
+    {
+        _mode = ScreenMode.DrawingBoard;
+        _boardSnapshot = snapshot is { IsEmpty: false } ? snapshot : null;
+        if (_boardSnapshot is null)
+        {
+            _boardTexture = null;
+            _boardTextureHash = 0;
+            _boardHasTexture = false;
+        }
+        else if (!_boardHasTexture || _boardSnapshot.Hash != _boardTextureHash)
+        {
+            _boardTexture = BuildBoardTexture(_boardSnapshot);
+            _boardTextureHash = _boardSnapshot.Hash;
+            _boardHasTexture = true;
+        }
+
+        _boardCaption = caption ?? string.Empty;
+        _footer = footer ?? string.Empty;
+        _jokes = string.IsNullOrEmpty(_footer)
+            ? new[] { "СТЕНА ЖДЁТ ПЕРВОГО ХУДОЖНИКА. [E] У ДОСКИ — НАЧАТЬ" }
+            : new[] { _footer };
+        _time = 0.0f;
+        QueueRedraw();
+    }
+
+    private static ImageTexture BuildBoardTexture(DrawingBoardSnapshot snapshot)
+    {
+        var image = Image.CreateEmpty(snapshot.Width, snapshot.Height, false, Image.Format.Rgb8);
+        for (int y = 0; y < snapshot.Height; y++)
+        {
+            for (int x = 0; x < snapshot.Width; x++)
+            {
+                int index = snapshot.CellAt(x, y);
+                Color color = new(0.045f, 0.065f, 0.075f);
+                if (DrawingBoardPalette.TryGet(index, out DrawingBoardInk ink) && index != DrawingBoardPalette.EmptyIndex)
+                {
+                    color = new Color(
+                        ((ink.Rgb >> 16) & 0xFF) / 255f,
+                        ((ink.Rgb >> 8) & 0xFF) / 255f,
+                        (ink.Rgb & 0xFF) / 255f);
+                }
+
+                image.SetPixel(x, y, color);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
     /// <inheritdoc />
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         ProcessMode = ProcessModeEnum.Always;
+        // Пиксель-арт доски должен оставаться чётким при растяжении на 3D-экран.
+        TextureFilter = TextureFilterEnum.Nearest;
     }
 
     /// <inheritdoc />
@@ -175,6 +244,9 @@ public partial class HubCrtScreen : Control
                     break;
                 case ScreenMode.StationNews:
                     DrawStationNews(font);
+                    break;
+                case ScreenMode.DrawingBoard:
+                    DrawDrawingBoard(font);
                     break;
             }
         }
@@ -312,6 +384,49 @@ public partial class HubCrtScreen : Control
         }
 
         DrawTypedFooter(font, 163.0f, 10, PhosphorSoft);
+    }
+
+    private void DrawDrawingBoard(Font font)
+    {
+        DrawHeader(font, "РИСУНКИ ЭКИПАЖА · СТЕНА", "LIVE");
+        var grid = new Rect2(12f, 38f, 168f, 112f);
+        DrawRect(grid, new Color(0.03f, 0.045f, 0.055f));
+        if (_boardTexture is not null)
+        {
+            DrawTextureRect(_boardTexture, grid, false);
+        }
+
+        DrawRect(grid, new Color(0.26f, 0.80f, 0.90f, 0.85f), false, 1f);
+
+        if (_boardSnapshot is null)
+        {
+            DrawString(font, new Vector2(20f, 88f), "СТЕНА ПУСТА.", HorizontalAlignment.Left, -1.0f, 11, Amber);
+            DrawString(font, new Vector2(20f, 102f), "НАРИСУЙ ПЕРВЫЙ ШЕДЕВР", HorizontalAlignment.Left, -1.0f, 9, PhosphorSoft);
+            DrawString(font, new Vector2(20f, 114f), "У ДОСКИ — [E]", HorizontalAlignment.Left, -1.0f, 9, Cyan);
+        }
+
+        // Правая колонка: до трёх строк подписи (ревизия/автор/оценка/вердикт).
+        const float columnX = 190f;
+        const float columnW = 120f;
+        string[] lines = _boardCaption.Split('\n');
+        for (int i = 0; i < lines.Length && i < 4; i++)
+        {
+            float y = 56f + (i * 16f);
+            Color color = i == 0 ? Cyan : (i == 1 ? Amber : PhosphorSoft);
+            DrawString(
+                font,
+                new Vector2(columnX, y),
+                FitText(font, lines[i], columnW, i == 0 ? 11 : 10),
+                HorizontalAlignment.Left,
+                columnW,
+                i == 0 ? 11 : 10,
+                color);
+        }
+
+        DrawString(font, new Vector2(columnX, 132f), "ДОСКА ЖИВАЯ:", HorizontalAlignment.Left, -1.0f, 9, PhosphorSoft);
+        DrawString(font, new Vector2(columnX, 144f), "РИСУНОК ОБЩИЙ", HorizontalAlignment.Left, -1.0f, 9, Amber);
+
+        DrawTypedFooter(font, 166.0f, 10, PhosphorSoft);
     }
 
     private static Color MoodColor(StationMood mood) => mood switch

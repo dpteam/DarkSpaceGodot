@@ -7,6 +7,7 @@ using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Social.DrawingBoard;
 
 namespace DarkSpace.Core.Network.Net;
 
@@ -369,6 +370,9 @@ public sealed class RoomClient : IDisposable
     /// <summary>Событие итога завершённого аркадного матча.</summary>
     public event Action<ArcadeResultMessage>? ArcadeResultReceived;
 
+    /// <summary>Событие хост-авторитетного снимка стенной доски буфета.</summary>
+    public event Action<DrawingBoardStateMessage>? DrawingBoardStateReceived;
+
     /// <summary>Событие закрытия/отказа/потери соединения (причина).</summary>
     public event Action<string>? Disconnected;
 
@@ -641,6 +645,29 @@ public sealed class RoomClient : IDisposable
     /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
     public bool SendArcadeRematch(string tableId)
         => TrySendArcade(new ArcadeRematchClientMessage(tableId ?? string.Empty));
+
+    /// <summary>
+    /// Отправляет хосту действие над стенной доской буфета (мазок/очистка/отмена).
+    /// </summary>
+    /// <param name="actionWire">Строка действия <see cref="DrawingBoardActionCodec"/>.</param>
+    /// <param name="revision">Ревизия доски на стороне клиента (диагностика).</param>
+    /// <returns><see langword="true"/>, если сообщение поставлено в отправку.</returns>
+    public bool SendDrawingBoardAction(string actionWire, int revision = 0)
+    {
+        if (string.IsNullOrWhiteSpace(actionWire) || actionWire.Length > DrawingBoardActionCodec.MaxWireLength)
+        {
+            return false;
+        }
+
+        return TrySendArcade(new DrawingBoardSubmitClientMessage(actionWire, revision));
+    }
+
+    /// <summary>
+    /// Просит хоста прислать текущий снимок стенной доски буфета (панель открылась позже старта).
+    /// </summary>
+    /// <returns><see langword="true"/>, если запрос поставлен в отправку.</returns>
+    public bool SendDrawingBoardRequest()
+        => TrySendArcade(new DrawingBoardRequestClientMessage());
 
     private bool TrySendArcade(NetMessage message)
     {
@@ -930,6 +957,13 @@ public sealed class RoomClient : IDisposable
             case ArcadeInputClientMessage:
             case ArcadeRematchClientMessage:
                 break;
+            case DrawingBoardStateMessage drawingBoardState:
+                HandleDrawingBoardState(drawingBoardState);
+                break;
+            case DrawingBoardSubmitClientMessage:
+                break;
+            case DrawingBoardRequestClientMessage:
+                break;
             case PingMessage ping:
                 TrySendReply(new PongMessage(ping.T));
                 break;
@@ -1114,6 +1148,17 @@ public sealed class RoomClient : IDisposable
         }
 
         ArcadeStateReceived?.Invoke(message);
+    }
+
+    private void HandleDrawingBoardState(DrawingBoardStateMessage message)
+    {
+        if (message.State is null || !message.State.IsValid(out _))
+        {
+            // Битый/несовместимый снимок доски молча игнорируется: следующий снимок хоста исправит.
+            return;
+        }
+
+        DrawingBoardStateReceived?.Invoke(message);
     }
 
     private void HandleArcadeResult(ArcadeResultMessage message)

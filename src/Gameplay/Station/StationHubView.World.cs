@@ -66,6 +66,7 @@ public partial class StationHubView
     private static readonly Vector3 BoardingInteractPoint = new(14.0f, 0.0f, -0.5f);
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
     private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
+    private static readonly Vector3 DrawingBoardInteractPoint = new(3.15f, 0.0f, 10.9f);
     private static readonly Vector3 ShipyardInteractPoint = new(12.86f, 0.0f, 10.35f);
 
     // Точки сохранения: «тихий угол» в храме, терминал в зале, койка в кубрике. Подписи и визуал
@@ -132,6 +133,7 @@ public partial class StationHubView
     private HubCrtScreen _crtContracts = null!;
     private HubCrtScreen _crtMenu = null!;
     private HubCrtScreen _crtKiosk = null!;
+    private HubCrtScreen _crtDrawing = null!;
     private MeshInstance3D _boardRecLight = null!;
     private LivingStationSnapshot? _livingStation;
 
@@ -1685,6 +1687,14 @@ public partial class StationHubView
         });
         RegisterInteractable(new HubInteractable
         {
+            Id = "drawing_board",
+            Kind = HubInteractableKind.DrawingBoard,
+            Label = "Стенная доска «Рисунки экипажа»",
+            Position = DrawingBoardInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
             Id = "shipyard_terminal",
             Kind = HubInteractableKind.ShipyardTerminal,
             Label = "Терминал верфи: купить или собрать корабль",
@@ -1827,6 +1837,22 @@ public partial class StationHubView
         }
 
         ApplyLivingStationVisuals();
+    }
+
+    /// <summary>
+    /// Обновляет CRT-превью стенной доски «Рисунки экипажа» в буфете: сетку рисунка,
+    /// подпись (ревизия/автор) и строку вердикта. Вызывается контроллером хаба при открытии
+    /// и закрытии панели доски; <see langword="null"/> показывает пустой холст-приглашение.
+    /// </summary>
+    /// <param name="snapshot">Снимок рисунка или <see langword="null"/> (стена пуста).</param>
+    /// <param name="caption">Верхняя подпись под сеткой (ревизия, автор).</param>
+    /// <param name="review">Строка вердикта критика (может быть пустой).</param>
+    public void SetDrawingBoardPreview(
+        DarkSpace.Core.Social.DrawingBoard.DrawingBoardSnapshot? snapshot,
+        string? caption = null,
+        string? review = null)
+    {
+        _crtDrawing?.ConfigureDrawingBoard(snapshot, caption, review);
     }
 
     private void ApplyLivingStationVisuals()

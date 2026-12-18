@@ -6,6 +6,7 @@ using DarkSpace.Core.Chat;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Minigames;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Social.DrawingBoard;
 using DarkSpace.Core.Utils.Logging;
 
 namespace DarkSpace.Core.Network.Net;
@@ -47,6 +48,10 @@ public sealed class RoomHost : IDisposable
     private readonly int? _configuredInitialMissionOfferIndex;
     private readonly string _roomCode;
     private readonly ArcadeTableManager _arcade;
+    private readonly DrawingBoardHost _drawingBoard = new();
+    private int _pendingDrawingAuthorId;
+    private string _pendingDrawingActionWire = string.Empty;
+    private bool _pendingDrawingState;
     private int _arcadeTickCounter;
     private WorldSimulation? _simulation;
     private SimulationSnapshot? _latestSnapshot;
@@ -274,6 +279,9 @@ public sealed class RoomHost : IDisposable
     /// <summary>Событие широковещательного результата аркадного матча в буфете.</summary>
     public event Action<ArcadeResultMessage>? ArcadeResultBroadcast;
 
+    /// <summary>Событие широковещательного снимка стенной доски буфета (включая действия хоста).</summary>
+    public event Action<DrawingBoardStateMessage>? DrawingBoardStateBroadcast;
+
     /// <summary>Событие закрытия комнаты.</summary>
     public event Action? Closed;
 
@@ -429,6 +437,10 @@ public sealed class RoomHost : IDisposable
 
             BroadcastLobbyLocked();
             BroadcastSnapshotLocked(_latestSnapshot);
+
+            // Доска буфета живёт в комнате: новый экипаж сразу получает текущий рисунок.
+            _drawingBoard.ResetAuthority();
+            BroadcastDrawingBoardStateLocked(0, string.Empty);
             GameStarted?.Invoke(start);
             return true;
         }
@@ -624,6 +636,71 @@ public sealed class RoomHost : IDisposable
                 ++_nextHubPresenceId,
                 left: true);
             BroadcastHubPresenceLocked(message);
+            return true;
+        }
+    }
+
+    /// <summary>Хост-авторитетный снимок стенной доски буфета (текущее состояние комнаты).</summary>
+    public DrawingBoardSnapshot DrawingBoardSnapshot
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _drawingBoard.Snapshot();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Применяет действие хоста над стенной доской буфета (PlayerId принудительно = 1) и рассылает
+    /// снимок экипажу (не чаще 10 Гц; порядок гарантирует хост).
+    /// </summary>
+    /// <param name="action">Строка действия <see cref="DrawingBoardActionCodec"/> (<c>s|…</c>, <c>c</c>, <c>u</c>).</param>
+    /// <param name="revision">Ревизия доски, которую видел хост (диагностика).</param>
+    /// <returns>Итог применения действия.</returns>
+    public DrawingBoardActionResult SubmitDrawingBoardAction(string action, int revision = 0)
+        => SubmitDrawingBoardAction(NetDefaults.HostPlayerId, action, revision);
+
+    /// <summary>
+    /// Применяет действие игрока над стенной доской буфета и рассылает снимок экипажу.
+    /// Доступно только в фазе <see cref="RoomPhase.Playing"/>; для клиентов вызывается из
+    /// <c>drawing_board_submit</c>.
+    /// </summary>
+    /// <param name="playerId">PlayerId автора (1 — хост).</param>
+    /// <param name="action">Строка действия <see cref="DrawingBoardActionCodec"/>.</param>
+    /// <param name="revision">Ревизия доски на стороне автора (диагностика, не блокирует применение).</param>
+    /// <returns>Итог применения действия.</returns>
+    public DrawingBoardActionResult SubmitDrawingBoardAction(int playerId, string action, int revision = 0)
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return new DrawingBoardActionResult(
+                    false,
+                    "not_started",
+                    false,
+                    _drawingBoard.Revision,
+                    Math.Max(0, playerId));
+            }
+
+            return ApplyDrawingBoardActionLocked(playerId, action, revision);
+        }
+    }
+
+    /// <summary>Отправляет текущий снимок доски всем подключённым игрокам (принудительно, без троттлинга).</summary>
+    /// <returns><see langword="true"/>, если снимок разослан (фаза Playing).</returns>
+    public bool PublishDrawingBoard()
+    {
+        lock (_sync)
+        {
+            if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+            {
+                return false;
+            }
+
+            BroadcastDrawingBoardStateLocked(0, string.Empty);
             return true;
         }
     }
@@ -896,6 +973,9 @@ public sealed class RoomHost : IDisposable
         {
             BroadcastSnapshotLocked(snapshot);
         }
+
+        // Доска буфета: отложенный снимок уходит, как только истечёт окно троттлинга (10 Гц).
+        TryBroadcastDrawingBoardLocked(simulation.SimTime);
     }
 
     private void OnPeerFrame(IPeerLink link, string json)
@@ -1027,6 +1107,14 @@ public sealed class RoomHost : IDisposable
 
             case ArcadeRematchClientMessage arcadeRematch:
                 HandleClientArcadeRematchLocked(session, arcadeRematch);
+                break;
+
+            case DrawingBoardSubmitClientMessage drawingBoardSubmit:
+                HandleClientDrawingBoardSubmitLocked(session, drawingBoardSubmit);
+                break;
+
+            case DrawingBoardRequestClientMessage:
+                HandleClientDrawingBoardRequestLocked(session);
                 break;
 
             case PingMessage ping:
@@ -1416,6 +1504,94 @@ public sealed class RoomHost : IDisposable
         }
 
         HubPresenceBroadcast?.Invoke(message);
+    }
+
+    private DrawingBoardActionResult ApplyDrawingBoardActionLocked(int playerId, string actionWire, int revision)
+    {
+        WorldSimulation simulation = _simulation!;
+        DrawingBoard board = _drawingBoard.Board;
+        if (!DrawingBoardActionCodec.TryDecode(actionWire, board.Width, board.Height, out DrawingBoardAction? action, out string? decodeError)
+            || action is null)
+        {
+            return new DrawingBoardActionResult(
+                false,
+                decodeError ?? "action_invalid",
+                false,
+                _drawingBoard.Revision,
+                Math.Max(0, playerId));
+        }
+
+        // Revision из сообщения — только диагностика: доска append-only/sticky, конфликтующих
+        // мазков не бывает, а порядок задаёт хост (последние действия применяются поверх).
+        _ = revision;
+        DrawingBoardActionResult result = _drawingBoard.Apply(playerId, action, simulation.SimTime);
+        if (!result.Applied)
+        {
+            return result;
+        }
+
+        _pendingDrawingState = true;
+        _pendingDrawingAuthorId = playerId;
+        _pendingDrawingActionWire = actionWire;
+        TryBroadcastDrawingBoardLocked(simulation.SimTime);
+        return result;
+    }
+
+    private void HandleClientDrawingBoardSubmitLocked(PeerSession session, DrawingBoardSubmitClientMessage message)
+    {
+        if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+        {
+            SendErrorLocked(session, "not_started");
+            return;
+        }
+
+        int playerId = session.PlayerId!.Value;
+        DrawingBoardActionResult result = ApplyDrawingBoardActionLocked(playerId, message.Action, message.Revision);
+        if (!result.Applied && !result.Throttled && result.Error is not null)
+        {
+            SendErrorLocked(session, result.Error);
+        }
+    }
+
+    private void HandleClientDrawingBoardRequestLocked(PeerSession session)
+    {
+        if (_closed || _phase != RoomPhase.Playing || _simulation is null)
+        {
+            SendErrorLocked(session, "not_started");
+            return;
+        }
+
+        // Личный ответ без широковещания: панель клиента догоняет текущий рисунок стены.
+        SendRawLocked(session, NetMessageCodec.Encode(
+            new DrawingBoardStateMessage(0, string.Empty, _drawingBoard.Snapshot())));
+    }
+
+    private void TryBroadcastDrawingBoardLocked(double simTime)
+    {
+        if (!_pendingDrawingState || !_drawingBoard.ShouldBroadcast(simTime))
+        {
+            return;
+        }
+
+        BroadcastDrawingBoardStateLocked(_pendingDrawingAuthorId, _pendingDrawingActionWire);
+    }
+
+    private void BroadcastDrawingBoardStateLocked(int playerId, string actionWire)
+    {
+        var message = new DrawingBoardStateMessage(playerId, actionWire, _drawingBoard.Snapshot());
+        string json = NetMessageCodec.Encode(message);
+        byte[] frame = NetFrameCodec.EncodeFrame(json);
+        List<PeerSession> targets = JoinedSessionsLocked();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            SendRawLocked(targets[i], json, frame);
+        }
+
+        _pendingDrawingState = false;
+        _pendingDrawingAuthorId = 0;
+        _pendingDrawingActionWire = string.Empty;
+        _drawingBoard.MarkBroadcast(_simulation?.SimTime ?? 0.0);
+        DrawingBoardStateBroadcast?.Invoke(message);
     }
 
     private ArcadeActionResult CheckArcadePlayingLocked()

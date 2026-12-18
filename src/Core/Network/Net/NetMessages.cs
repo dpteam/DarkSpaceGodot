@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DarkSpace.Core.Arcade;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Social.DrawingBoard;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
@@ -64,6 +65,15 @@ public static class NetMessageTypes
 
     /// <summary>Хост → всем: итог завершённого аркадного матча.</summary>
     public const string ArcadeResult = "arcade_result";
+
+    /// <summary>Клиент → хост: действие над стенной доской буфета (мазок/очистка/отмена).</summary>
+    public const string DrawingBoardSubmit = "drawing_board_submit";
+
+    /// <summary>Хост → всем: хост-авторитетный снимок стенной доски буфета.</summary>
+    public const string DrawingBoardState = "drawing_board_state";
+
+    /// <summary>Клиент → хост: запрос текущего снимка стенной доски (панель открылась позже старта).</summary>
+    public const string DrawingBoardRequest = "drawing_board_request";
 
     /// <summary>Запрос RTT.</summary>
     public const string Ping = "ping";
@@ -989,6 +999,79 @@ public sealed class ArcadeResultMessage : NetMessage
     public ArcadeResultView Result { get; init; } = new();
 }
 
+/// <summary>
+/// Сообщение <c>drawing_board_submit</c>: клиент просит хоста применить действие к стенной доске
+/// буфета. Строка действия кодируется <see cref="DrawingBoardActionCodec"/>.
+/// </summary>
+public sealed class DrawingBoardSubmitClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public DrawingBoardSubmitClientMessage() : base(NetMessageTypes.DrawingBoardSubmit)
+    {
+    }
+
+    /// <summary>Создаёт запрос действия над доской.</summary>
+    /// <param name="action">Строка действия кодекa (<c>s|…</c>, <c>c</c> или <c>u</c>).</param>
+    /// <param name="revision">Ревизия, которую видел клиент (диагностика, не блокирует применение).</param>
+    public DrawingBoardSubmitClientMessage(string action, int revision = 0)
+        : base(NetMessageTypes.DrawingBoardSubmit)
+    {
+        Action = action;
+        Revision = revision;
+    }
+
+    /// <summary>Строка действия (<see cref="DrawingBoardActionCodec"/>).</summary>
+    public string Action { get; init; } = string.Empty;
+
+    /// <summary>Ревизия доски на стороне клиента.</summary>
+    public int Revision { get; init; }
+}
+
+/// <summary>
+/// Широковещательное сообщение <c>drawing_board_state</c>: хост-авторитетный снимок стенной доски
+/// буфета, которым поделились все игроки комнаты.
+/// </summary>
+public sealed class DrawingBoardStateMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public DrawingBoardStateMessage() : base(NetMessageTypes.DrawingBoardState)
+    {
+    }
+
+    /// <summary>Создаёт сообщение состояния доски.</summary>
+    /// <param name="playerId">PlayerId автора последнего действия (0 — состояние без изменения).</param>
+    /// <param name="action">Строка действия, вызвавшего снимок (может быть пустой).</param>
+    /// <param name="state">Полный хост-авторитетный снимок доски.</param>
+    public DrawingBoardStateMessage(int playerId, string action, DrawingBoardSnapshot state)
+        : base(NetMessageTypes.DrawingBoardState)
+    {
+        PlayerId = playerId;
+        Action = action;
+        State = state;
+    }
+
+    /// <summary>PlayerId автора последнего действия (0 — состояние без изменения).</summary>
+    public int PlayerId { get; init; }
+
+    /// <summary>Строка действия, вызвавшего снимок (может быть пустой).</summary>
+    public string Action { get; init; } = string.Empty;
+
+    /// <summary>Полный хост-авторитетный снимок доски.</summary>
+    public DrawingBoardSnapshot? State { get; init; }
+}
+
+/// <summary>
+/// Сообщение <c>drawing_board_request</c>: клиент просит текущий снимок стенной доски
+/// (панель доски открылась после старта и не видела широковещательных снимков).
+/// </summary>
+public sealed class DrawingBoardRequestClientMessage : NetMessage
+{
+    /// <summary>Создаёт пустое сообщение для десериализации.</summary>
+    public DrawingBoardRequestClientMessage() : base(NetMessageTypes.DrawingBoardRequest)
+    {
+    }
+}
+
 /// <summary>Сообщение <c>ping</c> с меткой времени <c>t</c>.</summary>
 public sealed class PingMessage : NetMessage
 {
@@ -1343,6 +1426,9 @@ public static class NetMessageCodec
                 NetMessageTypes.ArcadeRematch => obj.ToObject<ArcadeRematchClientMessage>(Serializer)!,
                 NetMessageTypes.ArcadeState => obj.ToObject<ArcadeStateMessage>(Serializer)!,
                 NetMessageTypes.ArcadeResult => obj.ToObject<ArcadeResultMessage>(Serializer)!,
+                NetMessageTypes.DrawingBoardSubmit => obj.ToObject<DrawingBoardSubmitClientMessage>(Serializer)!,
+                NetMessageTypes.DrawingBoardState => obj.ToObject<DrawingBoardStateMessage>(Serializer)!,
+                NetMessageTypes.DrawingBoardRequest => obj.ToObject<DrawingBoardRequestClientMessage>(Serializer)!,
                 NetMessageTypes.Ping => obj.ToObject<PingMessage>(Serializer)!,
                 NetMessageTypes.Pong => obj.ToObject<PongMessage>(Serializer)!,
                 NetMessageTypes.Error => obj.ToObject<ErrorMessage>(Serializer)!,

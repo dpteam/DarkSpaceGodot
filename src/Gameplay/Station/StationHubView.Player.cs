@@ -56,6 +56,7 @@ public partial class StationHubView
         new("confessor", new Vector3(-4.3f, 0.0f, 12.8f), Mathf.Pi),
         new("bar", new Vector3(4.5f, 0.0f, 9.15f), Mathf.Pi),
         new("jukebox", new Vector3(9.05f, 0.0f, 11.70f), -Mathf.Pi * 0.5f),
+        new("drawing_board", new Vector3(3.35f, 0.0f, 10.9f), Mathf.Pi * 0.5f),
         new("bartender", new Vector3(6.3f, 0.0f, 11.55f), Mathf.Pi),
         new("crew", new Vector3(13.0f, 0.0f, 6.45f), Mathf.Pi + 0.35f),
         new("engineer", new Vector3(13.5f, 0.0f, 9.0f), Mathf.Pi),
