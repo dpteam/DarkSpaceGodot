@@ -12,8 +12,11 @@ namespace DarkSpace.Core.Audio.Tts;
 /// Транслитераторы русского и английского текста работают только с буквами, поэтому цифры
 /// раньше молча пропускались (например, «1000 кредитов» звучало как «кредитов»). Здесь числа
 /// заменяются детерминированными словами выбранного языка; исходный текст субтитров не меняется.
-/// Поддержаны целые числа до триллионов, ведущие нули (читаются по цифрам) и простые десятичные
-/// дроби через точку/запятую. Никаких часов, Random или культуры ОС: только явные таблицы слов.
+/// Поддержаны целые числа до триллионов включительно, ведущие нули (читаются по цифрам) и простые
+/// десятичные дроби через точку/запятую. Числа вне таблицы разрядов (≥ 10^15) читаются по одной
+/// цифре, а не пропадают: иначе «1000000000000000» озвучивалось как тишина. Минус перед числом
+/// произносится словом («минус»/«minus»), дефис между словами остаётся паузой.
+/// Никаких часов, Random или культуры ОС: только явные таблицы слов.
 /// </remarks>
 public static class TtsNumberText
 {
@@ -72,6 +75,12 @@ public static class TtsNumberText
         string.Empty, "thousand", "million", "billion", "trillion",
     };
 
+    /// <summary>
+    /// Максимальное число, раскладываемое по разрядам: 5 групп по 3 цифры (до триллионов).
+    /// Большие значения читаются по одной цифре, чтобы не терять разряды молча.
+    /// </summary>
+    private const long MaxRankedValue = 999_999_999_999_999L;
+
     /// <summary>Заменяет цифровые последовательности словами выбранного языка.</summary>
     /// <param name="text">Исходный текст.</param>
     /// <param name="language">Язык фразы; <see cref="SpeechLanguage.PhonemeCodes"/> не обрабатывается.</param>
@@ -103,9 +112,28 @@ public static class TtsNumberText
         int index = 0;
         while (index < text.Length)
         {
-            if (!char.IsAsciiDigit(text[index]))
+            char current = text[index];
+
+            // Минус перед числом произносим словом. Дефис между словами и диапазон «10-20»
+            // (минус после цифры) остаются разделителем, иначе «10-20» звучало бы как вычитание.
+            if (IsMinusSign(current)
+                && index + 1 < text.Length
+                && char.IsAsciiDigit(text[index + 1])
+                && (index == 0 || !char.IsAsciiDigit(text[index - 1])))
             {
-                output.Append(text[index]);
+                if (output.Length > 0 && !char.IsWhiteSpace(output[^1]))
+                {
+                    output.Append(' ');
+                }
+
+                output.Append(russian ? "минус " : "minus ");
+                index++;
+                continue;
+            }
+
+            if (!char.IsAsciiDigit(current))
+            {
+                output.Append(current);
                 index++;
                 continue;
             }
@@ -161,13 +189,18 @@ public static class TtsNumberText
             return SpellDigits(digits, russian);
         }
 
-        if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long value) || value < 0)
+        if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long value)
+            || value < 0
+            || value > MaxRankedValue)
         {
             return SpellDigits(digits, russian);
         }
 
         return russian ? SpellRussian(value) : SpellEnglish(value);
     }
+
+    /// <summary>Символ минуса: ASCII дефис-минус или типографский минус U+2212.</summary>
+    private static bool IsMinusSign(char c) => c is '-' or '\u2212';
 
     /// <summary>Читает строку цифр по одной (для дробной части и ведущих нулей).</summary>
     /// <param name="digits">Строка цифр.</param>
