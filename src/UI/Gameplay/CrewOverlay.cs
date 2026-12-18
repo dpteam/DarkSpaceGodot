@@ -139,6 +139,13 @@ public partial class CrewOverlay : Control
     private bool _disconnectVisible;
     private string _disconnectText = string.Empty;
     private bool _ambientSuppressed;
+    private bool _compactVisible;
+
+    /// <summary>
+    /// Виден ли компактный чат в этом кадре. Пустая лента не рисует ни строку-статус, ни фон:
+    /// карточка живёт ровно столько же, сколько последнее сообщение (см. <see cref="ChatLifeSeconds"/>).
+    /// </summary>
+    public bool CompactChatVisible => _compactVisible;
 
     /// <summary>Открыт ли ввод/панель чата (полётный ввод должен быть заблокирован).</summary>
     public bool ChatOpen { get; private set; }
@@ -470,7 +477,7 @@ public partial class CrewOverlay : Control
         }
 
         // Касание/клик по компактной строке чата открывает панель (мышь/тач).
-        if (IsChatAvailable() && Controls.In(InputContext.Flight) && Controls.AppFocused
+        if (IsChatAvailable() && _compactVisible && Controls.In(InputContext.Flight) && Controls.AppFocused
             && TryGetOverlayPoint(@event, out Vector2 point)
             && CompactStatusRect().HasPoint(point))
         {
@@ -1235,6 +1242,7 @@ public partial class CrewOverlay : Control
         bool online = session is { IsActive: true };
         if (!online && !_localEnabled)
         {
+            _compactVisible = false;
             if (_disconnectVisible)
             {
                 DrawDisconnectModal(font);
@@ -1254,6 +1262,10 @@ public partial class CrewOverlay : Control
             {
                 DrawChat(font);
             }
+        }
+        else
+        {
+            _compactVisible = false;
         }
 
         if (_disconnectVisible)
@@ -1315,6 +1327,7 @@ public partial class CrewOverlay : Control
     {
         if (ChatOpen)
         {
+            _compactVisible = false;
             DrawExpandedChat(font);
             return;
         }
@@ -1344,11 +1357,11 @@ public partial class CrewOverlay : Control
         float statusBaseline = online ? CompactStatusBaselineOnline : CompactStatusBaselineOffline;
         float bottomBaseline = online ? CompactBottomBaselineOnline : CompactBottomBaselineOffline;
         int maxLines = online ? 1 : 2;
+        int drawn = 0;
         if (visibleMessages.Count > 0)
         {
             visibleMessages.Reverse();
             IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(visibleMessages, CompactCharsPerLine);
-            int drawn = 0;
             const double fadeEdge = 1.5;
             for (int i = lines.Count - 1; i >= 0 && drawn < maxLines; i--)
             {
@@ -1372,6 +1385,13 @@ public partial class CrewOverlay : Control
                 DrawString(font, new Vector2(ChatX + 4f, baseline), fitted, HorizontalAlignment.Left, -1f, ChatFontSize, color);
                 drawn++;
             }
+        }
+
+        // Пустая/оттихшая лента не оставляет вечную строку-статус: карточка убирается сама.
+        _compactVisible = HudAmbientPolicy.ShowAmbientChat(drawn);
+        if (!_compactVisible)
+        {
+            return;
         }
 
         // Компактная строка-статус: подсказка открытия, текущий канал и счётчик непрочитанного.
@@ -1425,7 +1445,7 @@ public partial class CrewOverlay : Control
                 new Vector2(rect.Position.X, rect.Position.Y + 10f),
                 FitText(font, label, rect.Size.X - 2f, 8),
                 HorizontalAlignment.Center,
-                rect.Size.X,
+                HudTextFit.SafeWrapWidth(rect.Size.X, 8),
                 8,
                 active ? AccentGreen : channelUnread > 0 ? SystemColor : TextDim);
         }
@@ -1471,7 +1491,7 @@ public partial class CrewOverlay : Control
                 new Vector2(rect.Position.X, rect.Position.Y + 9f),
                 FitText(font, ChatFormatter.QuickPhrases[i], rect.Size.X - 2f, 8),
                 HorizontalAlignment.Center,
-                rect.Size.X,
+                HudTextFit.SafeWrapWidth(rect.Size.X, 8),
                 8,
                 selected ? AccentGreen : new Color(0.72f, 0.82f, 0.92f));
         }

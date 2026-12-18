@@ -94,31 +94,21 @@ public sealed class QuestRuntime
     /// <summary>Награда/последствие применены в <see cref="RewardSink"/>.</summary>
     public event Action<QuestRewardApplication>? RewardApplied;
 
+    /// <summary>Сколько заданий сейчас активно (для компактной плашки HUD).</summary>
+    public int ActiveCount => CountEntries(active: true, tracked: false, offered: false);
+
+    /// <summary>Сколько активных заданий отслеживается (для компактной плашки HUD).</summary>
+    public int TrackedCount => CountEntries(active: false, tracked: true, offered: false);
+
+    /// <summary>Сколько заданий доступно/отложено и ждёт решения игрока.</summary>
+    public int OfferedCount => CountEntries(active: false, tracked: false, offered: true);
+
     /// <summary>Строка состояния журнала для HUD: активных, отслеживаемых и доступных заданий.</summary>
     public string BuildJournalSummary()
     {
-        int active = 0;
-        int tracked = 0;
-        int offered = 0;
-        QuestLog log = Service.Log;
-        for (int i = 0; i < log.Entries.Count; i++)
-        {
-            QuestEntry entry = log.Entries[i];
-            if (entry.IsActive)
-            {
-                active++;
-            }
-
-            if (entry.Tracked && entry.IsActive)
-            {
-                tracked++;
-            }
-
-            if (entry.Status is QuestStatus.Offered or QuestStatus.Deferred)
-            {
-                offered++;
-            }
-        }
+        int active = ActiveCount;
+        int tracked = TrackedCount;
+        int offered = OfferedCount;
 
         string summary = "АКТИВНЫХ " + active.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " · ОТСЛЕЖИВАЕТСЯ " + tracked.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -129,6 +119,32 @@ public sealed class QuestRuntime
         }
 
         return summary;
+    }
+
+    private int CountEntries(bool active, bool tracked, bool offered)
+    {
+        int count = 0;
+        QuestLog log = Service.Log;
+        for (int i = 0; i < log.Entries.Count; i++)
+        {
+            QuestEntry entry = log.Entries[i];
+            if (active && entry.IsActive)
+            {
+                count++;
+            }
+
+            if (tracked && entry.Tracked && entry.IsActive)
+            {
+                count++;
+            }
+
+            if (offered && entry.Status is QuestStatus.Offered or QuestStatus.Deferred)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     /// <summary>Первая отслеживаемая метка для HUD или <see langword="null"/>.</summary>

@@ -894,7 +894,7 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
                 new Vector2(rect.Position.X + 4f, rect.Position.Y + 14f),
                 TabTitles[i],
                 HorizontalAlignment.Center,
-                rect.Size.X - 8f,
+                HudTextFit.SafeWrapWidth(rect.Size.X - 8f, TabFont),
                 TabFont,
                 selected ? RunUiFormat.Green : RunUiFormat.TextDim);
         }
@@ -1211,7 +1211,7 @@ public partial class QuestJournalPanel : Control, IUiHandTarget
                 new Vector2(button.Rect.Position.X + 2f, button.Rect.Position.Y + 14f),
                 button.Label,
                 HorizontalAlignment.Center,
-                button.Rect.Size.X - 4f,
+                HudTextFit.SafeWrapWidth(button.Rect.Size.X - 4f, CardSmallFont),
                 CardSmallFont,
                 button.Enabled ? RunUiFormat.Green : RunUiFormat.TextDim);
         }
