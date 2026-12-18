@@ -1,13 +1,18 @@
 shader_type sky;
 
-// Процедурное звёздное небо Dark Space: звёзды, объёмные туманности (3D domain-warped fbm
-// с пылевыми складками и HII-карманами) и широкий звёздный Млечный Путь.
+// Процедурное звёздное небо Dark Space: звёзды трёх оболочек глубины, объёмные туманности
+// (3D domain-warped fbm с пылевыми складками и HII-карманами) и широкий звёздный Млечный Путь.
 // Всё считается из направления взгляда EYEDIR и seed: без текстур, без TIME, детерминированно.
+//
+// Звёзды не «поле одинаковых точек»: каждая оболочка имеет свою частоту решётки, плотность,
+// размер, яркость и среднюю температуру (юниформы star_layer_*), звезда смещена внутри ячейки,
+// цвет берётся из температуры чёрного тела, а след ограничен снизу угловым размером пикселя —
+// субпиксельные звёзды тускнеют, а не мигают белыми штрихами при повороте корабля.
 //
 // Бюджет шума на пиксель неба (value_noise = 8 хэшей hash13):
 //   варп 3 × fbm2 (16) = 48, облака fbm5 = 40, детали fbm4 = 32,
-//   маска региона 1 value_noise = 8; звёзды/пыль/сгустки ≈ 3–5 (ветки по хэшам).
-//   Итого ≈ 131–133 хэша (старый шейдер: 42–44).
+//   маска региона 1 value_noise = 8; звёзды/пыль/сгустки ≈ 3–9 (ветки по хэшам, платит
+//   только пиксель, попавший в ячейку со звездой). Итого ≈ 131–137 хэшей.
 
 uniform float seed = 0.0;
 uniform float star_density : hint_range(0.0, 0.2) = 0.055;
@@ -20,13 +25,37 @@ uniform float nebula_scale : hint_range(0.25, 4.0) = 1.0;
 uniform float nebula_dust_strength : hint_range(0.0, 1.0) = 0.62;
 uniform float nebula_warmth : hint_range(0.0, 1.0) = 0.55;
 uniform float nebula_knots : hint_range(0.0, 1.0) = 0.65;
-// Щадящий режим для слабых GPU (Anbernic H700 / Mali-G31): 2 октавы вместо 5/4 в облаках и детали.
+// Щадящий режим для слабых GPU (Anbernic H700 / Mali-G31): 2 октавы вместо 5/4 в облаках и детали,
+// третья (дальняя) звёздная оболочка не считается.
 uniform float low_spec : hint_range(0.0, 1.0) = 0.0;
+
+// --- Звёзды: оболочки глубины (значения по умолчанию = StarfieldPlan обычного устройства) -----
+// Плотность — вероятность звезды в ячейке решётки при star_density = 0.055 (опорная плотность),
+// поэтому настройка «плотность звёзд» продолжает работать как множитель.
+uniform vec3 star_layer_density = vec3(0.0471, 0.0103, 0.0013);
+uniform vec3 star_layer_cells = vec3(130.0, 260.0, 520.0);
+uniform vec3 star_layer_size = vec3(2.20, 1.40, 0.90);
+uniform vec3 star_layer_brightness = vec3(1.25, 0.95, 0.62);
+uniform vec3 star_layer_temperature = vec3(7200.0, 6800.0, 7600.0);
+uniform vec3 star_layer_parallax = vec3(0.75, 0.45, 0.20);
+// Смещение оболочек против движения (радианы), обновляется из C# по снимку симуляции.
+uniform vec3 star_parallax = vec3(0.0);
+// Угловой размер пикселя 3D-кадра (радианы) и минимальный след звезды в пикселях: антиалиасинг.
+uniform float star_pixel_angle : hint_range(0.00005, 0.02) = 0.00110;
+uniform float star_min_pixels : hint_range(0.5, 4.0) = 1.35;
 
 const vec3 HII_AMBER = vec3(0.82, 0.44, 0.17);
 const vec3 HII_CORE = vec3(0.95, 0.52, 0.38);
 const vec3 MW_COOL = vec3(0.52, 0.64, 0.94);
 const vec3 MW_WARM = vec3(0.86, 0.78, 0.64);
+// Опорная плотность звёзд (дефолт star_density) и разброс температуры внутри оболочки:
+// 0.55·T — красные M-карлики, 2.20·T — голубые B-звёзды (как в StarfieldPlan).
+const float STAR_DENSITY_REFERENCE = 0.055;
+const float STAR_TEMPERATURE_LOW = 0.55;
+const float STAR_TEMPERATURE_SPAN = 1.65;
+// Доля ярких звёзд оболочки, получающих мягкий ореол, и его сила.
+const float STAR_HALO_THRESHOLD = 0.93;
+const float STAR_HALO_STRENGTH = 0.30;
 
 float hash13(vec3 p)
 {
@@ -97,6 +126,89 @@ float fbm5(vec3 p)
         amplitude *= 0.5;
     }
     return value / norm;
+}
+
+// Цвет звезды по цветовой температуре (линейный RGB). Та же аппроксимация чёрного тела, что в
+// LightingRgb.FromBlackbodyKelvin (кривая Таннера Хелланда в sRGB), с линеаризацией pow(2.2):
+// холодные звёзды оранжево-красные, горячие — голубовато-белые.
+vec3 star_temperature_color(float kelvin)
+{
+    float t = clamp(kelvin, 1800.0, 40000.0);
+    float x = t / 100.0;
+    float red = t <= 6600.0 ? 255.0 : 329.698727446 * pow(max(x - 60.0, 0.001), -0.1332047592);
+    float green = t <= 6600.0 ? (99.4708025861 * log(max(x, 1.0))) - 161.1195681661 : 288.1221695283 * pow(max(x - 60.0, 0.001), -0.0755148492);
+    float blue;
+    if (t >= 6600.0)
+    {
+        blue = 255.0;
+    }
+    else if (t <= 1900.0)
+    {
+        blue = 0.0;
+    }
+    else
+    {
+        blue = (138.5177312231 * log(max(x - 10.0, 0.5))) - 305.0447927307;
+    }
+
+    return pow(clamp(vec3(red, green, blue) / 255.0, 0.0, 1.0), vec3(2.2));
+}
+
+// Одна звёздная оболочка: решётка направлений со звездой, смещённой внутри ячейки (иначе на небе
+// видна правильная сетка), размер и яркость из хэшей, цвет — из температуры чёрного тела.
+// min_footprint_cells — минимальный след звезды в единицах ячейки: субпиксельные звёзды
+// распределяют энергию по этому следу (антиалиасинг вместо мигающих штрихов).
+vec3 star_layer(
+    vec3 dir,
+    float cell_count,
+    float density,
+    float size_scale,
+    float brightness_scale,
+    float mean_temperature,
+    float parallax_weight,
+    float min_footprint_cells,
+    vec3 seed_offset,
+    float layer_id)
+{
+    if (density <= 0.0 || cell_count <= 0.0)
+    {
+        return vec3(0.0);
+    }
+
+    // Глубина: оболочки смещаются против движения с разным весом (ближняя сильнее).
+    vec3 shifted = normalize(dir + star_parallax * parallax_weight);
+    vec3 grid = shifted * cell_count;
+    vec3 cell = floor(grid);
+    vec3 local = fract(grid);
+    vec3 key = cell + seed_offset + vec3(layer_id * 19.7, layer_id * 7.3, layer_id * 11.9);
+    if (hash13(key) <= 1.0 - density)
+    {
+        return vec3(0.0);
+    }
+
+    float magnitude = pow(hash13(key + vec3(3.1, 5.7, 1.3)), 4.0);
+    float radius = (0.07 + 0.26 * magnitude) * size_scale;
+    float footprint = max(radius, min_footprint_cells);
+    float energy = (radius * radius) / (footprint * footprint);
+
+    vec3 center = vec3(0.5) + (vec3(
+        hash13(key + vec3(2.7, 9.2, 4.1)),
+        hash13(key + vec3(6.3, 1.8, 8.4)),
+        hash13(key + vec3(5.1, 7.6, 2.9))) - 0.5) * 0.74;
+    float dist = length(local - center);
+    // Гауссов профиль, а не жёсткий диск: на 1–3 px диск читается квадратом, гауссиана — круглой точкой.
+    float core = exp(-(dist * dist) / (0.30 * footprint * footprint));
+    float halo = 0.0;
+    if (magnitude > STAR_HALO_THRESHOLD)
+    {
+        // Ярчайшие звёзды оболочки получают мягкий ореол (как яркие звёзды на реальном небе).
+        halo = exp(-(dist * dist) / (9.0 * footprint * footprint));
+    }
+
+    float temperature = mean_temperature
+        * (STAR_TEMPERATURE_LOW + STAR_TEMPERATURE_SPAN * pow(hash13(key + vec3(8.9, 4.4, 6.6)), 1.6));
+    vec3 tint = star_temperature_color(temperature);
+    return tint * (core + halo * STAR_HALO_STRENGTH) * energy * (0.30 + magnitude) * brightness_scale;
 }
 
 void sky()
@@ -213,31 +325,27 @@ void sky()
     }
 
     // ------------------------------------------------------------------
-    // Звёзды: 3D-сетка направлений, точка внутри ячейки (как в исходном шейдере).
+    // Звёзды: три оболочки глубины (ближняя/средняя/дальняя). Частота решётки, плотность,
+    // размер, яркость, средняя температура и вес параллакса приходят юниформами
+    // star_layer_* (StarfieldPlan в ядре). След каждой звезды не тоньше star_min_pixels
+    // пикселей: субпиксельные точки тускнеют, а не мигают белыми штрихами при повороте.
+    // На LowSpec дальняя оболочка не считается.
     // ------------------------------------------------------------------
-    vec3 grid = dir * 260.0;
-    vec3 cell = floor(grid);
-    vec3 local = fract(grid) - 0.5;
-    float presence = hash13(cell + vec3(seed, seed * 0.7, seed * 1.3));
-    float point = smoothstep(0.16, 0.02, length(local));
+    float star_scale = max(star_density, 0.0) / STAR_DENSITY_REFERENCE;
+    float star_footprint = max(star_pixel_angle, 0.00002) * max(star_min_pixels, 0.5);
+    vec3 star_seed = fract(vec3(s * 0.0119, s * 0.0233, s * 0.0371)) * 23.0 + vec3(1.7, 5.3, 9.1);
 
-    if (presence > 1.0 - star_density && point > 0.0)
+    color += star_layer(dir, star_layer_cells.x, star_layer_density.x * star_scale, star_layer_size.x,
+        star_layer_brightness.x, star_layer_temperature.x, star_layer_parallax.x,
+        star_footprint * star_layer_cells.x, star_seed, 0.0) * star_brightness;
+    color += star_layer(dir, star_layer_cells.y, star_layer_density.y * star_scale, star_layer_size.y,
+        star_layer_brightness.y, star_layer_temperature.y, star_layer_parallax.y,
+        star_footprint * star_layer_cells.y, star_seed, 1.0) * star_brightness;
+    if (!low)
     {
-        float magnitude = pow(hash13(cell + vec3(7.1, 3.7, 1.9) + seed), 5.0);
-        float temperature = hash13(cell + vec3(13.0, 21.0, 5.0) + seed);
-        vec3 star_color = mix(vec3(1.0, 0.82, 0.62), vec3(0.72, 0.86, 1.0), temperature);
-        color += star_color * point * (0.35 + magnitude) * star_brightness;
-    }
-
-    // Очень редкие яркие звёзды с мягким ореолом.
-    vec3 bright_grid = dir * 46.0;
-    vec3 bright_cell = floor(bright_grid);
-    vec3 bright_local = fract(bright_grid) - 0.5;
-    float bright_presence = hash13(bright_cell + vec3(31.0, 17.0, 23.0) + seed);
-    if (bright_presence > 0.9975)
-    {
-        float halo = smoothstep(0.34, 0.0, length(bright_local));
-        color += vec3(0.75, 0.85, 1.0) * halo * halo * 1.6;
+        color += star_layer(dir, star_layer_cells.z, star_layer_density.z * star_scale, star_layer_size.z,
+            star_layer_brightness.z, star_layer_temperature.z, star_layer_parallax.z,
+            star_footprint * star_layer_cells.z, star_seed, 2.0) * star_brightness;
     }
 
     // ------------------------------------------------------------------

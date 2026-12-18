@@ -59,19 +59,19 @@ namespace DarkSpace.Gameplay.Ship;
 public partial class SystemFlightView : Node3D
 {
     private const double FixedDelta = 1.0 / 60.0;
-    private const float DustStreakMin = 0.85f;
-    private const float DustStreakMax = 2.2f;
-    // Полоса O (орбита, 1 ед. = 1 а.е.): бокс пыли 0.5 а.е. Размеры искр задаются угловым
-    // размером от камеры (короткие PS1-штрихи/точки), а не километровыми «лазерными» линиями.
+    // Полоса O (орбита, 1 ед. = 1 а.е.): бокс пыли 0.5 а.е. Размер пылинки задаётся её угловым
+    // радиусом от камеры — это КРУГЛАЯ искра, а не штрих: вытянутые «белые линии» в космосе
+    // читались как артефакт рендера.
     private const float DustOrbitBoxHalfAu = 0.25f;
     private const float DustOrbitNearAu = 0.012f;
     // Полоса P (планета, 1 ед. = 1 км): бокс 2 км; вблизи камеры пыль скрывается.
     private const float DustPlanetBoxHalfKm = 2.0f;
     private const float DustPlanetNearKm = 0.04f;
-    // Угловая толщина/длина штриха (рад): ~1 px толщина и 4–10 px длина на 640×480 — читаемо и без линий.
-    private const float DustAngularThickness = 0.0022f;
-    private const float DustOrbitAngularLength = 0.010f;
-    private const float DustPlanetAngularLength = 0.012f;
+    // Угловой радиус пылинки (рад): ~1 px на 640×480 при любой дистанции — точка, не полоса.
+    private const float DustAngularRadius = 0.0022f;
+    // Разброс размера пылинок (множитель радиуса): ближние/дальние искры не одинаковы.
+    private const float DustSizeMin = 0.65f;
+    private const float DustSizeMax = 1.35f;
     private const float OrbitSunLightRangeAu = 500.0f;
     private const float BaseFov = 78.0f;
     private const float SpeedFovKick = 14.0f;
@@ -187,6 +187,7 @@ public partial class SystemFlightView : Node3D
     private MultiMesh _dust = null!;
     private MultiMeshInstance3D _dustNode = null!;
     private Vector3[] _dustPositions = null!;
+    private float[] _dustSizes = null!;
     private DeterministicRandom _dustRandom = null!;
     private FlightRenderBand _dustBand = FlightRenderBand.Orbit;
 
@@ -877,12 +878,14 @@ public partial class SystemFlightView : Node3D
             Shader = GD.Load<Shader>("res://assets/shaders/space_sky.gdshader"),
         };
         _skyMaterial = skyMaterial;
-        float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % 100000UL);
-        skyMaterial.SetShaderParameter("seed", skySeed);
+        float skySeed = (float)(GameContext.GetOrCreate().WorldSeed % (ulong)SkySeedModulus);
+        skyMaterial.SetShaderParameter(UniformSkySeed, skySeed);
         // Щадящий режим и плотность звёзд — из плана качества полёта: при 800 звёздах и High School
         // это прежние 0.055, на LowSpec шейдер остаётся в low_spec, как раньше.
-        skyMaterial.SetShaderParameter("low_spec", FlightQuality.LowSpecShaders ? 1.0f : 0.0f);
-        skyMaterial.SetShaderParameter("star_density", (float)Math.Clamp(FlightQuality.StarDensity, 0.0, MaxStarDensityUniform));
+        skyMaterial.SetShaderParameter(UniformLowSpec, FlightQuality.LowSpecShaders ? 1.0f : 0.0f);
+        skyMaterial.SetShaderParameter(UniformStarDensity, (float)Math.Clamp(FlightQuality.StarDensity, 0.0, MaxStarDensityUniform));
+        // Оболочки глубины (плотность/размер/цвет/параллакс) — из детерминированного плана ядра.
+        SetupStarfield(skyMaterial);
 
         var sky = new Sky
         {
@@ -1264,13 +1267,13 @@ public partial class SystemFlightView : Node3D
 
     private void BuildStardust()
     {
-        // Единичный параллелепипед: толщина/длина искры задаются масштабом инстанса
-        // в единицах текущей полосы (AU в O, км в P). Геометрия процедурная, без текстур.
-        var shard = new BoxMesh { Size = new Vector3(1.0f, 1.0f, 1.0f) };
-        shard.Material = new StandardMaterial3D
+        // Круглая искра: единичная сфера, масштаб — угловой радиус от камеры в единицах полосы
+        // (AU в O, км в P). Геометрия процедурная, без текстур; вытянутых «штрихов» нет.
+        var mote = new SphereMesh { Radius = 0.5f, Height = 1.0f, RadialSegments = 6, Rings = 3 };
+        mote.Material = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = new Color(0.85f, 0.93f, 1.0f, 0.58f),
+            AlbedoColor = new Color(0.78f, 0.86f, 0.96f, 0.42f),
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             DisableReceiveShadows = true,
         };
@@ -1279,7 +1282,7 @@ public partial class SystemFlightView : Node3D
         _dust = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-            Mesh = shard,
+            Mesh = mote,
             InstanceCount = dustCount,
         };
 
@@ -1287,6 +1290,7 @@ public partial class SystemFlightView : Node3D
         AddChild(_dustNode);
 
         _dustPositions = new Vector3[dustCount];
+        _dustSizes = new float[dustCount];
         ResetDustField(FlightRenderBand.Orbit);
     }
 
@@ -1300,7 +1304,8 @@ public partial class SystemFlightView : Node3D
         for (int i = 0; i < _dustPositions.Length; i++)
         {
             _dustPositions[i] = RandomInBox(_dustRandom, half);
-            _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity, _dustPositions[i]));
+            _dustSizes[i] = _dustRandom.NextFloat(DustSizeMin, DustSizeMax);
+            _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(Vector3.One * _dustSizes[i]), _dustPositions[i]));
         }
     }
 
@@ -1625,6 +1630,7 @@ public partial class SystemFlightView : Node3D
         UpdateScene(present, delta);
         UpdateCamera(present, delta);
         UpdateStardust(present, delta);
+        UpdateStarfieldShading(present, delta);
         UpdateSkyMarkers(present);
         UpdatePingMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
@@ -4608,31 +4614,6 @@ public partial class SystemFlightView : Node3D
 
         float half = orbitBand ? DustOrbitBoxHalfAu : DustPlanetBoxHalfKm;
         float near = orbitBand ? DustOrbitNearAu : DustPlanetNearKm;
-        float angularLength = orbitBand ? DustOrbitAngularLength : DustPlanetAngularLength;
-        float speedFraction = (float)Math.Clamp(s.Speed / ShipPhysicsProfile.Default.MaxSpeed, 0.0, 1.0);
-        float streak = orbitBand
-            ? Mathf.Lerp(1.0f, DustStreakMax, speedFraction)
-            : Mathf.Clamp(1.0f + (stepLength / 0.08f), 1.0f, DustStreakMax);
-        streak = Mathf.Clamp(streak, DustStreakMin, DustStreakMax);
-
-        // Короткие штрихи вытянуты вдоль экранной проекции скорости. При движении «вперёд» это
-        // радиальные искры от центра — тот самый эффект звёздной пыли из Elite, но без длинных
-        // «лазерных» линий: угловой размер каждого штриха ограничен, а вплотную к камере пыль скрыта.
-        Basis dustOrientation = Basis.Identity;
-        if (v.LengthSquared() > 1e-16f)
-        {
-            Vector3 dir = v.Normalized();
-            Basis camera = _camera.GlobalTransform.Basis;
-            Vector3 planar = (camera.X * dir.Dot(camera.X)) + (camera.Y * dir.Dot(camera.Y));
-            if (planar.LengthSquared() > 1e-6f)
-            {
-                Vector3 z = planar.Normalized();
-                Vector3 x = Vector3.Up.Cross(z);
-                x = x.LengthSquared() > 1e-6f ? x.Normalized() : Vector3.Right;
-                Vector3 y = z.Cross(x);
-                dustOrientation = new Basis(x, y, z);
-            }
-        }
 
         for (int i = 0; i < _dustPositions.Length; i++)
         {
@@ -4650,10 +4631,10 @@ public partial class SystemFlightView : Node3D
                 continue;
             }
 
-            float thickness = distance * DustAngularThickness;
-            float length = Mathf.Max(thickness * 2.0f, distance * angularLength * streak);
-            Basis scale = dustOrientation.Scaled(new Vector3(thickness, thickness, length));
-            _dust.SetInstanceTransform(i, new Transform3D(scale, p));
+            // Круглая искра постоянного углового радиуса (с индивидуальным разбросом размера):
+            // масштаб одинаков по всем осям, поэтому пыль не может стать «белой линией».
+            float radius = distance * DustAngularRadius * _dustSizes[i];
+            _dust.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(Vector3.One * radius), p));
         }
     }
 
