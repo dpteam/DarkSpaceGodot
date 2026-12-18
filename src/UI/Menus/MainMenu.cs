@@ -17,6 +17,7 @@ using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.Gameplay.Station;
+using DarkSpace.UI.Display;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Hub;
 using DarkSpace.UI.Guide;
@@ -533,10 +534,9 @@ public partial class MainMenu : Control
             ps1.EffectEnabled = settings.Ps1Enabled;
         }
 
-        if (settings.Fullscreen
-            && !string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
         {
-            DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+            DisplayManager.Apply(settings.Display);
         }
 
         AudioDirector.RefreshFromSettings();

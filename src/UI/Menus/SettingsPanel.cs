@@ -8,6 +8,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.UI;
 using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Audio;
+using DarkSpace.UI.Display;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Net;
 using DarkSpace.UI.Overlays;
@@ -88,6 +89,7 @@ public partial class SettingsPanel : PanelContainer
     private CheckButton _ps1Toggle = null!;
     private CheckButton _fullscreenToggle = null!;
     private CheckButton _adhdToggle = null!;
+    private DisplaySettingsSection _displaySection = null!;
     private Button _closeButton = null!;
     private Label _footerHint = null!;
     private Label _soundHint = null!;
@@ -320,6 +322,10 @@ public partial class SettingsPanel : PanelContainer
         _chatterButton = GetNode<Button>($"{voice}/ChatterButton");
         _voiceHint = GetNode<Label>($"{voice}/VoiceHint");
 
+        _displaySection = new DisplaySettingsSection { Name = "DisplaySettingsSection" };
+        GetNode<Control>(video).AddChild(_displaySection);
+        GetNode<Control>(video).MoveChild(_displaySection, _videoHint.GetIndex());
+
         _volumeRows.Add(new VolumeRow(AudioGroup.Master, _masterSlider, GetNode<Label>($"{sound}/MasterRow/MasterValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Music, GetNode<HSlider>($"{sound}/MusicRow/MusicSlider"), GetNode<Label>($"{sound}/MusicRow/MusicValue")));
         _volumeRows.Add(new VolumeRow(AudioGroup.Ambience, GetNode<HSlider>($"{sound}/AmbienceRow/AmbienceSlider"), GetNode<Label>($"{sound}/AmbienceRow/AmbienceValue")));
@@ -344,6 +350,7 @@ public partial class SettingsPanel : PanelContainer
         _allSliders.Add(_voiceRateSlider);
         _allSliders.Add(_voicePitchSlider);
         _allSliders.Add(_subtitleSizeSlider);
+        _allSliders.Add(_displaySection.UiScaleSlider);
         foreach (WorldSliderRow row in _worldRows)
         {
             _allSliders.Add(row.Slider);
@@ -415,6 +422,14 @@ public partial class SettingsPanel : PanelContainer
         if (_fullscreenToggle.Visible)
         {
             _pageFocusables[1].Add(_fullscreenToggle);
+        }
+
+        if (_displaySection.Visible)
+        {
+            foreach (Control control in _displaySection.Focusables)
+            {
+                _pageFocusables[1].Add(control);
+            }
         }
 
         _pageFocusables[1].Add(_adhdToggle);
@@ -991,9 +1006,10 @@ public partial class SettingsPanel : PanelContainer
 
             if (_fullscreenAvailable)
             {
-                _fullscreenToggle.SetPressedNoSignal(IsFullscreenActive());
+                _fullscreenToggle.SetPressedNoSignal(settings.Display.WindowMode != DisplayWindowMode.Windowed);
             }
 
+            _displaySection.SyncFromSettings();
             _adhdToggle.SetPressedNoSignal(settings.AdhdMode);
         }
         finally
@@ -1783,9 +1799,7 @@ public partial class SettingsPanel : PanelContainer
             return;
         }
 
-        DisplayServer.WindowSetMode(pressed
-            ? DisplayServer.WindowMode.Fullscreen
-            : DisplayServer.WindowMode.Windowed);
+        DisplayManager.Apply(SettingsStore.Current.Display);
     }
 
     private void OnAdhdToggled(bool pressed)
@@ -1803,11 +1817,5 @@ public partial class SettingsPanel : PanelContainer
     private void OnClosePressed()
     {
         Dismiss();
-    }
-
-    private static bool IsFullscreenActive()
-    {
-        DisplayServer.WindowMode mode = DisplayServer.WindowGetMode();
-        return mode is DisplayServer.WindowMode.Fullscreen or DisplayServer.WindowMode.ExclusiveFullscreen;
     }
 }
