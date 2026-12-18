@@ -32,7 +32,9 @@ namespace DarkSpace.Gameplay.Pets;
 /// </para>
 /// <para>
 /// Управление: <c>F10</c> — цикл «следовать/ждать/защищать/вернуться», <c>Shift+F10</c> — атака
-/// ближайшей цели, <c>F11</c> — питомник (все восемь команд, кормление, игра, статы).
+/// ближайшей цели, <c>F11</c> (<c>RB</c> на геймпаде) — питомник и магазин, <c>F8</c> — вызвать/убрать
+/// питомца. Питомцев не выдают «с рождения»: коллекция пуста, пока игрок не купит питомца в
+/// станционном питомнике (вкладка «МАГАЗИН» панели), поэтому до покупки призывать некого.
 /// </para>
 /// </remarks>
 public partial class PetCompanionHost : Node
@@ -68,6 +70,7 @@ public partial class PetCompanionHost : Node
     };
 
     private PetCollectionState _collection = new();
+    private PetShopModel? _shop;
     private StationHubView? _hub;
     private SurfaceWorldView? _surface;
     private SurfaceHudOverlay? _surfaceHud;
@@ -83,6 +86,7 @@ public partial class PetCompanionHost : Node
     private bool _bound;
     private bool _rosterLoaded;
     private bool _runtimeLoadedFromDisk;
+    private bool _summoned;
     private bool _dummyEnabled;
     private bool _contextPushed;
     private bool _saveDirty;
@@ -102,6 +106,12 @@ public partial class PetCompanionHost : Node
 
     /// <summary>Коллекция питомцев (1 активный + 8 в питомнике).</summary>
     public PetCollectionState Collection => _collection;
+
+    /// <summary>Витрина станционного питомника (строится при открытии панели; <see langword="null"/> вне станции).</summary>
+    public PetShopModel? Shop => _shop;
+
+    /// <summary>Активный питомец призван и находится рядом с игроком.</summary>
+    public bool IsSummoned => _summoned && _runtime is not null;
 
     /// <summary>Запас еды для команды «кормить».</summary>
     public int FoodStock => _foodStock;
@@ -176,11 +186,20 @@ public partial class PetCompanionHost : Node
             return;
         }
 
-        _companion?.SetPetVisible(true);
-        _companion!.GroundY = _player!.Position.Y;
+        if (!_summoned || _runtime is null || _companion is null)
+        {
+            _companion?.SetPetVisible(false);
+            UpdateUi(!IsPanelOpen);
+            RefreshPanelIfOpen(dt);
+            FlushSave(dt);
+            return;
+        }
+
+        _companion.SetPetVisible(true);
+        _companion.GroundY = _player!.Position.Y;
         _dummy?.Tick(dt);
         StepRuntime(dt);
-        _companion.Sync(dt, _time, MoodColor(_runtime?.MoodFraction ?? 0.0));
+        _companion.Sync(dt, _time, MoodColor(_runtime.MoodFraction));
         UpdateUi(!IsPanelOpen);
         RefreshPanelIfOpen(dt);
         FlushSave(dt);
@@ -189,13 +208,40 @@ public partial class PetCompanionHost : Node
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
-        if (!_bound || !InputAllowed() || @event is not InputEventKey { Pressed: true, Echo: false } key)
+        if (!_bound || !InputAllowed())
+        {
+            return;
+        }
+
+        bool handled;
+        if (@event is InputEventJoypadButton { Pressed: true } pad)
+        {
+            // Геймпад: RB открывает/закрывает питомник (в остальных зонах хаба RB свободен).
+            if ((JoyButton)pad.ButtonIndex != JoyButton.RightShoulder)
+            {
+                return;
+            }
+
+            if (IsPanelOpen)
+            {
+                ClosePanel();
+            }
+            else
+            {
+                OpenPanel();
+            }
+
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
         }
 
         Key code = key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode;
-        bool handled = true;
+        handled = true;
         if (IsPanelOpen)
         {
             if (code == Key.F11)
@@ -213,6 +259,9 @@ public partial class PetCompanionHost : Node
             {
                 case Key.F11:
                     OpenPanel();
+                    break;
+                case Key.F8:
+                    ToggleSummon();
                     break;
                 case Key.F10 when key.ShiftPressed:
                     ExecuteCommand(PetCommand.Attack);
@@ -268,6 +317,13 @@ public partial class PetCompanionHost : Node
             PetCommandResult missing = PetCommandResult.Rejected(PetRejectReason.NoTarget, "Нет активного питомца.");
             ShowMessage(missing.Message);
             return missing;
+        }
+
+        if (!_summoned)
+        {
+            PetCommandResult away = PetCommandResult.Rejected(PetRejectReason.NoTarget, "Питомец не призван — F8.");
+            ShowMessage(away.Message);
+            return away;
         }
 
         int targetId = command == PetCommand.Attack && _dummy is { IsAlive: true }
@@ -371,6 +427,10 @@ public partial class PetCompanionHost : Node
         EnsureRuntime();
         _bound = true;
         _bindPoll = BindPollSeconds;
+        if (_collection.Count == 0)
+        {
+            ShowMessage("Питомца нет: F11 → «МАГАЗИН» — купить в станционном питомнике.");
+        }
     }
 
     private void EnsureCompanion(Node3D parent)
@@ -421,60 +481,22 @@ public partial class PetCompanionHost : Node
         }
 
         _rosterLoaded = true;
+
+        // Питомцев не выдают «с рождения»: без сохранённой коллекции игра начинается без питомца,
+        // а первого покупают в станционном питомнике за кредиты.
         _collection = new PetCollectionState();
-        bool loaded = false;
         if (Godot.FileAccess.FileExists(CollectionPath))
         {
             string text = Godot.FileAccess.GetFileAsString(CollectionPath);
             if (!string.IsNullOrWhiteSpace(text) && PetCollectionState.TryFromJson(text, out PetCollectionState saved))
             {
-                foreach (OwnedPet pet in saved.Pets)
-                {
-                    _collection.Acquire(new PetAcquisitionOffer(pet.DefinitionKey, pet.Name, pet.InstanceSeed));
-                    OwnedPet? added = _collection.Find(pet.InstanceSeed);
-                    if (added is not null)
-                    {
-                        added.Experience = pet.Experience;
-                        added.Affection = pet.Affection;
-                        added.Hunger = pet.Hunger;
-                        added.Mood = pet.Mood;
-                    }
-                }
-
-                if (saved.ActiveInstanceSeed != 0UL && _collection.Find(saved.ActiveInstanceSeed) is not null)
-                {
-                    _collection.TrySetActive(saved.ActiveInstanceSeed);
-                }
-
-                loaded = _collection.Count > 0;
+                _collection = saved;
             }
-        }
-
-        if (!loaded)
-        {
-            SeedStarterRoster();
         }
 
         _collection.Normalize();
+        _summoned = _collection.IsSummoned && _collection.ActivePet is not null;
         _runtimeLoadedFromDisk = true;
-    }
-
-    private void SeedStarterRoster()
-    {
-        ulong seed = _worldSeed != 0UL ? _worldSeed : SessionSeed();
-        string location = string.IsNullOrWhiteSpace(_stationName) ? "station" : _stationName;
-        for (int i = 0; i < 3; i++)
-        {
-            PetAcquisitionOffer offer = PetAcquisitionGenerator.Roll(new PetAcquisitionRequest(
-                seed,
-                PetSourceKind.StationPurchase,
-                location,
-                (ulong)(i + 1)));
-            if (_collection.Acquire(offer) != PetAcquireOutcome.Acquired)
-            {
-                break;
-            }
-        }
     }
 
     private void EnsureRuntime()
@@ -485,6 +507,18 @@ public partial class PetCompanionHost : Node
         {
             _runtime = null;
             _companion?.SetPetVisible(false);
+            return;
+        }
+
+        // Активный питомец не менялся (например, куплен второй в питомник): сохраняем текущий
+        // runtime с позицией и потребностями, чтобы покупка не сбрасывала питомца на спавн.
+        if (!_runtimeLoadedFromDisk
+            && _runtime is not null
+            && _runtime.InstanceSeed == active.InstanceSeed
+            && string.Equals(_runtime.DefinitionKey, active.DefinitionKey, StringComparison.Ordinal))
+        {
+            _companion?.Bind(_runtime);
+            _companion?.SetPetVisible(_summoned);
             return;
         }
 
@@ -516,7 +550,7 @@ public partial class PetCompanionHost : Node
         {
             _companion?.Bind(_runtime);
             _companion?.SnapToRuntime();
-            _companion?.SetPetVisible(true);
+            _companion?.SetPetVisible(_summoned);
         }
     }
 
@@ -626,6 +660,7 @@ public partial class PetCompanionHost : Node
             return;
         }
 
+        RebuildShop();
         _panel.Open(PetNurseryModel.For(_collection, _runtime?.State), OnPanelClosedByUi);
         if (HubUsable)
         {
@@ -656,7 +691,7 @@ public partial class PetCompanionHost : Node
 
         if (_companion is not null && IsPlayerValid())
         {
-            _companion.SetPetVisible(true);
+            _companion.SetPetVisible(_summoned && _runtime is not null);
         }
 
         _saveDirty = true;
@@ -702,6 +737,107 @@ public partial class PetCompanionHost : Node
         RefreshPanel();
         _panel?.SetStatus("Активный питомец: " + (_runtime?.Name ?? "—"));
         ShowMessage("Активный питомец: " + (_runtime?.Name ?? "—"));
+    }
+
+    /// <summary>
+    /// Призывает или убирает активного питомца (клавиша <c>F8</c> и кнопка панели).
+    /// </summary>
+    /// <returns><see langword="true"/>, если состояние призыва изменилось.</returns>
+    public bool ToggleSummon()
+    {
+        if (_collection.ActivePet is null)
+        {
+            ShowMessage("Питомца нет: купите его в станционном питомнике (F11 → «МАГАЗИН»).");
+            _panel?.SetStatus(_message);
+            RefreshPanel();
+            return false;
+        }
+
+        bool next = !_summoned;
+        if (!_collection.TrySetSummoned(next))
+        {
+            _summoned = _collection.IsSummoned;
+        }
+        else
+        {
+            _summoned = next;
+        }
+
+        _saveDirty = true;
+        if (_runtime is null)
+        {
+            EnsureRuntime();
+        }
+
+        if (_companion is not null && IsInstanceValid(_companion) && _runtime is not null)
+        {
+            if (_summoned)
+            {
+                _companion.Bind(_runtime);
+                _companion.SnapToRuntime();
+            }
+
+            _companion.SetPetVisible(_summoned);
+        }
+
+        string name = _runtime?.Name ?? "Питомец";
+        ShowMessage(_summoned ? name + " рядом." : name + " убран.");
+        _panel?.SetStatus(_message);
+        RefreshPanel();
+        return true;
+    }
+
+    /// <summary>
+    /// Перестраивает витрину питомника под текущую станцию и кредиты (вне станции — <see langword="null"/>).
+    /// </summary>
+    public void RebuildShop()
+    {
+        _shop = HubUsable
+            ? PetShopModel.For(_worldSeed, _stationName, GameContext.PetShopCredits, _collection)
+            : null;
+        _panel?.SetShop(_shop);
+    }
+
+    private void SyncShopCredits()
+    {
+        if (_shop is null)
+        {
+            return;
+        }
+
+        _shop = _shop.WithCredits(GameContext.PetShopCredits);
+        _panel?.SetShop(_shop);
+    }
+
+    private void OnPurchaseRequested(int offerIndex)
+    {
+        if (_shop is null)
+        {
+            _panel?.SetStatus("Питомник есть только на станции.");
+            return;
+        }
+
+        PetShopPurchaseResult result = _shop.Purchase(_collection, GameContext.PetShopWallet, offerIndex);
+        string message = result.Succeeded
+            ? result.Message + (PromptFormatter.IsGamepad(Controls.HintDevice) ? " X — вызвать." : " F8 — вызвать.")
+            : result.Message;
+        _panel?.SetStatus(message);
+        ShowMessage(message);
+        if (!result.Succeeded)
+        {
+            SyncShopCredits();
+            RefreshPanel();
+            return;
+        }
+
+        // Купленный питомец лежит в коллекции, но не призван: игрок сам решает, когда его вызвать.
+        _collection.TrySetSummoned(false);
+        _summoned = false;
+        _runtimeLoadedFromDisk = false;
+        EnsureRuntime();
+        _saveDirty = true;
+        RebuildShop();
+        RefreshPanel();
     }
 
     private void OnPanelCommandRequested(ulong seed, PetCommand command)
@@ -772,6 +908,7 @@ public partial class PetCompanionHost : Node
         if (_panelRefresh <= 0.0)
         {
             _panelRefresh = PanelRefreshSeconds;
+            SyncShopCredits();
             _panel.Refresh(PetNurseryModel.For(_collection, _runtime?.State));
         }
     }
@@ -788,6 +925,14 @@ public partial class PetCompanionHost : Node
         _panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _panel.ActivateRequested += OnActivateRequested;
         _panel.CommandRequested += OnPanelCommandRequested;
+        _panel.PurchaseRequested += OnPurchaseRequested;
+        _panel.SummonRequested += OnSummonRequested;
+    }
+
+    private void OnSummonRequested()
+    {
+        ToggleSummon();
+        RefreshPanel();
     }
 
     private void UpdateUi(bool visible)
@@ -797,15 +942,45 @@ public partial class PetCompanionHost : Node
             return;
         }
 
-        if (!visible || _runtime is null)
+        if (!visible)
         {
             _card.HideCard();
+            return;
+        }
+
+        bool pad = PromptFormatter.IsGamepad(Controls.HintDevice);
+        if (_runtime is null)
+        {
+            // Краткая подсказка новичку без питомца: где купить (исчезает вместе с сообщением).
+            if (_messageTimer > 0.0 && !string.IsNullOrWhiteSpace(_message))
+            {
+                _card.Present(
+                    visible: true,
+                    name: "Питомца нет",
+                    summoned: false,
+                    moodLabel: string.Empty,
+                    modeLabel: "Питомник станции",
+                    health01: 0.0,
+                    mood01: 0.0,
+                    special01: 0.0,
+                    specialReady: false,
+                    food: _foodStock,
+                    hotkeys: pad ? "RB питомник · Y магазин" : "F11 питомник · M магазин",
+                    hints: string.Empty,
+                    message: _message);
+            }
+            else
+            {
+                _card.HideCard();
+            }
+
             return;
         }
 
         _card.Present(
             visible: true,
             name: _runtime.Name,
+            summoned: _summoned,
             moodLabel: _runtime.MoodLabel,
             modeLabel: _runtime.ModeLabel,
             health01: _runtime.HealthFraction,
@@ -813,9 +988,18 @@ public partial class PetCompanionHost : Node
             special01: _runtime.SpecialCooldownFraction,
             specialReady: _runtime.SpecialReady,
             food: _foodStock,
-            hints: "F10 — команда · F11 — питомник",
+            hotkeys: HotkeyHint(),
+            hints: pad
+                ? (_summoned ? "X убрать · RB питомник" : "X вызвать · RB питомник")
+                : (_summoned ? "F8 — убрать · F11 — питомник" : "F8 — вызвать · F11 — питомник"),
             message: _messageTimer > 0.0 ? _message : string.Empty);
     }
+
+    /// <summary>Строка горячих клавиш под текущее устройство (клавиатура/геймпад).</summary>
+    private static string HotkeyHint()
+        => PromptFormatter.IsGamepad(Controls.HintDevice)
+            ? "RB питомник · X вызов"
+            : "F8 вызов · F10 команда · F11 питомник";
 
     private void ShowMessage(string message)
     {
@@ -903,6 +1087,9 @@ public partial class PetCompanionHost : Node
         _rosterLoaded = false;
         _runtimeLoadedFromDisk = true;
         _accumulator = 0.0;
+        _summoned = false;
+        _shop = null;
+        _panel?.SetShop(null);
         _card?.HideCard();
     }
 
@@ -934,6 +1121,9 @@ public partial class PetCompanionHost : Node
         _dummy = null;
         _card?.HideCard();
         _accumulator = 0.0;
+        _summoned = false;
+        _shop = null;
+        _panel?.SetShop(null);
     }
 
     private Vector3 SpawnPoint()
@@ -966,6 +1156,7 @@ public partial class PetCompanionHost : Node
             _runtime.SyncTo(_collection);
         }
 
+        _collection.TrySetSummoned(_summoned && _collection.ActivePet is not null);
         _collection.Normalize();
         WriteText(CollectionPath, _collection.ToJson());
         if (_runtime is not null)

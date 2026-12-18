@@ -121,6 +121,12 @@ public sealed class PetCollectionState
     /// <summary>Сид активного питомца (0 — активный не выбран).</summary>
     public ulong ActiveInstanceSeed { get; private set; }
 
+    /// <summary>
+    /// Призван ли активный питомец в мир (виден рядом с игроком). По умолчанию — нет:
+    /// питомца сначала покупают в станционном питомнике, затем призывают клавишей вызова.
+    /// </summary>
+    public bool IsSummoned { get; private set; }
+
     /// <summary>Все питомцы коллекции в порядке добавления.</summary>
     public IReadOnlyList<OwnedPet> Pets => _readOnlyPets;
 
@@ -237,6 +243,29 @@ public sealed class PetCollectionState
         }
 
         ActiveInstanceSeed = 0;
+        IsSummoned = false;
+        return true;
+    }
+
+    /// <summary>
+    /// Призывает или убирает активного питомца. Без активного питомца призыв невозможен.
+    /// </summary>
+    /// <param name="summoned"><see langword="true"/> — призвать, <see langword="false"/> — убрать.</param>
+    /// <returns><see langword="true"/>, если состояние призыва изменилось.</returns>
+    public bool TrySetSummoned(bool summoned)
+    {
+        if (summoned && ActivePet is null)
+        {
+            IsSummoned = false;
+            return false;
+        }
+
+        if (IsSummoned == summoned)
+        {
+            return false;
+        }
+
+        IsSummoned = summoned;
         return true;
     }
 
@@ -253,6 +282,7 @@ public sealed class PetCollectionState
                 if (ActiveInstanceSeed == instanceSeed)
                 {
                     ActiveInstanceSeed = 0;
+                    IsSummoned = false;
                 }
 
                 return true;
@@ -395,6 +425,7 @@ public sealed class PetCollectionState
         {
             SchemaVersion = SchemaVersion,
             ActiveInstanceSeed = ActiveInstanceSeed,
+            IsSummoned = IsSummoned,
         };
         foreach (OwnedPet pet in _pets)
         {
@@ -446,6 +477,11 @@ public sealed class PetCollectionState
         {
             ActiveInstanceSeed = 0;
         }
+
+        if (ActiveInstanceSeed == 0)
+        {
+            IsSummoned = false;
+        }
     }
 
     /// <summary>Сериализует коллекцию в отформатированный camelCase JSON (инвариантная культура).</summary>
@@ -463,6 +499,7 @@ public sealed class PetCollectionState
             writer.WriteNumber("schemaVersion", CurrentSchemaVersion);
             writer.WriteNumber("catalogVersion", PetCatalog.CatalogVersion);
             writer.WriteNumber("activeInstanceSeed", ActiveInstanceSeed);
+            writer.WriteBoolean("summoned", IsSummoned);
             writer.WriteStartArray("pets");
             foreach (OwnedPet pet in _pets)
             {
@@ -552,6 +589,7 @@ public sealed class PetCollectionState
             }
 
             parsed.ActiveInstanceSeed = activeSeed;
+            parsed.IsSummoned = ReadBool(root, "summoned", false);
             parsed.Normalize();
             state = parsed;
             return true;
@@ -672,6 +710,23 @@ public sealed class PetCollectionState
             default:
                 return fallback;
         }
+    }
+
+    private static bool ReadBool(JsonElement root, string propertyName, bool fallback)
+    {
+        if (!root.TryGetProperty(propertyName, out JsonElement element))
+        {
+            return fallback;
+        }
+
+        return element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when element.TryGetInt32(out int number) => number != 0,
+            JsonValueKind.String when bool.TryParse(element.GetString(), out bool parsed) => parsed,
+            _ => fallback,
+        };
     }
 
     private static double ReadDouble(JsonElement root, string propertyName, double fallback)
