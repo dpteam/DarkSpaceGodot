@@ -182,23 +182,29 @@
 - **Где (ядро):** `src/Core/Station/Mega/` — `MegaStationGenerator.cs` (палубы/комнаты/
   коридоры/лифты/тайные проходы/стриминг/LOD), `MegaHubLayoutBuilder.cs`,
   `MegaHubDistrictBuilder.cs` (U-аркада, 8 секций, 23 комнаты, 15 дверей, пандус 7.8 м),
+  `HubAsBuiltScheme.cs` (схема «как построено»: 42 зоны, 42 проёма, маршрут и проход капсулой),
   `MegaStationSeamless.cs` (якоря/LOD/стриминг), `MegaStationValidator.cs`.
-- **Где (представление):** `src/Gameplay/Station/StationHubView.Mega.cs`,
-  `src/Gameplay/Station/StationHubView.District.cs`, карта —
-  `src/UI/Gameplay/Hub/StationMegaMapPanel.cs`.
+- **Где (представление):** `src/Gameplay/Station/StationHubView.Mega.cs` (отсеки и схема),
+  `src/Gameplay/Station/StationHubView.District.cs` (район), карта —
+  `src/UI/Gameplay/Hub/StationMegaMapPanel.cs` (план палуб и режим «СХЕМА ХАБА» по `G`).
 - **Доки:** `docs/mega-stations-phase1.md`, `docs/mega-stations-phase1.5.md`,
-  `docs/station-hub-world.md`.
+  `docs/station-hub-world.md`, `docs/hub-as-built-scheme.md`.
 - **Коммиты:** `90a7708` (Grand/Megastructure + карта), `ec14a55` (10 annex-комнат),
-  `1b22b79` (district-сборка).
+  `1b22b79` (district-сборка), схема хаба — в коммите этой волны.
 - **Тесты:** `tests/UnitTests/MegaStationTests.cs`, `MegaHubLayoutTests.cs`,
-  `MegaHubDistrictTests.cs` + интеграционный смоук хаба.
+  `MegaHubDistrictTests.cs`, `HubAsBuiltSchemeTests.cs` + `tests/IntegrationTests/MegaHubAnnexIntegrationTests.cs`
+  (схема стартовой станции и пеший проход капсулой в каждую комнату и галерею).
 - **Что осталось:** 7–12 палуб из плана не выстроены (только два яруса district-слайса),
   реальных лифтов/шахт в 3D нет (лифты живут в данных `MegaStationGenerator`), нет
   стриминга/LOD комнат на рантайме, NPC-навигации, сейва исследованности станции и
-  кооп-синхрона. Legacy-геометрия хаба (`StationHubView.Rooms.cs`, 6 зон) ещё не вытеснена.
+  кооп-синхрона. Legacy-геометрия хаба (`StationHubView.Rooms.cs`, 6 зон) пока остаётся
+  несущей: район и отсеки пристроены к ней, а не заменяют её.
 - **Бесшовный мир:** это и есть основной путь к §3.2 — новые комнаты строятся в **той же
   сцене** с реальными проёмами 2.3 м и `WorldAnchorId`, двери проходятся пешком, без загрузок
-  и шторок. Остаток работ — масштабирование, а не смена архитектуры.
+  и шторок. Схема `HubAsBuiltScheme` связывает зал, коридоры, комнаты, отсеки, район и
+  галерею в один граф реальных проёмов: карта рисует ту же геометрию, что видит игрок,
+  и маршрут по ней, а не абстрактную сетку палуб. Остаток работ — масштабирование,
+  а не смена архитектуры.
 - **Приоритет P1:** пока хаб не процедурный, «станция» остаётся legacy-оверлеем.
 
 ## 11. 1/3 лицо корабля — Частично

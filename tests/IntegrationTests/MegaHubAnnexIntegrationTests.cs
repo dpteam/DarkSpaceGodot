@@ -96,6 +96,54 @@ public class MegaHubAnnexIntegrationTests
     }
 
     [Fact]
+    public void StartingStation_AsBuiltSchemeConnectsHallToEveryRoomAndGalleryByRealPassages()
+    {
+        MegaStationPlan plan = StationMegaIntegration.ResolveStartingPlan(
+            WorldSeed,
+            7,
+            StationMegaIntegration.StartingStationIndex,
+            StationMegaIntegration.ConfigFor(lowSpec: true));
+        MegaStationHubPlan hub = MegaStationHubAdapter.Build(plan);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        MegaHubLayout pockets = MegaHubLayoutBuilder.Build(plan, hub, binding);
+        MegaHubDistrictPlan district = MegaHubDistrictBuilder.Build(plan, hub, binding, pockets);
+        HubAsBuiltScheme scheme = HubAsBuiltSchemeBuilder.Build(plan, pockets, district);
+
+        Assert.Equal(11, scheme.LegacyAreaCount);
+        Assert.True(scheme.IsConnectedFrom(scheme.EntryAreaId));
+        Assert.Empty(scheme.FindInvalidPassages());
+        Assert.Empty(scheme.FindOverlappingAreas());
+        Assert.Empty(scheme.FindDuplicatePassages());
+        Assert.Empty(scheme.FindIsolatedAreas());
+        Assert.Empty(scheme.FindCorridorDeadEnds());
+        Assert.True(scheme.IsWithinLowSpecBudget);
+
+        // Пеший проход капсулой из зала в каждую службу, каждый отсек и каждую комнату района,
+        // включая верхнюю галерею по пандусу (никаких загрузок и телепортов по пути).
+        foreach (HubAreaSpec area in scheme.Areas)
+        {
+            if (area.Kind is not (HubAreaKind.Room or HubAreaKind.Gallery))
+            {
+                continue;
+            }
+
+            HubCapsuleWalkResult walk = HubCapsuleWalk.Simulate(scheme, scheme.EntryAreaId, area.AreaId);
+            Assert.True(walk.Success, area.AreaId + ": " + walk.FailureReason);
+            Assert.Equal(area.AreaId, walk.Steps[^1].AreaId);
+        }
+
+        // Каждый якорь комнаты схемы совпадает с якорем района/отсека (единая иерархия мира).
+        foreach (HubAreaSpec area in scheme.Areas.Where(area => area.MegaRoomId >= 0))
+        {
+            int megaRoomId = area.MegaRoomId;
+            MegaHubDistrictRoom? districtRoom = district.Rooms.FirstOrDefault(room => room.MegaRoomId == megaRoomId);
+            MegaHubPocketSpec? pocket = pockets.Pockets.FirstOrDefault(spec => spec.MegaRoomId == megaRoomId);
+            ulong expected = districtRoom?.RoomAnchorValue ?? pocket?.RoomAnchorValue ?? 0UL;
+            Assert.Equal(expected, area.AnchorValue);
+        }
+    }
+
+    [Fact]
     public void StartingStation_DistrictAssignmentsVaryAcrossStationSeeds()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
