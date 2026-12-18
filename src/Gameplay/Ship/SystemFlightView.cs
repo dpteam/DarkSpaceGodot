@@ -271,6 +271,8 @@ public partial class SystemFlightView : Node3D
         Controls.SetFlightMode(CurrentFlightMode);
         // Розыск Phase 1: локальная сессия после выбора системы/сети (сид и юрисдикция уже известны).
         InitializeWanted();
+        // Журнал заданий: общий рантайм с хабом, HUD-плашка и F3/пункт паузы.
+        SetupQuestUi();
         _lastHelpText = string.Empty;
         _help.Text = string.Empty;
         SetupFlightQuality();
@@ -1642,6 +1644,7 @@ public partial class SystemFlightView : Node3D
     private bool AnyModalOpen() => _marketOpen || _computerOpen || _guideOpen || _mapOpen || _missionOpen || _paletteOpen
         || _universeMapOpen || _visitedPlacesOpen
         || _inventoryPanel.IsOpen || EmoteWheelOpen || PingWheelOpen
+        || (_questJournal is not null && _questJournal.IsOpen)
         || (_crewOverlay is { } crew && (crew.ChatOpen || crew.DisconnectModalVisible));
 
     /// <summary>
@@ -2739,6 +2742,11 @@ public partial class SystemFlightView : Node3D
 
     private void HandleCommands(double delta)
     {
+        if (_questJournal is not null && _questJournal.IsOpen)
+        {
+            return;
+        }
+
         if (_inventoryPanel.IsOpen)
         {
             return;

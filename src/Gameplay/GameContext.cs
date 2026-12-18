@@ -97,7 +97,7 @@ public static partial class GameContext
     }
 
     /// <summary>Возвращает предрейсовое состояние хаба для старта полёта, не сбрасывая его.</summary>
-    public static PreRunHubState PeekHubStateForFlight() => new(HubCredits, _hubBar.Capture());
+    public static PreRunHubState PeekHubStateForFlight() => new(HubCredits + QuestRewards.Credits, _hubBar.Capture());
 
     /// <summary>
     /// Возвращает предрейсовое состояние хаба для старта полёта и сразу сбрасывает кошелёк/буфет,
@@ -105,7 +105,7 @@ public static partial class GameContext
     /// </summary>
     public static PreRunHubState ConsumeHubStateForFlight()
     {
-        PreRunHubState state = new(HubCredits, _hubBar.Capture());
+        PreRunHubState state = new(HubCredits + QuestRewards.TakeCredits(), _hubBar.Capture());
         ResetHubBuffet();
         return state;
     }
@@ -218,6 +218,7 @@ public static partial class GameContext
         EnsureSaveDirectory();
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
+        ResetQuestRewards();
         FanCompanion = new FanCompanionState();
         NewGameStartPlan? plan = setup is null ? null : CharacterCreationService.BuildStartPlan(setup, worldSeed);
         CurrentStartPlan = plan;
@@ -267,6 +268,7 @@ public static partial class GameContext
         CurrentStartPlan = null;
         PendingMissionOfferIndex = null;
         ResetHubBuffet();
+        ResetQuestRewards();
         FanCompanion = new FanCompanionState();
     }
 }

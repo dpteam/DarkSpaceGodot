@@ -160,6 +160,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         Guide,
         Achievements,
         Wanted,
+        QuestJournal,
         FinishRun,
         Leave,
         Quit,
@@ -240,6 +241,9 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     /// (в одиночной игре или на хосте) и показывает «Полётный лист».
     /// </summary>
     public event Action? FinishRunRequested;
+
+    /// <summary>Игрок выбрал «Журнал заданий»: вид полёта закрывает паузу и открывает журнал.</summary>
+    public event Action? QuestJournalRequested;
 
     /// <summary>
     /// Игрок выбрал «Сохранить»/«Загрузить»: вид полёта открывает панель слотов с актуальными
@@ -1037,10 +1041,10 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
     private bool HasFinishRunItem => _items.Contains(PauseItem.FinishRun);
 
     /// <summary>Шаг строки списка: при 10+ пунктах уплотняется, чтобы панель влезала в 480 px.</summary>
-    private float ItemStride => _items.Count > 9 ? 28f : ItemHeight + ItemGap;
+    private float ItemStride => _items.Count > 10 ? 25f : _items.Count > 9 ? 28f : ItemHeight + ItemGap;
 
     /// <summary>Высота прямоугольника пункта (уплотняется вместе с шагом).</summary>
-    private float ItemBoxHeight => _items.Count > 9 ? 25f : ItemHeight;
+    private float ItemBoxHeight => _items.Count > 10 ? 23f : _items.Count > 9 ? 25f : ItemHeight;
 
     /// <summary>Высота списка пунктов (растёт с новыми пунктами: сохранение/загрузка).</summary>
     private float ItemsHeight => _items.Count * ItemStride;
@@ -1175,6 +1179,11 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
                 OpenWanted();
                 break;
 
+            case PauseItem.QuestJournal:
+                AudioDirector.PlayUi(UiCue.Click);
+                QuestJournalRequested?.Invoke();
+                break;
+
             case PauseItem.FinishRun:
                 if (_mode == PauseMenuMode.Client)
                 {
@@ -1229,6 +1238,11 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         {
             _items.Add(PauseItem.Wanted);
         }
+
+        if (!IsStationHub)
+        {
+            _items.Add(PauseItem.QuestJournal);
+        }
         if (_runActive && !IsStationHub)
         {
             _items.Add(PauseItem.FinishRun);
@@ -1249,6 +1263,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         PauseItem.Guide => "Путеводитель",
         PauseItem.Achievements => "Достижения",
         PauseItem.Wanted => "Розыск",
+        PauseItem.QuestJournal => "Журнал заданий",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Завершить смену сейчас (только хост)"
             : "Завершить смену сейчас",
@@ -1281,6 +1296,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
         PauseItem.Guide => "Путеводитель отдела пропаганды: клавиши, полёт, станции.",
         PauseItem.Achievements => "Открытые достижения, награды и прогресс пилота.",
         PauseItem.Wanted => "Что я сделал и как исправить: доказательства, взятка, транспондер, схрон, срок.",
+        PauseItem.QuestJournal => "Журнал заданий: сюжет, побочные, личные поручения и активности (F3).",
         PauseItem.FinishRun => _mode == PauseMenuMode.Client
             ? "Только хост может завершить смену в сетевой игре."
             : "Досрочно закрыть смену и открыть «Полётный лист».",
@@ -1317,6 +1333,7 @@ public partial class PauseMenuPanel : Control, IUiHandTarget
             PauseItem.LoadAction => _mode == PauseMenuMode.Single ? RunUiFormat.Cyan : RunUiFormat.TextDim,
             PauseItem.Achievements => RunUiFormat.Cyan,
             PauseItem.Wanted => _wanted is { HasWanted: true } ? RunUiFormat.Yellow : RunUiFormat.TextMain,
+            PauseItem.QuestJournal => RunUiFormat.Cyan,
             PauseItem.FinishRun => _mode == PauseMenuMode.Client ? RunUiFormat.TextDim : RunUiFormat.Cyan,
             PauseItem.Leave => RunUiFormat.Yellow,
             PauseItem.Quit => RunUiFormat.TextDim,

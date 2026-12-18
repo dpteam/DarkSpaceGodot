@@ -295,6 +295,8 @@ public static class BindingTable
         Add(InputAction.QuickLoad, Binding.Key(KeyId.F9));
         Add(InputAction.ShipInterior, Binding.Key(KeyId.K));
         Add(InputAction.Inventory, Binding.Key(KeyId.I));
+        // F3 — журнал заданий (свободная клавиша: F1/H путеводитель, F2 «что дальше», F5/F9 сейвы, F10 фото).
+        Add(InputAction.QuestJournal, Binding.Key(KeyId.F3));
         // Поверхность планеты: Z — вид, Ctrl — красться, B — покачивание камеры (B занят только рынком/доской).
         Add(InputAction.SurfaceView, Binding.Key(KeyId.Z));
         Add(InputAction.SurfaceSneak, Binding.Key(KeyId.Ctrl));

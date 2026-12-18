@@ -3,7 +3,7 @@ using DarkSpace.Core.Factions;
 using DarkSpace.Core.Npc;
 using DarkSpace.Core.Quests;
 
-namespace DarkSpace.UI.Gameplay.Quests;
+namespace DarkSpace.Core.Quests;
 
 /// <summary>
 /// Адаптер между диалогом NPC/жителя и ядром личных поручений: генерирует предложение,
@@ -11,8 +11,8 @@ namespace DarkSpace.UI.Gameplay.Quests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Класс не зависит от Godot: его можно использовать из хаба станции, города/поселения,
-/// поверхности или сетевого хоста. UI-панель <see cref="PersonalQuestOfferPanel"/> лишь показывает
+/// Класс не зависит от движка: его можно использовать из хаба станции, города/поселения,
+/// поверхности или сетевого хоста. UI-панель <c>PersonalQuestOfferPanel</c> лишь показывает
 /// данные предложения и поднимает события; хост вызывает методы адаптера и обновляет журнал.
 /// </para>
 /// <para>

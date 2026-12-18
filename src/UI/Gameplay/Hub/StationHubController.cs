@@ -301,6 +301,8 @@ public sealed partial class StationHubController
 
         SetupHubChat();
 
+        SetupQuests();
+
         Refresh(force: true);
         ApplyLivingStationToHub();
         Log.Info(
@@ -646,6 +648,7 @@ public sealed partial class StationHubController
         }
 
         CloseHubChatForTeardown();
+        DisposeQuests();
         _disposed = true;
         _megaMap.HandleShortcut = false;
         _hub.NpcInteracted -= OnNpcInteracted;
@@ -970,6 +973,8 @@ public sealed partial class StationHubController
             personalized = StationNpcCatalog.WithLivingStationRumors(personalized, _livingStation.BartenderRumors);
         }
 
+        personalized = ApplyQuestDialogue(personalized);
+
         _hub.SetInputBlocked(true);
         Controls.Push(InputContext.StationModal);
         _lifeOverlay.HideOverlay();
@@ -1224,6 +1229,29 @@ public sealed partial class StationHubController
                 OpenBuffet();
                 break;
 
+            case StationNpcAction.PersonalQuest:
+                StationNpc? questNpc = _dialogue.CurrentNpc;
+                _switchingToQuestOffer = true;
+                _dialogue.Close();
+                _switchingToQuestOffer = false;
+                if (questNpc is not null)
+                {
+                    OpenPersonalQuestOffer(questNpc);
+                }
+
+                if (!_questOfferActive)
+                {
+                    // Панель не открылась — возвращаем управление хабу, чтобы не остаться в модалке.
+                    Controls.Pop(InputContext.StationModal);
+                    if (_hub.IsPlaying)
+                    {
+                        _hub.SetInputBlocked(false);
+                        _info.Visible = true;
+                    }
+                }
+
+                break;
+
             case StationNpcAction.Close:
                 AudioDirector.PlayUi(UiCue.Back, -3f);
                 break;
@@ -1236,7 +1264,7 @@ public sealed partial class StationHubController
 
     private void OnDialogueClosed()
     {
-        if (_disposed || _switchingToBoard || _switchingToBuffet)
+        if (_disposed || _switchingToBoard || _switchingToBuffet || _switchingToQuestOffer)
         {
             return;
         }
