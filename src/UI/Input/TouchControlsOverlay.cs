@@ -39,7 +39,7 @@ public partial class TouchControlsOverlay : Control
     private static readonly Color ColDark = new(0.012f, 0.016f, 0.035f);
 
     private readonly TouchControlsPointerTracker _tracker = new();
-    private readonly List<InputAction> _pendingReleases = new();
+    private readonly TouchActionReleases _pendingReleases = new();
     private TouchControlsSettings _settings = new();
     private TouchControlsFrame _frame;
     private TouchControlsMode _mode = TouchControlsMode.Flight;
@@ -151,6 +151,11 @@ public partial class TouchControlsOverlay : Control
     public void ApplySettings(TouchControlsSettings settings) => Settings = settings;
 
     /// <summary>Сбрасывает все касания и отпускает эмулированные действия ввода (потеря фокуса, пауза).</summary>
+    /// <remarks>
+    /// Отпускания не выбрасываются: они уходят в движок следующим кадром через очередь
+    /// (<see cref="TouchActionReleases"/>). Иначе нажатие, которым открыли модалку/паузу,
+    /// оставалось бы «зажатым» в <c>Input</c> навсегда — вместе с release-гейтом <c>Controls</c>.
+    /// </remarks>
     public void ReleaseAll()
     {
         IReadOnlyList<TouchWidgetId> released = _tracker.ReleaseAll();
@@ -159,8 +164,20 @@ public partial class TouchControlsOverlay : Control
             ReleaseAction(released[i]);
         }
 
-        _pendingReleases.Clear();
         QueueRedraw();
+    }
+
+    /// <inheritdoc />
+    public override void _ExitTree()
+    {
+        // Узел выгружается: отложенные отпускания уже некому отправить в _Process.
+        IReadOnlyList<TouchWidgetId> released = _tracker.ReleaseAll();
+        for (int i = 0; i < released.Count; i++)
+        {
+            ReleaseAction(released[i]);
+        }
+
+        FlushPendingReleases();
     }
 
     /// <inheritdoc />
@@ -179,15 +196,8 @@ public partial class TouchControlsOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        if (_pendingReleases.Count > 0)
-        {
-            for (int i = 0; i < _pendingReleases.Count; i++)
-            {
-                GodotInput.ActionRelease(_pendingReleases[i].ToActionName());
-            }
-
-            _pendingReleases.Clear();
-        }
+        // Отпускания уходят в движок даже если оверлей уже скрыт: иначе нажатие залипнет.
+        FlushPendingReleases();
 
         if (!_active)
         {
@@ -323,7 +333,7 @@ public partial class TouchControlsOverlay : Control
 
         string actionName = TouchControlsLabels.Action(widget).ToActionName();
         // Отложенное отпускание снимает ранее поставленное, чтобы не «залипнуть» на повторе.
-        _pendingReleases.RemoveAll(action => action.ToActionName() == actionName);
+        _pendingReleases.Cancel(widget);
         GodotInput.ActionPress(actionName);
     }
 
@@ -334,11 +344,22 @@ public partial class TouchControlsOverlay : Control
             return;
         }
 
-        InputAction action = TouchControlsLabels.Action(widget);
         // Отпускание кадра-следующего: короткий тап не теряется между опросами хоста.
-        if (!_pendingReleases.Contains(action))
+        _pendingReleases.Enqueue(widget);
+    }
+
+    /// <summary>Отправляет в движок все отложенные отпускания (ровно один раз на действие).</summary>
+    private void FlushPendingReleases()
+    {
+        if (_pendingReleases.Count == 0)
         {
-            _pendingReleases.Add(action);
+            return;
+        }
+
+        InputAction[] pending = _pendingReleases.TakeAll();
+        for (int i = 0; i < pending.Length; i++)
+        {
+            GodotInput.ActionRelease(pending[i].ToActionName());
         }
     }
 
