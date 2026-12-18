@@ -479,6 +479,23 @@ public class TtsCategoryQueueAndPolicyTests
     }
 
     [Fact]
+    public void Queue_DropsDuplicateThatIsStillWaiting()
+    {
+        // Регрессия: пока фраза ждёт в очереди, кулдаун ещё не выставлен, и то же событие
+        // ставилось второй раз — одна и та же новость звучала дважды подряд.
+        var queue = new TtsAnnouncementQueue();
+        Assert.True(queue.TryEnqueue(Say("fuel-low", TtsPriority.Critical), 0.0));
+        Assert.False(queue.TryEnqueue(Say("fuel-low", TtsPriority.Critical), 0.0));
+        Assert.Equal(1, queue.Count);
+        Assert.Equal(1, queue.RejectedCount);
+        Assert.Equal(1, queue.AcceptedCount);
+
+        // Разные ключи с одинаковым текстом — разные события, их не склеиваем.
+        Assert.True(queue.TryEnqueue(Say("hull-critical", TtsPriority.Critical), 0.0));
+        Assert.Equal(2, queue.Count);
+    }
+
+    [Fact]
     public void Queue_FlavorCategoryDisabledEvenWhenImportantOnlyOff()
     {
         var queue = new TtsAnnouncementQueue { ImportantOnly = false };

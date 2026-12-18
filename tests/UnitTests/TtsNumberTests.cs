@@ -131,6 +131,59 @@ public class TtsNumberTests
         Assert.Equal(string.Empty, TtsNumberText.Expand(null, SpeechLanguage.Auto));
     }
 
+    [Theory]
+    [InlineData("1000000000000000")]
+    [InlineData("9007199254740993")]
+    [InlineData("123456789012345678")]
+    public void Integer_BeyondScaleTable_IsReadDigitByDigit(string digits)
+    {
+        // Регрессия: 10^15 не влезает в таблицу разрядов (единицы…триллионы), и раньше
+        // старшие группы молча терялись — «1000000000000000» давало пустую строку.
+        string russian = TtsNumberText.SpellInteger(digits, russian: true);
+        string english = TtsNumberText.SpellInteger(digits, russian: false);
+        Assert.Equal(TtsNumberText.SpellDigits(digits, russian: true), russian);
+        Assert.Equal(TtsNumberText.SpellDigits(digits, russian: false), english);
+        Assert.NotEmpty(russian);
+    }
+
+    [Fact]
+    public void Expand_VeryLargeNumber_IsNotSwallowed()
+    {
+        string expanded = TtsNumberText.Expand("1000000000000000 кредитов", SpeechLanguage.Russian);
+        Assert.StartsWith("один ноль ноль", expanded, StringComparison.Ordinal);
+        Assert.EndsWith(" кредитов", expanded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Expand_MergesDigitGroups_Russian()
+    {
+        Assert.Equal(
+            "одна тысяча двести тридцать четыре точка пять ноль",
+            TtsNumberText.Expand("1 234,50", SpeechLanguage.Russian));
+        Assert.Equal(
+            "один миллион двести тридцать четыре тысячи пятьсот шестьдесят семь",
+            TtsNumberText.Expand("1\u00A0234\u00A0567", SpeechLanguage.Russian));
+    }
+
+    [Fact]
+    public void Expand_MergesDigitGroups_English()
+    {
+        Assert.Equal(
+            "one thousand two hundred thirty four point five zero",
+            TtsNumberText.Expand("1,234.50", SpeechLanguage.English));
+        Assert.Equal("one million two hundred thirty four thousand five hundred sixty seven",
+            TtsNumberText.Expand("1,234,567", SpeechLanguage.English));
+    }
+
+    [Fact]
+    public void Expand_KeepsShortSeparatorsAsFractions()
+    {
+        // Запятая с двумя цифрами — дробь, а не разряды; иначе «1,5» читалось бы как «15».
+        Assert.Equal("one point five", TtsNumberText.Expand("1,5", SpeechLanguage.English));
+        Assert.Equal("three point five zero", TtsNumberText.Expand("3,50", SpeechLanguage.English));
+        Assert.Equal("три точка пять", TtsNumberText.Expand("3,5", SpeechLanguage.Russian));
+    }
+
     [Fact]
     public void Render_RussianPhraseWithDigitsHasPhonemes()
     {

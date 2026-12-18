@@ -147,6 +147,20 @@ public sealed class LocalizationCatalogTests
     }
 
     [Fact]
+    public void Service_BrokenTemplate_DoesNotThrowDuringRendering()
+    {
+        // Регрессия: каталог переводится сообществом и грузится из JSON — опечатка в скобках
+        // или {1} без аргумента роняла UI FormatException прямо во время отрисовки.
+        var builder = new LocalizationCatalogBuilder();
+        builder.AddText("bad.index", GameLanguage.En, "{1} ships in {0}");
+        builder.AddText("bad.brace", GameLanguage.En, "{0} ships }");
+        var service = new LocalizationService(builder.Build(), GameLanguage.En);
+
+        Assert.Equal("{1} ships in {0}", service.Get("bad.index", "hold"));
+        Assert.Equal("{0} ships }", service.Get("bad.brace", 2));
+    }
+
+    [Fact]
     public void Service_ThreadSafeConcurrentLookup_AndCatalogSwap()
     {
         LocalizationCatalog sample = SampleLocalizationCatalog.Create();

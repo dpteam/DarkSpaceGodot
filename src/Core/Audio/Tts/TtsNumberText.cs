@@ -12,10 +12,10 @@ namespace DarkSpace.Core.Audio.Tts;
 /// Транслитераторы русского и английского текста работают только с буквами, поэтому цифры
 /// раньше молча пропускались (например, «1000 кредитов» звучало как «кредитов»). Здесь числа
 /// заменяются детерминированными словами выбранного языка; исходный текст субтитров не меняется.
-/// Поддержаны целые числа до триллионов включительно, ведущие нули (читаются по цифрам) и простые
-/// десятичные дроби через точку/запятую. Числа вне таблицы разрядов (≥ 10^15) читаются по одной
-/// цифре, а не пропадают: иначе «1000000000000000» озвучивалось как тишина. Минус перед числом
-/// произносится словом («минус»/«minus»), дефис между словами остаётся паузой.
+/// Поддержаны целые числа до триллионов включительно, ведущие нули (читаются по цифрам),
+/// разделители разрядов («1 234 567» в RU, «1,234,567» в EN) и простые десятичные дроби через
+/// точку/запятую. Числа вне таблицы разрядов (≥ 10^15) читаются по одной цифре, а не пропадают.
+/// Минус перед числом произносится словом («минус»/«minus»), дефис между словами остаётся паузой.
 /// Никаких часов, Random или культуры ОС: только явные таблицы слов.
 /// </remarks>
 public static class TtsNumberText
@@ -74,6 +74,15 @@ public static class TtsNumberText
     {
         string.Empty, "thousand", "million", "billion", "trillion",
     };
+
+/// <summary>Длина старшей группы разрядов в отформатированном числе («1 234» → 1).</summary>
+    private const int MaxLeadGroupDigits = 3;
+
+    /// <summary>
+    /// Максимум цифр, которые покрывают таблицы разрядов (5 групп по 3: единицы…триллионы).
+    /// Числа длиннее читаются по цифрам, иначе старшие группы терялись бы молча.
+    /// </summary>
+    private const int MaxScaledDigits = 15;
 
     /// <summary>
     /// Максимальное число, раскладываемое по разрядам: 5 групп по 3 цифры (до триллионов).
@@ -144,14 +153,28 @@ public static class TtsNumberText
                 index++;
             }
 
+            // Разделители разрядов отформатированного числа («1 234 567» в RU, «1,234,567» в EN)
+            // склеиваются в одно целое: иначе TTS читает «1 234,5» как «один … двести тридцать
+            // четыре точка пять», теряя порядок величины.
             string integerText = text[start..index];
+            if (integerText.Length <= MaxLeadGroupDigits)
+            {
+                StringBuilder merged = new StringBuilder(integerText, text.Length - start);
+                while (TryReadDigitGroup(text, index, russian, out int groupEnd))
+                {
+                    merged.Append(text, index + 1, 3);
+                    index = groupEnd;
+                }
+
+                integerText = merged.ToString();
+            }
+
             output.Append(SpellInteger(integerText, russian));
 
             // Простая дробь: «3.5» / «3,5» читается как «три точка пять» / «three point five».
-            if (index + 1 < text.Length && (text[index] == '.' || text[index] == ',')
+            if (index + 1 < text.Length && IsDecimalSeparator(text[index], russian)
                 && char.IsAsciiDigit(text[index + 1]))
             {
-                char separator = text[index];
                 int fractionStart = index + 1;
                 index = fractionStart;
                 while (index < text.Length && char.IsAsciiDigit(text[index]))
@@ -162,10 +185,6 @@ public static class TtsNumberText
                 string fraction = text[fractionStart..index];
                 output.Append(russian ? " точка " : " point ");
                 output.Append(SpellDigits(fraction, russian));
-                if (separator is ',')
-                {
-                    // запятая уже съедена как разделитель дроби, отдельная пауза не нужна
-                }
             }
         }
 
@@ -189,6 +208,11 @@ public static class TtsNumberText
             return SpellDigits(digits, russian);
         }
 
+if (digits.Length > MaxScaledDigits)
+        {
+            return SpellDigits(digits, russian);
+        }
+
         if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long value)
             || value < 0
             || value > MaxRankedValue)
@@ -199,8 +223,47 @@ public static class TtsNumberText
         return russian ? SpellRussian(value) : SpellEnglish(value);
     }
 
-    /// <summary>Символ минуса: ASCII дефис-минус или типографский минус U+2212.</summary>
+/// <summary>Символ минуса: ASCII дефис-минус или типографский минус U+2212.</summary>
     private static bool IsMinusSign(char c) => c is '-' or '\u2212';
+
+    /// <summary>
+    /// Проверяет, что в позиции <paramref name="index"/> стоит разделитель разрядов
+    /// и ровно три цифры после него (за ними уже не цифра).
+    /// </summary>
+    private static bool TryReadDigitGroup(string text, int index, bool russian, out int groupEnd)
+    {
+        groupEnd = index;
+        if (index + 4 > text.Length || !IsGroupSeparator(text[index], russian))
+        {
+            return false;
+        }
+
+        if (!char.IsAsciiDigit(text[index + 1])
+            || !char.IsAsciiDigit(text[index + 2])
+            || !char.IsAsciiDigit(text[index + 3]))
+        {
+            return false;
+        }
+
+        int after = index + 4;
+        if (after < text.Length && char.IsAsciiDigit(text[after]))
+        {
+            return false;
+        }
+
+        groupEnd = after;
+        return true;
+    }
+
+    /// <summary>Разделитель разрядов языка: RU — пробелы (в том числе неразрывный), EN — запятая.</summary>
+    private static bool IsGroupSeparator(char c, bool russian)
+        => russian
+            ? c is ' ' or '\u00A0' or '\u2009' or '\u202F'
+            : c == ',';
+
+    /// <summary>Разделитель дробной части языка: RU — запятая или точка, EN — точка или запятая.</summary>
+    private static bool IsDecimalSeparator(char c, bool russian)
+        => russian ? c is ',' or '.' : c is '.' or ',';
 
     /// <summary>Читает строку цифр по одной (для дробной части и ведущих нулей).</summary>
     /// <param name="digits">Строка цифр.</param>
