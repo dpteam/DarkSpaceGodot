@@ -87,6 +87,9 @@ public enum HubSurfacePreset
 /// <param name="Overbright">Множитель переяркости (1…2).</param>
 /// <param name="BaseTiling">Тайлинг UV основного слоя.</param>
 /// <param name="DetailTiling">Тайлинг UV второго слоя.</param>
+/// <param name="DetailLayerStrength">
+/// Доля второго слоя MultiLayer (0…1): сколько цвета слоя подмешивается к базе.
+/// </param>
 public readonly record struct HubSurfaceRecipe(
     HubSurfaceKind Kind,
     HubSurfacePreset Preset,
@@ -101,7 +104,8 @@ public readonly record struct HubSurfaceRecipe(
     bool UsesBaseTexture,
     float Overbright,
     float BaseTiling,
-    float DetailTiling)
+    float DetailTiling,
+    float DetailLayerStrength)
 {
     /// <summary>Рисуется ли элемент вообще (<see cref="HubSurfacePreset.Invisible"/> — нет).</summary>
     public bool IsDrawn => Preset != HubSurfacePreset.Invisible;
@@ -124,17 +128,20 @@ public readonly record struct HubSurfaceRecipe(
 /// <c>StandardMaterial3D</c>-эквивалент с теми же флагами).
 /// </para>
 /// <para>
-/// Важная деталь по CRT: контент экрана помечен <see cref="HubSurfacePreset.Color"/>
-/// (full bright, яркость 1:1), а <see cref="HubSurfacePreset.Add"/> отдан слою свечения
-/// (<see cref="HubSurfaceKind.CrtGlow"/>). Аддитивный слой на сам экран дал бы засветку чёрного:
+/// Важная деталь по CRT: контент экрана — <see cref="HubSurfacePreset.Base"/> с
+/// <c>FullBright</c> (текстура вьюпорта уходит в EMISSION 1:1), а
+/// <see cref="HubSurfacePreset.Add"/> отдан слою свечения (<see cref="HubSurfaceKind.CrtGlow"/>).
+/// Пресет <see cref="HubSurfacePreset.Color"/> текстуру не выбирает вообще, поэтому на экране он
+/// дал бы белый прямоугольник вместо табло. Аддитивный слой на сам экран дал бы засветку чёрного:
 /// за квадом на 1–2 см стоит подсвеченный корпус, и аддитивный блендинг прибавил бы к «чёрному»
 /// его цвет — палитра и контраст CRT поехали бы. Add на ореоле/индикаторе даёт ровно то свечение,
 /// ради которого он и нужен.
 /// </para>
 /// <para>
 /// LowSpec: хаб и так собирается на Compatibility/ANGLE, поэтому фейковых отражений и блик-слоёв
-/// здесь нет ни в одном профиле, а второй слой MultiLayer в LowSpec вырождается в один — это
-/// экономит сэмпл текстуры, не добавляя draw call'ов (число мешей и материалов не меняется).
+/// здесь нет ни в одном профиле, а второй слой MultiLayer в LowSpec гаснет
+/// (<see cref="NoLayerStrength"/>) — материал остаётся базовым, без второй текстуры и без новых
+/// draw call'ов (число мешей и материалов не меняется).
 /// </para>
 /// </remarks>
 public static class HubMaterialThemeMap
@@ -144,6 +151,15 @@ public static class HubMaterialThemeMap
 
     /// <summary>Максимальный множитель переяркости (PS1 overbright).</summary>
     public const float MaxOverbright = 2.0f;
+
+    /// <summary>Второй слой выключен: остаётся только базовый (плоские пресеты, LowSpec).</summary>
+    public const float NoLayerStrength = 0.0f;
+
+    /// <summary>
+    /// Доля второго слоя стен: заметное зерно поверх базы, но палитра стены сохраняется
+    /// (слой крашен тем же тинтом, поэтому белым он стать не может).
+    /// </summary>
+    public const float WallLayerStrength = 0.55f;
 
     /// <summary>Тайлинг основного слоя у стен и панелей (два повтора на грань бокса).</summary>
     public const float WallBaseTiling = 2.0f;
@@ -168,59 +184,84 @@ public static class HubMaterialThemeMap
                 HubSurfaceKind.Bulkhead, HubSurfacePreset.Base, "base",
                 FullBright: false, DoubleSided: false, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: true, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: false,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.WallPanel => new HubSurfaceRecipe(
                 HubSurfaceKind.WallPanel, HubSurfacePreset.MultiLayer, "multilayer",
                 FullBright: false, DoubleSided: false, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: true, UsesDetailLayer: !lowSpec, UsesReflection: false, UsesBaseTexture: true,
-                Overbright: MinOverbright, BaseTiling: WallBaseTiling, DetailTiling: WallDetailTiling),
+                Overbright: MinOverbright, BaseTiling: WallBaseTiling, DetailTiling: WallDetailTiling,
+                DetailLayerStrength: lowSpec ? NoLayerStrength : WallLayerStrength),
 
             HubSurfaceKind.FloorTile => new HubSurfaceRecipe(
                 HubSurfaceKind.FloorTile, HubSurfacePreset.Detail, "detail",
                 FullBright: false, DoubleSided: false, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: true, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: true,
-                Overbright: MinOverbright, BaseTiling: FloorTiling, DetailTiling: FloorTiling),
+                Overbright: MinOverbright, BaseTiling: FloorTiling, DetailTiling: FloorTiling,
+                DetailLayerStrength: NoLayerStrength),
 
+            // Контент CRT: текстура вьюпорта на полной яркости (Preset Color её вообще не выбирает
+            // и дал бы белый прямоугольник вместо табло), свечение — отдельный Add-слой.
             HubSurfaceKind.CrtScreen => new HubSurfaceRecipe(
-                HubSurfaceKind.CrtScreen, HubSurfacePreset.Color, "color",
+                HubSurfaceKind.CrtScreen, HubSurfacePreset.Base, "base",
                 FullBright: true, DoubleSided: false, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: true, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: true,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.CrtGlow => new HubSurfaceRecipe(
                 HubSurfaceKind.CrtGlow, HubSurfacePreset.Add, "add",
                 FullBright: true, DoubleSided: true, AdditiveBlend: true, AlphaBlend: false,
                 WritesDepth: false, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: false,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.NeonSign => new HubSurfaceRecipe(
                 HubSurfaceKind.NeonSign, HubSurfacePreset.Color, "color",
                 FullBright: true, DoubleSided: false, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: true, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: false,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.Hologram => new HubSurfaceRecipe(
                 HubSurfaceKind.Hologram, HubSurfacePreset.Add, "add",
                 FullBright: true, DoubleSided: true, AdditiveBlend: true, AlphaBlend: false,
                 WritesDepth: false, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: true,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.WindowGlass => new HubSurfaceRecipe(
                 HubSurfaceKind.WindowGlass, HubSurfacePreset.Translucent, "translucent",
                 FullBright: true, DoubleSided: true, AdditiveBlend: false, AlphaBlend: true,
                 WritesDepth: false, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: false,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             HubSurfaceKind.InvisibleAnchor => new HubSurfaceRecipe(
                 HubSurfaceKind.InvisibleAnchor, HubSurfacePreset.Invisible, "invisible",
                 FullBright: false, DoubleSided: true, AdditiveBlend: false, AlphaBlend: false,
                 WritesDepth: false, UsesDetailLayer: false, UsesReflection: false, UsesBaseTexture: false,
-                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f),
+                Overbright: MinOverbright, BaseTiling: 1.0f, DetailTiling: 1.0f,
+                DetailLayerStrength: NoLayerStrength),
 
             _ => For(HubSurfaceKind.Bulkhead, lowSpec),
         };
     }
+
+    /// <summary>
+    /// Зажимает множитель переяркости в <see cref="MinOverbright"/>…<see cref="MaxOverbright"/>.
+    /// </summary>
+    /// <param name="factor">Желаемый множитель (NaN/∞ — обычная яркость).</param>
+    /// <returns>Множитель, безопасный для шейдера и встроенного материала.</returns>
+    public static float ClampOverbright(float factor)
+        => float.IsFinite(factor) ? Math.Clamp(factor, MinOverbright, MaxOverbright) : MinOverbright;
+
+    /// <summary>Доля второго слоя MultiLayer для рецепта (0 — слоя нет или он выключен LowSpec).</summary>
+    /// <param name="recipe">Рецепт материала элемента хаба.</param>
+    /// <returns>Вес слоя в диапазоне 0…1.</returns>
+    public static float LayerStrength(HubSurfaceRecipe recipe)
+        => recipe.UsesDetailLayer ? Math.Clamp(recipe.DetailLayerStrength, 0.0f, 1.0f) : NoLayerStrength;
 
     /// <summary>Все элементы хаба, для которых объявлен рецепт (для полноты таблицы в тестах).</summary>
     /// <returns>Массив значений <see cref="HubSurfaceKind"/> в порядке объявления.</returns>

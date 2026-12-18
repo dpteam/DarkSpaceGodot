@@ -30,6 +30,7 @@ public sealed class MaterialPresetsDetailTests
         "detail_tiling",
         "double_sided",
         "full_bright",
+        "use_vertex_color",
         "overbright",
     };
 
@@ -127,17 +128,25 @@ public sealed class MaterialPresetsDetailTests
     }
 
     [Fact]
-    public void DetailShaderModulatesBaseByDoubledDetail()
+    public void DetailShaderModulatesBaseByNeutralDetailWithoutHiddenGain()
     {
         string shader = StripComments(ReadSource(DetailShaderPath));
 
         // UV детали масштабируется отдельно: аналог detail_tiling у Serious Engine.
         Assert.Contains("texture(base_texture, UV)", shader, StringComparison.Ordinal);
         Assert.Contains("texture(detail_texture, UV * detail_tiling)", shader, StringComparison.Ordinal);
-        // DST_COLOR * SRC_COLOR: деталь усиливается вдвое и перемножается с базой.
-        Assert.Contains("* 2.0", shader, StringComparison.Ordinal);
+        // Деталь центрирована около 1.0 (процедурное зерно 0.93…1.0): скрытого удвоения нет,
+        // иначе пол хаба выгорает вдвое ярче палитры (регрессия волны 6).
+        Assert.DoesNotContain("* 2.0", shader, StringComparison.Ordinal);
         Assert.Contains("base_sample.rgb * base_color.rgb", shader, StringComparison.Ordinal);
         Assert.Contains("detail_color.rgb", shader, StringComparison.Ordinal);
+        // Единственный множитель переяркости — явный overbright (1…2).
+        Assert.Contains("* overbright;", shader, StringComparison.Ordinal);
+
+        // Плитка пола красится вершинными цветами: без COLOR пол теряет палитру и белеет.
+        Assert.Contains("uniform bool use_vertex_color = false;", shader, StringComparison.Ordinal);
+        Assert.Contains("if (use_vertex_color) {", shader, StringComparison.Ordinal);
+        Assert.Contains("tinted *= COLOR.rgb;", shader, StringComparison.Ordinal);
 
         // Alpha-scissor берётся от базы, деталь альфу не меняет.
         Assert.Contains("ALPHA = base_sample.a * base_color.a;", shader, StringComparison.Ordinal);
@@ -152,8 +161,10 @@ public sealed class MaterialPresetsDetailTests
         // У каждого слоя свой UV-масштаб — иначе MultiLayer вырождается в Detail.
         Assert.Contains("texture(base_texture, UV * base_tiling)", shader, StringComparison.Ordinal);
         Assert.Contains("texture(detail_texture, UV * detail_tiling)", shader, StringComparison.Ordinal);
-        // Alpha-mix: второй слой проявляется пропорционально своей альфе.
-        Assert.Contains("mix(base_rgb, layer_rgb, layer_sample.a)", shader, StringComparison.Ordinal);
+        // Вес слоя = альфа текстуры × альфа тинта: у непрозрачного зерна силу задаёт материал,
+        // иначе второй слой заменял базу целиком и крашеные стены становились бело-серыми.
+        Assert.Contains("clamp(layer_sample.a * detail_color.a, 0.0, 1.0)", shader, StringComparison.Ordinal);
+        Assert.Contains("mix(base_rgb, layer_rgb, layer_weight)", shader, StringComparison.Ordinal);
         Assert.Contains("ALPHA = base_sample.a * base_color.a;", shader, StringComparison.Ordinal);
     }
 

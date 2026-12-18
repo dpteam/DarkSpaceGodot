@@ -22,7 +22,9 @@ namespace DarkSpace.Gameplay.Station;
 /// screen/depth-текстуры; число мешей, материалов и draw call'ов не меняется (тема только
 /// подменяет материал существующих мешей и кэширует его по ключу). Детализация поверхностей —
 /// одна процедурная текстура зерна (64×64, детерминированная), общая для всех поверхностей:
-/// пол — Detail (одна выборка), стены — MultiLayer (две выборки; в LowSpec — одна).
+/// пол — Detail (зерно как альбедо × цвет плитки), стены — MultiLayer (слой того же зерна с
+/// мелким тайлингом и весом). В LowSpec второй слой гаснет (вес 0), поэтому вторая текстура
+/// не привязывается, а стена остаётся базовым слоем.
 /// </para>
 /// <para>
 /// Детерминизм: текстура зерна строится целочисленным хешем с фиксированной солью — ни
@@ -194,20 +196,30 @@ public sealed class HubMaterialTheme
         SetUniform(material, MaterialPresets.BaseColorParam, tint);
         SetUniform(material, MaterialPresets.EmissionColorParam, tint);
 
-        if (recipe.UsesDetailLayer)
+        if (recipe.Preset == HubSurfacePreset.MultiLayer)
         {
-            SetUniform(material, MaterialPresets.DetailTextureParam, Grain);
-            SetUniform(material, MaterialPresets.DetailColorParam, Colors.White);
+            // Слой красится тем же тинтом, а его силу задаёт альфа: белый непрозрачный слой
+            // заменял базу целиком, и крашеные стены становились бело-серыми.
+            float layerStrength = HubMaterialThemeMap.LayerStrength(recipe);
+            SetUniform(
+                material,
+                MaterialPresets.DetailColorParam,
+                new Color(tint.R, tint.G, tint.B, layerStrength));
             SetTilingUniform(material, MaterialPresets.DetailTilingParam, recipe.DetailTiling);
+            if (layerStrength > 0.0f)
+            {
+                SetUniform(material, MaterialPresets.DetailTextureParam, Grain);
+            }
         }
 
         SetTilingUniform(material, MaterialPresets.BaseTilingParam, recipe.BaseTiling);
         MaterialPresets.SetFullBright(material, recipe.FullBright);
         MaterialPresets.SetDoubleSided(material, recipe.DoubleSided);
-        MaterialPresets.SetOverbright(material, recipe.Overbright);
+        MaterialPresets.SetOverbright(material, HubMaterialThemeMap.ClampOverbright(recipe.Overbright));
         if (vertexColor)
         {
             // Шейдер обязан умножить ALBEDO на COLOR, чтобы плитка пола осталась цветной.
+            SetUniform(material, MaterialPresets.UseVertexColorParam, true);
             material.SetMeta(VertexColorMeta, true);
         }
 
@@ -289,12 +301,21 @@ public sealed class HubMaterialTheme
                 break;
 
             default:
-                material.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
+                // Base: обычный лит-материал, а с текстурой и FullBright — контент CRT
+                // (встроенный материал без текстуры нарисовал бы белый прямоугольник).
+                material.ShadingMode = recipe.FullBright
+                    ? BaseMaterial3D.ShadingModeEnum.Unshaded
+                    : BaseMaterial3D.ShadingModeEnum.PerPixel;
                 material.AlbedoColor = tint;
+                if (recipe.UsesBaseTexture && texture is not null)
+                {
+                    material.AlbedoTexture = texture;
+                }
+
                 break;
         }
 
-        MaterialPresets.SetOverbright(material, recipe.Overbright);
+        MaterialPresets.SetOverbright(material, HubMaterialThemeMap.ClampOverbright(recipe.Overbright));
         return material;
     }
 

@@ -2,9 +2,10 @@ shader_type spatial;
 
 // Detail-пресет в духе Serious Engine (BASE_DETAIL): базовый слой + мелкая деталь поверх него.
 //
-// Семантика Serious Engine: детальная текстура рисуется вторым проходом в режиме DST_COLOR * SRC_COLOR,
-// то есть цвет базы умножается на удвоенную деталь. Здесь это делается одним проходом (Compatibility/ANGLE):
-// дешевле по блендингу и одинаково на LowSpec/H700.
+// Семантика Serious Engine: детальная текстура рисуется вторым проходом в режиме DST_COLOR * SRC_COLOR.
+// Там деталь — карта со средней яркостью ~0.5, и удвоение в бленде возвращает её к 1.0. Здесь деталь
+// процедурная и центрирована около 1.0 (зерно 0.93…1.0), поэтому скрытого ×2 нет: любая переяркость
+// идёт только через uniform overbright (1…2). Иначе деталь удваивала бы альбедо и пол «выгорал».
 //
 // LowSpec: ровно две выборки текстуры, без SCREEN_TEXTURE/DEPTH_TEXTURE, без cubemap и циклов.
 // Анимации не нужны; игровое время (time_seconds) тут не используется — шейдер статичный.
@@ -37,6 +38,9 @@ uniform bool double_sided = false;
 // Полная яркость: без расчёта света, только эмиссия (аналог BASE_FULL_BRIGHT).
 uniform bool full_bright = false;
 
+// Вершинный цвет как альбедо (плитка пола хаба: палитра плитки живёт в COLOR меша).
+uniform bool use_vertex_color = false;
+
 // PS1 overbright: множитель 1…2, применяется к итоговому цвету.
 uniform float overbright : hint_range(1.0, 2.0) = 1.0;
 
@@ -57,10 +61,15 @@ void fragment()
 
     vec4 base_sample = texture(base_texture, UV);
 
-    // Аналог DST_COLOR * SRC_COLOR: detail.rgb * 2 умножается на базу (удвоение — как в Serious Engine).
-    vec3 detail_rgb = texture(detail_texture, UV * detail_tiling).rgb * 2.0;
+    // Аналог DST_COLOR * SRC_COLOR: деталь модулирует базу со средним 1.0 (без скрытого удвоения).
+    vec3 detail_rgb = texture(detail_texture, UV * detail_tiling).rgb * detail_color.rgb;
 
-    vec3 tinted = base_sample.rgb * base_color.rgb * detail_rgb * detail_color.rgb * overbright;
+    vec3 tinted = base_sample.rgb * base_color.rgb * detail_rgb * overbright;
+
+    // Плитка пола красится вершинными цветами: без этого пол теряет палитру и становится белым.
+    if (use_vertex_color) {
+        tinted *= COLOR.rgb;
+    }
 
     // Alpha-scissor базы: деталь альфу не меняет, она только модулирует цвет.
     ALPHA = base_sample.a * base_color.a;

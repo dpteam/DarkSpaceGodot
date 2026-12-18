@@ -79,6 +79,9 @@ public static partial class MaterialPresets
     /// <summary>Цвет свечения/эмиссии для full-bright и Add-пресетов.</summary>
     public const string EmissionColorParam = "emission_color";
 
+    /// <summary>Флаг «умножать альбедо на вершинный цвет» (плитка пола хаба, Detail-пресет).</summary>
+    public const string UseVertexColorParam = "use_vertex_color";
+
     /// <summary>Включает/выключает двустороннюю отрисовку у собранного материала.</summary>
     /// <param name="material">Материал пресета.</param>
     /// <param name="doubleSided">Рисовать обе стороны.</param>
