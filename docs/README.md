@@ -175,6 +175,13 @@
 | [`animation-core.md`](animation-core.md) | реализовано | детерминированное ядро анимаций: кадры/правила/переходы, JSON schema 1, server/client драйвер, события для репликации |
 | [`text-utils.md`](text-utils.md) | реализовано | StringList/StringMap-утилиты: Python-срезы, case-insensitive карта, стабильный FNV-1a хэш |
 | [`prototype-mapping.md`](prototype-mapping.md) | аудит | карта переноса модулей DarkSpaceCpp: что адаптируем, откладываем или отклоняем |
+| [`hashing-crc32.md`](hashing-crc32.md) | реализовано | детерминированный CRC-32 slicing-by-8: инкрементально, UTF-8, известные векторы, hex |
+| [`text-cache.md`](text-cache.md) | реализовано | кэш строк чисел 0..255 и stack-строк, инвариантная культура, без GC на попадании |
+| [`user-text-moderation.md`](user-text-moderation.md) | реализовано | пользовательский текст с verified/censored, флаги сериализации, интерфейс модерации |
+| [`achievement-platform-bridge.md`](achievement-platform-bridge.md) | реализовано | платформенный мост достижений: стабильный маппинг id→бит, маска, очередь 10 заявок |
+| [`save-start-mode.md`](save-start-mode.md) | реализовано | сохранение режима старта (креатив/песочница) в сейве и восстановление в «Продолжить» |
+| [`liquid-check-buffer.md`](liquid-check-buffer.md) | реализовано | checkingLiquid-буфер 3D: кулдаун 64 тика, dedupe, бюджет, переполнение drop-oldest |
+| [`issue-3-status.md`](issue-3-status.md) | аудит | статусы 15 пунктов issue #3: сделано/частично/не сделано, приоритеты и файлы |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`sandbox-phase0.md`](sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`cosmic-events-phase0.md`](cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
