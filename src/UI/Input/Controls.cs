@@ -46,14 +46,6 @@ public partial class Controls : Node
         InputAction.OnboardingHelp,
     };
 
-    private static readonly InputAction[] RepeatableActions =
-    {
-        InputAction.UiUp,
-        InputAction.UiDown,
-        InputAction.UiLeft,
-        InputAction.UiRight,
-    };
-
     private readonly ContextResolver _resolver = new();
     private readonly Dictionary<InputAction, bool> _isDown = new();
     private readonly Dictionary<InputAction, bool> _pressedThisFrame = new();
@@ -63,6 +55,7 @@ public partial class Controls : Node
     private readonly Dictionary<InputAction, double> _repeatAccum = new();
     private readonly HashSet<InputAction> _repeatFired = new();
     private readonly HashSet<InputAction> _repeatThisFrame = new();
+    private readonly HashSet<InputAction> _shiftShadowedDown = new();
 
     private ControlsSettings _settings = new();
     private FlightMode _flightMode;
@@ -434,16 +427,31 @@ public partial class Controls : Node
     public override void _Process(double delta)
     {
         _consumed.Clear();
-        foreach (InputAction action in RepeatableActions)
+        foreach (InputAction action in InputRepeatRules.RepeatableActions)
         {
             _repeatThisFrame.Remove(action);
         }
 
         double dt = Math.Max(0.0, delta);
+        bool shiftHeld = GodotInput.IsPhysicalKeyPressed(Key.Shift);
         foreach (InputAction action in Enum.GetValues<InputAction>())
         {
             string name = action.ToActionName();
-            bool raw = _appFocused && GodotInput.IsActionPressed(name);
+            bool physical = _appFocused && GodotInput.IsActionPressed(name);
+            bool shadowed = physical && shiftHeld && KeyboardChordRules.IsShadowedByShift(action);
+            if (!physical)
+            {
+                // Клавиша физически отпущена: тень снимается, повторное нажатие снова даёт фронт.
+                _shiftShadowedDown.Remove(action);
+            }
+            else if (shadowed)
+            {
+                // Держим «тень» до физического отпускания: иначе отпускание Shift при зажатом Tab
+                // выдало бы ложный фронт UiTabNext/MapToggle.
+                _shiftShadowedDown.Add(action);
+            }
+
+            bool raw = physical && !shadowed;
             if (_requireRelease.Contains(action))
             {
                 if (!raw)
@@ -455,11 +463,11 @@ public partial class Controls : Node
             }
 
             bool wasDown = _isDown.TryGetValue(action, out bool previous) && previous;
-            bool fresh = raw && !wasDown;
+            bool fresh = raw && !wasDown && !_shiftShadowedDown.Contains(action);
             _isDown[action] = raw;
             _pressedThisFrame[action] = fresh;
 
-            if (Array.IndexOf(RepeatableActions, action) >= 0)
+            if (InputRepeatRules.IsRepeatable(action))
             {
                 UpdateRepeat(action, raw, fresh, dt);
             }
