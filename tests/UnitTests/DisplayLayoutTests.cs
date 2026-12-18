@@ -209,4 +209,105 @@ public sealed class DisplayLayoutTests
         Assert.Equal(1, layout.WindowHeight);
         Assert.True(layout.IsCropped);
     }
+
+    [Fact]
+    public void PixelPerfectMode_GivesIntegerScaleAndBars()
+    {
+        var display = new DisplaySettings();
+        display.SetScaleMode(DisplayScaleMode.PixelPerfect);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1920, 1080);
+
+        Assert.Equal(2.0, layout.ScaleX, 6);
+        Assert.True(layout.IsUniformScale);
+        Assert.Equal(320.0, layout.Content.X, 6);
+        Assert.Equal(60.0, layout.Content.Y, 6);
+        Assert.Equal(1280.0, layout.Content.Width, 6);
+        Assert.Equal(960.0, layout.Content.Height, 6);
+        Assert.True(layout.HasBars);
+        Assert.False(layout.IsCropped);
+    }
+
+    [Fact]
+    public void StretchMode_FillsWindowWithoutBars()
+    {
+        var display = new DisplaySettings { StretchAxis = DisplayStretchAxis.Auto };
+        display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1920, 1080);
+
+        Assert.Equal(3.0, layout.ScaleX, 6);
+        Assert.Equal(0.0, layout.Content.X, 6);
+        Assert.Equal(-180.0, layout.Content.Y, 6);
+        Assert.Equal(1920.0, layout.Content.Width, 6);
+        Assert.Equal(1440.0, layout.Content.Height, 6);
+        Assert.False(layout.HasBars);
+        Assert.True(layout.IsCropped);
+    }
+
+    [Fact]
+    public void StretchMode_ByHeight_KeepsAspectAndPillarboxes()
+    {
+        var display = new DisplaySettings { StretchAxis = DisplayStretchAxis.Height };
+        display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1920, 1080);
+
+        Assert.Equal(2.25, layout.ScaleX, 6);
+        Assert.Equal(240.0, layout.Content.X, 6);
+        Assert.Equal(480.0, layout.PillarboxWidth, 6);
+        Assert.Equal(0.0, layout.LetterboxHeight, 6);
+    }
+
+    [Fact]
+    public void StretchMode_Free_DistortsAxesIndependently()
+    {
+        var display = new DisplaySettings { StretchAxis = DisplayStretchAxis.Free };
+        display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1000, 500);
+
+        Assert.False(layout.IsUniformScale);
+        Assert.Equal(1.5625, layout.ScaleX, 6);
+        Assert.Equal(500.0 / 480.0, layout.ScaleY, 6);
+        Assert.False(layout.HasBars);
+        Assert.True(display.StretchesWithoutAspect);
+    }
+
+    [Fact]
+    public void FitMode_KeepsWholeFrameWithFractionalScale()
+    {
+        var display = new DisplaySettings();
+        display.SetScaleMode(DisplayScaleMode.Fit);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1920, 1080);
+
+        Assert.Equal(2.25, layout.ScaleX, 6);
+        Assert.Equal(240.0, layout.Content.X, 6);
+        Assert.Equal(0.0, layout.Content.Y, 6);
+        Assert.Equal(1440.0, layout.Content.Width, 6);
+        Assert.Equal(1080.0, layout.Content.Height, 6);
+        Assert.True(layout.HasBars);
+        Assert.False(layout.IsCropped);
+    }
+
+    [Fact]
+    public void CustomMode_KeepsLegacyExpandBehaviour()
+    {
+        var display = new DisplaySettings { Aspect = DisplayStretchAspect.Expand, PixelPerfect = true };
+        display.SetScaleMode(DisplayScaleMode.Custom);
+
+        DisplayLayoutResult layout = DisplayLayout.ComputeForSettings(display, 1000, 1000);
+
+        Assert.Equal(1.0, layout.ScaleX, 6);
+        Assert.Equal(1000.0, layout.ViewportWidth, 6);
+        Assert.Equal(1000.0, layout.ViewportHeight, 6);
+        Assert.False(layout.HasBars);
+    }
+
+    [Fact]
+    public void ComputeForSettings_Null_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => DisplayLayout.ComputeForSettings(null!, 640, 480));
+    }
 }

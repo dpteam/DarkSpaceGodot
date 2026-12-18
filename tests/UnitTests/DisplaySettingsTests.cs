@@ -273,6 +273,236 @@ public sealed class DisplaySettingsTests
     }
 
     [Fact]
+    public void ScaleMode_DefaultsToPixelPerfect_ForLegacyKeepIntegerPair()
+    {
+        var display = new DisplaySettings();
+
+        Assert.Equal(DisplayStretchAspect.Keep, display.Aspect);
+        Assert.True(display.PixelPerfect);
+        Assert.Equal(DisplayScaleMode.PixelPerfect, display.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Auto, display.StretchAxis);
+        Assert.Equal(DisplayStretchAspect.Keep, display.ResolveAspect(1920, 1080));
+        Assert.True(display.ResolveIntegerScale());
+    }
+
+    [Theory]
+    [InlineData(DisplayStretchAspect.Ignore)]
+    [InlineData(DisplayStretchAspect.Keep)]
+    [InlineData(DisplayStretchAspect.KeepWidth)]
+    [InlineData(DisplayStretchAspect.KeepHeight)]
+    [InlineData(DisplayStretchAspect.Expand)]
+    public void ResolveAspect_CustomMode_UsesManualAspectUnchanged(DisplayStretchAspect aspect)
+    {
+        var display = new DisplaySettings { Aspect = aspect, PixelPerfect = false };
+        display.SetScaleMode(DisplayScaleMode.Custom);
+
+        Assert.Equal(aspect, display.ResolveAspect(1920, 1080));
+        Assert.Equal(aspect, display.ResolveAspect(1000, 1000));
+        Assert.False(display.ResolveIntegerScale());
+    }
+
+    [Fact]
+    public void ResolveAspect_Presets_IgnoreManualFields()
+    {
+        // Ручные поля заведомо «неправильные»: пресеты должны их перекрывать.
+        var display = new DisplaySettings { Aspect = DisplayStretchAspect.Ignore, PixelPerfect = false };
+
+        display.SetScaleMode(DisplayScaleMode.Fit);
+        Assert.Equal(DisplayStretchAspect.Keep, display.ResolveAspect(1920, 1080));
+        Assert.False(display.ResolveIntegerScale());
+
+        display.SetScaleMode(DisplayScaleMode.PixelPerfect);
+        Assert.Equal(DisplayStretchAspect.Keep, display.ResolveAspect(1920, 1080));
+        Assert.True(display.ResolveIntegerScale());
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, DisplayStretchAspect.KeepWidth)] // шире 4:3 → обрезаем верх/низ
+    [InlineData(2560, 1440, DisplayStretchAspect.KeepWidth)]
+    [InlineData(1000, 1000, DisplayStretchAspect.KeepHeight)] // уже 4:3 → обрезаем бока
+    [InlineData(640, 480, DisplayStretchAspect.KeepWidth)] // точное 4:3 → ось ширины
+    [InlineData(480, 480, DisplayStretchAspect.KeepHeight)]
+    public void ResolveAspect_StretchAuto_CoversWindowWithoutBars(int width, int height, DisplayStretchAspect expected)
+    {
+        var display = new DisplaySettings { StretchAxis = DisplayStretchAxis.Auto };
+        display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        Assert.Equal(expected, display.ResolveAspect(width, height));
+        Assert.False(display.ResolveIntegerScale());
+        Assert.False(DisplayLayout.ComputeForSettings(display, width, height).HasBars);
+    }
+
+    [Theory]
+    [InlineData(DisplayStretchAxis.Width, DisplayStretchAspect.KeepWidth)]
+    [InlineData(DisplayStretchAxis.Height, DisplayStretchAspect.KeepHeight)]
+    [InlineData(DisplayStretchAxis.Free, DisplayStretchAspect.Ignore)]
+    public void ResolveAspect_StretchAxis_MapsToExistingAspects(DisplayStretchAxis axis, DisplayStretchAspect expected)
+    {
+        var display = new DisplaySettings { StretchAxis = axis };
+        display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        Assert.Equal(expected, display.ResolveAspect(1920, 1080));
+        Assert.Equal(expected, display.ResolveAspect(1080, 1920));
+    }
+
+    [Fact]
+    public void CycleScaleMode_WrapsAndKeepsStretchModeAlive()
+    {
+        var display = new DisplaySettings { StretchMode = DisplayStretchMode.Disabled };
+
+        // По умолчанию режим выводится как «Пиксели»; одно нажатие — «Растянуть».
+        Assert.Equal(DisplayScaleMode.PixelPerfect, display.ScaleMode);
+        display.CycleScaleMode(1);
+        Assert.Equal(DisplayScaleMode.Stretch, display.ScaleMode);
+        Assert.Equal(DisplayStretchMode.CanvasItems, display.StretchMode);
+
+        display.CycleScaleMode(1);
+        Assert.Equal(DisplayScaleMode.Fit, display.ScaleMode);
+        display.CycleScaleMode(1);
+        Assert.Equal(DisplayScaleMode.Custom, display.ScaleMode);
+        display.CycleScaleMode(1);
+        Assert.Equal(DisplayScaleMode.PixelPerfect, display.ScaleMode);
+        display.CycleScaleMode(-1);
+        Assert.Equal(DisplayScaleMode.Custom, display.ScaleMode);
+
+        // В ручном режиме «без масштаба» — осознанный выбор пользователя, не трогаем.
+        display.StretchMode = DisplayStretchMode.Disabled;
+        display.SetScaleMode(DisplayScaleMode.Custom);
+        Assert.Equal(DisplayStretchMode.Disabled, display.StretchMode);
+
+        display.SetScaleMode((DisplayScaleMode)99);
+        Assert.Equal(DisplayScaleMode.Custom, display.ScaleMode);
+    }
+
+    [Fact]
+    public void CycleStretchAxis_WrapsDeterministically()
+    {
+        var display = new DisplaySettings();
+
+        display.CycleStretchAxis(1);
+        Assert.Equal(DisplayStretchAxis.Width, display.StretchAxis);
+        display.CycleStretchAxis(1);
+        Assert.Equal(DisplayStretchAxis.Height, display.StretchAxis);
+        display.CycleStretchAxis(1);
+        Assert.Equal(DisplayStretchAxis.Free, display.StretchAxis);
+        display.CycleStretchAxis(1);
+        Assert.Equal(DisplayStretchAxis.Auto, display.StretchAxis);
+        display.CycleStretchAxis(-1);
+        Assert.Equal(DisplayStretchAxis.Free, display.StretchAxis);
+
+        display.StretchAxis = (DisplayStretchAxis)77;
+        display.CycleStretchAxis(1);
+        Assert.Equal(DisplayStretchAxis.Width, display.StretchAxis);
+    }
+
+    [Fact]
+    public void Normalize_ResetsUnknownScaleModeAndAxis()
+    {
+        var display = new DisplaySettings
+        {
+            ScaleMode = (DisplayScaleMode)42,
+            StretchAxis = (DisplayStretchAxis)(-3),
+        };
+
+        display.Normalize();
+
+        Assert.Equal(DisplayScaleMode.Custom, display.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Auto, display.StretchAxis);
+    }
+
+    [Fact]
+    public void Json_RoundTripsScaleModeAndAxis()
+    {
+        var original = new DisplaySettings
+        {
+            StretchAxis = DisplayStretchAxis.Height,
+            Aspect = DisplayStretchAspect.Expand,
+        };
+        original.SetScaleMode(DisplayScaleMode.Stretch);
+
+        string json = original.ToJson();
+        Assert.Contains("\"scaleMode\"", json);
+        Assert.Contains("\"stretchAxis\"", json);
+
+        Assert.True(DisplaySettings.TryFromJson(json, out DisplaySettings parsed));
+        Assert.Equal(DisplayScaleMode.Stretch, parsed.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Height, parsed.StretchAxis);
+        Assert.Equal(DisplayStretchAspect.Expand, parsed.Aspect);
+        Assert.Equal(DisplayStretchAspect.KeepHeight, parsed.ResolveAspect(1920, 1080));
+    }
+
+    [Fact]
+    public void Json_LegacyFileWithoutScaleMode_InfersEquivalentBehaviour()
+    {
+        // Схема v1: поля scaleMode/stretchAxis отсутствуют — режим и ось выводятся.
+        Assert.True(
+            DisplaySettings.TryFromJson(
+                "{\"version\": 1, \"aspect\": 1, \"pixelPerfect\": true}",
+                out DisplaySettings integer));
+        Assert.Equal(DisplayScaleMode.PixelPerfect, integer.ScaleMode);
+        Assert.Equal(DisplayStretchAspect.Keep, integer.ResolveAspect(1920, 1080));
+        Assert.True(integer.ResolveIntegerScale());
+
+        Assert.True(
+            DisplaySettings.TryFromJson(
+                "{\"version\": 1, \"aspect\": 1, \"pixelPerfect\": false}",
+                out DisplaySettings smooth));
+        Assert.Equal(DisplayScaleMode.Fit, smooth.ScaleMode);
+        Assert.False(smooth.ResolveIntegerScale());
+
+        // Аспекты, которых нет среди пресетов, остаются ручными — поведение не меняется.
+        Assert.True(
+            DisplaySettings.TryFromJson(
+                "{\"version\": 1, \"aspect\": 0, \"pixelPerfect\": true}",
+                out DisplaySettings distort));
+        Assert.Equal(DisplayScaleMode.Custom, distort.ScaleMode);
+        Assert.Equal(DisplayStretchAspect.Ignore, distort.ResolveAspect(1920, 1080));
+        Assert.True(distort.ResolveIntegerScale());
+
+        // Явно сохранённый ручной режим не переигрывается при загрузке.
+        Assert.True(
+            DisplaySettings.TryFromJson(
+                "{\"scaleMode\": 0, \"aspect\": 1, \"pixelPerfect\": true}",
+                out DisplaySettings manual));
+        Assert.Equal(DisplayScaleMode.Custom, manual.ScaleMode);
+        Assert.Equal(DisplayStretchAspect.Keep, manual.ResolveAspect(1920, 1080));
+    }
+
+    [Fact]
+    public void GameSettings_PersistsScaleModeAndAxis()
+    {
+        var settings = new GameSettings();
+        settings.Display.StretchAxis = DisplayStretchAxis.Width;
+        settings.Display.SetScaleMode(DisplayScaleMode.Stretch);
+
+        Assert.True(GameSettings.TryFromJson(settings.ToJson(), out GameSettings parsed));
+        Assert.Equal(DisplayScaleMode.Stretch, parsed.Display.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Width, parsed.Display.StretchAxis);
+        Assert.Equal(DisplayStretchAspect.KeepWidth, parsed.Display.ResolveAspect(2560, 1440));
+        Assert.Equal(DisplayStretchAspect.KeepWidth, parsed.Display.ResolveAspect(1280, 960));
+    }
+
+    [Fact]
+    public void GameSettings_CloneCopiesScaleModeAndAxis()
+    {
+        var settings = new GameSettings();
+        settings.Display.SetScaleMode(DisplayScaleMode.Fit);
+        settings.Display.StretchAxis = DisplayStretchAxis.Free;
+
+        GameSettings clone = settings.Clone();
+        Assert.Equal(DisplayScaleMode.Fit, clone.Display.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Free, clone.Display.StretchAxis);
+
+        clone.Display.SetScaleMode(DisplayScaleMode.Custom);
+        Assert.Equal(DisplayScaleMode.Fit, settings.Display.ScaleMode);
+
+        var target = new DisplaySettings();
+        target.CopyFrom(settings.Display);
+        Assert.Equal(DisplayScaleMode.Fit, target.ScaleMode);
+        Assert.Equal(DisplayStretchAxis.Free, target.StretchAxis);
+    }
+
+    [Fact]
     public void DisplaySectionInProject_ConfiguresSharp640x480IntegerStretch()
     {
         string repoRoot = FindRepoRoot();

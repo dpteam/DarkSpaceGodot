@@ -69,6 +69,7 @@ public partial class DisplayManager : Node
         Window? window = RootWindow;
         if (window is not null)
         {
+            DisplayLayoutResult layout = DisplaySettingsApplier.ResolveLayout(SettingsStore.Current.Display, window);
             Log.Info(
                 LogCategory,
                 "content scale: mode=" + window.ContentScaleMode
@@ -76,6 +77,13 @@ public partial class DisplayManager : Node
                 + ", stretch=" + window.ContentScaleStretch
                 + ", base=" + window.ContentScaleSize.X + "×" + window.ContentScaleSize.Y
                 + ", factor=" + window.ContentScaleFactor);
+            Log.Info(
+                LogCategory,
+                "layout: окно=" + layout.WindowWidth + "×" + layout.WindowHeight
+                + ", кадр=" + layout.Content.Width.ToString("0") + "×" + layout.Content.Height.ToString("0")
+                + " в (" + layout.Content.X.ToString("0") + "," + layout.Content.Y.ToString("0") + ")"
+                + ", scale=" + layout.ScaleX.ToString("0.###")
+                + ", полосы=" + layout.HasBars);
         }
     }
 
@@ -243,6 +251,7 @@ public partial class DisplayManager : Node
     private static string Describe(DisplaySettings display)
         => "экран: режим=" + display.WindowMode
             + ", окно=" + display.WindowWidth + "×" + display.WindowHeight
+            + ", экран-режим=" + display.ScaleMode + "/" + display.StretchAxis
             + ", stretch=" + display.StretchMode + "/" + display.Aspect
             + ", pixelPerfect=" + display.PixelPerfect
             + ", vsync=" + display.VSync

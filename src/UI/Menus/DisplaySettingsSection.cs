@@ -10,14 +10,15 @@ namespace DarkSpace.UI.Menus;
 
 /// <summary>
 /// Компактная секция «ЭКРАН» на вкладке «ВИД»: режим окна (окно/borderless/полный экран),
-/// разрешение, масштаб и аспект растяжения 640×480, пиксель-перфект, VSync и масштаб UI.
+/// разрешение, режим экрана (вписать/растянуть/пиксели/вручную), ось растяжения, масштаб
+/// 640×480, пиксель-перфект, VSync и масштаб UI.
 /// </summary>
 /// <remarks>
 /// Строится кодом, чтобы не раздувать <c>SettingsPanel.tscn</c> и не плодить ручные узлы.
 /// Все изменения сразу применяются через <see cref="DisplayManager"/> и сразу же пишутся в
 /// <c>user://settings.json</c> (<see cref="SettingsStore.SaveNow"/>), поэтому выход в меню или
-/// закрытие игры не откатывает окно к прежним значениям. Секция занимает две строки, чтобы
-/// панель 616×444 оставалась в пределах базовых 640×480.
+/// закрытие игры не откатывает окно к прежним значениям. Секция занимает три строки (без
+/// заголовка), чтобы панель 616×444 оставалась в пределах базовых 640×480.
 /// </remarks>
 public partial class DisplaySettingsSection : VBoxContainer
 {
@@ -34,6 +35,8 @@ public partial class DisplaySettingsSection : VBoxContainer
     private Button _resolutionButton = null!;
     private Button _stretchButton = null!;
     private Button _aspectButton = null!;
+    private Button _scaleModeButton = null!;
+    private Button _axisButton = null!;
     private CheckButton _pixelPerfectToggle = null!;
     private CheckButton _vsyncToggle = null!;
     private HSlider _uiScaleSlider = null!;
@@ -78,6 +81,7 @@ public partial class DisplaySettingsSection : VBoxContainer
         // Если игрок только что тянул рамку окна, показываем реальный размер, а не старое значение.
         DisplayManager.SyncFromWindow();
         DisplaySettings display = SettingsStore.Current.Display;
+        (int windowWidth, int windowHeight) = CurrentWindowSize();
         _syncing = true;
         try
         {
@@ -88,8 +92,25 @@ public partial class DisplaySettingsSection : VBoxContainer
             _resolutionButton.Text = display.WindowWidth + "×" + display.WindowHeight;
             _resolutionButton.Disabled = display.WindowMode != DisplayWindowMode.Windowed;
             _stretchButton.Text = StretchModeLabel(display.StretchMode);
-            _aspectButton.Text = AspectLabel(display.Aspect);
-            _pixelPerfectToggle.SetPressedNoSignal(display.PixelPerfect);
+            _scaleModeButton.Text = ScaleModeLabel(display.ScaleMode);
+            _scaleModeButton.TooltipText =
+                "Режим экрана: ВПИСАТЬ — кадр 640×480 целиком с полосами; РАСТЯНУТЬ — залить весь экран "
+                + "по выбранной оси; ПИКСЕЛЬ-ПЕРФЕКТ — целый масштаб и чёрные поля (PS1); ВРУЧНУЮ — аспект и "
+                + "пиксели ниже. Сейчас: " + ScaleModeHint(display.ScaleMode) + ".";
+            _axisButton.Text = AxisLabel(display.StretchAxis);
+            _axisButton.Disabled = display.ScaleMode != DisplayScaleMode.Stretch;
+            _axisButton.TooltipText = display.ScaleMode == DisplayScaleMode.Stretch
+                ? "Ось растяжения: АВТО — залить экран целиком (лишнее обрезается); ШИРИНА/ВЫСОТА — точно по оси; "
+                    + "БЕЗ ПРОПОРЦИЙ — искажение на весь экран."
+                : "Ось растяжения доступна в режиме РАСТЯНУТЬ.";
+            _aspectButton.Text = AspectLabel(display.ResolveAspect(windowWidth, windowHeight));
+            _aspectButton.TooltipText = display.ScaleMode == DisplayScaleMode.Custom
+                ? "Как вписывать кадр: полосы, обрезка или растяжение."
+                : "Как вписывать кадр вручную. Нажатие переключит режим экрана в ВРУЧНУЮ.";
+            _pixelPerfectToggle.SetPressedNoSignal(display.ResolveIntegerScale());
+            _pixelPerfectToggle.TooltipText = display.ScaleMode == DisplayScaleMode.Custom
+                ? "Пиксель-перфект: целые множители 640×480 и чёрные полосы вместо дробного размытия."
+                : "Пиксель-перфект вручную. Нажатие переключит режим экрана в ВРУЧНУЮ.";
             _vsyncToggle.SetPressedNoSignal(display.VSync);
             _uiScaleSlider.SetValueNoSignal(display.UiScale);
             _uiScaleValue.Text = display.UiScale + "%";
@@ -139,6 +160,22 @@ public partial class DisplaySettingsSection : VBoxContainer
         displayRow.AddChild(_aspectButton);
         AddChild(displayRow);
 
+        HBoxContainer scaleRow = CreateRow("ScaleRow");
+        _scaleModeButton = CreateButton(
+            "ScaleModeButton",
+            ScaleModeLabel(DisplayScaleMode.PixelPerfect),
+            "Режим экрана: ВПИСАТЬ, РАСТЯНУТЬ на весь экран, ПИКСЕЛИ (целый масштаб) или ВРУЧНУЮ.");
+        _axisButton = CreateButton(
+            "AxisButton",
+            AxisLabel(DisplayStretchAxis.Auto),
+            "Ось растяжения: АВТО, ШИРИНА, ВЫСОТА или БЕЗ ПРОПОРЦИЙ.");
+        _scaleModeButton.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _axisButton.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+        _axisButton.CustomMinimumSize = new Vector2(140, RowHeight);
+        scaleRow.AddChild(_scaleModeButton);
+        scaleRow.AddChild(_axisButton);
+        AddChild(scaleRow);
+
         HBoxContainer optionsRow = CreateRow("OptionsRow");
         _pixelPerfectToggle = CreateToggle(
             "PixelPerfectToggle",
@@ -173,6 +210,8 @@ public partial class DisplaySettingsSection : VBoxContainer
         _focusables.Add(_windowModeButton);
         _focusables.Add(_resolutionButton);
         _focusables.Add(_stretchButton);
+        _focusables.Add(_scaleModeButton);
+        _focusables.Add(_axisButton);
         _focusables.Add(_aspectButton);
         _focusables.Add(_pixelPerfectToggle);
         _focusables.Add(_vsyncToggle);
@@ -211,6 +250,26 @@ public partial class DisplaySettingsSection : VBoxContainer
             SettingsStore.Current.Display.CycleStretchMode(1);
             Commit();
         };
+        _scaleModeButton.Pressed += () =>
+        {
+            if (_syncing)
+            {
+                return;
+            }
+
+            SettingsStore.Current.Display.CycleScaleMode(1);
+            Commit();
+        };
+        _axisButton.Pressed += () =>
+        {
+            if (_syncing)
+            {
+                return;
+            }
+
+            SettingsStore.Current.Display.CycleStretchAxis(1);
+            Commit();
+        };
         _aspectButton.Pressed += () =>
         {
             if (_syncing)
@@ -218,7 +277,9 @@ public partial class DisplaySettingsSection : VBoxContainer
                 return;
             }
 
-            SettingsStore.Current.Display.CycleAspect(1);
+            DisplaySettings display = SettingsStore.Current.Display;
+            AdoptManualScale(display);
+            display.CycleAspect(1);
             Commit();
         };
         _pixelPerfectToggle.Toggled += pressed =>
@@ -228,7 +289,9 @@ public partial class DisplaySettingsSection : VBoxContainer
                 return;
             }
 
-            SettingsStore.Current.Display.PixelPerfect = pressed;
+            DisplaySettings display = SettingsStore.Current.Display;
+            AdoptManualScale(display);
+            display.PixelPerfect = pressed;
             Commit();
         };
         _vsyncToggle.Toggled += pressed =>
@@ -263,6 +326,34 @@ public partial class DisplaySettingsSection : VBoxContainer
         // не должен возвращать старый режим или размер окна с диска.
         SettingsStore.SaveNow();
         AudioDirector.PlayUi(UiCue.ToggleOn);
+    }
+
+    /// <summary>
+    /// Переводит пресет («Вписать»/«Растянуть»/«Пиксели») в ручной режим, перенося текущие
+    /// действующие аспект и целочисленность в поля <c>aspect</c>/<c>pixelPerfect</c>.
+    /// </summary>
+    /// <remarks>
+    /// Так ручные кнопки честно показывают то, что видно на экране, и не «теряют» клик:
+    /// без переноса пресет всё равно перекрыл бы их значения.
+    /// </remarks>
+    private static void AdoptManualScale(DisplaySettings display)
+    {
+        if (display.ScaleMode == DisplayScaleMode.Custom)
+        {
+            return;
+        }
+
+        (int windowWidth, int windowHeight) = CurrentWindowSize();
+        display.Aspect = display.ResolveAspect(windowWidth, windowHeight);
+        display.PixelPerfect = display.ResolveIntegerScale();
+        display.SetScaleMode(DisplayScaleMode.Custom);
+    }
+
+    private static (int Width, int Height) CurrentWindowSize()
+    {
+        Vector2I size = DisplayManager.RootWindow?.Size
+            ?? new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight);
+        return (size.X, size.Y);
     }
 
     private void OnDisplayChanged(DisplaySettings _)
@@ -332,5 +423,29 @@ public partial class DisplaySettingsSection : VBoxContainer
         DisplayStretchAspect.KeepHeight => "ВЫСОТА",
         DisplayStretchAspect.Ignore => "РАСТЯНУТЬ",
         _ => "ВПИСАТЬ",
+    };
+
+    private static string ScaleModeLabel(DisplayScaleMode mode) => mode switch
+    {
+        DisplayScaleMode.Stretch => "РАСТЯНУТЬ",
+        DisplayScaleMode.Fit => "ВПИСАТЬ",
+        DisplayScaleMode.Custom => "ВРУЧНУЮ",
+        _ => "ПИКСЕЛЬ-ПЕРФЕКТ",
+    };
+
+    private static string AxisLabel(DisplayStretchAxis axis) => axis switch
+    {
+        DisplayStretchAxis.Width => "ОСЬ: ШИРИНА",
+        DisplayStretchAxis.Height => "ОСЬ: ВЫСОТА",
+        DisplayStretchAxis.Free => "БЕЗ ПРОПОРЦИЙ",
+        _ => "ОСЬ: АВТО",
+    };
+
+    private static string ScaleModeHint(DisplayScaleMode mode) => mode switch
+    {
+        DisplayScaleMode.Stretch => "кадр заполняет экран целиком, лишнее обрезается",
+        DisplayScaleMode.Fit => "кадр вписан целиком, полосы по краям",
+        DisplayScaleMode.Custom => "аспект и пиксели заданы вручную",
+        _ => "целый масштаб 640×480 и чёрные поля",
     };
 }

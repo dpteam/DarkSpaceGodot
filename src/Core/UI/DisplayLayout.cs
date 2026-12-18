@@ -176,6 +176,24 @@ public static class DisplayLayout
         bool integerScale = true)
         => Compute(DisplaySettings.BaseWidth, DisplaySettings.BaseHeight, windowWidth, windowHeight, aspect, integerScale);
 
+    /// <summary>
+    /// Вычисляет раскладку по настройкам экрана: учитывает режим подгонки
+    /// (<see cref="DisplayScaleMode"/>), ось растяжения и целочисленность.
+    /// </summary>
+    /// <param name="settings">Настройки экрана (не изменяются).</param>
+    /// <param name="windowWidth">Ширина окна/экрана, px.</param>
+    /// <param name="windowHeight">Высота окна/экрана, px.</param>
+    /// <exception cref="ArgumentNullException">Настройки не переданы.</exception>
+    public static DisplayLayoutResult ComputeForSettings(DisplaySettings settings, int windowWidth, int windowHeight)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return ComputeDefault(
+            windowWidth,
+            windowHeight,
+            settings.ResolveAspect(windowWidth, windowHeight),
+            settings.ResolveIntegerScale());
+    }
+
     /// <summary>Переводит точку окна в координаты логического viewport (учёт полос и масштаба).</summary>
     /// <param name="layout">Раскладка окна.</param>
     /// <param name="windowX">X в пикселях окна.</param>

@@ -35,6 +35,8 @@ public static class DisplaySettingsMigration
         "windowWidth",
         "windowHeight",
         "stretchMode",
+        "scaleMode",
+        "stretchAxis",
         "aspect",
         "pixelPerfect",
         "vsync",
@@ -177,6 +179,18 @@ public static class DisplaySettingsMigration
             && TryReadEnum(stretch, out DisplayStretchMode parsedStretch))
         {
             settings.StretchMode = parsedStretch;
+        }
+
+        if (TryGetProperty(section, "scaleMode", out JsonElement scaleMode)
+            && TryReadEnum(scaleMode, out DisplayScaleMode parsedScaleMode))
+        {
+            settings.ScaleMode = parsedScaleMode;
+        }
+
+        if (TryGetProperty(section, "stretchAxis", out JsonElement stretchAxis)
+            && TryReadEnum(stretchAxis, out DisplayStretchAxis parsedStretchAxis))
+        {
+            settings.StretchAxis = parsedStretchAxis;
         }
 
         if (TryGetProperty(section, "aspect", out JsonElement aspect)
