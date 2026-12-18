@@ -28,10 +28,16 @@ public sealed record SkyEventPlanConfig
     /// <summary>Максимальная длительность слота, секунды.</summary>
     public const double MaxSlotSeconds = 600.0;
 
+    /// <summary>
+    /// Максимальная длительность окна настроек, секунды: директор планирует «текущее окно + запас
+    /// вперёд», поэтому окно вдвое длиннее упёрлось бы в предел <see cref="SkyEventPlanner.MaxPlanWindowSeconds"/>.
+    /// </summary>
+    public const double MaxWindowSeconds = SkyEventPlanner.MaxPlanWindowSeconds / 2.0;
+
     /// <summary>Длительность слота, секунды.</summary>
     public double SlotSeconds { get; init; } = DefaultSlotSeconds;
 
-    /// <summary>Длительность окна планирования, секунды (кратна слоту).</summary>
+    /// <summary>Длительность окна планирования, секунды (кратна слоту, не длиннее <see cref="MaxWindowSeconds"/>).</summary>
     public double WindowSeconds { get; init; } = DefaultWindowSeconds;
 
     /// <summary>Вероятность появления события в слоте, базисные пункты 0..10000.</summary>
@@ -59,6 +65,16 @@ public sealed record SkyEventPlanConfig
                 nameof(WindowSeconds),
                 WindowSeconds,
                 "Окно планирования должно быть не меньше двух слотов.");
+        }
+
+        if (WindowSeconds > MaxWindowSeconds)
+        {
+            // Директор планирует окно в две длины (текущее + запас вперёд), поэтому слишком
+            // длинное окно настроек роняло бы SkyEventPlanner уже на первом шаге.
+            throw new ArgumentOutOfRangeException(
+                nameof(WindowSeconds),
+                WindowSeconds,
+                $"Окно планирования должно быть не длиннее {MaxWindowSeconds} с.");
         }
 
         double slots = WindowSeconds / SlotSeconds;

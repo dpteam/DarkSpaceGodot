@@ -116,6 +116,13 @@ public static class AttractorCardBuilder
             lines.Add(new MapUxCardLine("ещё", "+" + (node.Anomalies.Count - shown).ToString(CultureInfo.InvariantCulture), MapUxCardTone.Dim));
         }
 
+        if (node.Anomalies.Count == 0)
+        {
+            // Узел без аномалий (битые/будущие данные) не должен ронять карточку на node.Anomalies[0].
+            lines.Add(new MapUxCardLine("лут", "—", MapUxCardTone.Dim));
+            return new MapUxCardSection("АНОМАЛИИ", lines);
+        }
+
         lines.Add(new MapUxCardLine("лут", AttractorAnomalyCatalog.FormatRewardRange(AttractorAnomalyCatalog.Get(node.Anomalies[0]))
             + " · " + AttractorAnomalyCatalog.RarityTitle(AttractorAnomalyCatalog.Get(node.Anomalies[0]).Rarity), MapUxCardTone.Accent));
         return new MapUxCardSection("АНОМАЛИИ", lines);
@@ -187,6 +194,14 @@ public static class AttractorCardBuilder
 
     private static MapUxCardSection BuildRewardsSection(AttractorNode node)
     {
+        if (node.Anomalies.Count == 0)
+        {
+            return new MapUxCardSection("НАГРАДЫ", new[]
+            {
+                new MapUxCardLine("награда", "—", MapUxCardTone.Dim),
+            });
+        }
+
         AttractorAnomalyDefinition first = AttractorAnomalyCatalog.Get(node.Anomalies[0]);
         var lines = new List<MapUxCardLine>
         {

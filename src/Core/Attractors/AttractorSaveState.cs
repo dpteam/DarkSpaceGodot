@@ -303,6 +303,10 @@ public sealed class AttractorSaveState
             record.BestTimeSeconds = run.ElapsedSeconds;
         }
 
+        // Был ли у Аттрактора рекорд без смертей до этого захода. Счётчик «очищено Аттракторов»
+        // считает именно Аттракторы (по одному на запись), а не заходы: раньше он рос на каждом
+        // принятом заходе, включая заходы со смертями и повторные, и упирался в предел 256.
+        bool wasCleared = record.BestNoDeathSeconds > 0.0;
         bool newBestNoDeath = false;
         if (run.IsNoDeath && (record.BestNoDeathSeconds <= 0.0 || run.ElapsedSeconds < record.BestNoDeathSeconds))
         {
@@ -332,9 +336,9 @@ public sealed class AttractorSaveState
             DeepestDepth = Math.Min(DeepestDepth == 0 ? 0 : DeepestDepth, Math.Min(run.SignedIndex, run.DepthReached < 0 ? run.DepthReached : run.SignedIndex));
         }
 
-        if (record.BestNoDeathSeconds > 0.0)
+        if (record.BestNoDeathSeconds > 0.0 && !wasCleared)
         {
-            // Очистка засчитывается только за хардкорный заход без смертей.
+            // Очистка засчитывается только когда Аттрактор впервые закрыт без смертей.
             ClearedAttractors = Math.Clamp(ClearedAttractors + 1, 0, AttractorIndex.Count);
         }
 
