@@ -55,17 +55,17 @@ public partial class UniverseMapPanel
         DrawMap(font);
         DrawInfo(font);
         DrawFooter(font);
-        if (_searchMode)
+        if (SearchMode)
         {
             DrawSearchOverlay(font);
         }
 
-        if (_layerMode)
+        if (LayerMode)
         {
             DrawLayerPanel(font);
         }
 
-        if (_helpMode)
+        if (HelpMode)
         {
             DrawHelpPanel(font);
         }
@@ -89,7 +89,7 @@ public partial class UniverseMapPanel
         float titleWidth = Measure(font, TitleText, TitleFontSize);
 
         float nameX = HeaderLeft + titleWidth + HeaderNameGap;
-        if (_searchMode)
+        if (SearchMode)
         {
             float searchWidth = Mathf.Max(80f, HeaderRight - nameX);
             var searchRect = new Rect2(nameX, HeaderTitleBaseline - 16, searchWidth, 21);
@@ -913,8 +913,8 @@ public partial class UniverseMapPanel
 
         DrawMapButton(font, ZoomInButtonRect, "+");
         DrawMapButton(font, ZoomOutButtonRect, "−");
-        DrawMapButton(font, LayersButtonRect, "≡", _layerMode);
-        DrawMapButton(font, HelpButtonRect, "?", _helpMode);
+        DrawMapButton(font, LayersButtonRect, "≡", LayerMode);
+        DrawMapButton(font, HelpButtonRect, "?", HelpMode);
         DrawMapButton(font, CenterButtonRect, "◎");
         DrawMapButton(font, BackButtonRect, "<");
         DrawMapButton(font, VisitedButtonRect, "I");
@@ -976,8 +976,9 @@ public partial class UniverseMapPanel
 
     private void DrawMapButton(Font font, Rect2 rect, string label, bool active = false)
     {
-        Vector2 mouse = GetLocalMousePosition();
-        bool hover = rect.HasPoint(mouse);
+        // Наведение считается по позиции указателя, снятой в _Input: GetLocalMousePosition()
+        // возвращает мусор, когда мышь захвачена или окно без фокуса.
+        bool hover = rect.HasPoint(_pointer);
         DrawRect(rect, active ? LayerSelectedBackground : hover ? ButtonHoverBackground : ButtonBackground);
         DrawRect(rect, active ? SelectionColor : hover ? Accent : WithAlpha(Accent, 0.5f), false, active ? 1.5f : 1f);
         float width = Measure(font, label, 12);
@@ -1383,11 +1384,11 @@ public partial class UniverseMapPanel
             1f);
 
         bool gamepad = Controls.LastDevice != InputDeviceKind.KeyboardMouse;
-        MapUxHintContext context = _helpMode
+        MapUxHintContext context = HelpMode
             ? MapUxHintContext.Help
-            : _layerMode
+            : LayerMode
                 ? MapUxHintContext.Layers
-                : _searchMode ? MapUxHintContext.Search : MapUxHintContext.Map;
+                : SearchMode ? MapUxHintContext.Search : MapUxHintContext.Map;
         (string First, string Second) hints = MapUxHints.Footer(context, gamepad);
         string first = hints.First;
         string second = hints.Second;

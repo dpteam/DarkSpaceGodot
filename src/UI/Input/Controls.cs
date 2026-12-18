@@ -152,7 +152,12 @@ public partial class Controls : Node
     // ------------------------------------------------------------------ Стек контекстов и мышь
 
     /// <summary>Кладёт контекст на стек (повторный push той же вершины — no-op).</summary>
-    public static void Push(InputContext context) => Instance?.PushInternal(context);
+    /// <returns>
+    /// <see langword="true"/>, если слой действительно добавлен. Владелец модалки сохраняет результат,
+    /// чтобы снимать только свой контекст: парный Push/Pop при повторных открытиях не «съедает»
+    /// контекст нижней панели (иначе после серии Esc ввод остаётся заблокированным).
+    /// </returns>
+    public static bool Push(InputContext context) => Instance?.PushInternal(context) ?? false;
 
     /// <summary>Снимает контекст с вершины стека (несовпадение — предупреждение в лог и игнор).</summary>
     public static void Pop(InputContext context) => Instance?.PopInternal(context);
@@ -163,14 +168,15 @@ public partial class Controls : Node
     /// <summary>Сбрасывает стек в указанный контекст (смена сцены/портала).</summary>
     public static void Reset(InputContext context) => Instance?.ResetInternal(context);
 
-    private void PushInternal(InputContext context)
+    private bool PushInternal(InputContext context)
     {
         if (!_resolver.Push(context))
         {
-            return;
+            return false;
         }
 
         OnContextChanged();
+        return true;
     }
 
     private void PopInternal(InputContext context)

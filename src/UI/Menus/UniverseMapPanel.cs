@@ -32,11 +32,12 @@ namespace DarkSpace.UI.Menus;
 /// шрифтом <see cref="ThemeDB.FallbackFont"/> и не мутирует мир.
 /// </para>
 /// <para>
-/// Мышь: drag — панорама, колесо — зум, ЛКМ — выбор, двойной клик — фокус, ПКМ — назад,
-/// кнопки на карте. Клавиатура: WASD/стрелки, +/−, 1–6 — уровни, Tab — слои, Enter — маршрут,
-/// R — точка маршрута, F — фокус, Space — центр, B — закладка, / — поиск, X — прогноз технологии,
-/// Esc — назад. Геймпад: D-pad/стик — панорама, LT/RT — зум, LB/RB — уровни, A — маршрут,
-/// X — закладка, Y — слои, B — назад, R3 — фокус, L3 — центр, Back/View — справка. Тач: drag/тап.
+/// Мышь: drag — панорама, колесо — зум с якорем под курсором, ЛКМ — выбор, двойной клик — фокус,
+/// ПКМ — назад по истории, кнопки на карте. Клавиатура: WASD/стрелки, +/−, 1–6 — уровни, Tab — слои,
+/// Enter — маршрут, R — точка маршрута, F — фокус, Space — центр, B — закладка, / — поиск, X — прогноз
+/// технологии, Esc — закрыть верхний слой (поиск/слои/справка), затем карту. Геймпад: D-pad/стик —
+/// панорама, LT/RT — зум, LB/RB — уровни, A — маршрут, X — закладка, Y — слои, B — назад,
+/// R3 — фокус, L3 — центр, Back/View — справка. Тач: drag/тап.
 /// </para>
 /// </remarks>
 public partial class UniverseMapPanel : Control, IUiHandTarget
@@ -326,10 +327,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private string _routeKey = string.Empty;
     private MapUxRouteResult? _previewRoute;
     private string _previewKey = string.Empty;
+    private readonly MapUxOverlayStack _overlays = new();
     private bool _open;
-    private bool _searchMode;
-    private bool _layerMode;
-    private bool _helpMode;
+    private Vector2 _pointer = new(-1f, -1f);
     private int _layerCursor;
     private string _searchBuffer = string.Empty;
     private IReadOnlyList<MapUxSearchResult> _searchResults = Array.Empty<MapUxSearchResult>();
@@ -405,13 +405,22 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     public string? PreparedTargetId => _preparedTargetId;
 
     /// <summary>Режим выбора слоёв и фильтров открыт.</summary>
-    public bool LayerModeOpen => _layerMode;
+    public bool LayerModeOpen => LayerMode;
 
     /// <summary>Режим ввода строки поиска открыт.</summary>
-    public bool SearchModeOpen => _searchMode;
+    public bool SearchModeOpen => SearchMode;
 
     /// <summary>Экран справки и легенды открыт.</summary>
-    public bool HelpModeOpen => _helpMode;
+    public bool HelpModeOpen => HelpMode;
+
+    /// <summary>Верхний слой панели (карта, поиск, слои или справка).</summary>
+    public MapUxOverlay Overlay => _overlays.Current;
+
+    private bool SearchMode => _overlays.SearchOpen;
+
+    private bool LayerMode => _overlays.LayersOpen;
+
+    private bool HelpMode => _overlays.HelpOpen;
 
     /// <summary>Текущий текст поиска.</summary>
     public string SearchText => _searchBuffer;
@@ -602,9 +611,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _previewKey = string.Empty;
         _history.Reset();
         RecordHistoryNow();
-        _searchMode = false;
-        _layerMode = false;
-        _helpMode = false;
+        _overlays.Reset();
         _layerCursor = 0;
         _searchBuffer = string.Empty;
         _searchResults = Array.Empty<MapUxSearchResult>();
@@ -620,6 +627,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _viewRadius = _nav.VisibleRadiusLy;
         _viewPanX = 0.0;
         _viewPanY = 0.0;
+        _pointer = new Vector2(-1f, -1f);
         _lastTriggerZoomDirection = 0;
         _triggerZoomTimer = 0.0;
         _open = true;
@@ -685,9 +693,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
         SavePreferences();
         _open = false;
-        _searchMode = false;
-        _layerMode = false;
-        _helpMode = false;
+        _overlays.Reset();
         _dragging = false;
         _suppressed = false;
         Visible = false;
@@ -699,6 +705,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// Обрабатывает клавиатуру и геймпад панели (действия через <see cref="Controls"/>).
     /// </summary>
     /// <returns><see langword="true"/>, если хост должен закрыть панель (Esc на корне карты).</returns>
+    /// <remarks>
+    /// Порядок единый для всех устройств: сначала Esc/B закрывает только верхний слой (поиск, слои,
+    /// справка), затем саму карту. Один нажатый Esc никогда не закрывает два слоя и не оставляет
+    /// режим «включённым» после серии открытий, потому что состояние слоёв живёт в
+    /// <see cref="MapUxOverlayStack"/>, а не в трёх независимых флагах.
+    /// </remarks>
     public bool ProcessInput()
     {
         if (!_open || _nav is null || _suppressed)
@@ -706,42 +718,39 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return false;
         }
 
-        if (_searchMode)
+        // Верхний слой: Esc/B/P закрывают ровно один уровень.
+        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
         {
+            return CloseTopLayer();
+        }
+
+        if (SearchMode)
+        {
+            // Ввод строки поиска: текст, Enter, Backspace и ↑↓ — в _Input (там же курсор ввода).
             return false;
         }
 
-        if (_helpMode)
+        if (HelpMode)
         {
-            if (Controls.PressedOnce(InputAction.UiBack)
-                || Controls.PressedOnce(InputAction.UiPause)
-                || Controls.PressedOnce(InputAction.UiConfirm)
+            if (Controls.PressedOnce(InputAction.UiConfirm)
                 || Controls.PressedOnce(InputAction.GuideToggle)
                 || Controls.PressedOnce(InputAction.PaletteOpen))
             {
-                CloseHelp();
+                CloseTopMode();
             }
 
             return false;
         }
 
-        if (_layerMode)
+        if (LayerMode)
         {
             ProcessLayerInput();
             return false;
         }
 
         bool keyboard = Controls.LastDevice == InputDeviceKind.KeyboardMouse;
-        if (Controls.PressedOnce(InputAction.UiBack) || Controls.PressedOnce(InputAction.UiPause))
-        {
-            if (BackOrClose())
-            {
-                return true;
-            }
 
-            return false;
-        }
-
+        // Tab — слои на клавиатуре и переход по уровням на геймпаде (RB/LB).
         if (keyboard && Controls.PressedOnce(InputAction.UiTabNext))
         {
             OpenLayerMode();
@@ -834,13 +843,62 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         if (Controls.PressedOnce(InputAction.UiConfirm))
         {
             TryFlySelected(false);
+            return false;
         }
-        else if (keyboard && Controls.PressedOnce(InputAction.MapSetTarget))
+
+        if (keyboard && Controls.PressedOnce(InputAction.MapSetTarget))
         {
             PrepareRoute();
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Шаг «назад» по слоям: закрывает верхний слой, а с карты — просит закрыть панель.
+    /// </summary>
+    /// <returns><see langword="true"/>, если панель нужно закрыть.</returns>
+    private bool CloseTopLayer()
+    {
+        MapUxBackResult result = _overlays.Back();
+        if (result.ClosePanel)
+        {
+            return true;
+        }
+
+        ShowStatus(
+            result.Closed switch
+            {
+                MapUxOverlay.Search => "ПОИСК ОТМЕНЁН",
+                MapUxOverlay.Layers => "СЛОИ: закрыто",
+                MapUxOverlay.Help => "СПРАВКА ЗАКРЫТА",
+                _ => "КАРТА МИРОЗДАНИЯ",
+            },
+            TextDim);
+        if (result.Closed == MapUxOverlay.Search)
+        {
+            // Незавершённый ввод больше не «висит» на карте: следующая буква не продолжила бы поиск.
+            _searchBuffer = string.Empty;
+            _searchResults = Array.Empty<MapUxSearchResult>();
+            _attractorResults = Array.Empty<AttractorSearchResult>();
+            _searchIndex = 0;
+        }
+
+        QueueRedraw();
+        return false;
+    }
+
+    /// <summary>Закрывает верхний режим (поиск/слои/справка), оставляя карту открытой.</summary>
+    /// <returns><see langword="true"/>, если режим был закрыт.</returns>
+    private bool CloseTopMode()
+    {
+        if (!_overlays.Close())
+        {
+            return false;
+        }
+
+        QueueRedraw();
+        return true;
     }
 
     /// <summary>Закрывает панель по запросу (Esc, кнопка «назад») и уведомляет хост.</summary>
@@ -898,6 +956,11 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Ввод панели читается в <c>_Input</c>, а не в <c>_GuiInput</c>: панель — полноэкранный модальный
+    /// слой, и так клики не теряются из-за <c>MouseFilter</c>, наложенных Control-ов (кнопок демо-сцены,
+    /// HUD-оверлеев) и порядка сортировки GUI. Позиция мыши берётся в локальных координатах панели.
+    /// </remarks>
     public override void _Input(InputEvent @event)
     {
         if (!_open || _nav is null || _suppressed)
@@ -905,40 +968,60 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
+        switch (@event)
+        {
+            case InputEventMouseButton button:
+                _pointer = ToLocal(button.Position);
+                HandleMouseButton(button);
+                GetViewport().SetInputAsHandled();
+                return;
+            case InputEventMouseMotion motion:
+                _pointer = ToLocal(motion.Position);
+                HandlePointerMotion(_pointer, motion.Relative);
+                GetViewport().SetInputAsHandled();
+                return;
+            case InputEventScreenTouch touch:
+                _pointer = ToLocal(touch.Position);
+                HandleTouch(_pointer, touch.Pressed);
+                GetViewport().SetInputAsHandled();
+                return;
+            case InputEventScreenDrag drag:
+                _pointer = ToLocal(drag.Position);
+                HandlePointerMotion(_pointer, drag.Relative);
+                GetViewport().SetInputAsHandled();
+                return;
+        }
+
         if (@event is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
         }
 
-        if (_searchMode)
+        if (SearchMode)
         {
             HandleSearchKey(key);
             GetViewport().SetInputAsHandled();
             return;
         }
 
-        if (_helpMode)
+        if (HelpMode)
         {
-            if (key.PhysicalKeycode is Key.Escape or Key.Enter or Key.KpEnter or Key.Backspace or Key.H or Key.F1
-                || key.PhysicalKeycode == Key.Slash)
+            // Enter/Esc/H/F1 — действия Controls (их обрабатывает ProcessInput), здесь только
+            // клавиши без действия: «/» и «?» переключают справку.
+            if (key.PhysicalKeycode == Key.Slash)
             {
-                CloseHelp();
-                Controls.RequireRelease(InputAction.UiBack);
-                Controls.RequireRelease(InputAction.UiPause);
-                Controls.RequireRelease(InputAction.UiConfirm);
-                Controls.RequireRelease(InputAction.GuideToggle);
+                CloseTopMode();
             }
 
             GetViewport().SetInputAsHandled();
             return;
         }
 
-        if (_layerMode)
+        if (LayerMode)
         {
             if (key.PhysicalKeycode == Key.Backspace)
             {
-                _layerMode = false;
-                QueueRedraw();
+                CloseTopMode();
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -1078,34 +1161,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
-    /// <inheritdoc />
-    public override void _GuiInput(InputEvent @event)
-    {
-        if (!_open || _nav is null || _suppressed)
-        {
-            return;
-        }
-
-        switch (@event)
-        {
-            case InputEventMouseButton button:
-                HandleMouseButton(button);
-                break;
-            case InputEventMouseMotion motion:
-                HandlePointerMotion(motion.Position, motion.Relative);
-                break;
-            case InputEventScreenTouch touch:
-                HandleTouch(touch.Position, touch.Pressed);
-                break;
-            case InputEventScreenDrag drag:
-                HandlePointerMotion(drag.Position, drag.Relative);
-                break;
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Ввод: мышь, тач, режимы
     // ---------------------------------------------------------------------
+
+    /// <summary>Переводит позицию события в локальные координаты панели (логический кадр 640×480).</summary>
+    private Vector2 ToLocal(Vector2 viewportPosition)
+        => GetGlobalTransformWithCanvas().AffineInverse() * viewportPosition;
 
     private void HandleMouseButton(InputEventMouseButton button)
     {
@@ -1114,81 +1176,72 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_helpMode)
+        if (HelpMode)
         {
             if (button.Pressed)
             {
-                CloseHelp();
+                CloseTopMode();
             }
 
-            AcceptEvent();
             return;
         }
 
         switch (button.ButtonIndex)
         {
             case MouseButton.WheelUp:
-                if (!_searchMode && !_layerMode)
+                if (!SearchMode && !LayerMode)
                 {
-                    ZoomBy(1);
+                    ZoomBy(1, _pointer);
                 }
 
-                AcceptEvent();
                 return;
             case MouseButton.WheelDown:
-                if (!_searchMode && !_layerMode)
+                if (!SearchMode && !LayerMode)
                 {
-                    ZoomBy(-1);
+                    ZoomBy(-1, _pointer);
                 }
 
-                AcceptEvent();
                 return;
             case MouseButton.Right:
                 if (button.Pressed)
                 {
-                    if (_layerMode)
+                    if (SearchMode)
                     {
-                        _layerMode = false;
-                        QueueRedraw();
+                        return;
                     }
-                    else if (!_searchMode)
+
+                    if (!CloseTopMode())
                     {
                         BackOneLevel();
                     }
-
-                    AcceptEvent();
                 }
 
                 return;
             case MouseButton.Left:
-                if (_layerMode)
+                if (LayerMode)
                 {
                     if (button.Pressed)
                     {
-                        HandleLayerClick(button.Position);
+                        HandleLayerClick(_pointer);
                     }
 
-                    AcceptEvent();
                     return;
                 }
 
-                if (_searchMode)
+                if (SearchMode)
                 {
-                    AcceptEvent();
                     return;
                 }
 
-                if (button.Pressed && button.DoubleClick && MapRect.HasPoint(button.Position))
+                if (button.Pressed && button.DoubleClick && MapRect.HasPoint(_pointer))
                 {
                     _dragging = false;
-                    SelectAt(button.Position);
+                    SelectAt(_pointer);
                     TryFlySelected(false);
-                    AcceptEvent();
                     return;
                 }
 
-                HandleTouch(button.Position, button.Pressed);
-                AcceptEvent();
+                HandleTouch(_pointer, button.Pressed);
                 return;
         }
     }
@@ -1197,8 +1250,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     {
         if (!LayerPanelRect.HasPoint(position))
         {
-            _layerMode = false;
-            QueueRedraw();
+            CloseTopMode();
             return;
         }
 
@@ -1211,24 +1263,25 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
+    /// <summary>Клик/тап по панели: кнопки карты, начало drag и выбор узла на отпускании.</summary>
     private void HandleTouch(Vector2 position, bool pressed)
     {
-        if (_nav is null || _searchMode)
+        if (_nav is null || SearchMode)
         {
             return;
         }
 
-        if (_helpMode)
+        if (HelpMode)
         {
             if (pressed)
             {
-                CloseHelp();
+                CloseTopMode();
             }
 
             return;
         }
 
-        if (_layerMode)
+        if (LayerMode)
         {
             if (pressed)
             {
@@ -1266,12 +1319,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
             if (LayersButtonRect.HasPoint(position))
             {
-                if (_layerMode)
-                {
-                    _layerMode = false;
-                    QueueRedraw();
-                }
-                else
+                if (!CloseTopMode())
                 {
                     OpenLayerMode();
                 }
@@ -1307,8 +1355,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
                 return;
             }
 
-            if (!MapRect.HasPoint(position))
+            if (!MapRect.HasPoint(position) || IsMapChromeAt(position))
             {
+                // Плашки/легенда/мини-обзор — не «пустая карта»: drag с них не начинается.
                 return;
             }
 
@@ -1329,6 +1378,14 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
+    /// <summary>Попадает ли точка в плашки интерфейса поверх карты (не в саму карту).</summary>
+    private static bool IsMapChromeAt(Vector2 position)
+    {
+        bool topRow = position.Y >= SelectedChipTop - 2f && position.Y <= SelectedChipTop + ChipHeight + 2f;
+        bool bottomRow = position.Y >= BottomChipTop - 2f && position.Y <= BottomChipTop + ChipHeight + 2f;
+        return topRow || bottomRow || MiniMapRect.HasPoint(position);
+    }
+
     private void HandlePointerMotion(Vector2 position, Vector2 relative)
     {
         if (_nav is null)
@@ -1346,7 +1403,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (!MapRect.HasPoint(position) || _layerMode || _helpMode || _searchMode)
+        if (!MapRect.HasPoint(position) || LayerMode || HelpMode || SearchMode)
         {
             if (_hoverNodeId is not null)
             {
@@ -1373,7 +1430,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_layerMode || _helpMode)
+        if (LayerMode || HelpMode)
         {
             return;
         }
@@ -1388,7 +1445,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         UniverseMapFrame frame = CreateDisplayFrame();
-        if (_nav.SelectAt(position.X, position.Y, frame))
+        if (_nav.SelectAt(position.X, position.Y, frame, UniverseMapHitTest.ClickSlackPixels))
         {
             _selectedAttractorOrdinal = 0;
             RecordHistoryNow();
@@ -1450,16 +1507,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return;
         }
 
-        if (_helpMode)
+        if (CloseTopMode())
         {
-            CloseHelp();
-            return;
-        }
-
-        if (_layerMode)
-        {
-            _layerMode = false;
-            QueueRedraw();
             return;
         }
 
@@ -1481,7 +1530,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         QueueRedraw();
     }
 
-    /// <summary>Возвращает <see langword="true"/>, если история/режим обработаны; иначе нужно закрыть панель.</summary>
+    /// <summary>Возвращает <see langword="true"/>, если историю/режим закрывать не нужно; иначе — закрыть панель.</summary>
     private bool BackOrClose()
     {
         if (_nav is null)
@@ -1489,16 +1538,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             return true;
         }
 
-        if (_helpMode)
+        if (CloseTopMode())
         {
-            CloseHelp();
-            return false;
-        }
-
-        if (_layerMode)
-        {
-            _layerMode = false;
-            QueueRedraw();
             return false;
         }
 
@@ -1565,7 +1606,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
-    private void ZoomBy(int steps)
+    private void ZoomBy(int steps, Vector2? anchor = null)
     {
         if (_nav is null)
         {
@@ -1573,7 +1614,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         UniverseMapLevel before = _nav.Level;
-        if (!_nav.Zoom(steps))
+        bool anchored = anchor is { } point && MapRect.HasPoint(point);
+        Vector2 pivot = anchored ? anchor!.Value : MapCenter;
+        bool zoomed = anchored
+            ? _nav.ZoomAt(steps, pivot.X, pivot.Y, MapCenter.X, MapCenter.Y)
+            : _nav.Zoom(steps);
+        if (!zoomed)
         {
             ShowStatus(
                 steps > 0 ? "МАКСИМАЛЬНОЕ ПРИБЛИЖЕНИЕ" : "МАКСИМАЛЬНОЕ ОТДАЛЕНИЕ",
@@ -1689,9 +1735,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void BeginSearch()
     {
-        _searchMode = true;
-        _layerMode = false;
-        _helpMode = false;
+        _overlays.Open(MapUxOverlay.Search);
         _searchBuffer = string.Empty;
         _searchResults = Array.Empty<MapUxSearchResult>();
         _attractorResults = Array.Empty<AttractorSearchResult>();
@@ -1710,11 +1754,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         switch (key.PhysicalKeycode)
         {
             case Key.Escape:
-                _searchMode = false;
-                Controls.RequireRelease(InputAction.UiBack);
-                Controls.RequireRelease(InputAction.UiPause);
-                ShowStatus("ПОИСК ОТМЕНЁН", TextDim);
-                QueueRedraw();
+                // Esc закрывает только поиск: общий путь ProcessInput/CloseTopLayer, чтобы
+                // один Esc не закрывал заодно карту. Событие здесь не потребляем: решение
+                // принимает слой (иначе RequireRelease съел бы само нажатие).
                 return;
             case Key.Backspace:
                 if (_searchBuffer.Length > 0)
@@ -1850,12 +1892,12 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         int total = _searchResults.Count + _attractorResults.Count;
         if (total == 0)
         {
-            _searchMode = false;
+            CloseTopMode();
             ShowStatus("ПОИСК: ничего не найдено", TextDim);
             return;
         }
 
-        _searchMode = false;
+        CloseTopMode();
         int pickedIndex = Math.Clamp(_searchIndex, 0, total - 1);
         if (pickedIndex >= _searchResults.Count)
         {
@@ -1893,9 +1935,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void OpenLayerMode()
     {
-        _layerMode = true;
-        _searchMode = false;
-        _helpMode = false;
+        _overlays.Open(MapUxOverlay.Layers);
         _layerCursor = 0;
         QueueRedraw();
     }
@@ -1914,8 +1954,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             || (!keyboard && Controls.PressedOnce(InputAction.GuideToggle))
             || Controls.PressedOnce(InputAction.PaletteOpen))
         {
-            _layerMode = false;
-            QueueRedraw();
+            // Ранний выход ProcessInput уже отдал Esc общему CloseTopLayer, поэтому здесь
+            // остаются только Tab/Esc-дубли на один кадр — слой закрывается один раз.
+            CloseTopMode();
             return;
         }
 
@@ -1994,23 +2035,24 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void ToggleHelp()
     {
-        if (_helpMode)
+        if (HelpMode)
         {
             CloseHelp();
             return;
         }
 
-        _helpMode = true;
-        _searchMode = false;
-        _layerMode = false;
+        _overlays.Open(MapUxOverlay.Help);
         QueueRedraw();
     }
 
     private void CloseHelp()
     {
-        _helpMode = false;
+        if (!CloseTopMode())
+        {
+            return;
+        }
+
         ShowStatus("СПРАВКА ЗАКРЫТА", TextDim);
-        QueueRedraw();
     }
 
     private void PrepareRoute()
@@ -2590,7 +2632,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void ProcessAnalogControls(double delta)
     {
-        if (_nav is null || _searchMode || _layerMode || _helpMode)
+        if (_nav is null || SearchMode || LayerMode || HelpMode)
         {
             return;
         }
@@ -2704,13 +2746,13 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             || VisitedButtonRect.HasPoint(localPosition)
             || (HasFlightTarget() && FlyButtonRect().HasPoint(localPosition))
             || (_creativeMode && HasFlightTarget() && CreativeButtonRect.HasPoint(localPosition))
-            || _helpMode)
+            || HelpMode)
         {
             return true;
         }
 
         // Режим слоёв/поиска и пустое место карты не выбирают узел: там остаётся стрелка.
-        if (_layerMode || _searchMode || !MapRect.HasPoint(localPosition))
+        if (LayerMode || SearchMode || !MapRect.HasPoint(localPosition))
         {
             return false;
         }

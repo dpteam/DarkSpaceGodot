@@ -17,7 +17,7 @@ public sealed class MapUxCamera
     public const double ZoomStepFactor = UniverseMapNavigator.ZoomStepFactor;
 
     /// <summary>Максимальная панорама по модулю, логические пиксели (половина области карты 372 px).</summary>
-    public const double DefaultMaxPanPixels = 186.0;
+    public const double DefaultMaxPanPixels = UniverseMapNavigator.DefaultMaxPanPixels;
 
     /// <summary>Ограничение наклона камеры, градусы.</summary>
     public const double PitchLimitDegrees = UniverseMapNavigator.PitchLimitDegrees;
@@ -98,6 +98,7 @@ public sealed class MapUxCamera
     /// <summary>Задаёт видимый радиус с прижиманием к допустимому диапазону.</summary>
     /// <param name="visibleRadiusLy">Новый радиус, св. лет.</param>
     /// <returns><see langword="true"/>, если радиус изменился.</returns>
+    /// <remarks>Панорама масштабируется вместе с радиусом: объект под центром карты остаётся на месте.</remarks>
     public bool SetVisibleRadius(double visibleRadiusLy)
     {
         double radius = UniverseMapLod.SanitizeRadius(visibleRadiusLy);
@@ -106,7 +107,10 @@ public sealed class MapUxCamera
             return false;
         }
 
+        double scale = VisibleRadiusLy / radius;
         VisibleRadiusLy = radius;
+        PanXPixels = ClampPan(PanXPixels * scale, MaxPanPixels);
+        PanYPixels = ClampPan(PanYPixels * scale, MaxPanPixels);
         return true;
     }
 

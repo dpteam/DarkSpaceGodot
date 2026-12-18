@@ -150,8 +150,14 @@ public static class UniverseMapMarkers
 /// <summary>Детерминированный выбор узла под указателем на карте мироздания.</summary>
 public static class UniverseMapHitTest
 {
-    /// <summary>Запас попадания вокруг маркера, пиксели.</summary>
+    /// <summary>Запас попадания вокруг маркера, пиксели (наведение).</summary>
     public const double HitSlackPixels = 3.0;
+
+    /// <summary>
+    /// Запас «мягкого» попадания при клике, пиксели: маркеры на отдалении всего 2–3 px, и без
+    /// этого запаса ЛКМ выглядела «непрожатой» (узел рядом, но не под пикселем).
+    /// </summary>
+    public const double ClickSlackPixels = 9.0;
 
     /// <summary>
     /// Выбирает индекс ближайшего маркера под указателем. Ничья разрешается по глубине (ближе к
@@ -161,9 +167,10 @@ public static class UniverseMapHitTest
     /// <param name="points">Экранные точки видимых узлов.</param>
     /// <param name="x">Координата указателя X, пиксели.</param>
     /// <param name="y">Координата указателя Y, пиксели.</param>
+    /// <param name="slackPixels">Запас попадания вокруг маркера, пиксели (по умолчанию <see cref="HitSlackPixels"/>).</param>
     /// <returns>Индекс в <paramref name="points"/> или −1, если попадания нет.</returns>
     /// <exception cref="ArgumentNullException">Если <paramref name="points"/> равен <see langword="null"/>.</exception>
-    public static int Pick(IReadOnlyList<UniverseMapScreenPoint> points, double x, double y)
+    public static int Pick(IReadOnlyList<UniverseMapScreenPoint> points, double x, double y, double slackPixels = HitSlackPixels)
     {
         ArgumentNullException.ThrowIfNull(points);
         if (double.IsNaN(x) || double.IsNaN(y))
@@ -171,6 +178,7 @@ public static class UniverseMapHitTest
             return -1;
         }
 
+        double slack = double.IsNaN(slackPixels) || slackPixels < 0.0 ? HitSlackPixels : slackPixels;
         int best = -1;
         double bestGap = double.MaxValue;
         double bestDepth = double.MaxValue;
@@ -181,7 +189,7 @@ public static class UniverseMapHitTest
             double dx = point.X - x;
             double dy = point.Y - y;
             double gap = Math.Sqrt((dx * dx) + (dy * dy)) - point.RadiusPixels;
-            if (gap > HitSlackPixels)
+            if (gap > slack)
             {
                 continue;
             }
