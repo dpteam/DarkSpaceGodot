@@ -96,6 +96,22 @@ public static partial class GameContext
         HubCredits = WorldSimulation.StartingCredits;
     }
 
+    /// <summary>
+    /// Начисляет кредиты в предрейсовый кошелёк хаба (награда за научные исследования, найденные
+    /// данные и продажу материалов до старта рейса). Неотрицательные конечные суммы прибавляются
+    /// к <see cref="HubCredits"/>; остальные игнорируются, чтобы награда не ломала баланс.
+    /// </summary>
+    /// <param name="amount">Сумма кредитов; ноль/отрицательное/NaN/бесконечность игнорируются.</param>
+    public static void AddHubCredits(double amount)
+    {
+        if (!double.IsFinite(amount) || amount <= 0.0)
+        {
+            return;
+        }
+
+        HubCredits += amount;
+    }
+
     /// <summary>Возвращает предрейсовое состояние хаба для старта полёта, не сбрасывая его.</summary>
     public static PreRunHubState PeekHubStateForFlight() => new(HubCredits, _hubBar.Capture());
 
