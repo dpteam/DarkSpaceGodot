@@ -38,6 +38,13 @@ public enum HubInteractableKind
     /// (<c>save_bunk</c>). Подпись зависит от крестика пилота (см. <c>SaveSitePolicy</c>).
     /// </summary>
     SavePoint,
+
+    /// <summary>
+    /// Процедурный терминал мега-плана: справочник отсеков в зале (<c>mega_directory</c>) и
+    /// терминалы отсеков (<c>mega_room:&lt;code&gt;</c>). Событие <c>MegaTerminalActivated</c>,
+    /// модальных панелей не открывает.
+    /// </summary>
+    MegaTerminal,
 }
 
 /// <summary>

@@ -725,6 +725,12 @@ public sealed class StationHubController
     public int ResolveMegaPlayerRoom()
     {
         string hubRoomId = _hub.CurrentRoomId;
+        int annexRoomId = _hub.ResolveMegaRoomIdForZone(hubRoomId);
+        if (annexRoomId >= 0 && annexRoomId < _megaPlan.Rooms.Count)
+        {
+            return annexRoomId;
+        }
+
         for (int i = 0; i < _megaPlan.Rooms.Count; i++)
         {
             StationRoom room = _megaPlan.Rooms[i];
