@@ -32,6 +32,12 @@ public sealed class PilotAvatar3D
     private const float EyeBlinkPhaseOffset = 0.35f;
     private const float EyeBlinkDuration = 0.15f;
 
+    /// <summary>
+    /// Высота узла лица над центром тела как доля полувысоты тела. Общая константа с
+    /// <see cref="PilotFacialHairGeometry"/>: от неё зависит и глубина посадки усов/бороды.
+    /// </summary>
+    private const float FaceCenterHeightFactor = 0.20f;
+
     private readonly bool _lowSpec;
     private readonly Node3D _root;
     private readonly List<(Node3D Node, Vector3 BaseScale)> _eyeGroups = new();
@@ -459,7 +465,7 @@ public sealed class PilotAvatar3D
     private void BuildFace(PilotAppearance a)
     {
         Node3D bodyParent = _breath!;
-        float faceY = BodyCenterY + (_bh * 0.20f);
+        float faceY = BodyCenterY + (_bh * FaceCenterHeightFactor);
         var faceRoot = new Node3D { Name = "Face", Position = new Vector3(0f, faceY, 0f), Scale = Vector3.One * _hs };
         bodyParent.AddChild(faceRoot);
 
@@ -521,7 +527,7 @@ public sealed class PilotAvatar3D
             CreateEye(faceRoot, side * eyeDx, eyeZ, eyeR * eyeScale, darkVisor);
         }
 
-        BuildMustache(faceRoot, a, eyeR, darkVisor);
+        BuildMustache(faceRoot, a, darkVisor);
         BuildGlasses(bodyParent, faceRoot, a, eyeDx, eyeR, eyeZ, faceY);
         BuildSecretVisor(faceRoot, eyeDx, eyeR, eyeZ);
     }
@@ -561,63 +567,40 @@ public sealed class PilotAvatar3D
         }
     }
 
-    private void BuildMustache(Node3D faceRoot, PilotAppearance a, float eyeR, bool darkVisor)
+    /// <summary>
+    /// Рисует усы и бороду по общему плану <see cref="PilotFacialHairGeometry"/>: глубина каждой части
+    /// считается от фактической поверхности головы в её точке, поэтому волосы видны и на скафандре с
+    /// визором, и на комбинезоне/броне без «лица» (пресеты «Торговец» и «Техник»), где раньше
+    /// утопали в голове колобка.
+    /// </summary>
+    private void BuildMustache(Node3D faceRoot, PilotAppearance a, bool darkVisor)
     {
-        string id = a.MustacheId;
-        if (id == PilotCosmeticCatalog.MustacheNone || string.IsNullOrEmpty(id))
+        PilotHeadMetrics head = new(
+            _bw,
+            _bh,
+            _bd,
+            _bh * FaceCenterHeightFactor,
+            a.Outfit is PilotOutfitKind.Suit or PilotOutfitKind.Robe,
+            darkVisor);
+        IReadOnlyList<PilotFacialHairPiece> pieces = PilotFacialHairGeometry.Build(a.MustacheId, head);
+        for (int i = 0; i < pieces.Count; i++)
         {
-            return;
-        }
-
-        float y = -eyeR * 1.55f;
-        float zFace = darkVisor ? _bd * 1.12f : _bd * 0.99f;
-        switch (id)
-        {
-            case "mustache_thin":
-                foreach (float side in new[] { -1.0f, 1.0f })
-                {
-                    AddEllipsoid(
-                        faceRoot,
-                        "Mustache",
-                        new Vector3(side * eyeR * 0.55f, y, zFace),
-                        new Vector3(eyeR * 0.72f, eyeR * 0.16f, eyeR * 0.24f),
-                        _mat.Beard);
-                }
-
-                break;
-            case "mustache_handlebar":
-                AddHandlebarMustache(faceRoot, y, zFace, eyeR, _mat.Beard);
-                break;
-            case "mustache_beard":
-                AddEllipsoid(
-                    faceRoot,
-                    "Beard",
-                    new Vector3(0f, -eyeR * 2.55f, _bd * 0.84f),
-                    new Vector3(_bw * 0.42f, eyeR * 1.28f, _bd * 0.24f),
-                    _mat.Beard);
-                AddHandlebarMustache(faceRoot, y, zFace, eyeR, _mat.BeardLight);
-                break;
+            PilotFacialHairPiece piece = pieces[i];
+            AddEllipsoid(
+                faceRoot,
+                FacialHairNodeName(piece.Part),
+                new Vector3(piece.X, piece.Y, piece.Z),
+                new Vector3(piece.RadiusX, piece.RadiusY, piece.RadiusZ),
+                piece.Tone == PilotFacialHairTone.Light ? _mat.BeardLight : _mat.Beard);
         }
     }
 
-    private void AddHandlebarMustache(Node3D parent, float y, float z, float eyeR, StandardMaterial3D mat)
+    private static string FacialHairNodeName(PilotFacialHairPart part) => part switch
     {
-        foreach (float side in new[] { -1.0f, 1.0f })
-        {
-            AddEllipsoid(
-                parent,
-                "Mustache",
-                new Vector3(side * eyeR * 0.65f, y, z),
-                new Vector3(eyeR * 0.90f, eyeR * 0.30f, eyeR * 0.30f),
-                mat);
-            AddEllipsoid(
-                parent,
-                "MustacheCurl",
-                new Vector3(side * eyeR * 1.55f, y + (eyeR * 0.16f), z),
-                new Vector3(eyeR * 0.30f, eyeR * 0.30f, eyeR * 0.30f),
-                mat);
-        }
-    }
+        PilotFacialHairPart.Beard => "Beard",
+        PilotFacialHairPart.Curl => "MustacheCurl",
+        _ => "Mustache",
+    };
 
     private void BuildGlasses(
         Node3D bodyParent,
