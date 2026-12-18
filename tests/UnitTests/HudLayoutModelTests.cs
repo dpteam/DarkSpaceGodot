@@ -304,8 +304,27 @@ public sealed class HudLayoutModelTests
     {
         Assert.Equal(HudLayoutZones.LeftOnboarding, HudLayoutZones.LeftOnboarding);
         Assert.Equal(15, HudLayoutZones.AllFlight.Count);
-        Assert.Equal(14, HudLayoutZones.AllSurface.Count);
-        Assert.Equal(9, HudLayoutZones.AllStation.Count);
+Assert.Equal(14, HudLayoutZones.AllSurface.Count);
+        Assert.Equal(10, HudLayoutZones.AllStation.Count);
+    }
+
+    [Fact]
+    public void StationChatZone_StaysInLowerRightWithoutOverlappingHud()
+    {
+        HudRect chat = HudLayoutZones.StationChat;
+        Assert.True(chat.Right <= HudLayoutZones.DesignWidth);
+        Assert.True(chat.Bottom <= HudLayoutZones.DesignHeight);
+        Assert.True(HudLayoutZones.StationLife.Right <= chat.X);
+        Assert.True(chat.Bottom <= HudLayoutZones.StationHold.Y);
+        Assert.True(HudLayoutZones.StationInfo.Bottom <= chat.Y);
+        Assert.True(HudLayoutZones.StationBanner.Bottom <= chat.Y);
+        foreach (HudRect zone in HudLayoutZones.AllStation)
+        {
+            if (!zone.Equals(chat))
+            {
+                Assert.False(zone.Intersects(chat), $"Чат пересекает зону HUD станции: {zone}");
+            }
+        }
     }
 
     private static HudLayoutContext FlightContext(
