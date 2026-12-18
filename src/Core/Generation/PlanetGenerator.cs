@@ -13,11 +13,18 @@ namespace DarkSpace.Core.Generation;
 /// элементы чёрного юмора (см. <see cref="DescriptionGenerator"/>). В стартовом районе
 /// (<see cref="StarterNeighborhood"/>) смертельные биомы смягчаются детерминированно:
 /// так рядом с хабом есть пригодные для высадки миры, а не только лава и радиация.
+/// Средняя температура поверхности ограничена снизу абсолютным нулём (<see cref="AbsoluteZeroCelsius"/>).
 /// </remarks>
 public static class PlanetGenerator
 {
     /// <summary>Шанс смягчить смертельный биом в стартовом районе (70 %), базисные пункты.</summary>
     public const int StarterBandSoftenChanceBasisPoints = 7000;
+
+    /// <summary>
+    /// Физический минимум температуры поверхности, °C (абсолютный нуль): средний гауссов шум
+    /// температуры не может опускать мир ниже нуля Кельвина.
+    /// </summary>
+    public const double AbsoluteZeroCelsius = -273.15;
 
     private const string StarterBandSeedTag = "starter-band";
 
@@ -89,6 +96,13 @@ public static class PlanetGenerator
             : random.Pick(Atmospheres);
 
         double temperature = Math.Round(BaseTemperature(type) + random.NextGaussian(0.0, 40.0), 1);
+        // Гауссов разброс у холодных типов (лёд, газовые гиганты) исторически уходил ниже
+        // абсолютного нуля (−295 °C на льду): температура поверхности физически не может быть
+        // меньше 0 К, поэтому прижимаем её к абсолютному нулю.
+        if (temperature < AbsoluteZeroCelsius)
+        {
+            temperature = AbsoluteZeroCelsius;
+        }
         bool hasLife = type is PlanetType.Oceanic or PlanetType.Jungle or PlanetType.Rocky
             && random.NextBool(0.35);
         bool aggressiveFauna = hasLife && random.NextBool(0.5);
