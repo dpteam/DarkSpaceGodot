@@ -65,6 +65,7 @@ public partial class StationHubView
     private static readonly Vector3 EngineerInteractPoint = new(13.5f, 0.0f, 9.55f);
     private static readonly Vector3 BoardingInteractPoint = new(14.0f, 0.0f, -0.5f);
     private static readonly Vector3 ArcadeInteractPoint = new(8.95f, 0.0f, 12.65f);
+    private static readonly Vector3 CurrencyInteractPoint = new(4.20f, 0.0f, 12.30f);
     private static readonly Vector3 JukeboxInteractPoint = new(9.15f, 0.0f, 11.65f);
     private static readonly Vector3 ShipyardInteractPoint = new(12.86f, 0.0f, 10.35f);
 
@@ -1665,6 +1666,14 @@ public partial class StationHubView
             NpcId = "engineer",
             DisplayName = "Инженер-снабженец",
             Position = EngineerInteractPoint,
+            Radius = DefaultInteractRange,
+        });
+        RegisterInteractable(new HubInteractable
+        {
+            Id = "currency_terminal",
+            Kind = HubInteractableKind.CurrencyTerminal,
+            Label = "Обменный терминал: валюты и Архикоин",
+            Position = CurrencyInteractPoint,
             Radius = DefaultInteractRange,
         });
         RegisterInteractable(new HubInteractable
