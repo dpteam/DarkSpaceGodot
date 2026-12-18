@@ -124,9 +124,9 @@ public sealed class SaveManager
             {
                 if (await TryLoadFileAsync(backup).ConfigureAwait(false) is { } recovered)
                 {
-                    // Восстанавливаем основной файл из рабочего бэкапа.
-                    string json = SaveSerializer.ToJson(recovered);
-                    await File.WriteAllTextAsync(SavePath, json).ConfigureAwait(false);
+                    // Восстанавливаем основной файл из рабочего бэкапа — тоже атомарно,
+                    // иначе падение посреди записи снова оставило бы «полуфайл».
+                    await WriteAtomicallyAsync(SavePath, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
                     return new SaveLoadResult(SaveLoadStatus.Recovered, recovered, backup, null);
                 }
             }
@@ -241,8 +241,7 @@ public sealed class SaveManager
             {
                 if (await TryLoadFileAsync(backup).ConfigureAwait(false) is { } recovered)
                 {
-                    string json = SaveSerializer.ToJson(recovered);
-                    await File.WriteAllTextAsync(path, json).ConfigureAwait(false);
+                    await WriteAtomicallyAsync(path, SaveSerializer.ToJson(recovered)).ConfigureAwait(false);
                     return new SaveLoadResult(SaveLoadStatus.Recovered, recovered, backup, null);
                 }
             }
@@ -280,5 +279,17 @@ public sealed class SaveManager
         }
 
         return SaveMigrations.Migrate(save);
+    }
+
+    /// <summary>
+    /// Атомарно перезаписывает файл сохранения: временный файл рядом, затем замена.
+    /// </summary>
+    /// <param name="path">Путь конечного файла.</param>
+    /// <param name="json">Содержимое.</param>
+    private static async Task WriteAtomicallyAsync(string path, string json)
+    {
+        string tempPath = path + ".tmp";
+        await File.WriteAllTextAsync(tempPath, json).ConfigureAwait(false);
+        File.Move(tempPath, path, overwrite: true);
     }
 }
