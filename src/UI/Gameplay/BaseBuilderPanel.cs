@@ -4,6 +4,7 @@ using System.Globalization;
 using DarkSpace.Core.Bases;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Inventory;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Widgets;
 using Godot;
 
@@ -855,7 +856,7 @@ public partial class BaseBuilderPanel : Control, IUiHandTarget
             new Vector2(rect.Position.X + rect.Size.X - 8f, rect.Position.Y + 14f),
             surface ? "УКЛОН УЧТЁН" : "ПЛОСКАЯ ОПОРА",
             HorizontalAlignment.Right,
-            0f,
+            HudTextFit.NoWrap,
             SmallFont,
             surface ? Yellow : TextDim);
 

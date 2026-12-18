@@ -19,14 +19,19 @@ public enum QuestHudPlacement
 }
 
 /// <summary>
-/// Компактная HUD-плашка заданий: видимая подсказка клавиши журнала, счётчики активных/отслеживаемых
-/// и текущая цель отслеживаемого задания. Не перехватывает ввод.
+/// Компактная HUD-плашка заданий: счётчики активных/отслеживаемых и текущая цель. При пустом
+/// журнале плашка не висит постоянно: показывается только короткий намёк после изменения состояния.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Плашка только читает <see cref="QuestRuntime"/> и банк наград <c>GameContext.QuestRewards</c>
 /// (через <see cref="QuestRuntime"/>-события) — состояние мира не меняет. Хост задаёт
 /// <see cref="CanShow"/> (например, «нет открытых модалок») и <see cref="Placement"/>.
+/// </para>
+/// <para>
+/// Пустое состояние живёт окном <see cref="HudHintSchedule"/> (4–6 секунд, повтор — только после
+/// изменения журнала), а не постоянной карточкой: правила вынесены в
+/// <see cref="HudAmbientPolicy.ShowQuestTracker"/> и <see cref="HudAmbientPolicy.ShowEmptyQuestHint"/>.
 /// </para>
 /// <para>
 /// Раскладка 640×480: в полёте зона ниже панели систем и выше чата, в хабе — под карточкой
@@ -42,10 +47,18 @@ public partial class QuestHudPrompt : Control
     private const float StationY = 144f;
     private const float StationWidth = 316f;
     private const float PanelHeight = 36f;
+    private const float HintHeight = 22f;
     private const int TitleFont = 9;
     private const int LineFont = 8;
 
+    /// <summary>Стабильный идентификатор подсказки «журнал пуст» в расписании подсказок.</summary>
+    private const string EmptyHintId = "quest-hud-empty";
+
     private QuestRuntime? _runtime;
+    private readonly HudHintSchedule _hints = new();
+    private double _time;
+    private bool _hintActive;
+    private int _lastRevision = -1;
 
     /// <summary>Дополнительное условие показа (модалки, пауза, старт сцены).</summary>
     public Func<bool>? CanShow { get; set; }
@@ -58,6 +71,13 @@ public partial class QuestHudPrompt : Control
 
     /// <summary>Хост скрывает плашку, не трогая рантайм.</summary>
     public bool Suppressed { get; set; }
+
+    /// <summary>
+    /// Показывается ли сейчас содержимое трекера (задания есть) — для диагностики и интеграционных
+    /// проверок. Короткий намёк пустого журнала сюда не входит.
+    /// </summary>
+    public bool HasTrackerContent => _runtime is not null
+        && HudAmbientPolicy.ShowQuestTracker(_runtime.ActiveCount, _runtime.TrackedCount);
 
     /// <inheritdoc />
     public override void _Ready()
@@ -88,6 +108,10 @@ public partial class QuestHudPrompt : Control
             _runtime.Changed += OnRuntimeChanged;
         }
 
+        // Новый рейс/станция — новое окно подсказки, старые сигнатуры не переиспользуем.
+        _hints.Clear();
+        _hintActive = false;
+        _lastRevision = -1;
         QueueRedraw();
     }
 
@@ -104,7 +128,10 @@ public partial class QuestHudPrompt : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        HudSettingsAccess.ApplyOpacity(this);
+HudSettingsAccess.ApplyOpacity(this);
+        // Часы подсказок локальные: они не зависят от паузы симуляции и не читают системное время.
+        _time += Math.Clamp(delta, 0.0, 0.25);
+
         if (SimTimeProvider is not null && _runtime is not null)
         {
             double simTime = SimTimeProvider();
@@ -114,7 +141,15 @@ public partial class QuestHudPrompt : Control
             }
         }
 
-        if (!Suppressed && ShouldShow())
+        bool show = ComputeVisibility();
+        if (Visible != show)
+        {
+            // Смена видимости очищает закэшированные команды отрисовки: раньше плашка могла
+            // остаться на экране поверх открытой панели, потому что _Process не просил перерисовку.
+            Visible = show;
+        }
+
+        if (show)
         {
             QueueRedraw();
         }
@@ -140,25 +175,50 @@ public partial class QuestHudPrompt : Control
             size = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
         }
 
+        int active = _runtime.ActiveCount;
+        int tracked = _runtime.TrackedCount;
+        bool hasTracker = HudAmbientPolicy.ShowQuestTracker(active, tracked);
+        if (!hasTracker && !HudAmbientPolicy.ShowEmptyQuestHint(active, tracked, _hintActive))
+        {
+            return;
+        }
+
         float x = Placement == QuestHudPlacement.Station ? StationX : FlightX;
         float y = Placement == QuestHudPlacement.Station ? StationY : FlightY;
-        float width = Math.Min(Placement == QuestHudPlacement.Station ? StationWidth : FlightWidth, Math.Max(120f, size.X - x - 8f));
-        var panel = new Rect2(x, y, width, PanelHeight);
+        float zoneWidth = Placement == QuestHudPlacement.Station ? StationWidth : FlightWidth;
+        float width = Math.Min(zoneWidth, Math.Max(120f, size.X - x - 8f));
+        float height = hasTracker ? PanelHeight : HintHeight;
+        var panel = new Rect2(x, y, width, height);
         DrawRect(panel, new Color(0.02f, 0.05f, 0.04f, 0.82f));
         DrawRect(panel, RunUiFormat.WithAlpha(RunUiFormat.Green, 0.55f), false, 1f);
         DrawRect(new Rect2(panel.Position.X, panel.Position.Y, 3f, panel.Size.Y), RunUiFormat.Green);
 
         string glyph = Controls.Glyph(InputAction.QuestJournal);
-        string summary = _runtime.BuildJournalSummary();
-        string first = string.IsNullOrEmpty(glyph)
-            ? "ЖУРНАЛ ЗАДАНИЙ · " + summary
-            : "[" + glyph + "] ЖУРНАЛ ЗАДАНИЙ · " + summary;
+        string prefix = string.IsNullOrEmpty(glyph) ? "ЖУРНАЛ ЗАДАНИЙ" : "[" + glyph + "] ЖУРНАЛ ЗАДАНИЙ";
+        if (!hasTracker)
+        {
+            // Пустой журнал: одна короткая строка-намёк, которая убирается сама.
+            string hint = prefix + " · пока пусто — NPC или доска";
+            DrawString(
+                font,
+                new Vector2(panel.Position.X + 8f, panel.Position.Y + 14f),
+                RunUiFormat.FitSingleLine(font, hint, panel.Size.X - 14f, LineFont),
+                HorizontalAlignment.Left,
+                HudTextFit.NoWrap,
+                LineFont,
+                RunUiFormat.TextDim);
+            return;
+        }
+
+        string summary = "АКТИВНЫХ " + active.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " · ОТСЛЕЖИВАЕТСЯ " + tracked.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " / " + QuestLimits.MaxTracked.ToString(System.Globalization.CultureInfo.InvariantCulture);
         DrawString(
             font,
             new Vector2(panel.Position.X + 8f, panel.Position.Y + 14f),
-            RunUiFormat.FitSingleLine(font, first, panel.Size.X - 14f, TitleFont),
+            RunUiFormat.FitSingleLine(font, prefix + " · " + summary, panel.Size.X - 14f, TitleFont),
             HorizontalAlignment.Left,
-            -1f,
+            HudTextFit.NoWrap,
             TitleFont,
             RunUiFormat.Green);
 
@@ -171,7 +231,7 @@ public partial class QuestHudPrompt : Control
         }
         else
         {
-            second = "Активных заданий нет — загляните к NPC или на доску.";
+            second = "Возьмите задание на слежение (T) — цель появится здесь";
         }
 
         DrawString(
@@ -179,19 +239,53 @@ public partial class QuestHudPrompt : Control
             new Vector2(panel.Position.X + 8f, panel.Position.Y + 27f),
             RunUiFormat.FitSingleLine(font, second, panel.Size.X - 14f, LineFont),
             HorizontalAlignment.Left,
-            -1f,
+            HudTextFit.NoWrap,
             LineFont,
             waypoint is null ? RunUiFormat.TextDim : RunUiFormat.Cyan);
     }
 
-    private bool ShouldShow()
+    private bool ComputeVisibility()
+    {
+        _hintActive = false;
+        if (!Allowed())
+        {
+            return false;
+        }
+
+        if (_runtime is null)
+        {
+            return false;
+        }
+
+        int active = _runtime.ActiveCount;
+        int tracked = _runtime.TrackedCount;
+        if (HudAmbientPolicy.ShowQuestTracker(active, tracked))
+        {
+            return true;
+        }
+
+        // Изменение журнала при пустом трекере — новый короткий намёк (окно 4–6 с).
+        if (_runtime.Revision != _lastRevision)
+        {
+            _lastRevision = _runtime.Revision;
+            _hints.Clear();
+        }
+
+        string signature = HudHintLifetime.ComposeContext(
+            Placement == QuestHudPlacement.Station ? "station" : "flight",
+            "empty");
+        _hintActive = _hints.Present(EmptyHintId, signature, _time);
+        return HudAmbientPolicy.ShowEmptyQuestHint(active, tracked, _hintActive);
+    }
+
+    private bool Allowed()
     {
         if (Suppressed || _runtime is null || _runtime.IsJournalOpen)
         {
             return false;
         }
 
-        // Настройки HUD («ИНТЕРФЕЙС / HUD»): трекер можно выключить целиком или оставить
+// Настройки HUD («ИНТЕРФЕЙС / HUD»): трекер можно выключить целиком или оставить
         // только одну строку смены в минимальном режиме. Хост по-прежнему задаёт CanShow.
         if (!HudVisibilityPolicy.ShowQuestTracker(HudSettingsAccess.Current))
         {
@@ -205,6 +299,8 @@ public partial class QuestHudPrompt : Control
 
         return Visible;
     }
+
+    private bool ShouldShow() => Visible && Allowed();
 
     private void OnRuntimeChanged() => QueueRedraw();
 }

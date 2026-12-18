@@ -32,6 +32,8 @@ namespace DarkSpace.UI.Gameplay;
 /// Минимализм: в обычном полёте постоянно видны только режим/скорость и топливо. Автонавигация,
 /// заряд/транзит/кулдаун «Каскадёра» и предупреждение об автосбросе рисуются только когда
 /// действительно активны, а «Каскадёр готов» — только если прошлый прыжок был отклонён.
+/// Прибытие и отказ автонавигации — события: карточка держится коротким окном
+/// <see cref="HudTransientCard"/> и не висит до следующей команды.
 /// Полный список клавиш и расчёты — в путеводителе (H/F1).
 /// </para>
 /// <para>
@@ -56,6 +58,11 @@ public partial class FlightSystemsOverlay : Control
 
     private static readonly Color Violet = new(0.78f, 0.55f, 1.0f);
     private static readonly Color ModeColor = new(0.95f, 0.97f, 1.0f);
+
+    // Прибытие/отказ автонавигации — события, а не режим: карточка живёт коротким окном
+    // (HudTransientCard), иначе «АВТОНАВИГАЦИЯ · ПРИБЫТИЕ» висела бы до следующей команды.
+    private readonly HudTransientCard _autoNavEvent = new();
+    private AutoNavPhase _lastAutoNavPhase = AutoNavPhase.Idle;
 
     /// <summary>Последний дискретный снимок симуляции (состояние систем).</summary>
     public SimulationSnapshot? Snapshot { get; set; }
@@ -82,11 +89,55 @@ public partial class FlightSystemsOverlay : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
+        UpdateAutoNavEvent(delta);
         if (Visible)
         {
             QueueRedraw();
         }
     }
+
+    /// <summary>
+    /// Отслеживает переход автонавигации в «прибыл»/«отказ» и держит карточку-событие открытой
+    /// только несколько секунд. Сама фаза в снимке остаётся до следующей команды — HUD не обязан
+    /// повторять её вечно.
+    /// </summary>
+    private void UpdateAutoNavEvent(double delta)
+    {
+        // Окно события не тикает, пока HUD скрыт модалкой: после закрытия панели карточка
+        // ещё успевает показаться, а не «сгорает» под ней.
+        if (Visible)
+        {
+            _autoNavEvent.Tick(delta);
+        }
+
+        if (Snapshot is not { } snapshot)
+        {
+            _lastAutoNavPhase = AutoNavPhase.Idle;
+            _autoNavEvent.Hide();
+            return;
+        }
+
+        AutoNavPhase phase = snapshot.AutoNav.Phase;
+        if (phase == _lastAutoNavPhase)
+        {
+            return;
+        }
+
+        _lastAutoNavPhase = phase;
+        if (phase is AutoNavPhase.Arrived or AutoNavPhase.Denied)
+        {
+            _autoNavEvent.Show();
+        }
+        else
+        {
+            _autoNavEvent.Hide();
+        }
+    }
+
+    /// <summary>Показывать ли карточку автонавигации в этом кадре (активный полёт или короткое событие).</summary>
+    private bool ShouldShowAutoNav(AutoNavSnapshot auto)
+        => auto.Active
+            || (auto.Phase is AutoNavPhase.Arrived or AutoNavPhase.Denied && _autoNavEvent.IsVisible);
 
     /// <inheritdoc />
     public override void _Draw()
@@ -123,12 +174,8 @@ public partial class FlightSystemsOverlay : Control
         float y = StartY;
         y = DrawSpeedAndFuel(font, snapshot, y) + PanelGap;
 
-        bool cascadeBusy = snapshot.CascadeDrive.Phase is CascadeDrivePhase.Charging
-            or CascadeDrivePhase.Stage1 or CascadeDrivePhase.Stage2 or CascadeDrivePhase.Stage3;
         AutoNavSnapshot auto = snapshot.AutoNav;
-        bool showAutoNav = auto.Active
-            || auto.Phase == AutoNavPhase.Arrived
-            || (auto.Phase == AutoNavPhase.Denied && !cascadeBusy);
+        bool showAutoNav = ShouldShowAutoNav(auto);
 
         // В зону 280×88 помещается только один нижний блок: либо критичное предупреждение об
         // автосбросе, либо сводка автонавигации, либо статус «Каскадёра». Это убирает

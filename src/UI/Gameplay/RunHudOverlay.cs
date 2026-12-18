@@ -64,10 +64,12 @@ public partial class RunHudOverlay : Control
     private const int TrackerSmallFont = 10;
 
     private readonly List<NoticeEntry> _entries = new();
+    private readonly HudTransientCard _dockHint = new();
     private long _lastSeenNoticeId;
     private string _deadlineWarnedMissionKey = string.Empty;
     private float _blinkTime;
     private float _feedTop = FeedZone.Y;
+    private bool _lastDocked;
 
     /// <summary>
     /// Компактный индикатор розыска для полётного HUD: уровень, полоса 0–6 и мигание при погоне.
@@ -157,15 +159,19 @@ public partial class RunHudOverlay : Control
         {
             IngestNotices(snapshot.Notices);
             CheckDeadlineWarning(snapshot);
+            TrackDockHint(snapshot);
         }
         else
         {
             _deadlineWarnedMissionKey = string.Empty;
+            _dockHint.Hide();
+            _lastDocked = false;
         }
 
         if (HudVisible)
         {
             double dt = Math.Max(0.0, delta);
+            _dockHint.Tick(dt);
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
                 NoticeEntry entry = _entries[i];
@@ -182,6 +188,33 @@ public partial class RunHudOverlay : Control
         }
 
         QueueRedraw();
+    }
+
+    /// <summary>
+    /// Станционная подсказка «контракта нет» — событие стыковки, а не постоянная плашка: она
+    /// показывается коротким окном после дока и не висит до конца смены. Пока HUD скрыт модалкой,
+    /// окно не тикает, поэтому после закрытия панели подсказка ещё успевает вернуться.
+    /// </summary>
+    private void TrackDockHint(SimulationSnapshot snapshot)
+    {
+        bool docked = snapshot.DockedStation;
+        if (docked != _lastDocked)
+        {
+            _lastDocked = docked;
+            if (docked && snapshot.Mission is null)
+            {
+                _dockHint.Show();
+            }
+            else
+            {
+                _dockHint.Hide();
+            }
+        }
+
+        if (snapshot.Mission is not null)
+        {
+            _dockHint.Hide();
+        }
     }
 
     /// <summary>Добавляет локальный UI-тост (не из ядра), например подсказку «доска только на станции».</summary>
@@ -511,9 +544,9 @@ public partial class RunHudOverlay : Control
         }
 
         // Без контракта постоянная плашка не нужна: в полёте она молчит, а на станции
-        // достаточно одной коротокой строки «где взять контракт». Список клавиш — в H/F1.
+        // достаточно одной короткой строки «где взять контракт» — коротким окном после дока.
         _feedTop = TrackerZone.Y;
-        if (!snapshot.DockedStation)
+        if (!snapshot.DockedStation || !_dockHint.IsVisible)
         {
             return;
         }

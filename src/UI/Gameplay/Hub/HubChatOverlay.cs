@@ -101,9 +101,15 @@ public partial class HubChatOverlay : Control
     private double _time;
 
     private LineEdit? _chatInput;
+    private bool _compactVisible;
 
     /// <summary>Открыт ли чат (ввод и панель активны).</summary>
     public bool IsOpen { get; private set; }
+
+    /// <summary>
+    /// Видна ли компактная плашка в этом кадре: только при свежих сообщениях и без модалки.
+    /// </summary>
+    public bool CompactVisible => _compactVisible;
 
     /// <summary>Модель чата (для отладки и интеграционных проверок).</summary>
     public ChatModel? Model => _adapter?.Model;
@@ -332,7 +338,7 @@ public partial class HubChatOverlay : Control
             case InputEventMouseButton mouse when mouse.Pressed && mouse.ButtonIndex == MouseButton.Left:
             {
                 Vector2 point = ToBasePoint(mouse.Position);
-                if (CompactVisible(_adapter) && CompactRect().HasPoint(point))
+                if (_compactVisible && CompactRect().HasPoint(point))
                 {
                     GetViewport().SetInputAsHandled();
                     OpenChat();
@@ -344,7 +350,7 @@ public partial class HubChatOverlay : Control
             case InputEventScreenTouch touch when touch.Pressed:
             {
                 Vector2 point = ToBasePoint(touch.Position);
-                if (CompactVisible(_adapter) && CompactRect().HasPoint(point))
+                if (_compactVisible && CompactRect().HasPoint(point))
                 {
                     GetViewport().SetInputAsHandled();
                     OpenChat();
@@ -386,27 +392,35 @@ public partial class HubChatOverlay : Control
         // сообщает CanOpen = false, а раскрытая панель остаётся видимой до Esc/B.
         if (!IsOpen && !CanOpen())
         {
+            _compactVisible = false;
             return;
         }
 
         if (IsOpen)
         {
+            _compactVisible = false;
             DrawPanel(font, adapter);
         }
-        else if (CompactVisible(adapter))
+        else
         {
-            DrawCompact(font, adapter);
+            // Тихий канал не держит пустую плашку «Связь тиха»: карточка живёт столько же,
+            // сколько последнее сообщение (HudAmbientPolicy.ChatQuietSeconds).
+            _compactVisible = HudAmbientPolicy.ShowAmbientChat(HasRecentActivity(adapter));
+            if (_compactVisible)
+            {
+                DrawCompact(font, adapter);
+            }
         }
     }
 
     /// <summary>
-    /// Видна ли компактная плашка чата: в минимальном HUD — никогда, при включённом авто-скрытии
-    /// ambient-строк — только пока есть свежие сообщения или непрочитанное (раздел «ИНТЕРФЕЙС / HUD»).
+    /// Есть ли в активном канале сообщение свежее окна тишины. Так же ведёт себя полётный
+    /// <c>CrewOverlay</c>: карточка чата убирается сама, когда новых сообщений нет.
     /// </summary>
-    /// <param name="adapter">Адаптер чата (источник истории и непрочитанного).</param>
-    /// <returns><see langword="true"/>, если компактную плашку нужно рисовать и можно нажать.</returns>
-    private bool CompactVisible(HubChatAdapter adapter)
+private bool HasRecentActivity(HubChatAdapter adapter)
     {
+        // Настройки HUD («ИНТЕРФЕЙС / HUD»): в минимальном режиме плашки нет, при выключенном
+        // авто-скрытии она видна всегда, непрочитанное держит её на экране.
         HudSettings hud = HudSettingsAccess.Current;
         if (hud.MinimalHud)
         {
@@ -418,10 +432,14 @@ public partial class HubChatOverlay : Control
             return true;
         }
 
-        ChatMessage? last = adapter.Model.LastMessage;
-        // Пока сообщений не было, плашка остаётся подсказкой «чат здесь»; после первых
-        // сообщений она ведёт себя как ambient-строка и прячется по паузе.
-        return last is null || !HudVisibilityPolicy.AmbientIdle(hud, _time - last.TimeSeconds);
+        IReadOnlyList<ChatMessage> messages = adapter.Model.Channel(adapter.Model.ActiveChannel).Messages;
+        if (messages.Count == 0)
+        {
+            return false;
+        }
+
+        ChatMessage last = messages[messages.Count - 1];
+        return !HudVisibilityPolicy.AmbientIdle(hud, _time - last.TimeSeconds);
     }
 
     private bool CanOpen() => _canOpen is null ? false : _canOpen();
@@ -852,30 +870,21 @@ public partial class HubChatOverlay : Control
         IReadOnlyList<ChatDisplayLine> lines = ChatFormatter.BuildLines(messages, CompactCharsPerLine);
         if (lines.Count == 0)
         {
+            return;
+        }
+
+        int start = Math.Max(0, lines.Count - CompactLines);
+        for (int i = start; i < lines.Count; i++)
+        {
+            float baseline = CompactZone.Y + 25f + ((i - start) * 11f);
             DrawString(
                 font,
-                new Vector2(CompactZone.X + 4f, CompactZone.Y + 25f),
-                "Связь тиха.",
+                new Vector2(CompactZone.X + 4f, baseline),
+                FitText(font, lines[i].Text, CompactZone.Width - 8f, ChatFontSize),
                 HorizontalAlignment.Left,
-                CompactZone.Width - 8f,
+                -1f,
                 ChatFontSize,
-                TextDim);
-        }
-        else
-        {
-            int start = Math.Max(0, lines.Count - CompactLines);
-            for (int i = start; i < lines.Count; i++)
-            {
-                float baseline = CompactZone.Y + 25f + ((i - start) * 11f);
-                DrawString(
-                    font,
-                    new Vector2(CompactZone.X + 4f, baseline),
-                    FitText(font, lines[i].Text, CompactZone.Width - 8f, ChatFontSize),
-                    HorizontalAlignment.Left,
-                    -1f,
-                    ChatFontSize,
-                    ColorForLine(lines[i]));
-            }
+                ColorForLine(lines[i]));
         }
 
         string hint = Controls.Format("{chat} — открыть чат");
@@ -975,7 +984,7 @@ public partial class HubChatOverlay : Control
                 new Vector2(rect.Position.X, rect.Position.Y + 10f),
                 FitText(font, label, rect.Size.X - 2f, SmallFontSize),
                 HorizontalAlignment.Center,
-                rect.Size.X,
+                HudTextFit.SafeWrapWidth(rect.Size.X, SmallFontSize),
                 SmallFontSize,
                 active ? AccentGreen : channelUnread > 0 ? SystemColor : TextDim);
         }
@@ -1040,7 +1049,7 @@ public partial class HubChatOverlay : Control
                 new Vector2(rect.Position.X, rect.Position.Y + 10f),
                 FitText(font, ChatFormatter.QuickPhrases[i], rect.Size.X - 2f, SmallFontSize),
                 HorizontalAlignment.Center,
-                rect.Size.X,
+                HudTextFit.SafeWrapWidth(rect.Size.X, SmallFontSize),
                 SmallFontSize,
                 selected ? AccentGreen : new Color(0.72f, 0.82f, 0.92f));
         }
