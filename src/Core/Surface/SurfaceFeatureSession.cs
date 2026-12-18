@@ -47,19 +47,19 @@ public sealed class SurfaceFeatureSession
     public string LastJournalEntry => _journal.Count == 0 ? string.Empty : _journal[^1];
 
     /// <summary>Текущий статус объекта (для ещё не тронутых — <see cref="SurfaceFeatureStatus.Unexplored"/>).</summary>
-    /// <param name="id">Идентификатор объекта.</param>
-    public SurfaceFeatureStatus StatusOf(string id)
-        => _statuses.TryGetValue(id, out SurfaceFeatureStatus status)
+    /// <param name="id">Идентификатор объекта (null трактуется как «не осмотрен», без исключения).</param>
+    public SurfaceFeatureStatus StatusOf(string? id)
+        => id is not null && _statuses.TryGetValue(id, out SurfaceFeatureStatus status)
             ? status
             : SurfaceFeatureStatus.Unexplored;
 
     /// <summary>Лут руины уже изъят.</summary>
     /// <param name="id">Идентификатор объекта.</param>
-    public bool IsLooted(string id) => StatusOf(id) == SurfaceFeatureStatus.Looted;
+    public bool IsLooted(string? id) => StatusOf(id) == SurfaceFeatureStatus.Looted;
 
     /// <summary>Объект уже осматривали или посещали.</summary>
     /// <param name="id">Идентификатор объекта.</param>
-    public bool IsVisited(string id) => StatusOf(id) != SurfaceFeatureStatus.Unexplored;
+    public bool IsVisited(string? id) => StatusOf(id) != SurfaceFeatureStatus.Unexplored;
 
     /// <summary>Сбрасывает статусы, журнал и репутацию (новая посадка/новая смена).</summary>
     public void Reset()
@@ -85,7 +85,8 @@ public sealed class SurfaceFeatureSession
 
     private SurfaceFeatureInteraction InteractSettlement(SurfaceFeature feature)
     {
-        SurfaceFeatureStatus status = StatusOf(feature.Id);
+        string id = feature.Id ?? string.Empty;
+        SurfaceFeatureStatus status = StatusOf(id);
         if (status != SurfaceFeatureStatus.Unexplored)
         {
             string repeat = feature.Settlement is { SocialNetworkName.Length: > 0 } settlement
@@ -96,7 +97,7 @@ public sealed class SurfaceFeatureSession
 
         int delta = Math.Clamp(feature.ReputationDeltaHint, -1000, 1000);
         ReputationPermille = Math.Clamp(ReputationPermille + delta, -1000, 1000);
-        _statuses[feature.Id] = SurfaceFeatureStatus.Contacted;
+        _statuses[id] = SurfaceFeatureStatus.Contacted;
 
         string message = BuildSettlementMessage(feature);
         string journal = string.Create(
@@ -108,7 +109,8 @@ public sealed class SurfaceFeatureSession
 
     private SurfaceFeatureInteraction InteractRuin(SurfaceFeature feature)
     {
-        SurfaceFeatureStatus status = StatusOf(feature.Id);
+        string id = feature.Id ?? string.Empty;
+        SurfaceFeatureStatus status = StatusOf(id);
         if (status == SurfaceFeatureStatus.Looted)
         {
             return new SurfaceFeatureInteraction(false, false, false, 0,
@@ -125,7 +127,7 @@ public sealed class SurfaceFeatureSession
                     string.Empty);
             }
 
-            _statuses[feature.Id] = SurfaceFeatureStatus.Looted;
+            _statuses[id] = SurfaceFeatureStatus.Looted;
             string loot = string.IsNullOrWhiteSpace(feature.LootText)
                 ? "Лут собран и записан в журнал находок."
                 : feature.LootText;
@@ -134,7 +136,7 @@ public sealed class SurfaceFeatureSession
             return new SurfaceFeatureInteraction(false, false, true, 0, loot, journal);
         }
 
-        _statuses[feature.Id] = SurfaceFeatureStatus.Inspected;
+        _statuses[id] = SurfaceFeatureStatus.Inspected;
         string message = BuildRuinInspection(feature);
         string entry = string.Create(
             CultureInfo.InvariantCulture,
