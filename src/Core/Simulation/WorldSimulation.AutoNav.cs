@@ -76,6 +76,31 @@ public sealed partial class WorldSimulation
     /// <summary>Порог выключения газа в суперкруизе (чтобы не жечь топливо на шум), AU/с.</summary>
     private const double AutoNavSupercruiseDeadband = 0.002;
 
+    /// <summary>
+    /// Предельное время терминального подхода без сближения, игровые секунды (60 с). Если контур не
+    /// уменьшил дистанцию до цели за это время, автопилот снимается и отдаёт штурвал игроку:
+    /// гарантия завершения важнее «красивой» попытки. Наблюдался вираж вокруг цели, когда её
+    /// орбитальная скорость в активном фрейме сопоставима с профилем подхода: сближение тонет
+    /// в геометрии сопровождения, корабль кружит рядом и жжёт топливо без сближения.
+    /// </summary>
+    /// <remarks>
+    /// Окно выбрано с запасом к самым долгим законным маневрам подхода: полный разгон/торможение
+    /// с <see cref="ShipPhysicsProfile.MaxSpeed"/> — 4.4 с, разворот «наружу» из тормозного конверта
+    /// и повторный вход — десятки секунд на медленном тангаже/рыскании. Проверено на подлёте к
+    /// станции с быстрой планетой-хозяином (мировая скорость станции выше импульсного предела):
+    /// окно 20 с ложно снимало автопилот во время выравнивания скорости, 60 с — нет.
+    /// </remarks>
+    public const double AutoNavStallSeconds = 60.0;
+
+    /// <summary>
+    /// Минимальный выигрыш дистанции за окно <see cref="AutoNavStallSeconds"/>, доля остатка до
+    /// точки стоянки, который считается сближением (10 %).
+    /// </summary>
+    public const double AutoNavStallProgressFraction = 0.1;
+
+    /// <summary>Абсолютный минимум выигрыша дистанции, считающийся сближением, AU (6 000 км).</summary>
+    private const double AutoNavStallProgressAu = 4.0e-5;
+
     private bool _autoNavActive;
     private AutoNavPhase _autoNavPhase = AutoNavPhase.Idle;
     private string _autoNavReason = string.Empty;
@@ -87,6 +112,12 @@ public sealed partial class WorldSimulation
     private double _autoNavEta;
     private double _autoNavFuelRequired;
     private bool _autoNavFuelSufficient = true;
+
+    /// <summary>Лучшая (минимальная) дистанция до цели с момента старта окна сближения, AU.</summary>
+    private double _autoNavBestDistance;
+
+    /// <summary>Время терминального подхода без заметного сближения, игровые секунды.</summary>
+    private double _autoNavStallSeconds;
 
     /// <summary>Временно отключает мягкий лимитер подлёта на импульсном подходе (автопилот сам держит тормозной профиль).</summary>
     private bool _autoNavLimiterBypass;
@@ -378,6 +409,8 @@ public sealed partial class WorldSimulation
         _autoNavProgress = 0.0;
         _autoNavFuelRequired = required;
         _autoNavFuelSufficient = true;
+        _autoNavBestDistance = distance;
+        _autoNavStallSeconds = 0.0;
         _autoNavReason = "engaged";
         _autoNavActive = true;
         _autoNavLimiterBypass = false;
@@ -458,6 +491,8 @@ public sealed partial class WorldSimulation
         _autoNavEta = 0.0;
         _autoNavFuelRequired = 0.0;
         _autoNavFuelSufficient = true;
+        _autoNavBestDistance = 0.0;
+        _autoNavStallSeconds = 0.0;
         _autoNavLimiterBypass = false;
         _autoNavDetourActive = false;
         _autoNavDetourPoint = Vector3D.Zero;
@@ -476,6 +511,7 @@ public sealed partial class WorldSimulation
         "manual-cascade" => "ручное управление «Каскадёром»",
         "target-changed" => "смена цели",
         "target-invalid" => "цель потеряна",
+        "no-progress" => "нет сближения с целью (снято, управляйте вручную)",
         "brake-distance" => "тормозной путь больше дистанции до цели",
         "overshoot" => "перелёт точки торможения",
         "docked" => "корабль состыкован",
@@ -1231,7 +1267,8 @@ public sealed partial class WorldSimulation
     }
 
     /// <summary>Пост-шаг: проверка прибытия, метрики прогресса/ETA/топлива и аварийные условия.</summary>
-    private void PostStepAutoNavigation()
+    /// <param name="deltaSeconds">Длительность прошедшего тика, с (для сторожа сближения).</param>
+    private void PostStepAutoNavigation(double deltaSeconds)
     {
         if (!_autoNavActive)
         {
@@ -1267,6 +1304,11 @@ public sealed partial class WorldSimulation
             return;
         }
 
+        if (TryAbortStalledAutoNav(distance, standoff, deltaSeconds))
+        {
+            return;
+        }
+
         double span = Math.Max(1.0e-12, _autoNavStartDistance - standoff);
         _autoNavProgress = Math.Clamp(1.0 - Math.Max(0.0, distance - standoff) / span, 0.0, 1.0);
         _autoNavEta = EstimateAutoNavEta(distance, standoff);
@@ -1282,6 +1324,58 @@ public sealed partial class WorldSimulation
             useSupercruise);
         _autoNavFuelSufficient = Fuel + 1.0e-9 >= _autoNavFuelRequired + AutoNavFuelReserve;
         _ = relativeSpeed;
+    }
+
+    /// <summary>
+    /// Сторож сближения: гарантирует, что терминальный подход завершается, а не кружит вокруг
+    /// цели. Окно <see cref="AutoNavStallSeconds"/> обнуляется, когда лучшая достигнутая дистанция
+    /// улучшилась на заметную долю остатка до точки стоянки, и когда автопилот выходит из
+    /// терминальных фаз (Align/Cruise — маневры, где дистанция может не убывать).
+    /// </summary>
+    /// <param name="distance">Текущая дистанция до цели, AU.</param>
+    /// <param name="standoff">Дистанция точки стоянки, AU.</param>
+    /// <param name="deltaSeconds">Длительность тика, с.</param>
+    /// <returns><see langword="true"/>, если автопилот снят как «не сходящийся».</returns>
+    private bool TryAbortStalledAutoNav(double distance, double standoff, double deltaSeconds)
+    {
+        if (_autoNavPhase is not (AutoNavPhase.Approach or AutoNavPhase.Brake))
+        {
+            // Вне терминального подхода окно начинается заново: Align/Cruise — законные маневры
+            // с возможным временным ростом дистанции (выход из конверта, обход препятствия).
+            _autoNavBestDistance = distance;
+            _autoNavStallSeconds = 0.0;
+            return false;
+        }
+
+        if (_autoNavBestDistance <= 0.0)
+        {
+            _autoNavBestDistance = distance;
+        }
+
+        double span = Math.Max(0.0, _autoNavBestDistance - standoff);
+        double required = Math.Max(AutoNavStallProgressAu, span * AutoNavStallProgressFraction);
+        if (distance <= _autoNavBestDistance - required)
+        {
+            _autoNavBestDistance = distance;
+            _autoNavStallSeconds = 0.0;
+            return false;
+        }
+
+        _autoNavStallSeconds += Math.Max(0.0, deltaSeconds);
+        if (_autoNavStallSeconds < AutoNavStallSeconds)
+        {
+            return false;
+        }
+
+        AddNotice(
+            NoticeKind.Warning,
+            "autonav-stalled",
+            "Автонавигация снята: нет сближения с целью "
+            + InvariantText.Number(AutoNavStallSeconds) + " с (дистанция "
+            + InvariantText.Distance(distance) + ", скорость корабля "
+            + InvariantText.Speed(_speed) + "). Управляйте вручную.");
+        AbortAutoNav("no-progress", NoticeKind.Warning, addNotice: false);
+        return true;
     }
 
     private bool IsAutoNavRelativeVelocitySmall(Vector3D targetVelocityWorld, out double relativeSpeed)
