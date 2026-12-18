@@ -23,6 +23,9 @@ namespace DarkSpace.UI.Guide;
 /// <para>
 /// Хост передаёт в <see cref="HandleKey"/> свежие нажатия клавиш. Клавиши закрытия
 /// (H, F1, Escape) панель не обрабатывает: их ловит хост и вызывает <see cref="Close"/>.
+/// Клавиша путеводителя работает как переключатель: хост закрывает уже открытую панель, а не
+/// вызывает <see cref="Open"/> повторно (иначе навигация и прокрутка сбрасывались бы вместо
+/// закрытия; см. <c>PanelToggleModel</c>).
 /// </para>
 /// <para>
 /// Вся графика рисуется процедурно в <c>_Draw</c> через <see cref="ThemeDB.FallbackFont"/>
@@ -297,9 +300,16 @@ public partial class GuidePanel : Control, IUiHandTarget
     /// </summary>
     /// <remarks>
     /// Выбранные раздел, статья и позиция фокуса сохраняются; счётчик предзаказов не сбрасывается.
+    /// Повторный вызов на уже открытой панели — no-op: так «двойной тап» по H/F1 не сбрасывает
+    /// навигацию (хост сначала закрывает панель, а не открывает её заново).
     /// </remarks>
     public void Open()
     {
+        if (_open)
+        {
+            return;
+        }
+
         _mode = GuideMode.List;
         _currentEntry = null;
         ResetArticleState();
