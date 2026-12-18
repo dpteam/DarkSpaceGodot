@@ -546,6 +546,47 @@ public sealed class MegaHubDistrictPlan
     }
 
     /// <summary>
+    /// Проверяет, что сторона секции района — это общая стена legacy-комнаты хаба (ворота <see cref="MegaHubDistrictLinkKind.Gate"/>).
+    /// </summary>
+    /// <remarks>
+    /// На такой стороне стену уже построила сама legacy-комната: у ворот нет собственной створки, только
+    /// проём в её стене. Если район построит здесь ещё одну стену, перемычка и наличник лягут ровно на
+    /// стену комнаты (совпадающие грани → z-fighting и «двойная дверь»). Поэтому построитель геометрии
+    /// пропускает такие стены, а тесты проверяют, что каждая стена-в-стену помечена планом.
+    /// </remarks>
+    /// <param name="sectionId">Идентификатор секции района.</param>
+    /// <param name="side">Сторона секции.</param>
+    /// <returns><see langword="true"/>, если на этой стороне стоит стена legacy-комнаты.</returns>
+    public bool IsLegacyGateSide(string? sectionId, MegaHubPocketSide side)
+    {
+        if (string.IsNullOrEmpty(sectionId))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Links.Count; i++)
+        {
+            MegaHubDistrictLink link = Links[i];
+            if (link.Kind != MegaHubDistrictLinkKind.Gate)
+            {
+                continue;
+            }
+
+            if (string.Equals(link.FromId, sectionId, StringComparison.Ordinal) && link.FromSide == side)
+            {
+                return true;
+            }
+
+            if (string.Equals(link.ToId, sectionId, StringComparison.Ordinal) && link.ToSide == side)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Проверяет связность района: все комнаты и секции достижимы из указанного узла.
     /// </summary>
     /// <param name="rootId">Стартовый узел (например, <c>legacy:mission_office</c>).</param>

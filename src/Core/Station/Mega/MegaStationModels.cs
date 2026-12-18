@@ -582,6 +582,13 @@ public sealed class MegaStationPlan
                 continue;
             }
 
+            // Связь с несуществующей комнатой (битый/старый план) пропускаем: маршрут строится
+            // по корректной части графа, а карта не падает с IndexOutOfRange.
+            if (c.RoomAId < 0 || c.RoomAId >= count || c.RoomBId < 0 || c.RoomBId >= count)
+            {
+                continue;
+            }
+
             if (!allowSecrets && (Rooms[c.RoomAId].IsSecret || Rooms[c.RoomBId].IsSecret))
             {
                 continue;

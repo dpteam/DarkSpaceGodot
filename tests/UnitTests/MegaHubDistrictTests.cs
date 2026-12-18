@@ -539,6 +539,115 @@ public class MegaHubDistrictTests
         Assert.StartsWith("mega:", district.Rooms[0].ZoneId, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void District_LegacyGateWallsAreNotDuplicatedByDistrictSections()
+    {
+        // Ворота в legacy-комнату — это её собственная стена: район не должен строить на той же
+        // плоскости вторую перемычку/наличник (совпадающие грани → z-fighting и «двойная дверь»).
+        MegaHubDistrictPlan district = District(Generate(156));
+        List<MegaHubDistrictLink> gates = district.Links
+            .Where(link => link.Kind == MegaHubDistrictLinkKind.Gate)
+            .ToList();
+        Assert.Equal(2, gates.Count);
+
+        foreach (MegaHubDistrictLink gate in gates)
+        {
+            MegaHubSectionSpec? section = district.FindSection(gate.FromId);
+            Assert.NotNull(section);
+            MegaHubPocketSide gateSide = gate.FromSide;
+
+            // Сторона ворот помечена планом, и это единственная «стена-в-стену» секции.
+            Assert.True(district.IsLegacyGateSide(gate.FromId, gateSide));
+            int marked = 0;
+            foreach (MegaHubPocketSide side in new[]
+                     {
+                         MegaHubPocketSide.North, MegaHubPocketSide.South,
+                         MegaHubPocketSide.West, MegaHubPocketSide.East,
+                     })
+            {
+                if (district.IsLegacyGateSide(gate.FromId, side))
+                {
+                    marked++;
+                    Assert.Equal(gateSide, side);
+                }
+            }
+
+            Assert.Equal(1, marked);
+
+            // Проём в стене ворот занимает всю её длину: всё, что там было бы построено, — дубликат.
+            AssertSideFullyOpenAlongWall(district, section!, gateSide);
+
+            // Стена legacy-комнаты вдоль того же направления шире ворот: она полностью закрывает
+            // проём и перемычку, поэтому пропуск стены района не оставляет дыры.
+            bool horizontal = gateSide is MegaHubPocketSide.North or MegaHubPocketSide.South;
+            float gateMin = horizontal ? section!.Rect.MinX : section!.Rect.MinZ;
+            float gateMax = horizontal ? section!.Rect.MaxX : section!.Rect.MaxZ;
+            bool covered = MegaHubDistrictBuilder.LegacyZoneRects.Any(rect => horizontal
+                ? rect.MinX <= gateMin + 0.001f && rect.MaxX >= gateMax - 0.001f
+                : rect.MinZ <= gateMin + 0.001f && rect.MaxZ >= gateMax - 0.001f);
+            Assert.True(covered, $"{gate.FromId}: стена legacy-комнаты не покрывает ворота целиком.");
+        }
+
+        // Прочие стены секций остаются стенами: без пометки «ворота» их строить нужно.
+        foreach (MegaHubSectionSpec section in district.Sections)
+        {
+            int realWalls = 0;
+            foreach (MegaHubPocketSide side in new[]
+                     {
+                         MegaHubPocketSide.North, MegaHubPocketSide.South,
+                         MegaHubPocketSide.West, MegaHubPocketSide.East,
+                     })
+            {
+                if (!district.IsLegacyGateSide(section.SectionId, side) && !HasFullSideOpening(district, section, side))
+                {
+                    realWalls++;
+                }
+            }
+
+            Assert.True(realWalls > 0, $"{section.SectionId}: не осталось ни одной настоящей стены.");
+        }
+
+        // Нулевые/чужие идентификаторы не помечаются как ворота.
+        Assert.False(district.IsLegacyGateSide(null, MegaHubPocketSide.East));
+        Assert.False(district.IsLegacyGateSide(string.Empty, MegaHubPocketSide.East));
+        Assert.False(district.IsLegacyGateSide("nope", MegaHubPocketSide.East));
+    }
+
+    /// <summary>Проём занимает всю длину стены (по низу стена не строится, остаётся только перемычка).</summary>
+    private static void AssertSideFullyOpenAlongWall(
+        MegaHubDistrictPlan district,
+        MegaHubSectionSpec section,
+        MegaHubPocketSide side)
+    {
+        bool horizontal = side is MegaHubPocketSide.North or MegaHubPocketSide.South;
+        float min = horizontal ? section.Rect.MinX : section.Rect.MinZ;
+        float max = horizontal ? section.Rect.MaxX : section.Rect.MaxZ;
+        List<MegaHubWallOpening> openings = district.WallOpenings(section.SectionId)
+            .Where(opening => opening.Side == side)
+            .ToList();
+        Assert.Contains(openings, opening =>
+            MathF.Abs(opening.Min - min) < 0.01f && MathF.Abs(opening.Max - max) < 0.01f);
+    }
+
+    private static bool HasFullSideOpening(MegaHubDistrictPlan district, MegaHubSectionSpec section, MegaHubPocketSide side)
+    {
+        bool horizontal = side is MegaHubPocketSide.North or MegaHubPocketSide.South;
+        float min = horizontal ? section.Rect.MinX : section.Rect.MinZ;
+        float max = horizontal ? section.Rect.MaxX : section.Rect.MaxZ;
+        foreach (MegaHubWallOpening opening in district.WallOpenings(section.SectionId))
+        {
+            if (opening.Side == side
+                && MathF.Abs(opening.Min - min) < 0.01f
+                && MathF.Abs(opening.Max - max) < 0.01f
+                && opening.Top >= section.Height - 0.01f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsAscii(string text)
     {
         for (int i = 0; i < text.Length; i++)

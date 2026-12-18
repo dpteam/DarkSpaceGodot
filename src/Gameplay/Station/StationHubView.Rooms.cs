@@ -450,16 +450,20 @@ public partial class StationHubView
         // Табличка над входом.
         AddDoorwaySign(room, "BarSign", new Vector3(4.5f, 2.95f, 8.17f), 0.0f, "БУФЕТ «УСТАЛЫЙ ШТУРМАН»", ColAmber, 2.7f);
 
-        // Столики со стульями.
+        // Столики со стульями. TableB стоит с запасом от музыкального автомата и аркадного
+        // автомата: раньше их коллизии смыкались с барной стойкой, и угол с «Archi-16»
+        // оказывался отрезанным — подойти к автомату было нельзя (подсказка [E] ловилась
+        // только с другой стороны стойки).
+        const float tableBx = 8.05f;
         AddRoundTable(room, "TableA", new Vector3(3.9f, 0.0f, 10.5f), 0.62f, new Color(0.42f, 0.28f, 0.16f), ColSteelDark);
-        AddRoundTable(room, "TableB", new Vector3(8.7f, 0.0f, 10.4f), 0.62f, new Color(0.42f, 0.28f, 0.16f), ColSteelDark);
+        AddRoundTable(room, "TableB", new Vector3(tableBx, 0.0f, 10.4f), 0.62f, new Color(0.42f, 0.28f, 0.16f), ColSteelDark);
         Color[] stoolSeats = { new(0.48f, 0.16f, 0.12f), new(0.24f, 0.36f, 0.44f), new(0.52f, 0.36f, 0.14f), new(0.26f, 0.40f, 0.24f) };
         float[] anglesA = { 0.45f, 1.85f, 3.95f, 5.15f };
         float[] anglesB = { 0.95f, 2.55f, 4.25f, 5.75f };
         for (int i = 0; i < 4; i++)
         {
             AddStool(room, "StoolA", new Vector3(3.9f + (Mathf.Cos(anglesA[i]) * 0.96f), 0.0f, 10.5f + (Mathf.Sin(anglesA[i]) * 0.96f)), stoolSeats[i]);
-            AddStool(room, "StoolB", new Vector3(8.7f + (Mathf.Cos(anglesB[i]) * 0.96f), 0.0f, 10.4f + (Mathf.Sin(anglesB[i]) * 0.96f)), stoolSeats[(i + 1) % stoolSeats.Length]);
+            AddStool(room, "StoolB", new Vector3(tableBx + (Mathf.Cos(anglesB[i]) * 0.96f), 0.0f, 10.4f + (Mathf.Sin(anglesB[i]) * 0.96f)), stoolSeats[(i + 1) % stoolSeats.Length]);
         }
 
         AddStool(room, "BarStoolL", new Vector3(4.85f, 0.0f, 11.82f), new Color(0.50f, 0.18f, 0.12f));
@@ -467,9 +471,9 @@ public partial class StationHubView
 
         // Кружки и тарелки на столах.
         AddCylinder(room, "MugA", new Vector3(3.78f, 1.02f, 10.42f), 0.055f, 0.05f, 0.13f, Lit(new Color(0.86f, 0.84f, 0.76f)), null, 8);
-        AddCylinder(room, "MugB", new Vector3(8.82f, 1.02f, 10.32f), 0.055f, 0.05f, 0.13f, Lit(new Color(0.86f, 0.84f, 0.76f)), null, 8);
+        AddCylinder(room, "MugB", new Vector3(tableBx + 0.12f, 1.02f, 10.32f), 0.055f, 0.05f, 0.13f, Lit(new Color(0.86f, 0.84f, 0.76f)), null, 8);
         AddCylinder(room, "PlateA", new Vector3(4.08f, 0.985f, 10.66f), 0.16f, 0.13f, 0.03f, Lit(new Color(0.80f, 0.78f, 0.70f)), null, 10);
-        AddCylinder(room, "PlateB", new Vector3(8.52f, 0.985f, 10.58f), 0.16f, 0.13f, 0.03f, Lit(new Color(0.80f, 0.78f, 0.70f)), null, 10);
+        AddCylinder(room, "PlateB", new Vector3(tableBx - 0.18f, 0.985f, 10.58f), 0.16f, 0.13f, 0.03f, Lit(new Color(0.80f, 0.78f, 0.70f)), null, 10);
         AddBox(room, "BottleOnTableA", new Vector3(3.98f, 1.12f, 10.32f), new Vector3(0.07f, 0.26f, 0.07f), Lit(new Color(0.20f, 0.52f, 0.28f), 0.15f));
 
         // Музыкальный автомат у восточной стены (плоскость стены x = 10.25; корпус глубиной 0.46 прижат).
