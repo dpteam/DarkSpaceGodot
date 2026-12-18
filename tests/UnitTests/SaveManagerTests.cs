@@ -167,6 +167,26 @@ public sealed class SaveManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadAsync_RecoveryFromBackup_IsAtomicAndLeavesNoTempFile()
+    {
+        // Регресс: восстановление из бэкапа писало файл напрямую, и прерванная запись могла
+        // оставить обрезанный savegame.json. Теперь восстановление идёт через .tmp + замену.
+        var manager = new SaveManager(_directory);
+        await manager.SaveAsync(SaveGame.CreateNew("Старый", 7));
+        await manager.SaveAsync(SaveGame.CreateNew("Новый", 7));
+
+        await File.WriteAllTextAsync(manager.SavePath, "{ повреждено намеренно");
+
+        SaveLoadResult result = await manager.LoadAsync();
+        Assert.Equal(SaveLoadStatus.Recovered, result.Status);
+        Assert.Equal("Старый", result.Save!.Metadata.PlayerName);
+
+        Assert.True(File.Exists(manager.SavePath));
+        Assert.False(File.Exists(DarkSpace.Core.Utils.AtomicJsonFile.TempPath(manager.SavePath)));
+        Assert.Equal("Старый", SaveSerializer.FromJson(await File.ReadAllTextAsync(manager.SavePath))!.Metadata.PlayerName);
+    }
+
+    [Fact]
     public async Task SaveAsync_IsAtomic_NoTempFileLeftBehind()
     {
         var manager = new SaveManager(_directory);
