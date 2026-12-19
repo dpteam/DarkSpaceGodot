@@ -69,6 +69,18 @@ public enum HubInteractableKind
     /// <c>StationHubView.SetInputBlocked</c>.
     /// </summary>
     MediaTerminal,
+
+    /// <summary>
+    /// Панель лифта внутри кабины (id <c>elevator_panel</c>): открывает список палуб мега-плана
+    /// и запускает поездку без смены сцен.
+    /// </summary>
+    ElevatorPanel,
+
+    /// <summary>
+    /// Кнопка вызова лифта на площадке палубы (id <c>elevator_call:&lt;code&gt;</c>):
+    /// вызывает кабину на эту палубу.
+    /// </summary>
+    ElevatorCall,
 }
 
 /// <summary>

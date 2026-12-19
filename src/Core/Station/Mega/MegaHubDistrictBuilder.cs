@@ -11,6 +11,29 @@ public enum MegaHubSectionKind
 
     /// <summary>Пандус между ярусами района (пол наклонён вдоль X).</summary>
     Ramp = 1,
+
+    /// <summary>Лифтовой холл: площадка у шахты лифта, одна дверь в районе и проём к кабине.</summary>
+    Lobby = 2,
+}
+
+/// <summary>Стороны секции района, стены которых не строятся (проём/примыкание к другой геометрии).</summary>
+[Flags]
+public enum MegaHubSectionSides
+{
+    /// <summary>Все стены строятся.</summary>
+    None = 0,
+
+    /// <summary>Не строить северную стену.</summary>
+    North = 1,
+
+    /// <summary>Не строить южную стену.</summary>
+    South = 2,
+
+    /// <summary>Не строить западную стену (например, проём к кабине лифта).</summary>
+    West = 4,
+
+    /// <summary>Не строить восточную стену.</summary>
+    East = 8,
 }
 
 /// <summary>Тип связи между секциями процедурного района.</summary>
@@ -94,11 +117,17 @@ public sealed record MegaHubSectionSpec
     /// <summary>Оценка геометрии секции (условные единицы, LowSpec-бюджет).</summary>
     public int MeshUnits { get; init; }
 
+    /// <summary>Стороны секции, стены которых не строятся (проём/примыкание к другой геометрии).</summary>
+    public MegaHubSectionSides SkipWalls { get; init; } = MegaHubSectionSides.None;
+
     /// <summary>Стабильный идентификатор зоны для <c>RoomChanged</c>.</summary>
     public string ZoneId => "mega:route:" + SectionId;
 
     /// <summary>Истина для пандуса между ярусами.</summary>
     public bool IsRamp => Kind == MegaHubSectionKind.Ramp;
+
+    /// <summary>Истина для лифтового холла (площадка у шахты).</summary>
+    public bool IsLobby => Kind == MegaHubSectionKind.Lobby;
 }
 
 /// <summary>
@@ -696,6 +725,13 @@ public sealed record MegaHubDistrictOptions
 
     /// <summary>Истина, если строится второй ярус с пандусом (две палубы в одном районе).</summary>
     public bool EnableUpperDeck { get; init; } = true;
+
+    /// <summary>
+    /// Истина, если строится лифтовой холл у кольцевого коридора (площадка шахты лифта).
+    /// По умолчанию выключено: старые планы района и их тесты остаются без изменений,
+    /// а хаб включает холл явно вместе с адаптером лифта.
+    /// </summary>
+    public bool EnableElevator { get; init; }
 }
 
 /// <summary>
@@ -768,6 +804,33 @@ public static class MegaHubDistrictBuilder
 
     /// <summary>Идентификатор legacy-зоны хаба, через которую район соединяется с залом (восточный вход).</summary>
     public const string EastGateLegacyZoneId = "crew_quarters";
+
+    /// <summary>Идентификатор секции лифтового холла (включается <see cref="MegaHubDistrictOptions.EnableElevator"/>).</summary>
+    public const string ElevatorLobbySectionId = "elevator_lobby";
+
+    /// <summary>Западная кромка лифтового холла (плоскость шахты), метры.</summary>
+    public const float ElevatorLobbyMinX = 18.2f;
+
+    /// <summary>Восточная кромка лифтового холла (общая стена с кольцевым коридором), метры.</summary>
+    public const float ElevatorLobbyMaxX = 20.8f;
+
+    /// <summary>Северная кромка лифтового холла, метры.</summary>
+    public const float ElevatorLobbyMinZ = -7.0f;
+
+    /// <summary>Южная кромка лифтового холла, метры.</summary>
+    public const float ElevatorLobbyMaxZ = -3.8f;
+
+    /// <summary>Центр проёма из кольцевого коридора в лифтовой холл по Z, метры.</summary>
+    public const float ElevatorLobbyDoorCenterZ = -5.4f;
+
+    /// <summary>Ширина проёма из кольцевого коридора в лифтовой холл, метры.</summary>
+    public const float ElevatorLobbyDoorWidthMeters = 2.0f;
+
+    /// <summary>Ширина дверей кабины лифта (проём в стене шахты), метры.</summary>
+    public const float ElevatorShaftDoorWidthMeters = 1.6f;
+
+    /// <summary>Высота дверей кабины лифта, метры.</summary>
+    public const float ElevatorShaftDoorHeightMeters = 2.3f;
 
     /// <summary>Габариты legacy-комнат и коридоров хаба на полу (X min, X max, Z min, Z max), метры.</summary>
     /// <remarks>
@@ -1037,6 +1100,31 @@ public static class MegaHubDistrictBuilder
             MeshUnits = CorridorMeshUnits(2.8f),
         });
 
+        if (options.EnableElevator)
+        {
+            // Лифтовой холл у восточного кольца: площадка шахты на всех палубах.
+            // Западная стена не строится — там проём к кабине лифта (его делает адаптер хаба).
+            sections.Add(new MegaHubSectionSpec
+            {
+                Index = sections.Count,
+                SectionId = ElevatorLobbySectionId,
+                Kind = MegaHubSectionKind.Lobby,
+                Rect = new MegaHubPocketRect(
+                    ElevatorLobbyMinX,
+                    ElevatorLobbyMaxX,
+                    ElevatorLobbyMinZ,
+                    ElevatorLobbyMaxZ),
+                Level = 0,
+                FloorY = 0.0f,
+                EndFloorY = 0.0f,
+                Height = height,
+                Title = "ЛИФТОВОЙ ХОЛЛ",
+                DeckCode = groundDeckCode,
+                MeshUnits = CorridorMeshUnits(2.6f),
+                SkipWalls = MegaHubSectionSides.West,
+            });
+        }
+
         if (!options.EnableUpperDeck)
         {
             return;
@@ -1105,6 +1193,23 @@ public static class MegaHubDistrictBuilder
             MegaHubPocketSide.East, MegaHubPocketSide.West, -16.0f, -2.7f, DoorWidthMeters, DoorHeightMeters, 0.0f));
         links.Add(new MegaHubDistrictLink(links.Count, "gate_east", "legacy:" + EastGateLegacyZoneId, MegaHubDistrictLinkKind.Gate,
             MegaHubPocketSide.West, MegaHubPocketSide.East, 18.2f, 8.9f, DoorWidthMeters, DoorHeightMeters, 0.0f));
+
+        if (options.EnableElevator)
+        {
+            // Проём из восточного кольца в лифтовой холл (обычный открытый проход).
+            links.Add(new MegaHubDistrictLink(
+                links.Count,
+                "ring_east",
+                ElevatorLobbySectionId,
+                MegaHubDistrictLinkKind.Opening,
+                MegaHubPocketSide.West,
+                MegaHubPocketSide.East,
+                ElevatorLobbyMaxX,
+                ElevatorLobbyDoorCenterZ,
+                ElevatorLobbyDoorWidthMeters,
+                CorridorHeightMeters,
+                0.0f));
+        }
 
         if (!options.EnableUpperDeck)
         {

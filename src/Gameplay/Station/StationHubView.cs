@@ -540,6 +540,7 @@ public partial class StationHubView : Node3D
         _promptBlend = 0.0f;
         _bannerText = string.Empty;
         _bannerTimer = 0.0f;
+        ResetElevatorSession();
         IsPlaying = true;
         Visible = true;
 
@@ -711,6 +712,7 @@ public partial class StationHubView : Node3D
         _onBoardShip = null;
         _onCancel = null;
         _inputBlocked = false;
+        ResetElevatorSession();
         ResetEmoteState();
         ResetHubAudioState();
         ClearRemotePlayers();
@@ -1272,7 +1274,8 @@ public partial class StationHubView : Node3D
         _hud.Mode = HubHudOverlay.HudMode.Roam;
         _hud.AmbientVisible = IsHubAmbientChromeVisible();
         _hud.StationCaption = $"СТАНЦИЯ «{DisplayStationName}»";
-        _hud.RoomTitle = _currentRoomTitle;
+        string elevatorLine = ElevatorHudLine;
+        _hud.RoomTitle = elevatorLine.Length > 0 ? elevatorLine : _currentRoomTitle;
         _hud.HeaderAlpha = 1.0f;
 
         // Ambient HUD (подсказка, промпт, тост) уступает модалке по общей политике:
@@ -1358,6 +1361,14 @@ public partial class StationHubView : Node3D
             {
                 best = fanItem;
             }
+        }
+
+        // Панель лифта движется вместе с кабиной: её позиция не статична, поэтому фокус
+        // считается по кабине, а не по списку точек с фиксированными координатами.
+        if (TryGetElevatorPanelFocus(out HubInteractable? elevatorPanel, out float elevatorDistance)
+            && elevatorDistance < bestScore)
+        {
+            best = elevatorPanel;
         }
 
         _currentInteractable = best;
@@ -1457,6 +1468,12 @@ public partial class StationHubView : Node3D
             case HubInteractableKind.MegaTerminal:
                 OnMegaTerminalActivated(item);
                 break;
+            case HubInteractableKind.ElevatorPanel:
+                OpenElevatorPanel();
+                break;
+            case HubInteractableKind.ElevatorCall:
+                HandleElevatorCall(item.Id);
+                break;
         }
     }
 
@@ -1486,6 +1503,7 @@ public partial class StationHubView : Node3D
         _elapsed = 0.0f;
         _startedOnce = false;
         _inputBlocked = false;
+        ResetElevatorSession();
         _jumpQueued = false;
         _exitHold.Reset();
         ClearRemotePlayers();
