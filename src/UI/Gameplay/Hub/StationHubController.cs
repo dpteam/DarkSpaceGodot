@@ -56,13 +56,13 @@ namespace DarkSpace.UI.Gameplay.Hub;
 public sealed partial class StationHubController
 {
     /// <summary>Слой CanvasLayer для панелей UI хаба (выше HUD хаба E1 = 10).</summary>
-    public const int UiCanvasLayer = 20;
+    public const int UiCanvasLayer = DarkSpace.Core.UI.HudLayerOrder.StationModal;
 
     /// <summary>Видимая подсказка открытия процедурной карты станции в карточке хаба.</summary>
     public const string MegaMapPromptText = "КАРТА СТАНЦИИ (M)";
 
     /// <summary>Слой CanvasLayer карточки «Что дальше?»: выше HUD хаба (10), ниже модалок контроллера (20).</summary>
-    public const int OnboardingCanvasLayer = 19;
+    public const int OnboardingCanvasLayer = DarkSpace.Core.UI.HudLayerOrder.Onboarding;
 
     /// <summary>Порог «топлива мало» для подсказки «Что дальше?» в хабе (20 % бака).</summary>
     private const double OnboardingLowFuelThreshold = 10.0;
