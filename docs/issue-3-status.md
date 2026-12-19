@@ -1,17 +1,22 @@
 # Статус идей GitHub issue #3 «Для идей»
 
-Дата аудита: **2026-12-19**. Область: все 15 пунктов владельца (посты issue), сверка с кодом
-`git grep`/`git log`, без запуска игры и без правки геймплея.
+Дата аудита: **2026-12-19** (обновлён по комментариям 16–19 от 2026-12-19). Область: все 19 пунктов
+владельца (посты и комментарии issue), сверка с кодом `git grep`/`git log`, без запуска игры и без
+правки геймплея. База аудита — `6772875`.
 
 ## Как проверялось
 
-- Пункты взяты из перенесённого в `ROADMAP.md` списка «Идеи из GitHub issue #3 “Для идей”»
+- Пункты 1–15 взяты из перенесённого в `ROADMAP.md` списка «Идеи из GitHub issue #3 “Для идей”»
   (раздел от 2026-12-16) — это дословный перенос постов владельца, накопленный по мере работы.
+- Пункты 16–19 — комментарии владельца от 2026-12-19: 3D-карта мироздания; разнообразие рас,
+  меньше роботов и мягкие коллизии; позиция окна при выходе в меню; сломанный обзор мышью.
 - Сам issue из среды аудита **недоступен** (`gh` не установлен, GitHub API без токена отдаёт
   отказ), поэтому формулировки сверялись с `ROADMAP.md`/`MEMORY.md` и с кодом.
 - Для каждого пункта проверено: есть ли ядро (`src/Core`), представление (`src/UI`,
   `src/Gameplay`), тесты (`tests/UnitTests`), документ (`docs/`) и упоминание в
   `ROADMAP.md`/`MEMORY.md`. Коммиты указаны по `git log -- <путь>`.
+- Для пунктов 16–19 дополнительно указаны задача/worktree, в которой ведётся работа, и связанные
+  ветки-источники; на момент аудита их коммиты в `main` ещё не влиты.
 - Геймплей и golden-снимок не менялись: аудит только читает. `darkspace-snapshot-v9` по-прежнему
   `7dcd9848…` (`7dcd98483024acca53c1909444a0bf5726ab80e889b3599d93ba8b4f6b66a8ee`,
   `src/Core/Simulation/SnapshotDigest.cs`, `tests/UnitTests/SimulationReplayTests.cs`).
@@ -35,8 +40,14 @@
 | 13 | Konami-код | Сделано | P3 |
 | 14 | Больше процедурной музыки + проигрыватель в меню | Частично | P2 |
 | 15 | Профили звуков + секретный TTS | Частично | P3 |
+| 16 | 3D-карта мироздания | Частично | P2 |
+| 17 | Разнообразие рас, меньше роботов и мягкие коллизии | Частично | P2 |
+| 18 | Позиция окна при выходе в меню | Частично | P2 |
+| 19 | Сломанный обзор мышью | Частично (баг) | **P1** |
 
-Итог: **7 сделано**, **7 частично**, **1 не сделано**. Блокеров golden нет ни в одном пункте.
+Итог: **7 сделано**, **11 частично**, **1 не сделано**. Блокеров golden нет ни в одном пункте.
+Комментарии 16–19 — не новые «хотелки на потом», а четыре конкретных направления/бага: два
+представления (3D-карта, внешность и коллизии толпы) и два UX-бага (окно, обзор мышью).
 
 ---
 
@@ -298,15 +309,133 @@
 - **Бесшовный мир:** пресеты — обычные значения `settings.json` (без нового поля), значит
   миграций и влияния на снимок нет.
 
+## 16. 3D-карта мироздания — Частично
+
+- **Что просили (комментарий 16):** карта мироздания должна быть объёмной 3D-картой (галактики,
+  кластеры, локальные звёзды в пространстве), а не плоской схемой.
+- **Где (данные и математика):** `src/Core/UniverseMap/UniverseNode.cs` хранит `PositionLy` как
+  трёхмерную точку; `src/Core/UniverseMap/UniverseMapProjection.cs` — ортографическая проекция с
+  `YawDegrees`/`PitchDegrees`, `Depth` и `ScreenDeltaToWorld`; `src/Core/UniverseMap/UniverseMapLod.cs`
+  и `src/Core/MapUx/MapUxCamera.cs` — уровни, видимый радиус, наклон ±84°, панорама с клампом;
+  `src/UI/Menus/UniverseMapPanel.cs` и `src/UI/Menus/UniverseMapPanel.Render.cs` рисуют узлы/маршруты
+  через эту проекцию.
+- **Доки:** `docs/universe-map-phase0.md`, `docs/universe-map-ui.md`,
+  `docs/universe-map-ux-phase1.md`, `docs/cosmos-study-rendering.md`,
+  `docs/seamless-world-architecture.md`.
+- **Коммиты/ветки:** `a5c3306` (Phase 0), `855a415` (многоуровневая панель), `7e89ff9` (UX/UI Phase 1),
+  `d5b7002` (зум/мышь/слои). Исторические ветки: `zz/universe-map-phase0`, `zz/universe-map-ui`,
+  `zz/universe-map-ux`.
+- **Тесты:** `tests/UnitTests/UniverseMapGenerationTests.cs`, `UniverseMapHierarchyTests.cs`,
+  `UniverseMapNavigatorTests.cs`, `UniverseMapPersistenceTests.cs`, `UniverseRouteTests.cs`,
+  `MapUxCameraHistoryTests.cs`, `MapUxInputLayerTests.cs`.
+- **Что осталось (почему «частично»):** в `main` карта остаётся **плоской панелью 640×480**:
+  3D-координаты проецируются в 2D, но нет объёмной сцены, перспективы, глубины/тумана,
+  свободной 3D-камеры и 3D-пикинга; нет LOD-бюджетов LowSpec для объёмных звёзд/линий; переход
+  «карта → полёт» по-прежнему 2D→3D. Отдельная задача — worktree `issue-3d-universe-map`.
+- **Приоритет P2:** карта работает и покрыта тестами, но 3D-обещание issue не выполнено.
+- **Бесшовный мир:** данные уже трёхмерные и адресуемые по `UniverseNodeId` (узлы детерминированы
+  от сида), поэтому 3D-карта — ещё один слой той же сцены/камеры, без новых сцен, загрузок и
+  шторок; обязательны LOD и бюджеты LowSpec/H700.
+
+## 17. Разнообразие рас, меньше роботов и мягкие коллизии — Частично
+
+- **Что просили (комментарий 17):** больше визуального разнообразия рас среди NPC, меньше
+  «роботов» в толпе и мягкие коллизии (NPC/игрок не должны жёстко застревать друг в друге).
+- **Где (расы и население):** `src/Core/Generation/RaceGenerator.cs` — 8 архетипов
+  (`Human`, `Reptilian`, `Insectoid`, `EnergyBeing`, `Cyborg`, `Synthetic`, `Amphibious`, `Fungoid`),
+  3–6 рас на галактику; `src/Core/Population/PopulationMember.cs` — `PopulationAppearance`
+  (раса, телосложение, рост 135–230 см, форма головы, глаза, кожа/глаза/волосы, одежда, аксессуары);
+  `src/Core/Population/PopulationMemberGenerator.cs`, `PopulationCatalog.cs`, `HubPopulationAdapter.cs`;
+  UI — `src/UI/Gameplay/Hub/PopulationRosterPanel.cs`, `PopulationDialogueAdapter.cs`.
+- **Где (толпа и коллизии):** `src/Core/Station/Crowd/StationCrowdPlan.cs`,
+  `StationCrowdRuntime.cs`, `StationCrowdResident.cs`; представление —
+  `src/Gameplay/Station/StationHubView.Crowd.cs` (MultiMesh, 4 палитры, 2 на LowSpec);
+  игрок — жёсткий `CharacterBody3D` в `src/Gameplay/Station/StationHubView.Player.cs`.
+- **Доки:** `docs/npc-races-population-phase1.md`, `docs/station-population-density.md`,
+  `docs/station-hub-world.md`, `docs/station-hub-npc-ui.md`.
+- **Коммиты/ветки:** `a9e688e` (толпа 200 жителей), `28a8ae1` (диалоги/торговля жителей),
+  `502eb73` (плотность 200×), `1ae270d` (ядро населения в ветке `zz/npc-races`).
+- **Тесты:** `tests/UnitTests/PopulationMemberTests.cs`, `PopulationRulesTests.cs`,
+  `PopulationDensityTests.cs`, `PopulationAdapterAndRosterTests.cs`, `PopulationStreamingTests.cs`,
+  `StationCrowdTests.cs`.
+- **Что осталось (почему «частично»):** богатая внешность есть только в ядре населения; толпа
+  рисует **один гуманоидный силуэт с палитрой** и не читает `PopulationAppearance`/расу, поэтому
+  визуально читается как «роботы». Нет разнообразия мешей/пропорций/одежды по расе, нет мягких
+  коллизий: MultiMesh-жители без тел, у игрока жёсткий коллайдер, NPC не расталкиваются. Нужен
+  детерминированный слой избегания/расталкивания (чистые функции в Core, без физического тела на
+  каждого жителя), плавное скольжение вдоль стен и бюджеты LowSpec. Отдельная задача — worktree
+  `issue-npc-races`.
+- **Приоритет P2:** данные готовы, но игрок видит однообразие и «роботов»; это заметный, но не
+  блокирующий дефект атмосферы.
+- **Бесшовный мир:** раса/внешность уже детерминированы от сида; визуальный адаптер и мягкие
+  коллизии — представление в общей сцене, снимок/golden не меняются.
+
+## 18. Позиция окна при выходе в меню — Частично
+
+- **Симптом (комментарий 18):** после выхода в главное меню/смены режима окно оказывается не там,
+  где было (центр/угол/за пределами рабочего стола), и позиция не запоминается.
+- **Где:** `src/Core/UI/DisplaySettings.cs` (`CaptureWindowedSize`, `MatchesDefaults`),
+  `src/Core/UI/DisplaySettingsMigration.cs` (терпимое чтение секции `display`),
+  `src/UI/Display/DisplayManager.cs` (`ApplyPersisted`, `SyncFromWindow`, `_ExitTree`),
+  `src/UI/Display/DisplaySettingsApplier.cs` (`WindowSetSize`, `WindowSetPosition` только для
+  borderless).
+- **Доки:** `docs/display-settings.md`, `docs/bugfix-wave5.md`, `docs/main-menu-layout.md`.
+- **Коммиты/ветки:** `fa47850` (режимы экрана Windowed/Borderless/Fullscreen/Exclusive, F11/Alt+Enter),
+  `954ff7b` (Stretch/Pixel Perfect), persist-волна wave 5 (`docs/bugfix-wave5.md`), ветки
+  `zz/menu-wins`, `zz/menu-layout`.
+- **Тесты:** `tests/UnitTests/DisplayPersistenceTests.cs`, `DisplaySettingsTests.cs`,
+  `DisplayLayoutTests.cs`.
+- **Что осталось (почему «частично»):** сохраняются режим, размер, VSync, stretch и масштаб UI, но
+  **не координаты окна**: `WindowSetPosition` вызывается только для borderless (левый верхний угол
+  монитора), в оконном режиме позиция не читается и не пишется; при выходе в меню/смене режима
+  Godot может вернуть окно в другое место. Нужно добавить `WindowX/WindowY` (nullable, миграция,
+  кламп к `ScreenGetUsableRect`, пересчёт при смене монитора), снимать позицию при закрытии/возврате
+  в меню и восстанавливать в `ApplyPersisted`; тесты на валидацию/кламп/миграцию. Отдельная задача —
+  worktree `issue-window-position`.
+- **Приоритет P2:** играбельно, но раздражает и ломает «сохранить окно как было».
+- **Бесшовный мир:** только настройки окна; снимок мира и golden не затрагиваются.
+
+## 19. Сломанный обзор мышью — Частично (баг, **P1**)
+
+- **Симптом (комментарий 19):** обзор мышью ощущается сломанным/непредсказуемым: в полёте мышь не
+  «смотрит», а даёт короткий импульс вращения корабля; в ходьбе/интерьере/поверхности обзор зависит
+  от захвата и контекста, после панелей/alt-tab может не вернуться.
+- **Где:** `src/Gameplay/Ship/SystemFlightView.cs` (`_UnhandledInput` копит `_mouseDelta`,
+  `ApplyTickInput` применяет `MouseSensitivity` и затухание `exp(-10·dt)`),
+  `src/Core/Input/FlightInputMath.cs` (`ComputeRotation`/`ComputeRotationFromAxes` — мышь как импульс),
+  `src/UI/Input/Controls.cs` (единая точка `Input.MouseMode`, возврат захвата по ЛКМ/тапу/паду),
+  `src/Gameplay/Station/StationHubView.cs` (`_Input` → `WalkCameraRig.ApplyMouseLook`),
+  `src/Gameplay/Cameras/WalkCameraRig.cs`, `src/Gameplay/Ship/ShipInteriorView.cs` (`AddLook`),
+  `src/Gameplay/Ship/SystemFlightView.Surface.cs` (`AccumulateSurfaceLook`),
+  `src/Core/Input/ContextResolver.cs`.
+- **Доки:** `docs/controls.md`, `docs/mouse-touch-ux.md`,
+  `docs/controls-gamepad-implementation.md`, `docs/flight-model-gameplay-ui.md`,
+  `docs/flight-camera-diagnosis.md`.
+- **Тесты:** `tests/UnitTests/InputCoreTests.cs` (сумма клавиш/стика/мыши, инверсия, режимы мыши по
+  контексту), `WalkCameraTests.cs` (обзор ходьбы/интерьера), `FlightViewCameraTests.cs` (вид и
+  привязки). Сквозного теста «контекст → `MouseMode` → `InputEventMouseMotion` → камера» нет.
+- **Что осталось (почему «частично»):** без живого прогона точная причина не локализована; кандидаты:
+  (1) импульсная модель полёта — после движения обзор/курс возвращается, удержания нет;
+  (2) потеря захвата после alt-tab/панели и возврат только по ЛКМ;
+  (3) конфликт `Z` (вид корабля) с обзором и контекстами ввода;
+  (4) отсутствие регрессионного теста на сквозной путь. Нужен воспроизводимый кейс
+  (полёт/хаб/поверхность/интерьер), фикс и тест. Отдельная задача — worktree `issue-mouse-look`.
+- **Приоритет P1:** управление — базовый цикл; сломанный обзор блокирует полёт и ходьбу.
+- **Бесшовный мир:** модель ввода общая для полёта/хаба/поверхности/интерьера; фикс не должен
+  вводить отдельные режимы, сцены или загрузки.
+
 ---
 
 ## Ограничения аудита
 
-- GitHub issue #3 не читался напрямую (нет `gh`/токена в среде): формулировки восстановлены по
-  переносу в `ROADMAP.md` и подтверждены кодом. Если в issue были нюансы, не попавшие в перенос,
-  они здесь не отражены.
+- GitHub issue #3 не читался напрямую (нет `gh`/токена в среде): формулировки 1–15 восстановлены по
+  переносу в `ROADMAP.md`, формулировки 16–19 — по комментариям владельца от 2026-12-19, и
+  подтверждены кодом. Если в issue были нюансы, не попавшие в перенос, они здесь не отражены.
 - Визуальное/звуковое качество вживую не проверялось (аудит только по коду/тестам/докам):
   статус «Сделано» означает «есть реализация + тесты», а не «отполировано».
-- Приоритеты: **P1** — issue ломает обещанный режим или является главным техдолгом §3.2
-  (пункты 10 и 12); **P2** — фича есть, но не доведена до игрового цикла; **P3** — готово/
-  косметика.
+- Пункты 16–19 на момент аудита ещё не влиты в `main`: задачи ведутся в отдельных worktree
+  (`issue-3d-universe-map`, `issue-npc-races`, `issue-window-position`, `issue-mouse-look`), их
+  SHA и итоговые документы появятся после слияния. Ссылки на существующие доки/ветки даны выше.
+- Приоритеты: **P1** — issue ломает обещанный режим/базовое управление или является главным
+  техдолгом §3.2 (пункты 10, 12 и 19); **P2** — фича есть, но не доведена до игрового цикла;
+  **P3** — готово/косметика.
