@@ -255,6 +255,9 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     private readonly List<SystemMapMarker> _markers = new(16);
     private readonly List<Vector2> _orbitRun = new(OrbitSamples + 1);
 
+    private PlanetRotationSet? _rotations;
+    private StarSystemModel? _rotationsOwner;
+
     private SystemMapMarker? _hoverMarker;
     private Rect2 _universeChipRect;
     private bool _universeChipVisible;
@@ -358,6 +361,21 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         _viewport.Reset();
         _markers.Clear();
         ResetPointerState();
+    }
+
+    /// <summary>
+    /// Вращения планет для текущей модели: кешируются по ссылке на модель, чтобы терминатор и
+    /// подписи карты не перегенерировали сиды каждый кадр.
+    /// </summary>
+    private PlanetRotationSet EnsureRotations(StarSystemModel model)
+    {
+        if (_rotations is null || !ReferenceEquals(_rotationsOwner, model))
+        {
+            _rotations = PlanetRotationGenerator.GenerateAll(model);
+            _rotationsOwner = model;
+        }
+
+        return _rotations;
     }
 
     /// <summary>Сбрасывает наведение, перетаскивание и накопленные команды мыши.</summary>
@@ -997,7 +1015,7 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         Vector2[] planetPoints = LayoutMarkers(model, time, center, scale, iconBounds);
 
         DrawStar(center, model.System.Star);
-        DrawPlanets(model, planetPoints, targetIndex);
+        DrawPlanets(model, planetPoints, targetIndex, time);
         DrawStation(model, targetIndex);
         DrawCuriosities();
         DrawPlanemos();
@@ -1487,7 +1505,7 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         DrawArc(center, StarRingRadius, 0f, Mathf.Tau, SelectedRingSegments, WithAlpha(bright, 0.85f), StarRingWidth);
     }
 
-    private void DrawPlanets(StarSystemModel model, Vector2[] points, int targetIndex)
+    private void DrawPlanets(StarSystemModel model, Vector2[] points, int targetIndex, double time)
     {
         for (int i = 0; i < model.BodyCount; i++)
         {
@@ -1495,13 +1513,18 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
             Vector2 point = points[i];
             float radius = PlanetMarkerRadius(body.Planet.Type);
             Color color = PlanetVisuals.BaseColor(body.Planet.Type).Lerp(Colors.White, 0.18f);
+            Vector2 sunDirection = MapDirection(
+                PlanetIllumination.MapSunDirection(model.BodyPosition(i, time)));
 
             // Тёмная окантовка + заливка: маркер не теряется на фоне орбит и сетки.
             DrawCircle(point, radius + MarkerOutlineExtra, MarkerOutline);
             DrawCircle(point, radius, color);
+            DrawNightSide(point, radius, sunDirection, color);
             if (radius >= PlanetRadiusMedium)
             {
-                DrawCircle(point + new Vector2(-1f, -1f), 1f, color.Lerp(Colors.White, 0.5f));
+                // Блик смещён к светилу: диск читается как освещённая сфера, а не плоский кружок.
+                Vector2 highlight = point + (sunDirection * (radius * 0.45f));
+                DrawCircle(highlight, 1f, color.Lerp(Colors.White, 0.55f));
             }
 
             if (i == targetIndex)
@@ -1522,6 +1545,39 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
             }
         }
     }
+
+    /// <summary>
+    /// Затемняет ночную половину маркера планеты. Терминатор — диаметр, перпендикулярный
+    /// направлению на звезду в плоскости карты; рисуем полукруг со стороны, противоположной светилу.
+    /// </summary>
+    private void DrawNightSide(Vector2 center, float radius, Vector2 sunDirection, Color planetColor)
+    {
+        if (radius < 2f || sunDirection.LengthSquared() < 1e-6f)
+        {
+            return;
+        }
+
+        Vector2 antiSun = -sunDirection;
+        float baseAngle = Mathf.Atan2(antiSun.Y, antiSun.X);
+        float halfPi = Mathf.Pi * 0.5f;
+        int segments = radius >= PlanetRadiusMedium ? 10 : 8;
+        var polygon = new Vector2[segments + 2];
+        polygon[0] = center + FromAngle(baseAngle - halfPi, radius);
+        for (int i = 0; i <= segments; i++)
+        {
+            float angle = baseAngle - halfPi + (Mathf.Pi * i / segments);
+            polygon[i + 1] = center + FromAngle(angle, radius);
+        }
+
+        DrawColoredPolygon(polygon, WithAlpha(planetColor.Darkened(0.62f), 0.94f));
+    }
+
+    /// <summary>Переводит направление ядра (X вправо, Y вверх) в экранное (Y вниз).</summary>
+    private static Vector2 MapDirection(Vector2D direction)
+        => new((float)direction.X, -(float)direction.Y);
+
+    private static Vector2 FromAngle(float angle, float radius)
+        => new(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
 
     private void DrawStation(StarSystemModel model, int targetIndex)
     {
@@ -1870,6 +1926,8 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         InfoField? selectedTitleField = null;
         InfoField? resourcesField = null;
         InfoField? curiosityDescriptionField = null;
+        InfoField? rotationDayField = null;
+        InfoField? rotationTiltField = null;
         if (SelectedCuriosity is { } selectedCuriosity)
         {
             bool discovered = IsCuriosityDiscovered(selectedCuriosity.Id);
@@ -1979,6 +2037,20 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
                 1));
             double radiusKm = body.Radius * FlightScaleBands.AuKm;
             selectedFields.Add(new InfoField("Радиус: ", FormatInvariant($"{radiusKm:0} км"), TextMain, 1));
+
+            PlanetRotationData rotation = EnsureRotations(model).Body(SelectedBody);
+            Vector3D planetPosition = model.BodyPosition(SelectedBody, snapshot.SimTime);
+            PlanetSeason season = PlanetIllumination.NorthernSeason(rotation, planetPosition);
+            rotationDayField = new InfoField("Сутки: ", FormatDayLength(rotation), TextMain, 1, droppable: true);
+            rotationTiltField = new InfoField(
+                "Наклон: ",
+                FormatInvariant($"{rotation.ObliquityDegrees:0.#}° · {SeasonLabel(season)}"),
+                TextMain,
+                1,
+                droppable: true);
+            selectedFields.Add(rotationDayField);
+            selectedFields.Add(rotationTiltField);
+
             selectedFields.Add(new InfoField("До корабля: ", FlightScaleBands.FormatDistanceAu(distance), TextMain, 1));
             selectedFields.Add(
                 new InfoField("Температура: ", FormatInvariant($"{body.Planet.TemperatureCelsius:0} °C"), TextMain, 1));
@@ -2094,7 +2166,9 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
                 || DropField(cascadeField)
                 || DropField(curiosityDescriptionField)
                 || DropField(resourcesField)
-                || DropField(dockedField))
+                || DropField(dockedField)
+                || DropField(rotationTiltField)
+                || DropField(rotationDayField))
             {
                 continue;
             }
@@ -2372,6 +2446,37 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         PlanetType.GasGiant => PlanetRadiusLarge,
         PlanetType.Ice or PlanetType.Oceanic or PlanetType.Jungle or PlanetType.Exotic => PlanetRadiusMedium,
         _ => PlanetRadiusSmall,
+    };
+
+    /// <summary>
+    /// Сутки планеты для карточки: игровые секунды и физический эквивалент (κ-сжатие времени).
+    /// </summary>
+    private static string FormatDayLength(PlanetRotationData rotation)
+    {
+        if (rotation.TidallyLocked)
+        {
+            return "захват (одно полушарие)";
+        }
+
+        double gameSeconds = rotation.SolarDaySeconds;
+        if (!double.IsFinite(gameSeconds))
+        {
+            return "∞";
+        }
+
+        double physicalHours = rotation.SolarDayPhysicalHours;
+        return physicalHours >= 72.0
+            ? FormatInvariant($"{gameSeconds:0.#} с ({physicalHours / 24.0:0.#} сут)")
+            : FormatInvariant($"{gameSeconds:0.##} с ({physicalHours:0.#} ч)");
+    }
+
+    private static string SeasonLabel(PlanetSeason season) => season switch
+    {
+        PlanetSeason.Spring => "весна (с.ш.)",
+        PlanetSeason.Summer => "лето (с.ш.)",
+        PlanetSeason.Autumn => "осень (с.ш.)",
+        PlanetSeason.Winter => "зима (с.ш.)",
+        _ => "сезоны слабые",
     };
 
     private static string FormatInvariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
