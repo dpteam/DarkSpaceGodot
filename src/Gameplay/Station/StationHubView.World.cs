@@ -516,6 +516,7 @@ private HubCrtScreen _crtMedia = null!;
         BuildFloorCollision();
 
         BuildNpcs();
+        EnsureCrowdBuilt();
         RegisterInteractables();
         BuildPlayerAndCompanions();
         BuildRemotePlayers();

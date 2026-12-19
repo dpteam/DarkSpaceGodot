@@ -547,6 +547,7 @@ public partial class StationHubView : Node3D
         BuildProceduralData();
         ApplyProceduralVisuals();
         ApplyPlayerAppearance();
+        RebuildCrowd();
         ResetForSpawn("start");
 
         // Компаньон-питомец (issue #3): отдельный standalone-узел рядом с игроком; логику хаба не меняет.
