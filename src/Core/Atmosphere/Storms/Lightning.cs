@@ -96,6 +96,17 @@ public static class LightningTimeline
     public static double MeanIntervalSeconds(in StormProfile profile)
         => profile.HasLightning ? 60.0 / Math.Max(profile.StrikeRatePerMinute, 0.01f) : 0.0;
 
+    /// <summary>
+    /// Сид расписания разрядов участка: то же расписание используют облака/молнии и модель опасностей.
+    /// </summary>
+    /// <param name="visualSeed">Сид представления участка (планета + площадка).</param>
+    /// <param name="profile">Профиль грозы (тип и покрытие входят в сид).</param>
+    public static ulong ScheduleSeed(ulong visualSeed, in StormProfile profile)
+    {
+        ulong seed = SeedHelper.Combine(visualSeed, "storm-surface", (ulong)profile.Kind);
+        return SeedHelper.Combine(seed, (ulong)(int)(profile.Coverage01 * 100.0f));
+    }
+
     /// <summary>Интервал перед ударом с номером <paramref name="index"/>, секунды.</summary>
     /// <param name="seed">Сид представления планеты.</param>
     /// <param name="profile">Профиль грозы.</param>

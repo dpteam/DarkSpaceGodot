@@ -62,6 +62,24 @@ public partial class SurfaceWorldView : Node3D
     private const int PrecipitationCountNormal = 96;
     private const int PrecipitationCountLowSpec = 30;
 
+    /// <summary>Базовый сдвиг камеры от порыва в кокпите, метры (при максимальном порыве).</summary>
+    private const float StormCameraShakeBaseMeters = 0.02f;
+
+    /// <summary>Прибавка сдвига камеры на метр высоты захода (болтанка на снижении заметнее).</summary>
+    private const float StormCameraShakePerAltitude = 0.00025f;
+
+    /// <summary>Потолок сдвига камеры от грозы, метры.</summary>
+    private const float StormCameraMaxShakeMeters = 0.35f;
+
+    /// <summary>Крен камеры от бокового порыва, радианы (при максимальном порыве).</summary>
+    private const float StormCameraRollRadians = 0.018f;
+
+    /// <summary>Условное экранирование корпуса корабля для расчёта опасностей, [0, 1].</summary>
+    private const double StormCockpitHullShielding = 0.35;
+
+    /// <summary>Условная воздушная скорость автопилота на снижении, м/с.</summary>
+    private const double StormDescentAirspeedMps = 120.0;
+
     // Дальний план участка: тот же рельеф SurfaceLayout.HeightAt, но с шагом сетки, растянутым
     // от подробной зоны вокруг площадки (±HalfExtentMeters) до горизонта захода/взлёта.
     private const float TerrainOuterExtentMeters = 1600.0f;
@@ -167,7 +185,9 @@ public partial class SurfaceWorldView : Node3D
     private bool _precipitationReachesSurface;
     private int _puffIndex;
     private StormSkyDeck? _stormDeck;
+    private StormHazardTracker? _stormHazards;
     private StormProfile _stormProfile;
+    private double _stormSimTime;
 
     /// <inheritdoc />
     public override void _Ready()
@@ -201,6 +221,18 @@ public partial class SurfaceWorldView : Node3D
 
     /// <summary>Узел грозы участка (облака/молнии/гром) или <see langword="null"/> вне грозы — для QA/логов.</summary>
     public StormSkyDeck? StormDeck => _stormDeck;
+
+    /// <summary>Сид расписания разрядов участка (0 — грозы нет): совпадает с облачным слоем.</summary>
+    public ulong StormSeed => _stormHazards?.Seed ?? 0UL;
+
+    /// <summary>
+    /// Текущее воздействие грозы для контекста (высота/скорость/курс/укрытие/защита):
+    /// видимость, болтанка, ослепление, урон, риск посадки и предупреждение. Вне грозы — пусто.
+    /// </summary>
+    /// <param name="context">Контекст корабля или пешехода.</param>
+    public StormHazardSample SampleStormHazard(in StormHazardContext context)
+        => _stormHazards?.Sample(context)
+            ?? StormHazardModel.Sample(_stormProfile, 0UL, _stormSimTime, context, null, double.PositiveInfinity, _lowSpec);
 
     /// <summary>Цвет акцента биома (для HUD/подсветки).</summary>
     public Color AccentColor => _crystalColor;
@@ -345,6 +377,7 @@ public partial class SurfaceWorldView : Node3D
     {
         _stormDeck?.Clear();
         _stormDeck = null;
+        _stormHazards = null;
         _stormProfile = StormProfile.None;
         _cloudRoot = null;
         _overcastPlane = null;
@@ -484,6 +517,8 @@ public partial class SurfaceWorldView : Node3D
     /// <param name="deltaSeconds">Шаг кадра, секунды.</param>
     public void Advance(double simTime, double deltaSeconds)
     {
+        _stormSimTime = double.IsFinite(simTime) ? Math.Max(simTime, 0.0) : _stormSimTime;
+        _stormHazards?.Advance(_stormSimTime);
         _animTime += (float)Math.Max(0.0, deltaSeconds);
         for (int i = 0; i < _blinkLights.Count; i++)
         {
@@ -670,6 +705,7 @@ public partial class SurfaceWorldView : Node3D
             camera.Fov = (float)pose.Fov;
             camera.Near = 0.25f;
             camera.Far = DescentFarPlane;
+            ApplyStormCameraShake(camera, LandingCameraRig.HeightMeters(_surfaceCamera01), landed: false);
             return;
         }
 
@@ -680,6 +716,46 @@ public partial class SurfaceWorldView : Node3D
         camera.Fov = 72.0f;
         camera.Near = 0.10f;
         camera.Far = SurfaceFarPlane;
+        ApplyStormCameraShake(camera, 0.0, landed: true);
+    }
+
+    /// <summary>
+    /// Добавляет детерминированную болтанку к камере кокпита: сдвиг и крен от порывов грозы.
+    /// Презентация: симуляция/снимок не меняются, на LowSpec шум порывов дешевле.
+    /// </summary>
+    /// <param name="camera">Камера полёта (уже выставлена).</param>
+    /// <param name="altitudeMeters">Высота над площадкой, метры.</param>
+    /// <param name="landed">Камера на земле (скорость нулевая).</param>
+    private void ApplyStormCameraShake(Camera3D camera, double altitudeMeters, bool landed)
+    {
+        if (_stormHazards is null)
+        {
+            return;
+        }
+
+        var context = new StormHazardContext(
+            AltitudeMeters: altitudeMeters,
+            AirspeedMps: landed ? 0.0 : StormDescentAirspeedMps,
+            Landed: landed,
+            Shelter: StormShelterKind.Cockpit,
+            HullShielding01: StormCockpitHullShielding);
+        StormHazardSample hazard = _stormHazards.Sample(context);
+        if (hazard.Turbulence01 <= 0.01)
+        {
+            return;
+        }
+
+        float nx = (float)(hazard.GustX_Mps2 / StormHazardModel.MaxGustMps2);
+        float ny = (float)(hazard.GustY_Mps2 / StormHazardModel.MaxGustMps2);
+        float nz = (float)(hazard.GustZ_Mps2 / StormHazardModel.MaxGustMps2);
+        float amplitude = Mathf.Min(
+            StormCameraMaxShakeMeters,
+            StormCameraShakeBaseMeters + (StormCameraShakePerAltitude * (float)altitudeMeters));
+        var local = new Vector3(nx * amplitude, ny * amplitude * 0.7f, nz * amplitude);
+        Transform3D transform = camera.GlobalTransform;
+        Basis basis = transform.Basis.Rotated(transform.Basis.Z, nx * StormCameraRollRadians);
+        Vector3 worldOffset = (basis.X * local.X) + (basis.Y * local.Y) + (basis.Z * local.Z);
+        camera.GlobalTransform = new Transform3D(basis, transform.Origin + worldOffset);
     }
 
     /// <summary>
@@ -1246,6 +1322,8 @@ public partial class SurfaceWorldView : Node3D
             look.SunLightColor,
             _sunDirection,
             look.SunLightEnergy);
+        // Курсор опасностей использует то же расписание, что и видимые разряды (сид/тип/покрытие).
+        _stormHazards = new StormHazardTracker(identity.VisualSeed, _stormProfile, _lowSpec);
     }
 
     /// <summary>Прячет экземпляр MultiMesh (нулевой базис) без удаления из списка.</summary>

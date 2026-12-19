@@ -34,7 +34,14 @@ public sealed record LandingHudState(
     double Progress01,
     double Heat01,
     bool Cancellable,
-    bool Landed);
+    bool Landed)
+{
+    /// <summary>
+    /// Строка грозы (видимость/болтанка/риск захода) из <see cref="DarkSpace.Core.Atmosphere.Storms.StormHazardHud"/>.
+    /// Пусто, если грозы нет; заполняется представлением, а не снимком мира.
+    /// </summary>
+    public string StormLine { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// Чистое представление стадий и подсказок посадки/взлёта: единый источник заголовков HUD,

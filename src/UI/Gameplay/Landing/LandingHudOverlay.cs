@@ -1,3 +1,4 @@
+using System;
 using DarkSpace.Core.Landing;
 using Godot;
 
@@ -69,6 +70,14 @@ public partial class LandingHudOverlay : Control
         if (font is null)
         {
             return;
+        }
+
+        if (!string.IsNullOrEmpty(state.StormLine))
+        {
+            // Гроза над площадкой: строка над баннером, красная при риске захода на посадку.
+            bool danger = state.StormLine.Contains("РИСКОВАН", StringComparison.Ordinal)
+                || state.StormLine.Contains("удар", StringComparison.Ordinal);
+            DrawTextCentered(font, 320.0f, 70.0f, state.StormLine, 9, danger ? ColRed : ColAmber);
         }
 
         if (state.Landed)
