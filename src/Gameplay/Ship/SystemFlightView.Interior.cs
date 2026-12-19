@@ -326,6 +326,8 @@ public partial class SystemFlightView
 
         view.UpdateSpaceContext(BuildShipInteriorBackdrop(latest));
         view.UpdateDockState(latest.DockedStation);
+        // То же космическое освещение, что в полёте: ambient/окно/лампы интерьера.
+        UpdateShipInteriorLighting(view, latest, InteriorLightingRefreshSeconds);
         view.Activate();
 
         if (_interiorLayer != null)
@@ -490,6 +492,7 @@ public partial class SystemFlightView
         ShipInteriorView view = EnsureShipInteriorView();
         view.UpdateSpaceContext(BuildShipInteriorBackdrop(latest));
         view.UpdateDockState(latest.DockedStation);
+        UpdateShipInteriorLighting(view, latest, delta);
         if (_interiorModel.PauseOpen)
         {
             // Сетевая пауза: локальный ввод/подсказки заморожены, но снимки и звук идут.

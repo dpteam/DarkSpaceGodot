@@ -5,6 +5,7 @@ using DarkSpace.Core.Audio;
 using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.Lighting;
 using DarkSpace.Core.PlayerEditor;
 using DarkSpace.Core.ShipInterior;
 using DarkSpace.Core.Utils.Logging;
@@ -78,6 +79,14 @@ public partial class ShipInteriorView : Node3D
     private static readonly Color ColSuitDark = new(0.74f, 0.33f, 0.10f);
     private static readonly Color ColSuitLight = new(1.0f, 0.78f, 0.45f);
 
+    // Базовый ambient интерьера до космической модели (авторский цвет/яркость; план задаёт только
+    // относительные tint/scale, чтобы не переписывать палитру отсеков).
+    private static readonly Color InteriorAmbientBaseColor = new(0.48f, 0.54f, 0.70f);
+    private const float InteriorAmbientBaseEnergy = 0.92f;
+
+    /// <summary>Дальность света из иллюминатора кокпита, метры.</summary>
+    private const float WindowLightRange = 9.0f;
+
     private sealed class Rig
     {
         public Node3D Root = null!;
@@ -117,6 +126,11 @@ public partial class ShipInteriorView : Node3D
     private OmniLight3D _airlockLampLight = null!;
     private OmniLight3D _reactorLight = null!;
     private MeshInstance3D _reactorCore = null!;
+    private WorldEnvironment? _interiorEnvironment;
+    private OmniLight3D? _windowLight;
+    private InteriorLightingPlan? _lastInteriorLighting;
+    private float _interiorWindowGlow01 = 1.0f;
+    private readonly List<(OmniLight3D Light, float BaseEnergy, InteriorLightKind Kind)> _interiorLamps = new();
     private Node3D _spaceBackdrop = null!;
     private MeshInstance3D _backdropStar = null!;
     private StandardMaterial3D _backdropStarMaterial = null!;
@@ -462,6 +476,11 @@ public partial class ShipInteriorView : Node3D
         BuildDoorways();
         BuildFloorCollider();
 
+        // Лампы отсеков собираются после геометрии: космическая модель масштабирует их энергию
+        // по фазе суток/доке, не меняя их положения и цвета.
+        CollectInteriorLamps();
+        EnsureWindowLight();
+
         ApplyMaterialTheme();
         BuildPlayerAndCamera();
         PlayerProfileStore.Changed -= OnPlayerProfileChanged;
@@ -495,11 +514,12 @@ public partial class ShipInteriorView : Node3D
             Sky = sky,
             BackgroundColor = new Color(0.004f, 0.006f, 0.018f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color(0.48f, 0.54f, 0.70f),
-            AmbientLightEnergy = 0.92f,
+            AmbientLightColor = InteriorAmbientBaseColor,
+            AmbientLightEnergy = InteriorAmbientBaseEnergy,
             TonemapMode = Godot.Environment.ToneMapper.Linear,
         };
-        AddChild(new WorldEnvironment { Name = "InteriorEnvironment", Environment = environment });
+        _interiorEnvironment = new WorldEnvironment { Name = "InteriorEnvironment", Environment = environment };
+        AddChild(_interiorEnvironment);
     }
 
     private void BuildSpaceBackdrop()
@@ -755,10 +775,11 @@ public partial class ShipInteriorView : Node3D
         }
 
         (Color starColor, float energy) = PlanetVisuals.Star(context.StarClass);
+        float glow = Mathf.Clamp(_interiorWindowGlow01, 0.12f, 1.0f);
         _backdropStarMaterial.AlbedoColor = new Color(
-            Mathf.Clamp(starColor.R * (0.7f + (0.25f * energy)), 0.0f, 1.0f),
-            Mathf.Clamp(starColor.G * (0.7f + (0.25f * energy)), 0.0f, 1.0f),
-            Mathf.Clamp(starColor.B * (0.7f + (0.25f * energy)), 0.0f, 1.0f));
+            Mathf.Clamp(starColor.R * (0.7f + (0.25f * energy)) * glow, 0.0f, 1.0f),
+            Mathf.Clamp(starColor.G * (0.7f + (0.25f * energy)) * glow, 0.0f, 1.0f),
+            Mathf.Clamp(starColor.B * (0.7f + (0.25f * energy)) * glow, 0.0f, 1.0f));
         Vector3 direction = ToGodotDirection(context.StarDirection);
         float angular = Mathf.Clamp((float)context.StarAngularRadiusRadians, BackdropMinStarAngularRadius, BackdropMaxStarAngularRadius);
         float visualRadius = BackdropStarDistance * Mathf.Tan(angular);
@@ -796,6 +817,137 @@ public partial class ShipInteriorView : Node3D
         ShipInteriorDirection normalized = direction.Normalized();
         var result = new Vector3((float)normalized.Right, (float)normalized.Up, (float)-normalized.Forward);
         return result.LengthSquared() > 1e-8f ? result.Normalized() : Vector3.Forward;
+    }
+
+    /// <summary>Линейный цвет ядра освещения → Godot <see cref="Color"/> (display-referred 1:1).</summary>
+    private static Color ToColor(LightingRgb color) => new((float)color.R, (float)color.G, (float)color.B);
+
+    /// <summary>
+    /// Применяет единый план освещения интерьера (<see cref="InteriorLightingPlan"/>): ambient
+    /// подмешивает цвет звезды/дока, лампы отсеков масштабируются по фазе суток, из иллюминатора
+    /// кокпита появляется (на Medium+) источник света звезды/станции.
+    /// </summary>
+    /// <param name="plan">План интерьера из чистого ядра освещения.</param>
+    public void ApplyInteriorLighting(in InteriorLightingPlan plan)
+    {
+        _lastInteriorLighting = plan;
+        _interiorWindowGlow01 = Mathf.Clamp((float)plan.WindowGlow01, 0.12f, 1.0f);
+        if (!_built)
+        {
+            return;
+        }
+
+        if (_interiorEnvironment?.Environment is { } environment)
+        {
+            float weight = Mathf.Clamp((float)plan.AmbientTintWeight01, 0.0f, 0.5f);
+            environment.AmbientLightColor = InteriorAmbientBaseColor.Lerp(ToColor(plan.AmbientTint), weight);
+            environment.AmbientLightEnergy = Mathf.Clamp(
+                InteriorAmbientBaseEnergy * (float)plan.AmbientScale01,
+                0.55f,
+                1.20f);
+        }
+
+        for (int i = 0; i < _interiorLamps.Count; i++)
+        {
+            (OmniLight3D light, float baseEnergy, InteriorLightKind kind) = _interiorLamps[i];
+            if (!IsInstanceValid(light))
+            {
+                continue;
+            }
+
+            double scale = plan.ScaleFor(kind);
+            if (kind == InteriorLightKind.Airlock)
+            {
+                // Док-фонарь и подсветка дока сильнее при стыковке, тусклее в открытом космосе.
+                scale *= 0.85 + (0.35 * plan.DockGlow01);
+            }
+
+            light.LightEnergy = Mathf.Clamp(baseEnergy * (float)scale, 0.0f, 4.0f);
+        }
+
+        EnsureWindowLight();
+        if (_windowLight is not null)
+        {
+            // LowSpec: отдельный источник из окна не добавляется — ambient уже несёт цвет звезды.
+            bool visible = plan.WindowLightEnabled && plan.HasWindowLight;
+            _windowLight.Visible = visible;
+            if (visible)
+            {
+                _windowLight.LightColor = ToColor(plan.WindowColor);
+                // Яркая звезда вблизи не должна пересвечивать тесный кокпит: презентационный
+                // потолок ниже физического максимума плана.
+                _windowLight.LightEnergy = Mathf.Clamp((float)plan.WindowEnergy, 0.1f, 1.25f);
+            }
+        }
+    }
+
+    /// <summary>Последний применённый план освещения интерьера (для QA/HUD), или <see langword="null"/>.</summary>
+    public InteriorLightingPlan? LastInteriorLighting => _lastInteriorLighting;
+
+    /// <summary>Собирает все лампы отсеков (кроме реактора/шлюза с собственной анимацией) с базовой энергией.</summary>
+    private void CollectInteriorLamps()
+    {
+        _interiorLamps.Clear();
+        if (_world is not null)
+        {
+            CollectInteriorLamps(_world);
+        }
+    }
+
+    private void CollectInteriorLamps(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is OmniLight3D light
+                && light != _reactorLight
+                && light != _airlockLampLight
+                && light != _windowLight)
+            {
+                _interiorLamps.Add((
+                    light,
+                    Mathf.Max(0.0f, light.LightEnergy),
+                    ClassifyLamp(light.Name.ToString())));
+            }
+
+            CollectInteriorLamps(child);
+        }
+    }
+
+    private static InteriorLightKind ClassifyLamp(string name)
+    {
+        if (name.Contains("Dock", StringComparison.Ordinal))
+        {
+            return InteriorLightKind.Airlock;
+        }
+
+        if (name.Contains("Console", StringComparison.Ordinal))
+        {
+            return InteriorLightKind.Console;
+        }
+
+        return InteriorLightKind.Cabin;
+    }
+
+    /// <summary>Источник света из иллюминатора кокпита (создаётся один раз, управляется планом).</summary>
+    private void EnsureWindowLight()
+    {
+        if (_windowLight is not null || _spaceBackdrop is null)
+        {
+            return;
+        }
+
+        _windowLight = new OmniLight3D
+        {
+            Name = "InteriorWindowLight",
+            Position = BackdropAnchor + new Vector3(0.0f, 0.35f, -3.6f),
+            LightColor = Colors.White,
+            LightEnergy = 0.0f,
+            OmniRange = WindowLightRange,
+            OmniAttenuation = 1.1f,
+            ShadowEnabled = false,
+            Visible = false,
+        };
+        _spaceBackdrop.AddChild(_windowLight);
     }
 
     private void BuildPlayerAndCamera()

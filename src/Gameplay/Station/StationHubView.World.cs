@@ -4,6 +4,7 @@ using DarkSpace.Core.ALife;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Data.Save;
 using DarkSpace.Core.Generation;
+using DarkSpace.Core.Lighting;
 using DarkSpace.Core.Station;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Gameplay.Visuals;
@@ -545,6 +546,49 @@ private HubCrtScreen _crtMedia = null!;
         _worldEnvironment = new WorldEnvironment { Name = "HubEnvironment", Environment = environment };
         AddChild(_worldEnvironment);
     }
+
+    /// <summary>
+    /// Согласует ambient и «планетный» свет хаба с единой моделью космического освещения
+    /// (<see cref="InteriorLightingPlan"/>): цвет светила, фаза/затмение и тёплый свет дока.
+    /// Геометрия, лампы зала и палитра комнат не меняются — только цвет/яркость ambient и
+    /// окна-«PlanetShine», чтобы интерьер станции жил в том же свете, что орбита.
+    /// </summary>
+    /// <param name="plan">План освещения интерьера из чистого ядра (обычно с <c>docked: true</c>).</param>
+    public void ApplyCosmicInteriorLighting(in InteriorLightingPlan plan)
+    {
+        if (_worldEnvironment?.Environment is { } environment)
+        {
+            float weight = Mathf.Clamp((float)plan.AmbientTintWeight01 * 0.7f, 0.0f, 0.35f);
+            environment.AmbientLightColor = new Color(0.42f, 0.48f, 0.70f).Lerp(ToColor(plan.AmbientTint), weight);
+            environment.AmbientLightEnergy = Mathf.Clamp(
+                0.78f * (float)plan.AmbientScale01,
+                0.55f,
+                1.10f);
+        }
+
+        // Окно-«планетный свет» в зале: цвет звезды/дока и читаемая яркость даже ночью.
+        float windowScale = Mathf.Clamp(0.55f + (0.45f * (float)plan.WindowEnergy), 0.60f, 1.25f);
+        if (_hallSun is not null)
+        {
+            _hallSun.LightColor = new Color(0.60f, 0.74f, 1.0f).Lerp(ToColor(plan.WindowColor), 0.35f);
+            _hallSun.LightEnergy = 0.95f * windowScale;
+        }
+
+        if (_dockSun is not null)
+        {
+            _dockSun.LightColor = _dockSun.LightColor.Lerp(ToColor(plan.WindowColor), 0.30f);
+            _dockSun.LightEnergy = Mathf.Clamp(_dockSun.LightEnergy, 0.25f, 1.6f) * windowScale;
+        }
+
+        if (_spaceSun is not null)
+        {
+            _spaceSun.LightColor = _spaceSun.LightColor.Lerp(ToColor(plan.WindowColor), 0.30f);
+            _spaceSun.LightEnergy = Mathf.Clamp(_spaceSun.LightEnergy, 0.25f, 1.6f) * windowScale;
+        }
+    }
+
+    /// <summary>Линейный цвет ядра освещения → Godot <see cref="Color"/> (display-referred 1:1).</summary>
+    private static Color ToColor(LightingRgb color) => new((float)color.R, (float)color.G, (float)color.B);
 
     private void BuildHudLayer()
     {

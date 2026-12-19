@@ -536,7 +536,10 @@ public partial class SurfaceWorldView : Node3D
             float flicker = 0.80f
                 + (0.14f * Mathf.Sin((_animTime * 5.7f) + phase))
                 + (0.06f * Mathf.Sin((_animTime * 13.1f) + (phase * 2.3f)));
-            light.LightEnergy = energy * flicker;
+            // Ночью эмиссия лавы читается сильнее, днём рассеянный свет её «перебивает»
+            // (единая модель: фактор дня приходит из RenderPlanetLighting, см. cosmic-lighting).
+            float nightScale = (float)RenderLightPlan.EmissiveNightScale(_lastCosmicLighting.DayFactor01);
+            light.LightEnergy = energy * flicker * nightScale;
         }
 
         for (int i = 0; i < _embers.Count; i++)

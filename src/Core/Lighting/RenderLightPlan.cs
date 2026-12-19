@@ -523,6 +523,17 @@ public sealed record RenderLightPlan
         => budget.SimplifiedTerminator ? 12.0 : 6.0;
 
     /// <summary>
+    /// Множитель эмиссионного свечения поверхности (лава, разломы, огни) от фактора дня: днём
+    /// рассеянный свет «перебивает» свечение (×0.85), ночью оно читается сильнее (×1.15).
+    /// </summary>
+    /// <param name="dayFactor01">Фактор дня 0..1 из <see cref="RenderPlanetLighting.DayFactor01"/>.</param>
+    public static double EmissiveNightScale(double dayFactor01)
+    {
+        double day = LightingMath.ClampFinite(dayFactor01, 0.0, 1.0, 0.0);
+        return 0.85 + (0.30 * (1.0 - day));
+    }
+
+    /// <summary>
     /// Строит список звёздных источников плана без полной сцены: обратные квадраты, активность,
     /// затмения по окклюдерам/отражающим телам, сортировка и обрезка по бюджету.
     /// </summary>
