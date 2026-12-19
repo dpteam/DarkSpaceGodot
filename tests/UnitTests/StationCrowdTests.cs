@@ -403,5 +403,9 @@ public sealed class StationCrowdTests
                 resident.StandZ.ToString("F6"),
                 resident.StandYaw.ToString("F6"),
                 resident.PopulationSlot,
+                resident.Race,
+                resident.Body,
+                resident.HeightScale.ToString("F6"),
+                resident.WidthScale.ToString("F6"),
             });
 }

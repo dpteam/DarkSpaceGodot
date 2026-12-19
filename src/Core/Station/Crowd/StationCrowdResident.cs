@@ -1,3 +1,5 @@
+using DarkSpace.Core.Data;
+
 namespace DarkSpace.Core.Station.Crowd;
 
 /// <summary>
@@ -30,7 +32,11 @@ public sealed class StationCrowdResident
         float maxX,
         float minZ,
         float maxZ,
-        int populationSlot)
+        int populationSlot,
+        RaceArchetype race,
+        StationCrowdBody body,
+        float heightScale,
+        float widthScale)
     {
         Slot = slot;
         RoomIndex = roomIndex;
@@ -53,6 +59,10 @@ public sealed class StationCrowdResident
         MinZ = minZ;
         MaxZ = maxZ;
         PopulationSlot = populationSlot;
+        Race = race;
+        Body = body;
+        HeightScale = heightScale;
+        WidthScale = widthScale;
     }
 
     /// <summary>Номер слота (стабилен для сида).</summary>
@@ -121,6 +131,18 @@ public sealed class StationCrowdResident
     /// </summary>
     public int PopulationSlot { get; }
 
+    /// <summary>Архетип расы жителя (люди, ксеносы, киборги, синтетики…).</summary>
+    public RaceArchetype Race { get; }
+
+    /// <summary>Семейство силуэта для 3D-геометрии.</summary>
+    public StationCrowdBody Body { get; }
+
+    /// <summary>Множитель роста расы (0.92…1.10).</summary>
+    public float HeightScale { get; }
+
+    /// <summary>Множитель ширины корпуса расы (0.72…1.08).</summary>
+    public float WidthScale { get; }
+
     /// <summary>
     /// Вычисляет позу жителя в момент времени <paramref name="timeSeconds"/>.
     /// </summary>
@@ -187,6 +209,10 @@ public sealed class StationCrowdResident
 /// <param name="WalkBlend">Вес походки (1 — идёт, 0 — стоит).</param>
 /// <param name="StepPhase">Фаза шага/дыхания.</param>
 /// <param name="Scale">Масштаб модели.</param>
+/// <param name="Race">Архетип расы жителя.</param>
+/// <param name="Body">Семейство силуэта.</param>
+/// <param name="HeightScale">Множитель роста расы.</param>
+/// <param name="WidthScale">Множитель ширины корпуса расы.</param>
 public readonly record struct StationCrowdInstance(
     int Slot,
     int RoomIndex,
@@ -197,4 +223,8 @@ public readonly record struct StationCrowdInstance(
     float YawRadians,
     float WalkBlend,
     float StepPhase,
-    float Scale);
+    float Scale,
+    RaceArchetype Race,
+    StationCrowdBody Body,
+    float HeightScale,
+    float WidthScale);

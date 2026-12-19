@@ -98,7 +98,7 @@ public static class HubPopulationCompanion
         FactionId faction = FactionId.FreeTradersGuild)
     {
         PopulationPlan population = BuildStationPlan(worldSeed, stationName, planetType, systemIndex, runIndex, faction);
-        return StationCrowdPlan.BuildWithPopulation(worldSeed, density, population.SlotCount);
+        return StationCrowdPlan.BuildForPopulation(population, worldSeed, density);
     }
 
     /// <summary>Создаёт запрос населения для города/поселения/столицы/аванпоста/каравана.</summary>
