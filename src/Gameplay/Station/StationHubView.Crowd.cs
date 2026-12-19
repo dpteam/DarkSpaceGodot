@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DarkSpace.Core.Population;
 using DarkSpace.Core.Station.Crowd;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Gameplay.Hub;
@@ -53,11 +54,14 @@ public partial class StationHubView
     private Node3D? _crowdRoot;
     private StationCrowdPlan? _crowdPlan;
     private StationCrowdRuntime? _crowdRuntime;
+    private StationCrowdRoamPlan? _crowdRoamPlan;
+    private StationCrowdRoamRuntime? _crowdRoamRuntime;
     private StationCrowdFrame? _crowdFrame;
     private Color[] _crowdColors = CrowdPaletteNormal;
     private bool _crowdLowSpec;
     private bool _crowdBuilt;
     private bool _crowdEnabled = true;
+    private bool _crowdFrameLogged;
     private int _crowdDensity = StationCrowdCatalog.MaxResidents;
 
     private CrowdBuffer? _crowdArmLeft;
@@ -109,7 +113,7 @@ public partial class StationHubView
     }
 
     /// <summary>Сколько жителей в текущем плане толпы.</summary>
-    public int CrowdResidentCount => _crowdPlan?.Density ?? 0;
+    public int CrowdResidentCount => _crowdRoamPlan?.Density ?? _crowdPlan?.Density ?? 0;
 
     /// <summary>Сколько инстансов толпы нарисовано в последнем кадре.</summary>
     public int CrowdDrawnCount => _crowdFrame?.DrawnCount ?? 0;
@@ -385,7 +389,57 @@ public partial class StationHubView
     private void RebuildCrowd()
     {
         _crowdFrame = null;
+        _crowdPlan = null;
+        _crowdRuntime = null;
+        _crowdRoamPlan = null;
+        _crowdRoamRuntime = null;
+        _crowdFrameLogged = false;
         if (!_crowdBuilt)
+        {
+            return;
+        }
+
+        PopulationPlan? population = null;
+        try
+        {
+            population = HubPopulationCompanion.BuildStationPlan(
+                _worldSeed,
+                _stationName,
+                _planetType,
+                _fanSystemIndex);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("StationHub", $"Толпа: PopulationPlan недоступен ({ex.Message}), план без связи со слотами.");
+        }
+
+        // Толпа по всей станции: зоны/ярусы схемы «как построено» (зал, коридоры, комнаты,
+        // отсеки, район, галерея) вместо только зала ожидания. План не трогает симуляцию.
+        if (_hubScheme != null && population != null)
+        {
+            try
+            {
+                StationCrowdRoamPlan roam = StationCrowdRoamPlan.BuildForPopulation(
+                    _hubScheme,
+                    population,
+                    _worldSeed,
+                    _crowdDensity);
+                _crowdRoamPlan = roam;
+                _crowdRoamRuntime = new StationCrowdRoamRuntime(roam, StationCrowdBudget.For(_crowdLowSpec));
+                Log.Info(
+                    "StationHub",
+                    $"Толпа по станции: {roam.Density} жителей, зон {roam.AreaCount}, ярусов {roam.LevelCount}, "
+                        + $"на палубах {LevelDistribution(roam)}, LowSpec={_crowdLowSpec}, сид 0x{_worldSeed:X16}.");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("StationHub", $"Толпа по станции недоступна ({ex.Message}), используется legacy-план.");
+                _crowdRoamPlan = null;
+                _crowdRoamRuntime = null;
+            }
+        }
+
+        if (_crowdRoamRuntime != null)
         {
             return;
         }
@@ -416,6 +470,17 @@ public partial class StationHubView
                 + $"LowSpec={_crowdLowSpec}, MultiMesh-узлов {CrowdBatchCount}, сид 0x{_worldSeed:X16}.");
     }
 
+    private static string LevelDistribution(StationCrowdRoamPlan plan)
+    {
+        var parts = new List<string>(plan.LevelCount);
+        for (int level = 0; level < plan.LevelCount; level++)
+        {
+            parts.Add($"{level + 1}:{plan.ResidentsOnLevel(level)}");
+        }
+
+        return string.Join(" ", parts);
+    }
+
     private void UpdateCrowd(float time)
     {
         if (!_crowdBuilt || _crowdRoot == null)
@@ -430,7 +495,7 @@ public partial class StationHubView
         }
 
         _crowdRoot.Visible = true;
-        if (_crowdRuntime == null)
+        if (_crowdRuntime == null && _crowdRoamRuntime == null)
         {
             return;
         }
@@ -439,14 +504,43 @@ public partial class StationHubView
         string room = _currentRoomId;
         if (string.IsNullOrEmpty(room))
         {
-            // В процедурных отсеках зона мега-палубы может быть ещё не объявлена — берём комнату
-            // по координатам, чтобы толпа не мигала на старте.
-            int index = StationCrowdCatalog.RoomIndexAt(eye.X, eye.Z);
-            room = index >= 0 ? StationCrowdCatalog.Rooms[index].Id : string.Empty;
+            if (_crowdRoamPlan != null)
+            {
+                // В процедурных зонах текущая зона может быть ещё не объявлена — берём реальную
+                // зону схемы по координатам и высоте, чтобы толпа не мигала на старте.
+                int areaIndex = _crowdRoamPlan.FindAreaAt(eye.X, eye.Z, eye.Y);
+                room = areaIndex >= 0 ? _crowdRoamPlan.Areas[areaIndex].ZoneId : string.Empty;
+            }
+            else
+            {
+                // Legacy-хаб: зона по координатам зала/комнат.
+                int index = StationCrowdCatalog.RoomIndexAt(eye.X, eye.Z);
+                room = index >= 0 ? StationCrowdCatalog.Rooms[index].Id : string.Empty;
+            }
         }
 
-        StationCrowdFrame frame = _crowdRuntime.Evaluate(time, eye.X, 0.0f, eye.Z, room, _crowdLowSpec);
+        StationCrowdFrame frame;
+        if (_crowdRoamRuntime != null && _crowdRoamPlan != null)
+        {
+            int viewerLevel = _crowdRoamPlan.LevelAt(eye.X, eye.Z, eye.Y);
+            frame = _crowdRoamRuntime.Evaluate(time, eye.X, eye.Y, eye.Z, room, _crowdLowSpec, viewerLevel);
+        }
+        else
+        {
+            frame = _crowdRuntime!.Evaluate(time, eye.X, 0.0f, eye.Z, room, _crowdLowSpec);
+        }
+
         _crowdFrame = frame;
+        if (!_crowdFrameLogged)
+        {
+            _crowdFrameLogged = true;
+            Log.Info(
+                "StationHub",
+                $"Толпа в кадре: {frame.DrawnCount} инстансов (full {frame.Full.Count}, simple {frame.Simplified.Count}, "
+                    + $"billboard {frame.Billboard.Count}), зон {frame.VisibleRoomCount}, ярусов {frame.VisibleDeckCount}, "
+                    + $"срезано комнатой {frame.CulledByRoom}, бюджетом {frame.CulledByBudget}, дальней палубой {frame.CulledByDeck}.");
+        }
+
         UpdateCrowdFull(frame.Full, time);
         UpdateCrowdSimplified(frame.Simplified, time);
         UpdateCrowdBillboards(frame.Billboard, time);
@@ -456,9 +550,9 @@ public partial class StationHubView
     /// Мягкое сопротивление толпы: 1.0 без контакта, до 0.55 вплотную. Игрок никогда не
     /// останавливается полностью — толпа расступается, а не блокирует проход.
     /// </summary>
-    private float CrowdContactSpeedScale(float x, float z)
+    private float CrowdContactSpeedScale(float x, float y, float z)
     {
-        float nearestSquared = NearestCrowdDistanceSquared(x, z);
+        float nearestSquared = NearestCrowdDistanceSquared(x, y, z);
         if (nearestSquared >= StationCrowdAvoidance.SoftContactDistance * StationCrowdAvoidance.SoftContactDistance)
         {
             return 1.0f;
@@ -468,7 +562,7 @@ public partial class StationHubView
     }
 
     /// <summary>Крошечный мягкий толчок игрока от ближайшего перекрывающегося жителя.</summary>
-    private (float X, float Z) CrowdPlayerPushback(float x, float z)
+    private (float X, float Z) CrowdPlayerPushback(float x, float y, float z)
     {
         StationCrowdFrame? frame = _crowdFrame;
         if (frame == null)
@@ -479,9 +573,9 @@ public partial class StationHubView
         float best = float.MaxValue;
         float bestX = 0.0f;
         float bestZ = 0.0f;
-        AccumulateNearest(frame.Full, x, z, ref best, ref bestX, ref bestZ);
-        AccumulateNearest(frame.Simplified, x, z, ref best, ref bestX, ref bestZ);
-        AccumulateNearest(frame.Billboard, x, z, ref best, ref bestX, ref bestZ);
+        AccumulateNearest(frame.Full, x, y, z, ref best, ref bestX, ref bestZ);
+        AccumulateNearest(frame.Simplified, x, y, z, ref best, ref bestX, ref bestZ);
+        AccumulateNearest(frame.Billboard, x, y, z, ref best, ref bestX, ref bestZ);
         if (best >= StationCrowdAvoidance.PlayerSeparation * StationCrowdAvoidance.PlayerSeparation)
         {
             return (0.0f, 0.0f);
@@ -490,7 +584,7 @@ public partial class StationHubView
         return StationCrowdAvoidance.PlayerPushback(x, z, bestX, bestZ);
     }
 
-    private float NearestCrowdDistanceSquared(float x, float z)
+    private float NearestCrowdDistanceSquared(float x, float y, float z)
     {
         StationCrowdFrame? frame = _crowdFrame;
         if (frame == null)
@@ -501,15 +595,16 @@ public partial class StationHubView
         float best = float.MaxValue;
         float ignoredX = 0.0f;
         float ignoredZ = 0.0f;
-        AccumulateNearest(frame.Full, x, z, ref best, ref ignoredX, ref ignoredZ);
-        AccumulateNearest(frame.Simplified, x, z, ref best, ref ignoredX, ref ignoredZ);
-        AccumulateNearest(frame.Billboard, x, z, ref best, ref ignoredX, ref ignoredZ);
+        AccumulateNearest(frame.Full, x, y, z, ref best, ref ignoredX, ref ignoredZ);
+        AccumulateNearest(frame.Simplified, x, y, z, ref best, ref ignoredX, ref ignoredZ);
+        AccumulateNearest(frame.Billboard, x, y, z, ref best, ref ignoredX, ref ignoredZ);
         return best;
     }
 
     private static void AccumulateNearest(
         IReadOnlyList<StationCrowdInstance> instances,
         float x,
+        float y,
         float z,
         ref float best,
         ref float bestX,
@@ -518,6 +613,12 @@ public partial class StationHubView
         for (int i = 0; i < instances.Count; i++)
         {
             StationCrowdInstance instance = instances[i];
+            // Жители на другом ярусе не замедляют и не толкают игрока.
+            if (MathF.Abs(instance.Y - y) > 1.2f)
+            {
+                continue;
+            }
+
             float dx = instance.X - x;
             float dz = instance.Z - z;
             float distanceSquared = (dx * dx) + (dz * dz);

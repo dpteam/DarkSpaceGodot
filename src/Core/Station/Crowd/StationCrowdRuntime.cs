@@ -21,6 +21,35 @@ public sealed class StationCrowdFrame
         int visibleRoomCount,
         bool lowSpec,
         StationCrowdBudget budget)
+        : this(
+            full,
+            simplified,
+            billboard,
+            residentCount,
+            culledByRoom,
+            culledByBudget,
+            0,
+            pushedCount,
+            visibleRoomCount,
+            1,
+            lowSpec,
+            budget)
+    {
+    }
+
+    internal StationCrowdFrame(
+        IReadOnlyList<StationCrowdInstance> full,
+        IReadOnlyList<StationCrowdInstance> simplified,
+        IReadOnlyList<StationCrowdInstance> billboard,
+        int residentCount,
+        int culledByRoom,
+        int culledByBudget,
+        int culledByDeck,
+        int pushedCount,
+        int visibleRoomCount,
+        int visibleDeckCount,
+        bool lowSpec,
+        StationCrowdBudget budget)
     {
         Full = full;
         Simplified = simplified;
@@ -28,8 +57,10 @@ public sealed class StationCrowdFrame
         ResidentCount = residentCount;
         CulledByRoom = culledByRoom;
         CulledByBudget = culledByBudget;
+        CulledByDeck = culledByDeck;
         PushedCount = pushedCount;
         VisibleRoomCount = visibleRoomCount;
+        VisibleDeckCount = visibleDeckCount;
         LowSpec = lowSpec;
         Budget = budget;
     }
@@ -52,11 +83,17 @@ public sealed class StationCrowdFrame
     /// <summary>Сколько видимых жителей отсечено по дистанции/бюджету.</summary>
     public int CulledByBudget { get; }
 
+    /// <summary>Сколько жителей отсечено как дальняя палуба (LOD дальних ярусов).</summary>
+    public int CulledByDeck { get; }
+
     /// <summary>Сколько видимых жителей мягко смещено из капсулы игрока/мебели в этом кадре.</summary>
     public int PushedCount { get; }
 
-    /// <summary>Сколько комнат считается видимыми в этом кадре.</summary>
+    /// <summary>Сколько комнат/зон считается видимыми в этом кадре (стриминг по комнате).</summary>
     public int VisibleRoomCount { get; }
+
+    /// <summary>Сколько ярусов даёт видимых жителей в этом кадре.</summary>
+    public int VisibleDeckCount { get; }
 
     /// <summary>Применён ли LowSpec-бюджет.</summary>
     public bool LowSpec { get; }
@@ -228,23 +265,36 @@ public sealed class StationCrowdRuntime
         int maxFull = Math.Max(0, budget.MaxFull);
         int maxSimplified = Math.Max(0, budget.MaxSimplified);
         int maxBillboard = Math.Max(0, budget.MaxBillboard);
+        var perRoom = new int[rooms.Count];
         for (int i = 0; i < _candidates.Count; i++)
         {
             Candidate candidate = _candidates[i];
             StationCrowdResident resident = residents[candidate.Index];
+            int roomIndex = resident.RoomIndex;
+            if (roomIndex >= 0 && roomIndex < perRoom.Length && perRoom[roomIndex] >= budget.MaxPerArea)
+            {
+                // Плотность на экране ограничена: в одной комнате одновременно видно не больше
+                // MaxPerArea жителей, даже если в плане их больше.
+                culledByBudget++;
+                continue;
+            }
+
             float distance = (float)candidate.Distance;
             StationCrowdInstance instance = BuildInstance(resident, candidate);
             if (distance <= budget.FullDistance && _full.Count < maxFull)
             {
                 _full.Add(instance);
+                perRoom[roomIndex]++;
             }
             else if (distance <= budget.SimplifiedDistance && _simplified.Count < maxSimplified)
             {
                 _simplified.Add(instance);
+                perRoom[roomIndex]++;
             }
             else if (distance <= budget.BillboardDistance && _billboard.Count < maxBillboard)
             {
                 _billboard.Add(instance);
+                perRoom[roomIndex]++;
             }
             else
             {

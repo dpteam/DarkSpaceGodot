@@ -384,7 +384,7 @@ public partial class StationHubView
         {
             // Мягкая коллизия: в толпе игрок слегка замедляется, но не блокируется.
             Vector3 feet = _player.Position;
-            wishVelocity *= CrowdContactSpeedScale(feet.X, feet.Z);
+            wishVelocity *= CrowdContactSpeedScale(feet.X, feet.Y, feet.Z);
         }
 
         Vector3 velocity = _player.Velocity;
@@ -431,7 +431,7 @@ public partial class StationHubView
         if (_crowdEnabled)
         {
             Vector3 feet = _player.Position;
-            (float pushX, float pushZ) = CrowdPlayerPushback(feet.X, feet.Z);
+            (float pushX, float pushZ) = CrowdPlayerPushback(feet.X, feet.Y, feet.Z);
             if (pushX != 0.0f || pushZ != 0.0f)
             {
                 // Толчок ограничен 2 см за шаг: модели не пересекаются, а проход не блокируется.

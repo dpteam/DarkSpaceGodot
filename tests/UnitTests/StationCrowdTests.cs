@@ -350,7 +350,13 @@ public sealed class StationCrowdTests
         Assert.True(StationCrowdBudget.LowSpec.MaxFull < StationCrowdBudget.Normal.MaxFull);
         Assert.True(StationCrowdBudget.LowSpec.MaxSimplified < StationCrowdBudget.Normal.MaxSimplified);
         Assert.True(StationCrowdBudget.LowSpec.MaxBillboard < StationCrowdBudget.Normal.MaxBillboard);
-        Assert.True(StationCrowdBudget.Normal.TotalLimit >= StationCrowdCatalog.MaxResidents);
+        Assert.True(StationCrowdBudget.LowSpec.MaxPerArea < StationCrowdBudget.Normal.MaxPerArea);
+        Assert.True(StationCrowdBudget.LowSpec.MaxVisibleAreas < StationCrowdBudget.Normal.MaxVisibleAreas);
+        Assert.True(StationCrowdBudget.Normal.TotalLimit < StationCrowdCatalog.MaxResidents,
+            "Плотность на экране должна быть ниже населения плана: не 200 жителей сразу.");
+        Assert.True(StationCrowdBudget.LowSpec.TotalLimit < StationCrowdBudget.Normal.TotalLimit);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new StationCrowdBudget(1, 1, 1, 1f, 2f, 3f, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new StationCrowdBudget(1, 1, 1, 1f, 2f, 3f, 1, -1));
     }
 
     [Fact]

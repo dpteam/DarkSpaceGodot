@@ -73,6 +73,57 @@ public static class StationCrowdAvoidance
         out bool pushed)
     {
         ArgumentNullException.ThrowIfNull(room);
+        ResolveResident(
+            room.MinX,
+            room.MaxX,
+            room.MinZ,
+            room.MaxZ,
+            obstacles,
+            x,
+            z,
+            fallbackYaw,
+            playerX,
+            playerZ,
+            playerActive,
+            out resolvedX,
+            out resolvedZ,
+            out pushed);
+    }
+
+    /// <summary>
+    /// Мягко выталкивает жителя из капсулы игрока и окружностей мебели в коридоре/зоне
+    /// с произвольными границами (комнаты, отсеки и галереи всей станции).
+    /// </summary>
+    /// <param name="minX">Минимальная X проходимой зоны.</param>
+    /// <param name="maxX">Максимальная X проходимой зоны.</param>
+    /// <param name="minZ">Минимальная Z проходимой зоны.</param>
+    /// <param name="maxZ">Максимальная Z проходимой зоны.</param>
+    /// <param name="obstacles">Окружности крупной мебели.</param>
+    /// <param name="x">Желаемая X жителя.</param>
+    /// <param name="z">Желаемая Z жителя.</param>
+    /// <param name="fallbackYaw">Поворот жителя — детерминированное направление, если центры совпали.</param>
+    /// <param name="playerX">X игрока.</param>
+    /// <param name="playerZ">Z игрока.</param>
+    /// <param name="playerActive">Учитывать ли игрока в этом кадре.</param>
+    /// <param name="resolvedX">Итоговая X.</param>
+    /// <param name="resolvedZ">Итоговая Z.</param>
+    /// <param name="pushed">Был ли житель смещён.</param>
+    public static void ResolveResident(
+        float minX,
+        float maxX,
+        float minZ,
+        float maxZ,
+        IReadOnlyList<StationCrowdKeepout> obstacles,
+        float x,
+        float z,
+        float fallbackYaw,
+        float playerX,
+        float playerZ,
+        bool playerActive,
+        out float resolvedX,
+        out float resolvedZ,
+        out bool pushed)
+    {
         ArgumentNullException.ThrowIfNull(obstacles);
 
         float startX = x;
@@ -104,7 +155,7 @@ public static class StationCrowdAvoidance
                     fallbackYaw);
             }
 
-            (x, z) = room.Clamp(x, z, margin);
+            (x, z) = ClampToBounds(x, z, minX, maxX, minZ, maxZ, margin);
         }
 
         // Ограничиваем суммарный сдвиг: при телепорте/спавне житель не должен улетать.
@@ -119,11 +170,41 @@ public static class StationCrowdAvoidance
         }
 
         // Кап может вернуть точку за границу комнаты (телепорт/спавн) — снова зажимаем.
-        (x, z) = room.Clamp(x, z, margin);
+        (x, z) = ClampToBounds(x, z, minX, maxX, minZ, maxZ, margin);
 
         resolvedX = x;
         resolvedZ = z;
         pushed = distanceSquared > 0.000001f;
+    }
+
+    private static (float X, float Z) ClampToBounds(
+        float x,
+        float z,
+        float minX,
+        float maxX,
+        float minZ,
+        float maxZ,
+        float margin)
+    {
+        float innerMinX = minX + margin;
+        float innerMaxX = maxX - margin;
+        float innerMinZ = minZ + margin;
+        float innerMaxZ = maxZ - margin;
+        if (innerMaxX < innerMinX)
+        {
+            float centerX = (minX + maxX) * 0.5f;
+            innerMinX = centerX;
+            innerMaxX = centerX;
+        }
+
+        if (innerMaxZ < innerMinZ)
+        {
+            float centerZ = (minZ + maxZ) * 0.5f;
+            innerMinZ = centerZ;
+            innerMaxZ = centerZ;
+        }
+
+        return (Math.Clamp(x, innerMinX, innerMaxX), Math.Clamp(z, innerMinZ, innerMaxZ));
     }
 
     /// <summary>
