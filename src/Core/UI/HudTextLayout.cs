@@ -353,12 +353,35 @@ public static class HudTextLayout
     private static string AppendEllipsis(string line, int maxChars)
     {
         string trimmed = line.TrimEnd();
-        if (trimmed.Length >= maxChars)
+        if (trimmed.Length < maxChars)
         {
-            return trimmed[..Math.Max(0, maxChars - 1)] + Ellipsis;
+            return trimmed + Ellipsis;
         }
 
-        return trimmed + Ellipsis;
+        // Убираем слова с конца, пока «…» не влезет: так текст обрывается по границе слова,
+        // а не посреди слова, как раньше при тупом обрезании по символам.
+        string candidate = trimmed;
+        while (true)
+        {
+            int space = candidate.LastIndexOf(' ');
+            if (space <= 0)
+            {
+                break;
+            }
+
+            candidate = candidate[..space].TrimEnd();
+            if (candidate.Length == 0)
+            {
+                break;
+            }
+
+            if (candidate.Length + Ellipsis.Length <= maxChars)
+            {
+                return candidate + Ellipsis;
+            }
+        }
+
+        return trimmed[..Math.Max(0, maxChars - 1)] + Ellipsis;
     }
 
     private static string AppendEllipsis(string line, Func<string, float> measure, float maxWidth)
@@ -367,6 +390,29 @@ public static class HudTextLayout
         if (measure(trimmed + Ellipsis) <= maxWidth)
         {
             return trimmed + Ellipsis;
+        }
+
+        // Аналогично измеряемому варианту: сначала пробуем отбросить целое слово, а не резать
+        // его посередине. Серединная обрезка остаётся лишь для одного слова шире строки.
+        string candidate = trimmed;
+        while (true)
+        {
+            int space = candidate.LastIndexOf(' ');
+            if (space <= 0)
+            {
+                break;
+            }
+
+            candidate = candidate[..space].TrimEnd();
+            if (candidate.Length == 0)
+            {
+                break;
+            }
+
+            if (measure(candidate + Ellipsis) <= maxWidth)
+            {
+                return candidate + Ellipsis;
+            }
         }
 
         return EllipsizeMeasured(trimmed, measure, maxWidth);

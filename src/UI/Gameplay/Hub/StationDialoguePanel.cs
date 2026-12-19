@@ -30,27 +30,25 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// </remarks>
 public partial class StationDialoguePanel : Control, IUiHandTarget
 {
-    private const float PanelX = 18f;
-    private const float PanelY = 208f;
-    private const float PanelW = 604f;
-    private const float PanelH = 258f;
+    // Геометрия панели живёт в чистом ядре (DialoguePanelLayout): те же константы проверяются
+    // unit-тестами на безопасные зоны 640×480 без запуска движка.
+    private const float PanelX = DialoguePanelLayout.PanelX;
+    private const float PanelY = DialoguePanelLayout.PanelY;
+    private const float PanelW = DialoguePanelLayout.PanelWidth;
+    private const float PanelH = DialoguePanelLayout.PanelHeight;
     private const float PortraitInsetX = 12f;
     private const float PortraitInsetY = 8f;
     private const float PortraitFrameSize = 68f;
     private const float PortraitPixelSize = 4f;
     private const int PortraitGrid = 16;
-    private const float HeaderTextX = 90f;
+    private const float HeaderTextX = DialoguePanelLayout.HeaderInsetX;
     private const float HeaderBaselineY = 24f;
     private const float RoleBaselineY = 41f;
     private const float ShtukaBaselineY = 56f;
-    private const float StatusWidth = 190f;
     private const float DividerY = 78f;
     // DrawMultilineString трактует Y как базовую линию первой строки: 98 даёт зазор под разделителем.
     private const float TextTopY = 98f;
-    private const float TextInsetX = 14f;
-    private const float ChoiceRowHeight = 19f;
-    private const float ChoiceRectHeight = 18f;
-    private const float ChoiceBottomInset = 24f;
+    private const float TextInsetX = DialoguePanelLayout.BodyInsetX;
     private const float FooterBaselineInset = 8f;
     private const int NameFontSize = 15;
     private const int RoleFontSize = 11;
@@ -59,7 +57,7 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
     private const int TextFontSize = 12;
     private const int ChoiceFontSize = 11;
     private const int FooterFontSize = 9;
-    private const int MaxTextLines = 3;
+    private const int MaxTextLines = DialoguePanelLayout.BodyMaxLines;
     private const int MaxVisibleChoices = 4;
     private const double RevealCharsPerSecond = 75.0;
     private const float BlipEveryChars = 3f;
@@ -551,10 +549,26 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         Vector2 size = Size;
         if (size.X < 1f || size.Y < 1f)
         {
-            size = new Vector2(640f, 480f);
+            size = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
         }
 
-        DrawRect(new Rect2(Vector2.Zero, size), StationHubUiTheme.Backdrop);
+        float scale = Mathf.Min(size.X / HudLayoutZones.DesignWidth, size.Y / HudLayoutZones.DesignHeight);
+        if (scale <= 0.0001f)
+        {
+            return;
+        }
+
+        // Как и остальные панели хаба, рисуем в логической сетке 640×480: при другом размере
+        // контрола панель центрируется и масштабируется целиком, а не уезжает в угол, оставляя
+        // HUD хаба просвечивать справа/сверху.
+        Vector2 offset = new(
+            Mathf.Round((size.X - (HudLayoutZones.DesignWidth * scale)) * 0.5f),
+            Mathf.Round((size.Y - (HudLayoutZones.DesignHeight * scale)) * 0.5f));
+        DrawSetTransform(offset, 0.0f, new Vector2(scale, scale));
+
+        DrawRect(
+            new Rect2(0f, 0f, HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight),
+            StationHubUiTheme.Backdrop);
         var panel = new Rect2(PanelX, PanelY, PanelW, PanelH);
         Color accent = StationHubUiTheme.ToColor(_npc.AccentRgb);
         DrawRect(panel, StationHubUiTheme.PanelBg);
@@ -581,16 +595,26 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
             false,
             1f);
 
-        // Имя, должность и «штука».
-        bool hasStatus = !string.IsNullOrEmpty(_statusLine);
-        float nameMaxWidth = w - HeaderTextX - 16f - (hasStatus ? StatusWidth + 8f : 0f);
-        string name = StationHubUiTheme.FitSingleLine(font, _npc.DisplayName, nameMaxWidth, NameFontSize);
+        // Имя, должность и «штука»: сначала резервируем колонку статуса (если он есть),
+        // остаток получает левая колонка. Всё обрезается по границе слова, а не по символу.
+        IReadOnlyList<string> statusLines = string.IsNullOrEmpty(_statusLine)
+            ? Array.Empty<string>()
+            : DialoguePanelLayout.StatusLines(
+                _statusLine,
+                text => Measure(font, text, StatusFontSize),
+                w);
+        bool hasStatus = statusLines.Count > 0;
+        float headerWidth = DialoguePanelLayout.HeaderTextWidth(w, hasStatus);
+        string name = HudTextLayout.FitWordsMeasured(
+            _npc.DisplayName,
+            text => Measure(font, text, NameFontSize),
+            headerWidth);
         DrawString(
             font,
             new Vector2(x + HeaderTextX, y + HeaderBaselineY),
             name,
             HorizontalAlignment.Left,
-            nameMaxWidth,
+            headerWidth,
             NameFontSize,
             accent.Lerp(StationHubUiTheme.TextMain, 0.25f));
 
@@ -598,32 +622,46 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         DrawString(
             font,
             new Vector2(x + HeaderTextX, y + RoleBaselineY),
-            StationHubUiTheme.FitSingleLine(font, roleLine, w - HeaderTextX - 16f, RoleFontSize),
+            HudTextLayout.FitWordsMeasured(
+                roleLine,
+                text => Measure(font, text, RoleFontSize),
+                headerWidth),
             HorizontalAlignment.Left,
-            w - HeaderTextX - 16f,
+            headerWidth,
             RoleFontSize,
             StationHubUiTheme.Cyan);
 
         DrawString(
             font,
             new Vector2(x + HeaderTextX, y + ShtukaBaselineY),
-            StationHubUiTheme.FitSingleLine(font, _npc.Shtuka, w - HeaderTextX - 16f, ShtukaFontSize),
+            HudTextLayout.FitWordsMeasured(
+                _npc.Shtuka,
+                text => Measure(font, text, ShtukaFontSize),
+                headerWidth),
             HorizontalAlignment.Left,
-            w - HeaderTextX - 16f,
+            headerWidth,
             ShtukaFontSize,
             StationHubUiTheme.TextDim);
 
         if (hasStatus)
         {
-            string status = StationHubUiTheme.FitSingleLine(font, _statusLine, StatusWidth, StatusFontSize);
-            DrawString(
-                font,
-                new Vector2(x + w - 14f - StatusWidth, y + HeaderBaselineY),
-                status,
-                HorizontalAlignment.Right,
-                StatusWidth,
-                StatusFontSize,
-                StationHubUiTheme.Cyan);
+            float statusWidth = DialoguePanelLayout.StatusWidth(w);
+            float statusRight = x + w - DialoguePanelLayout.HeaderInsetRight;
+            float statusLeft = statusRight - statusWidth;
+            for (int i = 0; i < statusLines.Count; i++)
+            {
+                DrawString(
+                    font,
+                    new Vector2(
+                        statusLeft,
+                        y + DialoguePanelLayout.StatusFirstBaselineY
+                            + (i * DialoguePanelLayout.StatusLineHeight)),
+                    statusLines[i],
+                    HorizontalAlignment.Right,
+                    statusWidth,
+                    StatusFontSize,
+                    StationHubUiTheme.Cyan);
+            }
         }
 
         DrawLine(
@@ -636,7 +674,7 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         string full = _fittedText;
         int visibleChars = Math.Clamp((int)_revealChars, 0, full.Length);
         string revealed = visibleChars > 0 ? full[..visibleChars] : string.Empty;
-        float textWidth = w - (TextInsetX * 2f);
+        float textWidth = DialoguePanelLayout.BodyTextWidth;
         DrawMultilineString(
             font,
             new Vector2(x + TextInsetX, y + TextTopY),
@@ -651,17 +689,12 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         IReadOnlyList<StationDialogueChoice> choices = _node.Choices;
         int visibleCount = Math.Min(choices.Count, MaxVisibleChoices);
         _choiceCount = visibleCount;
-        float rowsBottom = y + h - ChoiceBottomInset;
-        float choicesTop = rowsBottom - (visibleCount * ChoiceRowHeight);
         int selected = visibleCount > 0 ? Math.Clamp(_selected, 0, visibleCount - 1) : 0;
         for (int i = 0; i < visibleCount; i++)
         {
             StationDialogueChoice choice = choices[i];
-            var row = new Rect2(
-                x + 12f,
-                choicesTop + (i * ChoiceRowHeight),
-                w - 24f,
-                ChoiceRectHeight);
+            HudRect rowBox = DialoguePanelLayout.ChoiceRow(i, visibleCount);
+            var row = new Rect2(rowBox.X, rowBox.Y, rowBox.Width, rowBox.Height);
             _choiceRects[i] = row;
             bool isSelected = i == selected;
             DrawRect(row, isSelected ? StationHubUiTheme.Highlight : StationHubUiTheme.ChoiceBg);
@@ -684,21 +717,28 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
             DrawString(
                 font,
                 new Vector2(row.Position.X + 10f, row.Position.Y + 13f),
-                StationHubUiTheme.FitSingleLine(font, label, row.Size.X - 18f, ChoiceFontSize),
+                HudTextLayout.FitWordsMeasured(
+                    label,
+                    text => Measure(font, text, ChoiceFontSize),
+                    row.Size.X - DialoguePanelLayout.ChoiceTextInset),
                 HorizontalAlignment.Left,
-                row.Size.X - 18f,
+                row.Size.X - DialoguePanelLayout.ChoiceTextInset,
                 ChoiceFontSize,
                 textColor);
         }
 
         // Нижняя подсказка по управлению (зависит от последнего устройства).
         string footerHint = Controls.DialogueHint();
+        float footerWidth = DialoguePanelLayout.FooterTextWidth;
         DrawString(
             font,
-            new Vector2(x + 14f, y + h - FooterBaselineInset),
-            StationHubUiTheme.FitSingleLine(font, footerHint, w - 28f, FooterFontSize),
+            new Vector2(x + DialoguePanelLayout.FooterInset, y + h - FooterBaselineInset),
+            HudTextLayout.FitWordsMeasured(
+                footerHint,
+                text => Measure(font, text, FooterFontSize),
+                footerWidth),
             HorizontalAlignment.Left,
-            w - 28f,
+            footerWidth,
             FooterFontSize,
             StationHubUiTheme.TextDim);
     }
@@ -708,10 +748,14 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         _node = node;
         _fullText = string.Join("\n", node.Lines);
         Font? font = ThemeDB.FallbackFont;
-        float textWidth = PanelW - (TextInsetX * 2f);
-        _fittedText = font is null
-            ? _fullText
-            : StationHubUiTheme.FitMultiline(font, _fullText, textWidth, TextFontSize, MaxTextLines, out _);
+        // Текст узла переносится по словам заранее: при печати по символам строки не «прыгают»,
+        // а длинное описание обрывается многоточием по границе слова, не выходя за панель.
+        IReadOnlyList<string> lines = font is null
+            ? Array.Empty<string>()
+            : DialoguePanelLayout.BodyLines(
+                _fullText,
+                text => Measure(font, text, TextFontSize));
+        _fittedText = lines.Count == 0 ? _fullText : string.Join("\n", lines);
         _revealChars = 0f;
         _lastBlipReveal = 0f;
         _selected = 0;
@@ -785,17 +829,53 @@ public partial class StationDialoguePanel : Control, IUiHandTarget
         return count > 0;
     }
 
-    private int HitTestChoice(Vector2 position)
+    private int HitTestChoice(Vector2 localPosition)
     {
+        // Панель рисуется в логической сетке 640×480 (см. _Draw); клики приходят в координатах
+        // контрола, поэтому перед проверкой переводим их обратно в пространство дизайна.
+        Vector2 point = ToDesignSpace(localPosition);
         for (int i = 0; i < _choiceCount && i < MaxVisibleChoices; i++)
         {
-            if (_choiceRects[i].HasPoint(position))
+            if (_choiceRects[i].HasPoint(point))
             {
                 return i;
             }
         }
 
         return -1;
+    }
+
+    /// <summary>Измеряет ширину строки шрифтом панели (для чистого переноса по словам).</summary>
+    private static float Measure(Font font, string text, int fontSize)
+        => string.IsNullOrEmpty(text)
+            ? 0f
+            : font.GetStringSize(text, HorizontalAlignment.Left, -1.0f, fontSize).X;
+
+    /// <summary>Переводит координаты контрола в логическую сетку 640×480.</summary>
+    private Vector2 ToDesignSpace(Vector2 localPosition)
+    {
+        GetDesignTransform(out Vector2 offset, out float scale);
+        return (localPosition - offset) / scale;
+    }
+
+    /// <summary>Смещение и масштаб логической сетки 640×480 внутри фактического размера контрола.</summary>
+    private void GetDesignTransform(out Vector2 offset, out float scale)
+    {
+        Vector2 size = Size;
+        if (size.X < 1f || size.Y < 1f)
+        {
+            size = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
+        }
+
+        scale = Mathf.Min(size.X / HudLayoutZones.DesignWidth, size.Y / HudLayoutZones.DesignHeight);
+        if (scale <= 0.0001f)
+        {
+            scale = 1f;
+        }
+
+        offset = new Vector2(
+            Mathf.Round((size.X - (HudLayoutZones.DesignWidth * scale)) * 0.5f),
+            Mathf.Round((size.Y - (HudLayoutZones.DesignHeight * scale)) * 0.5f));
     }
 
     private void HandleClick(Vector2 position)

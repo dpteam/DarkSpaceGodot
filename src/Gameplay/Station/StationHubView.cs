@@ -201,6 +201,9 @@ public partial class StationHubView : Node3D
     // Стек слоёв хаба для общей политики HUD: пока путеводитель открыт, он модалка
     // (HudOverlayKind.Guide), и ambient-подсказки уступают ему.
     private readonly OverlayStackModel _overlayStack = new();
+    // Диалог NPC — тоже модалка (HudOverlayKind.Dialogue): его выставляет StationHubController,
+    // чтобы ambient HUD хаба (шапка/подсказки/карточки) не просвечивал за панелью.
+    private bool _dialogueOpen;
     private readonly HoldTracker _exitHold = new();
     private const string GuidePanelScene = "res://src/UI/Guide/GuidePanel.tscn";
     private static readonly InputAction[] GuideNavigateActions =
@@ -280,6 +283,12 @@ public partial class StationHubView : Node3D
 
 /// <summary>Открыт ли «Путеводитель» внутри хаба (панель H, отдельно от паузы интегратора).</summary>
     public bool IsGuideOpen => _guideOpen;
+
+    /// <summary>
+    /// Открыта ли модальная панель диалога NPC. Выставляет <c>StationHubController</c> через
+    /// <see cref="SetDialogueOpen"/>; пока флаг включён, ambient HUD хаба уступает панели.
+    /// </summary>
+    public bool IsDialogueOpen => _dialogueOpen;
 
     /// <summary>
     /// Счётчик действий игрока в хабе: растёт при движении, взаимодействиях и смене комнаты.
@@ -584,9 +593,37 @@ public partial class StationHubView : Node3D
         _guidePanel?.Close();
         _guideModal.Reset();
         _overlayStack.Clear();
+        _dialogueOpen = false;
         Controls.Reset(InputContext.StationRoam);
         UpdateHud(0.0f);
         Log.Info("StationHub", $"Хаб станции запущен: «{_stationName}», планета {_planetType}, экипаж {_crewCount}, сид 0x{_worldSeed:X16}.");
+    }
+
+    /// <summary>
+    /// Сообщает хабу, что модальная панель диалога NPC открыта или закрыта. Пока диалог открыт,
+    /// его слой (<see cref="HudOverlayKind.Dialogue"/>) лежит в стеке, поэтому по общей политике
+    /// <see cref="HudOverlayPolicy"/> фоновая шапка/подсказки/карточки хаба не рисуются, а после
+    /// закрытия возвращаются без потери состояния.
+    /// </summary>
+    /// <param name="open"><see langword="true"/> — диалог открыт; <see langword="false"/> — закрыт.</param>
+    public void SetDialogueOpen(bool open)
+    {
+        if (_dialogueOpen == open)
+        {
+            return;
+        }
+
+        _dialogueOpen = open;
+        if (open)
+        {
+            _overlayStack.Push(HudOverlayKind.Dialogue);
+        }
+        else
+        {
+            _overlayStack.Remove(HudOverlayKind.Dialogue);
+        }
+
+        _hud?.QueueRedraw();
     }
 
     /// <summary>
@@ -724,6 +761,7 @@ public partial class StationHubView : Node3D
         _guidePanel?.Close();
         _guideModal.Reset();
         _overlayStack.Clear();
+        _dialogueOpen = false;
         _exitHold.Reset();
         HideAllStage();
         Visible = false;
@@ -779,6 +817,7 @@ public partial class StationHubView : Node3D
         Controls.Reset(InputContext.StationLaunch);
         _guideModal.Reset();
         _overlayStack.Clear();
+        _dialogueOpen = false;
         SetStageVisible(hub: false, launch: true);
         _launchCamera.Current = true;
         PrepareLaunchStage();
@@ -1316,7 +1355,7 @@ public partial class StationHubView : Node3D
     internal bool IsHubAmbientChromeVisible()
         => HubHudChromePolicy.AmbientChromeVisible(
             hubRoam: _phase == HubPhase.Roam,
-            modalOpen: _inputBlocked || _guideOpen || EmoteWheelOpen || PhotoSessionOpen);
+            modalOpen: _inputBlocked || _guideOpen || EmoteWheelOpen || PhotoSessionOpen || _dialogueOpen);
 
     private void UpdateInteraction(float dt)
     {

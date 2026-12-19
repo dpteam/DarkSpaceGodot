@@ -37,6 +37,7 @@ public sealed class HudOverlayPolicyTests
     [InlineData(HudOverlayKind.PhotoMode)]
     [InlineData(HudOverlayKind.DockedHub)]
     [InlineData(HudOverlayKind.ShipInterior)]
+    [InlineData(HudOverlayKind.Dialogue)]
     [InlineData(HudOverlayKind.DisconnectModal)]
     public void ModalPanel_BlocksAmbientHudAndCrewChrome(HudOverlayKind kind)
     {
@@ -201,6 +202,22 @@ public sealed class HudOverlayPolicyTests
             Assert.True(HudOverlayPolicy.IsAmbient(kind), kind.ToString());
             Assert.False(HudOverlayPolicy.IsModal(kind), kind.ToString());
         }
+    }
+
+    [Fact]
+    public void DialogueModal_HidesHubAmbientHud_UntilClosed()
+    {
+        // Диалог NPC в хабе — такая же модалка, как путеводитель: шапка/подсказки/карточки
+        // скрыты, а после закрытия возвращаются без сброса остальных слоёв.
+        var stack = new OverlayStackModel();
+        Assert.True(stack.Push(HudOverlayKind.Dialogue));
+        Assert.True(HudOverlayPolicy.IsModal(HudOverlayKind.Dialogue));
+        Assert.False(HudOverlayPolicy.AmbientHudVisible(stack));
+        Assert.False(HudOverlayPolicy.FlightMarkersVisible(stack));
+
+        Assert.True(stack.Remove(HudOverlayKind.Dialogue));
+        Assert.True(HudOverlayPolicy.AmbientHudVisible(stack));
+        Assert.Equal(0, stack.Count);
     }
 
     [Fact]
