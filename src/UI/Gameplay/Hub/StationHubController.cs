@@ -362,6 +362,10 @@ public sealed partial class StationHubController
         _megaMap.NavigationTargetSelected += OnMapNavigationTarget;
         _megaMap.HubZoneNavigationSelected += OnMapHubZoneNavigation;
 
+        // Дополнительные терминалы/ПК хаба: общая панель 640×480. Банк/контракты/Галнет/карта
+        // переиспользуют существующие модалки; корпуса стоят в геометрии зала и зала шлюза.
+        SetupHubTerminals();
+
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
         _hub.RefuelKioskActivated += OnRefuelKiosk;
@@ -766,6 +770,9 @@ public sealed partial class StationHubController
             _populationPanel.Close();
         }
 
+        // Панель терминалов закрываем до _disposed: обработчик снимет StationModal и вернёт ввод.
+        DisposeHubTerminals();
+
         CloseHubChatForTeardown();
         if (_diaryHost is { IsOpen: true })
         {
@@ -942,6 +949,11 @@ TearDownCurrencyExchange();
             return;
         }
 
+        if (TryOpenHubTerminal(item))
+        {
+            return;
+        }
+
         if (string.Equals(item.Id, "arcade_terminal", StringComparison.Ordinal))
         {
             OpenArcade();
@@ -1087,7 +1099,7 @@ TearDownCurrencyExchange();
     private bool IsAnyHubModalOpen()
         => _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen
-            || _mediaHost.IsOpen || _drawingBoardPanel.IsOpen;
+            || _mediaHost.IsOpen || _drawingBoardPanel.IsOpen || IsTerminalPanelOpen;
 
     /// <summary>
     /// Должен ли фоновый HUD хаба (карточка станции, плашка «Пока вас не было», чат-плашка,

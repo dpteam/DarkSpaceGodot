@@ -1511,7 +1511,11 @@ public partial class StationHubView : Node3D
             case HubInteractableKind.MegaTerminal:
                 OnMegaTerminalActivated(item);
                 break;
-case HubInteractableKind.ElevatorPanel:
+            case HubInteractableKind.HubTerminal:
+                // Действие терминала обрабатывает UI-контроллер по item.TerminalAction
+                // в ответ на InteractableActivated; здесь ничего дополнительно не делаем.
+                break;
+            case HubInteractableKind.ElevatorPanel:
                 OpenElevatorPanel();
                 break;
             case HubInteractableKind.ElevatorCall:

@@ -1,4 +1,5 @@
 using DarkSpace.Core.Data.Save;
+using DarkSpace.Core.Station.Terminals;
 using Godot;
 
 namespace DarkSpace.Gameplay.Station;
@@ -87,6 +88,13 @@ public enum HubInteractableKind
     /// вызывает кабину на эту палубу.
     /// </summary>
     ElevatorCall,
+
+    /// <summary>
+    /// Терминал/ПК хаба из <see cref="HubTerminalCatalog"/> (справка, банк, рейсы, диагностика,
+    /// вендинг, реестр, профиль, питомцы, доска вакансий): действие лежит в
+    /// <see cref="HubInteractable.TerminalAction"/>.
+    /// </summary>
+    HubTerminal,
 }
 
 /// <summary>
@@ -121,6 +129,12 @@ public sealed class HubInteractable
     /// (<see cref="SaveSiteKind.None"/> — обычный интерактив).
     /// </summary>
     public SaveSiteKind Site { get; init; }
+
+    /// <summary>
+    /// Действие терминала/ПК (только для <see cref="HubInteractableKind.HubTerminal"/>);
+    /// <see langword="null"/> для остальных интерактивов.
+    /// </summary>
+    public HubTerminalAction? TerminalAction { get; init; }
 
     /// <summary>Идентификатор NPC из каталога (только для <see cref="HubInteractableKind.Npc"/>).</summary>
     public string NpcId { get; init; } = string.Empty;
