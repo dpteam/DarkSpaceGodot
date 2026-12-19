@@ -191,6 +191,20 @@
 | [`hub-as-built-scheme.md`](hub-as-built-scheme.md) | реализовано | реальная схема хаба: 42 зоны/42 проёма/28 комнат, маршрут и «ВЫ» по геометрии, проход капсулой |
 | [`sky-activities.md`](sky-activities.md) | реализовано | активности неба: кулдауны, антиспам-анонсер, визуальные каналы и low-poly объекты в полёте |
 | [`bugfix-wave8.md`](bugfix-wave8.md) | реализовано | Issue #3: бесшовный хаб, 1/3 лицо корабля, активности на планете/в полёте |
+| [`station-population-density.md`](station-population-density.md) | реализовано | ~200× жителей станции: плотность, LOD-агрегаты, бюджеты, слоты до 65 535 |
+| [`station-navigation.md`](station-navigation.md) | реализовано | навигация по станции: маршруты/поиск/лифт/waypoint/карта палуб |
+| [`alife-phase3-wars.md`](alife-phase3-wars.md) | реализовано | опциональные войны A-Life: фронты/блокады/захват/беженцы/заказы/новости |
+| [`cosmic-events-alife-layer.md`](cosmic-events-alife-layer.md) | реализовано | космические события A-Life с задержкой света и новостями |
+| [`travel-capability-phase1.md`](travel-capability-phase1.md) | реализовано | TravelCapability: прогресс Standard→PhysicsHack, гейты/топливо/ETA, сейв/UI |
+| [`alien-media-phase1.md`](alien-media-phase1.md) | реализовано | фракционные сети СМИ: издания, предвзятость, версии, розыск, языки |
+| [`planemo-integration.md`](planemo-integration.md) | реализовано | планеты-сироты: скан/заявка, 50/50 награда, маршрут/карта |
+| [`orbits-rotation.md`](orbits-rotation.md) | реализовано | вращение/терминатор/сезоны и опциональные реалистичные орбиты |
+| [`atmosphere-visuals.md`](atmosphere-visuals.md) | реализовано | состав атмосферы → небо/облака/осадки/ореол, архетипы и LowSpec |
+| [`chemistry-survival-phase1.md`](chemistry-survival-phase1.md) | реализовано | радиация/токсичность/коррозия/заражённость в выживании и HUD |
+| [`cosmic-lighting-interiors.md`](cosmic-lighting-interiors.md) | реализовано | единое освещение интерьеров/дока/станции из космической модели |
+| [`surface-world-quality.md`](surface-world-quality.md) | реализовано | пресеты качества мира управляют поверхностью (LOD/облака/тени) |
+| [`seamless-atmo-flight-phase1b.md`](seamless-atmo-flight-phase1b.md) | Phase 1B | реальный полёт/посадка/второй круг/взлёт в одной сцене (опция) |
+| [`roadmap-wave9.md`](roadmap-wave9.md) | реализовано | 20 веток: станции-мегаполисы, лифт, 200× жителей и 13 задач ROADMAP |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`sandbox-phase0.md`](sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`cosmic-events-phase0.md`](cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
