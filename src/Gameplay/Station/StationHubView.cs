@@ -1442,6 +1442,9 @@ public partial class StationHubView : Node3D
             case HubInteractableKind.MegaTerminal:
                 OnMegaTerminalActivated(item);
                 break;
+            case HubInteractableKind.LiftCall:
+                OnLiftCallActivated(item);
+                break;
         }
     }
 

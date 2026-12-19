@@ -4,6 +4,7 @@ using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.PlayerEditor;
+using DarkSpace.Core.Station.Mega;
 using DarkSpace.Gameplay.Cameras;
 using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Input;
@@ -70,6 +71,13 @@ public partial class StationHubView
         new("save_altar", new Vector3(-8.12f, 0.0f, 9.15f), Mathf.Pi * 0.5f),
         new("save_terminal", new Vector3(-1.0f, 0.0f, 3.52f), Mathf.Pi),
         new("save_bunk", new Vector3(13.18f, 0.0f, 7.55f), Mathf.Pi * 0.5f),
+        // Многоярусный район: площадки лифта, кабина, лестница и третья палуба.
+        new("lift", new Vector3(22.35f, 0.0f, 20.5f), -Mathf.Pi * 0.5f),
+        new("lift_upper", new Vector3(22.35f, MegaHubDistrictBuilder.LevelHeightMeters, 20.5f), -Mathf.Pi * 0.5f),
+        new("lift_car", new Vector3(24.55f, 0.05f, 20.5f), -Mathf.Pi * 0.5f),
+        new("stairs", new Vector3(22.1f, MegaHubDistrictBuilder.LevelHeightMeters + 0.6f, 22.3f), Mathf.Pi),
+        new("deck2", new Vector3(6.0f, MegaHubDistrictBuilder.ThirdDeckFloorY, 27.7f), Mathf.Pi * 0.5f),
+        new("upper_gallery", new Vector3(6.0f, MegaHubDistrictBuilder.ThirdDeckFloorY, 27.7f), Mathf.Pi * 0.5f),
     };
 
     private CharacterBody3D _player = null!;
@@ -312,6 +320,13 @@ public partial class StationHubView
     /// <inheritdoc />
     public override void _PhysicsProcess(double delta)
     {
+        // Лифт шахты двигается и вне кадра прогулки (кабина может быть пустой), но только когда
+        // хаб играет: в меню и на сцене старта шахта спит.
+        if (IsPlaying)
+        {
+            AdvanceHubTransit(Mathf.Clamp((float)delta, 0.0f, 0.05f));
+        }
+
         if (_phase != HubPhase.Roam || _player == null)
         {
             return;
