@@ -8,8 +8,8 @@ using Xunit;
 namespace DarkSpace.Tests.Unit;
 
 /// <summary>
-/// Согласованность аудита <c>docs/issue-3-status.md</c> с кодом и правилами проекта: все 19 пунктов
-/// issue #3 (включая комментарии 16–19) разобраны, статусы сходятся со сводкой, а каждый упомянутый
+/// Согласованность аудита <c>docs/issue-3-status.md</c> с кодом и правилами проекта: все 24 пункта
+/// issue #3 (включая комментарии 16–24) разобраны, статусы сходятся со сводкой, а каждый упомянутый
 /// путь репозитория существует.
 /// </summary>
 /// <remarks>
@@ -41,7 +41,7 @@ public sealed class Issue3StatusDocsTests
         Assert.DoesNotContain("\uFFFD", docs, StringComparison.Ordinal);
     }
 
-    /// <summary>В документе есть раздел на каждый из 19 пунктов issue #3.</summary>
+    /// <summary>В документе есть раздел на каждый из 24 пунктов issue #3.</summary>
     [Fact]
     public void DocCoversAllIssueItems()
     {
@@ -68,6 +68,11 @@ public sealed class Issue3StatusDocsTests
             "## 17. Разнообразие рас, меньше роботов и мягкие коллизии",
             "## 18. Позиция окна при выходе в меню",
             "## 19. Сломанный обзор мышью",
+            "## 20. Много жителей, ходят только по хабу",
+            "## 21. Мало ПК и терминалов",
+            "## 22. Нельзя ходить в лифте",
+            "## 23. Щели и разгерметизация лифта",
+            "## 24. Boundary камеры",
         };
 
         foreach (string section in requiredSections)
@@ -103,7 +108,44 @@ public sealed class Issue3StatusDocsTests
         }
     }
 
-    /// <summary>Сводная таблица содержит ровно 19 строк, и счётчики статусов совпадают с заголовками разделов.</summary>
+    /// <summary>Комментарии 20–24 ссылаются на ветки, содержат «что осталось», приоритет и бесшовный мир.</summary>
+    [Fact]
+    public void LatestIssueCommentsDocumentBranchesAndRemainingWork()
+    {
+        string docs = ReadDocs();
+        string[] branches =
+        {
+            "zz/npc-races",
+            "zz/hub-proc-full",
+            "zz/currency-exchange",
+            "zz/alien-media",
+            "zz/scientific-labs",
+            "zz/shipyard-ui",
+            "zz/arcade-mp",
+            "station-nav",
+            "zz/stations-mega",
+            "zz/seamless-architecture",
+            "zz/transitions",
+            "zz/view-sneak",
+            "zz/mouse-touch-ux",
+        };
+
+        foreach (string branch in branches)
+        {
+            Assert.Contains(branch, docs, StringComparison.Ordinal);
+        }
+
+        foreach (int index in new[] { 20, 21, 22, 23, 24 })
+        {
+            string section = ReadSection(docs, index);
+            Assert.Contains("Коммиты/ветки", section, StringComparison.Ordinal);
+            Assert.Contains("Что осталось", section, StringComparison.Ordinal);
+            Assert.Contains("Приоритет", section, StringComparison.Ordinal);
+            Assert.Contains("Бесшовный мир", section, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Сводная таблица содержит ровно 24 строки, и счётчики статусов совпадают с заголовками разделов.</summary>
     [Fact]
     public void SummaryMatchesSectionStatuses()
     {
@@ -115,15 +157,15 @@ public sealed class Issue3StatusDocsTests
             Match row = Regex.Match(line, "^\\|\\s*(\\d{1,2})\\s*\\|[^|]*\\|([^|]*)\\|", RegexOptions.None);
             if (row.Success
                 && int.TryParse(row.Groups[1].Value, out int index)
-                && index is >= 1 and <= 19
+                && index is >= 1 and <= 24
                 && summary.TrueForAll(entry => entry.Index != index))
             {
                 summary.Add((index, NormalizeStatus(row.Groups[2].Value)));
             }
         }
 
-        Assert.Equal(19, summary.Count);
-        Assert.Equal(19, summary.ConvertAll(entry => entry.Index).Distinct().Count());
+        Assert.Equal(24, summary.Count);
+        Assert.Equal(24, summary.ConvertAll(entry => entry.Index).Distinct().Count());
 
         int done = 0;
         int partial = 0;
@@ -154,9 +196,9 @@ public sealed class Issue3StatusDocsTests
         }
 
         Assert.Equal(7, done);
-        Assert.Equal(11, partial);
+        Assert.Equal(16, partial);
         Assert.Equal(1, notDone);
-        Assert.Contains("**7 сделано**, **11 частично**, **1 не сделано**", docs, StringComparison.Ordinal);
+        Assert.Contains("**7 сделано**, **16 частично**, **1 не сделано**", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Каждый путь вида <c>src/…</c>, <c>tests/…</c>, <c>docs/…</c> в кавычках существует в репозитории.</summary>
