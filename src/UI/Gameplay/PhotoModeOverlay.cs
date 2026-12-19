@@ -193,7 +193,8 @@ public partial class PhotoModeOverlay : Control
 
             case InputEventMouseMotion motion:
                 float sensitivity = Mathf.Clamp(Controls.Settings.MouseSensitivity, 0.5f, 2.0f);
-                _model.AddLookDelta(motion.Relative.X, motion.Relative.Y, sensitivity);
+                Vector2 lookDelta = MouseLookMotion.Delta(motion);
+                _model.AddLookDelta(lookDelta.X, lookDelta.Y, sensitivity);
                 GetViewport()?.SetInputAsHandled();
                 break;
 

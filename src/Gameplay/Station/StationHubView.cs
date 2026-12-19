@@ -933,7 +933,10 @@ public partial class StationHubView : Node3D
             if (Controls.In(InputContext.StationRoam) && Controls.AppFocused && _cameraRig != null)
             {
                 var lookSettings = Controls.Settings;
-                _cameraRig.ApplyMouseLook(motion.Relative, lookSettings.LookSensitivity, lookSettings.InvertLookY);
+                _cameraRig.ApplyMouseLook(
+                    MouseLookMotion.Delta(motion),
+                    lookSettings.LookSensitivity,
+                    lookSettings.InvertLookY);
                 GetViewport()?.SetInputAsHandled();
             }
         }

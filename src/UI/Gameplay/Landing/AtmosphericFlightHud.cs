@@ -43,6 +43,16 @@ public partial class AtmosphericFlightHud : Control
     public bool WarningCritical { get; set; }
 
     /// <inheritdoc />
+    public override void _Ready()
+    {
+        // Регрессия Phase 1B: полноэкранный Control по умолчанию имеет MouseFilter=Stop и
+        // перехватывает InputEventMouseMotion до _UnhandledInput полёта — обзор мышью пропадал
+        // на всей сцене, пока HUD существовал. HUD только рисует и не должен брать указатель.
+        MouseFilter = MouseFilterEnum.Ignore;
+        FocusMode = FocusModeEnum.None;
+    }
+
+    /// <inheritdoc />
     public override void _Draw()
     {
         if (!Active)
