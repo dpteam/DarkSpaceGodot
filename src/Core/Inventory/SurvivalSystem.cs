@@ -117,13 +117,18 @@ public static class SurvivalSystem
     /// Локальная опасность поверхности (лава/кислота/радиация у точки); <see langword="null"/> — только
     /// табличный профиль среды. Не меняет форму снимка: это входные данные тика.
     /// </param>
+    /// <param name="chemistry">
+    /// Химико-радиационная обстановка из ядра (<see cref="SurvivalChemistry"/>): фон предметов, экранирование,
+    /// коррозия и токсины. <see langword="null"/> — прежняя табличная модель без интеграции.
+    /// </param>
     public static SurvivalTickResult Tick(
         SurvivalState state,
         PlayerInventory inventory,
         EnvironmentProfile profile,
         double dt,
         ulong seed,
-        SurfaceHazardState? hazard = null)
+        SurfaceHazardState? hazard = null,
+        SurvivalChemistryState? chemistry = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -183,6 +188,15 @@ public static class SurvivalSystem
         state.SuitEnergy = Math.Max(0, energyBudget);
         double energyUsed = energyBefore - state.SuitEnergy;
 
+        // Активная химико-радиационная защита (радиационный модуль/фильтр) расходует энергию после конвертера/тепла.
+        if (chemistry is { EnergyCostPerSecond: > 0 })
+        {
+            double chemistryCost = chemistry.EnergyCostPerSecond * dt;
+            double spent = Math.Min(state.SuitEnergy, chemistryCost);
+            state.SuitEnergy = Math.Max(0, state.SuitEnergy - spent);
+            energyUsed = energyBefore - state.SuitEnergy;
+        }
+
         double oxygenUsed;
         double suffocationDamage = 0;
         if (converterActive)
@@ -221,12 +235,31 @@ public static class SurvivalSystem
             suffocationDamage = suffocationTime * SuffocationDamagePerSecond;
         }
 
-        double radiationGain = DoseGainRate(profile.RadiationLevel, hasRadiationShield) * dt;
-        state.RadiationDose = Math.Min(100.0, state.RadiationDose + radiationGain);
-        double radiationDamage = RadiationDamageRate(state.RadiationDose) * dt;
+        double radiationGain;
+        double radiationDamage;
+        double toxicityDamage;
+        if (chemistry is { } chem)
+        {
+            radiationGain = chem.DoseGainPerSecond * dt;
+            state.RadiationDose = Math.Min(100.0, state.RadiationDose + radiationGain);
+            radiationDamage = RadiationDamageRate(state.RadiationDose) * dt;
 
-        double toxicityRate = ToxicityDamageRate(profile.ToxicityLevel, hasFilter);
-        double toxicityDamage = toxicityRate * dt;
+            // Заражённость набирается от фона и медленно снимается дезактивацией (детерминированно).
+            double contaminationDecay = state.ContaminationBq * chem.ContaminationDecayFractionPerSecond * dt;
+            state.ContaminationBq = Math.Clamp(
+                state.ContaminationBq + (chem.ContaminationGainPerSecond * dt) - contaminationDecay,
+                0.0,
+                SurvivalState.MaxContaminationBq);
+
+            toxicityDamage = (chem.ToxicityDamagePerSecond + chem.CorrosionDamagePerSecond) * dt;
+        }
+        else
+        {
+            radiationGain = DoseGainRate(profile.RadiationLevel, hasRadiationShield) * dt;
+            state.RadiationDose = Math.Min(100.0, state.RadiationDose + radiationGain);
+            radiationDamage = RadiationDamageRate(state.RadiationDose) * dt;
+            toxicityDamage = ToxicityDamageRate(profile.ToxicityLevel, hasFilter) * dt;
+        }
 
         double coldDamage = 0;
         if (profile.TemperatureC < EnvironmentTable.ColdThresholdC && !heatingActive)
@@ -363,6 +396,7 @@ public static class SurvivalSystem
         state.OxygenSeconds = state.MaxOxygenSeconds;
         state.SuitEnergy = state.MaxSuitEnergy;
         state.RadiationDose = 0;
+        state.ContaminationBq = 0;
         state.BodyTemperatureC = SurvivalState.NormalBodyTemperatureC;
         state.AirConverterActive = false;
         state.SuitSealed = true;

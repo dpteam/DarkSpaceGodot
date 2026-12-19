@@ -263,12 +263,14 @@ public sealed class PlayerInventory
                 break;
 
             case ConsumableEffectKind.AntiRadiation:
-                if (survival.RadiationDose <= 0)
+                if (survival.RadiationDose <= 0 && survival.ContaminationBq <= 0)
                 {
                     return InventoryResult.Fail(InventoryErrorCode.AlreadyAtMaximum, InventoryMessages.AlreadyAtMaximum);
                 }
 
+                // Антирад выводит дозу и снимает 90 % заражённости (дезактивация из ядра радиации).
                 survival.RadiationDose = Math.Max(0, survival.RadiationDose - effect.Amount);
+                survival.ContaminationBq *= 0.1;
                 break;
 
             default:

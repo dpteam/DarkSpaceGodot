@@ -202,6 +202,9 @@ public sealed class SurvivalSaveData
     /// <summary>Доза радиации 0..100.</summary>
     public double RadiationDose { get; set; }
 
+    /// <summary>Радиационная заражённость скафандра, Бк.</summary>
+    public double ContaminationBq { get; set; }
+
     /// <summary>Температура тела, °C.</summary>
     public double BodyTemperatureC { get; set; } = SurvivalState.NormalBodyTemperatureC;
 

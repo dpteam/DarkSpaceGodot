@@ -17,6 +17,9 @@ public sealed class SurvivalState
     /// <summary>Нормальная температура тела, °C.</summary>
     public const double NormalBodyTemperatureC = 36.6;
 
+    /// <summary>Максимальная учитываемая заражённость, Бк (как в ядре радиации).</summary>
+    public const double MaxContaminationBq = 1.0e15;
+
     /// <summary>Текущее здоровье 0..100.</summary>
     public double Health { get; set; } = MaxHealthValue;
 
@@ -32,8 +35,11 @@ public sealed class SurvivalState
     /// <summary>Максимальная энергия скафандра.</summary>
     public double MaxSuitEnergy { get; set; } = DefaultMaxSuitEnergy;
 
-    /// <summary>Накопленная доза радиации 0..100.</summary>
+    /// <summary>Накопленная доза радиации 0..100 (единица = 10 мЗв, шкала дозиметра).</summary>
     public double RadiationDose { get; set; }
+
+    /// <summary>Радиационная заражённость скафандра/тела, Бк (дезактивация снижает).</summary>
+    public double ContaminationBq { get; set; }
 
     /// <summary>Ощущаемая температура тела, °C.</summary>
     public double BodyTemperatureC { get; set; } = NormalBodyTemperatureC;
@@ -71,6 +77,7 @@ public sealed class SurvivalState
         OxygenSeconds = double.IsFinite(OxygenSeconds) ? Math.Clamp(OxygenSeconds, 0.0, MaxOxygenSeconds) : 0.0;
         SuitEnergy = double.IsFinite(SuitEnergy) ? Math.Clamp(SuitEnergy, 0.0, MaxSuitEnergy) : 0.0;
         RadiationDose = double.IsFinite(RadiationDose) ? Math.Clamp(RadiationDose, 0.0, 100.0) : 0.0;
+        ContaminationBq = double.IsFinite(ContaminationBq) ? Math.Clamp(ContaminationBq, 0.0, MaxContaminationBq) : 0.0;
         BodyTemperatureC = double.IsFinite(BodyTemperatureC)
             ? Math.Clamp(BodyTemperatureC, -50.0, 80.0)
             : NormalBodyTemperatureC;

@@ -117,8 +117,16 @@ public partial class InventoryPanel
 
         int toxicity = (int)Math.Round(Math.Clamp(environment.ToxicityLevel, 0.0, 1.0) * 100.0);
         string dose = SurfaceHudFormatter.Dose(suit.RadiationDose * SurfaceHazardModel.DoseUnitMilliSv);
+        string stage = SurfaceHazardModel.RadiationStageLabel(suit.RadiationDose * SurfaceHazardModel.DoseUnitMilliSv);
+        if (!string.Equals(stage, "норма", StringComparison.Ordinal))
+        {
+            dose += " (" + stage + ")";
+        }
+
+        string cargo = SurvivalChemistry.CargoScanLine(Expedition.Personal.Slots, environment.RadiationLevel);
         return $"СРЕДА {SurfaceHudFormatter.Temperature(environment.TemperatureC)} · ТОКСИНЫ {toxicity}%"
-            + $" · ДОЗА {dose} · {protection}";
+            + $" · ДОЗА {dose} · {protection}"
+            + (cargo.Length > 0 ? " · " + cargo : string.Empty);
     }
 
     private void Meter(int x, string title, string value, double ratio, Color tint, bool warnLow = true)
@@ -211,7 +219,10 @@ public partial class InventoryPanel
             LabelAt(DetailX, 143, DetailWidth, item.Name, TextMain, 14);
             LabelAt(DetailX, 164, DetailWidth, info, Cyan);
             Paragraph(184, item.Effect, TextMain);
-            Paragraph(217, item.Description, TextDim);
+            string scan = SurvivalChemistry.ItemScanLine(
+                stack, Expedition.Environment?.RadiationLevel ?? 0.0);
+            Paragraph(217, scan.Length > 0 ? scan + "\n" + item.Description : item.Description,
+                scan.Length > 0 ? Yellow : TextDim);
             if (CanOperate && _quick < 0)
             {
                 DrawItemActions(item, stack);
