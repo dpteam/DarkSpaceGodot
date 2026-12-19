@@ -8,8 +8,9 @@ using Xunit;
 namespace DarkSpace.Tests.Unit;
 
 /// <summary>
-/// Согласованность аудита <c>docs/issue-3-status.md</c> с кодом и правилами проекта: все 15 пунктов
-/// issue #3 разобраны, статусы сходятся со сводкой, а каждый упомянутый путь репозитория существует.
+/// Согласованность аудита <c>docs/issue-3-status.md</c> с кодом и правилами проекта: все 19 пунктов
+/// issue #3 (включая комментарии 16–19) разобраны, статусы сходятся со сводкой, а каждый упомянутый
+/// путь репозитория существует.
 /// </summary>
 /// <remarks>
 /// Движок не поднимается: тест читает только документ и файловую систему. Нужен, чтобы аудит не
@@ -40,9 +41,9 @@ public sealed class Issue3StatusDocsTests
         Assert.DoesNotContain("\uFFFD", docs, StringComparison.Ordinal);
     }
 
-    /// <summary>В документе есть раздел на каждый из 15 пунктов issue #3.</summary>
+    /// <summary>В документе есть раздел на каждый из 19 пунктов issue #3.</summary>
     [Fact]
-    public void DocCoversAllFifteenItems()
+    public void DocCoversAllIssueItems()
     {
         string docs = ReadDocs();
 
@@ -63,6 +64,10 @@ public sealed class Issue3StatusDocsTests
             "## 13. Konami-код",
             "## 14. Больше процедурной музыки + проигрыватель в меню",
             "## 15. Профили звуков + секретный TTS",
+            "## 16. 3D-карта мироздания",
+            "## 17. Разнообразие рас, меньше роботов и мягкие коллизии",
+            "## 18. Позиция окна при выходе в меню",
+            "## 19. Сломанный обзор мышью",
         };
 
         foreach (string section in requiredSections)
@@ -71,7 +76,34 @@ public sealed class Issue3StatusDocsTests
         }
     }
 
-    /// <summary>Сводная таблица содержит ровно 15 строк, и счётчики статусов совпадают с заголовками разделов.</summary>
+    /// <summary>Комментарии 16–19 ссылаются на ветки/worktree и содержат «что осталось» и приоритет.</summary>
+    [Fact]
+    public void NewIssueCommentsDocumentWorktreesAndRemainingWork()
+    {
+        string docs = ReadDocs();
+        string[] worktrees =
+        {
+            "issue-3d-universe-map",
+            "issue-npc-races",
+            "issue-window-position",
+            "issue-mouse-look",
+        };
+
+        foreach (string worktree in worktrees)
+        {
+            Assert.Contains(worktree, docs, StringComparison.Ordinal);
+        }
+
+        foreach (int index in new[] { 16, 17, 18, 19 })
+        {
+            string section = ReadSection(docs, index);
+            Assert.Contains("Что осталось", section, StringComparison.Ordinal);
+            Assert.Contains("Приоритет", section, StringComparison.Ordinal);
+            Assert.Contains("Бесшовный мир", section, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Сводная таблица содержит ровно 19 строк, и счётчики статусов совпадают с заголовками разделов.</summary>
     [Fact]
     public void SummaryMatchesSectionStatuses()
     {
@@ -83,15 +115,15 @@ public sealed class Issue3StatusDocsTests
             Match row = Regex.Match(line, "^\\|\\s*(\\d{1,2})\\s*\\|[^|]*\\|([^|]*)\\|", RegexOptions.None);
             if (row.Success
                 && int.TryParse(row.Groups[1].Value, out int index)
-                && index is >= 1 and <= 15
+                && index is >= 1 and <= 19
                 && summary.TrueForAll(entry => entry.Index != index))
             {
                 summary.Add((index, NormalizeStatus(row.Groups[2].Value)));
             }
         }
 
-        Assert.Equal(15, summary.Count);
-        Assert.Equal(15, summary.ConvertAll(entry => entry.Index).Distinct().Count());
+        Assert.Equal(19, summary.Count);
+        Assert.Equal(19, summary.ConvertAll(entry => entry.Index).Distinct().Count());
 
         int done = 0;
         int partial = 0;
@@ -122,9 +154,9 @@ public sealed class Issue3StatusDocsTests
         }
 
         Assert.Equal(7, done);
-        Assert.Equal(7, partial);
+        Assert.Equal(11, partial);
         Assert.Equal(1, notDone);
-        Assert.Contains("**7 сделано**, **7 частично**, **1 не сделано**", docs, StringComparison.Ordinal);
+        Assert.Contains("**7 сделано**, **11 частично**, **1 не сделано**", docs, StringComparison.Ordinal);
     }
 
     /// <summary>Каждый путь вида <c>src/…</c>, <c>tests/…</c>, <c>docs/…</c> в кавычках существует в репозитории.</summary>
@@ -167,6 +199,21 @@ public sealed class Issue3StatusDocsTests
         Assert.Contains("P1", docs, StringComparison.Ordinal);
         Assert.DoesNotContain("TODO", docs, StringComparison.Ordinal);
         Assert.DoesNotContain("TBD", docs, StringComparison.Ordinal);
+    }
+
+    /// <summary>Текст раздела от заголовка «## N. …» до следующего раздела.</summary>
+    /// <param name="docs">Текст документа.</param>
+    /// <param name="index">Номер пункта issue.</param>
+    /// <returns>Тело раздела (без заголовка).</returns>
+    private static string ReadSection(string docs, int index)
+    {
+        Match heading = Regex.Match(docs, "^## " + index + "\\. [^\n]*$", RegexOptions.Multiline);
+        Assert.True(heading.Success, $"Нет заголовка «## {index}. …».");
+
+        int start = heading.Index + heading.Length;
+        Match next = Regex.Match(docs[start..], "^## \\d+\\. ", RegexOptions.Multiline);
+        int end = next.Success ? start + next.Index : docs.Length;
+        return docs[start..end];
     }
 
     /// <summary>Читает документ как UTF-8 и приводит переводы строк к <c>\n</c>.</summary>
