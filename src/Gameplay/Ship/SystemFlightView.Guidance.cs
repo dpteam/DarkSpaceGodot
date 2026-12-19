@@ -8,6 +8,7 @@ using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Landing;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -16,18 +17,8 @@ namespace DarkSpace.Gameplay.Ship;
 // строка «Следующий шаг: …». Логика шага и проекции — в чистом ядре (DarkSpace.Core.UI.GuidanceModel).
 public partial class SystemFlightView
 {
-    private const double GuidanceLogicalWidth = HudLayoutZones.DesignWidth;
-    private const double GuidanceLogicalHeight = HudLayoutZones.DesignHeight;
     private static readonly float GuidanceBarY = HudLayoutZones.BottomCenterPrompt.Y + 6.0f;
     private static readonly float GuidanceBarMaxWidth = HudLayoutZones.BottomCenterPrompt.Width;
-
-    // Безопасная зона маркера: внутри поля FlightMarkerField, ниже верхних подписей/тоста,
-    // выше нижней полосы промпта/чата/субтитров — не перекрывает зарезервированные зоны HUD.
-    private static readonly GuidanceRect FlightGuidanceRect = new(
-        HudLayoutZones.FlightMarkerField.X,
-        HudLayoutZones.FlightMarkerField.Y,
-        HudLayoutZones.FlightMarkerField.Width,
-        HudLayoutZones.FlightMarkerField.Height);
 
     private GuidanceOverlay? _guidanceOverlay;
 
@@ -47,9 +38,8 @@ public partial class SystemFlightView
             MarkerColor = new Color(0.15f, 0.89f, 1.0f),
             Visible = false,
         };
-        _hudLayer.AddChild(_guidanceOverlay);
+        _hudFrame.AddChild(_guidanceOverlay);
         _guidanceOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.MoveChild(_guidanceOverlay, 0);
     }
 
     /// <summary>Быстро прячет оверлей ведения в ранних ветках кадра (пауза, фото, сводка, док-хаб, интерьер).</summary>
@@ -102,13 +92,40 @@ public partial class SystemFlightView
             {
                 Vector3 local = _camera.GlobalTransform.AffineInverse() * targetWorld;
                 var cameraLocal = new GuidanceVec3(local.X, local.Y, -local.Z);
-                marker = GuidanceProjection.Project(
+                // Проекция — в пикселях логического viewport (камера видит фактическое окно),
+                // затем переводим маркер в координаты кадра 640×480, где рисует GuidanceOverlay.
+                Vector2 viewport = GetViewport().GetVisibleRect().Size;
+                if (viewport.X < 1.0f || viewport.Y < 1.0f)
+                {
+                    viewport = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
+                }
+
+                HudFrameTransform frame = UiDesignFrame.ResolveHudFrame(_guidanceOverlay);
+                HudRect field = frame.ToViewportRect(HudLayoutZones.FlightMarkerField);
+                GuidanceMarker projected = GuidanceProjection.Project(
                     cameraLocal,
                     _camera.Fov,
-                    GuidanceLogicalWidth,
-                    GuidanceLogicalHeight,
-                    FlightGuidanceRect);
+                    viewport.X,
+                    viewport.Y,
+                    new GuidanceRect(field.X, field.Y, field.Width, field.Height));
+                (float markerX, float markerY) = frame.ToDesign((float)projected.X, (float)projected.Y);
+                double angle = Math.Atan2(
+                    markerY - (HudLayoutZones.DesignHeight * 0.5),
+                    markerX - (HudLayoutZones.DesignWidth * 0.5));
+                marker = projected with { X = markerX, Y = markerY, AngleRadians = angle };
             }
+        }
+
+        // Ведение к уже выбранной цели не рисует второй маркер/дистанцию: ShipHud уже держит
+        // подпись у цели. Строка «Следующий шаг» и подсветка шага остаются.
+        if (marker is not null
+            && HudOverlayPolicy.IsSameSelectedTarget(
+                present.TargetBodyIndex,
+                state.DestinationKind == GuidanceDestinationKind.Station,
+                state.DestinationBodyIndex,
+                WorldSimulation.StationTargetIndex))
+        {
+            marker = null;
         }
 
         _guidanceOverlay.Present(state, marker, (float)present.SimTime);

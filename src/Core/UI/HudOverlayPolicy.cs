@@ -212,6 +212,24 @@ public static class HudOverlayPolicy
     /// <param name="stack">Стек открытых оверлеев (не <see langword="null"/>).</param>
     /// <returns><see langword="false"/>, если открыта панель или развёрнутый чат.</returns>
     public static bool FlightMarkersVisible(OverlayStackModel stack) => !stack.BlocksBackgroundHud;
+
+    /// <summary>
+    /// Совпадает ли цель ведения/навигации с выбранной целью корабля. Второй маркер и вторая
+    /// подпись дистанции для той же цели — дубль: её уже рисует ShipHud.
+    /// </summary>
+    /// <param name="selectedBodyIndex">Индекс выбранной цели в снимке (станция — служебный индекс).</param>
+    /// <param name="destinationIsStation">Цель ведения/навигации — станция.</param>
+    /// <param name="destinationBodyIndex">Индекс тела назначения (для станции не используется).</param>
+    /// <param name="stationTargetIndex">Служебный индекс станции в снимке.</param>
+    /// <returns><see langword="true"/>, если оба маркера указывают на одну и ту же цель.</returns>
+    public static bool IsSameSelectedTarget(
+        int selectedBodyIndex,
+        bool destinationIsStation,
+        int destinationBodyIndex,
+        int stationTargetIndex)
+        => destinationIsStation
+            ? selectedBodyIndex == stationTargetIndex
+            : selectedBodyIndex >= 0 && destinationBodyIndex == selectedBodyIndex;
 }
 
 /// <summary>

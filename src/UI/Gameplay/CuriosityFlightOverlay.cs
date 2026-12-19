@@ -39,7 +39,8 @@ public partial class CuriosityFlightOverlay : Control
     private SimulationSnapshot? _snapshot;
     private Camera3D? _camera;
     private FlightRenderBand _band = FlightRenderBand.Orbit;
-    private Vector2 _viewport = new(640.0f, 480.0f);
+    // Фактический кадр HUD: камера проецирует в пиксели логического viewport, а рисуем в кадре.
+    private HudFrameTransform _frame = new(1f, 1f, 0f, 0f);
     private IReadOnlyList<CuriosityDistance>? _items;
     private ulong _scanCandidateId;
     private bool _hasScanCandidate;
@@ -70,25 +71,22 @@ public partial class CuriosityFlightOverlay : Control
     /// <param name="snapshot">Интерполированный снимок мира.</param>
     /// <param name="camera">Активная камера полёта.</param>
     /// <param name="band">Текущая полоса масштаба рендера.</param>
-    /// <param name="viewport">Логический размер кадра.</param>
+    /// <param name="frame">Фактический кадр HUD (перевод «кадр 640×480 ↔ логический viewport»).</param>
     /// <param name="items">Отсортированные по дистанции диковинки системы.</param>
     /// <param name="scanCandidate">Ближайшая диковинка в радиусе сканирования или <see langword="null"/>.</param>
     public void Present(
         SimulationSnapshot snapshot,
         Camera3D camera,
         FlightRenderBand band,
-        Vector2 viewport,
+        HudFrameTransform frame,
         IReadOnlyList<CuriosityDistance> items,
         CuriosityDistance? scanCandidate)
     {
         _snapshot = snapshot;
         _camera = camera;
         _band = band;
+        _frame = frame;
         _items = items;
-        if (viewport.X >= 1.0f && viewport.Y >= 1.0f)
-        {
-            _viewport = viewport;
-        }
 
         if (scanCandidate is { } candidate)
         {
@@ -130,11 +128,7 @@ public partial class CuriosityFlightOverlay : Control
             return;
         }
 
-        Vector2 size = _viewport;
-        if (size.X < 1.0f || size.Y < 1.0f)
-        {
-            size = new Vector2(640.0f, 480.0f);
-        }
+        Vector2 size = new(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
 
         double unitsPerAu = _band == FlightRenderBand.Landing ? 1.0 : FlightScaleBands.UnitsPerAu(_band);
         for (int i = 0; i < items.Count; i++)
@@ -331,7 +325,7 @@ public partial class CuriosityFlightOverlay : Control
         return low <= 0 ? ellipsis : text[..low].TrimEnd() + ellipsis;
     }
 
-    private static void ComputeScreen(
+    private void ComputeScreen(
         Camera3D camera,
         Vector3 world,
         Vector2 size,
@@ -362,7 +356,9 @@ public partial class CuriosityFlightOverlay : Control
             return;
         }
 
-        Vector2 raw = camera.UnprojectPosition(world);
+        Vector2 rawCamera = camera.UnprojectPosition(world);
+        (float designX, float designY) = _frame.ToDesign(rawCamera.X, rawCamera.Y);
+        var raw = new Vector2(designX, designY);
         bool inside = raw.X >= 0.0f && raw.X <= size.X && raw.Y >= 0.0f && raw.Y <= size.Y;
         if (inside)
         {

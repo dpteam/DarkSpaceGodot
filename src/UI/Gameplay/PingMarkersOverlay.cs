@@ -40,7 +40,8 @@ public partial class PingMarkersOverlay : Control
     private StarSystemModel? _model;
     private Camera3D? _camera;
     private FlightRenderBand _band = FlightRenderBand.Orbit;
-    private Vector2 _viewport = new(640.0f, 480.0f);
+    // Фактический кадр HUD: в широком окне viewport шире 640×480, а рисуем мы в кадре.
+    private HudFrameTransform _frame = new(1f, 1f, 0f, 0f);
 
     /// <summary>Количество активных маркеров (для отладки/тестов сцены).</summary>
     public int ActiveCount => _board.Count;
@@ -72,22 +73,19 @@ public partial class PingMarkersOverlay : Control
     /// <param name="model">Модель текущей звёздной системы.</param>
     /// <param name="camera">Активная камера полёта.</param>
     /// <param name="band">Текущая полоса масштаба рендера.</param>
-    /// <param name="viewport">Размер видимой области в пикселях.</param>
+    /// <param name="frame">Фактический кадр HUD (перевод «кадр 640×480 ↔ логический viewport»).</param>
     public void Present(
         SimulationSnapshot snapshot,
         StarSystemModel model,
         Camera3D camera,
         FlightRenderBand band,
-        Vector2 viewport)
+        HudFrameTransform frame)
     {
         _snapshot = snapshot;
         _model = model;
         _camera = camera;
         _band = band;
-        if (viewport.X >= 1.0f && viewport.Y >= 1.0f)
-        {
-            _viewport = viewport;
-        }
+        _frame = frame;
     }
 
     /// <summary>Добавляет входящий проверенный пинг-маркер (локальное время — часы оверлея).</summary>
@@ -147,11 +145,7 @@ public partial class PingMarkersOverlay : Control
             return;
         }
 
-        Vector2 size = _viewport;
-        if (size.X < 1.0f || size.Y < 1.0f)
-        {
-            size = Size.X >= 1.0f && Size.Y >= 1.0f ? Size : new Vector2(640.0f, 480.0f);
-        }
+        Vector2 size = new(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
 
         double unitsPerAu = FlightScaleBands.UnitsPerAu(_band);
         for (int i = 0; i < _board.Markers.Count; i++)
@@ -239,7 +233,9 @@ public partial class PingMarkersOverlay : Control
             return;
         }
 
-        Vector2 raw = camera.UnprojectPosition(world);
+        Vector2 rawCamera = camera.UnprojectPosition(world);
+        (float designX, float designY) = _frame.ToDesign(rawCamera.X, rawCamera.Y);
+        var raw = new Vector2(designX, designY);
         bool inside = raw.X >= 0.0f && raw.X <= size.X && raw.Y >= 0.0f && raw.Y <= size.Y;
         if (inside)
         {

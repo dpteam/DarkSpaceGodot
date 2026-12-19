@@ -294,6 +294,19 @@ public partial class DisplayManager : Node
     public static DisplayLayoutResult CurrentLayout
         => DisplaySettingsApplier.ResolveLayout(SettingsStore.Current.Display, RootWindow);
 
+    /// <summary>
+    /// true, если HUD должен занимать весь логический viewport (Stretch/Expand/KeepHeight/KeepWidth),
+    /// а не центрированный кадр 640×480. Читается <see cref="DarkSpace.UI.Widgets.UiDesignFrame"/> каждый кадр.
+    /// </summary>
+    public static bool HudFillsViewport
+    {
+        get
+        {
+            SettingsStore.EnsureDisplayLoaded();
+            return SettingsStore.Current.Display.HudFillsViewport;
+        }
+    }
+
     private static bool IsAltEnter(InputEventKey key)
     {
         if (!key.AltPressed)

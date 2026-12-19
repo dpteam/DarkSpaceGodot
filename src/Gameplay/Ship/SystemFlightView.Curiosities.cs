@@ -12,6 +12,7 @@ using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
+using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -36,9 +37,9 @@ public partial class SystemFlightView
     {
         _curiosityOverlay = new CuriosityFlightOverlay { Name = "CuriosityOverlay", Visible = false };
         _curiosityOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.AddChild(_curiosityOverlay);
-        // Под прицелом/текстом HUD, но над 3D-сценой и эффектами варпа (индекс 0).
-        _hudLayer.MoveChild(_curiosityOverlay, Math.Min(1, _hudLayer.GetChildCount() - 1));
+        _hudFrame.AddChild(_curiosityOverlay);
+        // Под прицелом/текстом HUD, но над рамой кокпита (индекс 0 — ShipHud).
+        _hudFrame.MoveChild(_curiosityOverlay, Math.Min(1, _hudFrame.GetChildCount() - 1));
 
         _curiositySession = CuriosityRuntime.ForWorld(_worldSeed);
         ReloadCuriositiesForCurrentSystem();
@@ -211,12 +212,6 @@ public partial class SystemFlightView
 
         if (visible)
         {
-            Vector2 viewport = GetViewport().GetVisibleRect().Size;
-            if (viewport.X < 1.0f || viewport.Y < 1.0f)
-            {
-                viewport = new Vector2(640.0f, 480.0f);
-            }
-
             IReadOnlyList<CuriosityDistance> ranked = _curiositySession.RankByDistance(
                 present.Position,
                 present.SimTime,
@@ -225,7 +220,13 @@ public partial class SystemFlightView
                 present.Position,
                 present.SimTime,
                 _curiosityBodyPositions);
-            _curiosityOverlay!.Present(present, _camera, _currentBand, viewport, ranked, candidate);
+            _curiosityOverlay!.Present(
+                present,
+                _camera,
+                _currentBand,
+                UiDesignFrame.ResolveHudFrame(_curiosityOverlay),
+                ranked,
+                candidate);
         }
 
         bool scanHeld = Input.IsPhysicalKeyPressed(Key.Z);

@@ -5,7 +5,6 @@ using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Physics;
 using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay;
-using DarkSpace.UI.Widgets;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -101,6 +100,9 @@ public partial class ShipHud : Control
     private Vector2 _cockpitFrameSize = Vector2.Zero;
     private readonly Vector2[] _cockpitLeftPillar = new Vector2[5];
     private readonly Vector2[] _cockpitRightPillar = new Vector2[5];
+    // Маркер корабля на сканере: треугольник и его замкнутый контур (без аллокаций в _Draw).
+    private readonly Vector2[] _shipMarkerTriangle = new Vector2[3];
+    private readonly Vector2[] _shipMarkerOutline = new Vector2[4];
     private Vector2 _cockpitLeftEdgeA;
     private Vector2 _cockpitLeftEdgeB;
     private Vector2 _cockpitLeftEdgeC;
@@ -108,7 +110,7 @@ public partial class ShipHud : Control
     private Vector2 _cockpitRightEdgeB;
     private Vector2 _cockpitRightEdgeC;
 
-    private const float DashboardHeight = 104f;
+    private const float DashboardHeight = CockpitFrameLayout.DashboardHeight;
     private static readonly Color Green = new(0.49f, 0.99f, 0.0f);
     private static readonly Color Cyan = new(0.0f, 0.9f, 0.9f);
     private static readonly Color Gold = new(1.0f, 0.82f, 0.32f);
@@ -118,8 +120,9 @@ public partial class ShipHud : Control
     /// <inheritdoc />
     public override void _Process(double delta)
     {
-        // HUD рисуется в координатах кадра 640×480: держим кадр по центру логического viewport.
-        UiDesignFrame.Apply(this);
+        // Кадр HUD (позиция/масштаб/размер 640×480) выставляет общий контейнер полётного HUD
+        // (см. SystemFlightView.SetupM0Ui): в «Растянуть» он растягивает раму кокпита и зоны на
+        // весь фактический кадр, в «Вписать»/«Пикселях» центрирует на 640×480.
         QueueRedraw();
     }
 
@@ -181,27 +184,16 @@ public partial class ShipHud : Control
     }
 
     /// <summary>Пересобирает полигоны рамы кокпита под текущий логический размер кадра.</summary>
-    /// <param name="size">Размер кадра (640×480 в дизайн-фрейме).</param>
+    /// <param name="size">Размер кадра (640×480 в дизайн-фрейме, растянутый контейнером HUD).</param>
     private void BuildCockpitFrameGeometry(Vector2 size)
     {
         _cockpitFrameSize = size;
-        float bottom = Mathf.Max(size.Y * 0.5f, size.Y - DashboardHeight);
-        float pillarTop = Mathf.Min(78f, size.X * 0.13f);
-        float pillarBottom = Mathf.Min(56f, size.X * 0.09f);
-        float bendY = size.Y * 0.30f;
-        float bend = 26f;
-
-        _cockpitLeftPillar[0] = new Vector2(0f, 0f);
-        _cockpitLeftPillar[1] = new Vector2(pillarTop, 0f);
-        _cockpitLeftPillar[2] = new Vector2(pillarTop + bend, bendY);
-        _cockpitLeftPillar[3] = new Vector2(pillarBottom, bottom);
-        _cockpitLeftPillar[4] = new Vector2(0f, bottom);
-
-        _cockpitRightPillar[0] = new Vector2(size.X, 0f);
-        _cockpitRightPillar[1] = new Vector2(size.X - pillarTop, 0f);
-        _cockpitRightPillar[2] = new Vector2(size.X - pillarTop - bend, bendY);
-        _cockpitRightPillar[3] = new Vector2(size.X - pillarBottom, bottom);
-        _cockpitRightPillar[4] = new Vector2(size.X, bottom);
+        CockpitFrameShape shape = CockpitFrameLayout.Compute(size.X, size.Y);
+        for (int i = 0; i < _cockpitLeftPillar.Length && i < shape.LeftPillar.Count; i++)
+        {
+            _cockpitLeftPillar[i] = new Vector2(shape.LeftPillar[i].X, shape.LeftPillar[i].Y);
+            _cockpitRightPillar[i] = new Vector2(shape.RightPillar[i].X, shape.RightPillar[i].Y);
+        }
 
         _cockpitLeftEdgeA = _cockpitLeftPillar[1];
         _cockpitLeftEdgeB = _cockpitLeftPillar[2];
@@ -511,14 +503,23 @@ public partial class ShipHud : Control
 
             if (blip.IsTarget)
             {
+                // Блип цели обводится рамкой; дистанция уже есть у маркера на экране и в строке
+                // цели справа — второй подписи над сканером не рисуем (не дублируем текст).
                 DrawRect(new Rect2(bx - 5f, by - 5f, 10f, 10f), Green, false, 1f);
-                // Подпись дистанции — над сканером, чтобы не перекрывать блипы.
-                DrawTextSmall(new Vector2(sx + 4f, sy - 4f), FlightScaleBands.FormatDistanceAu(blip.Distance));
             }
         }
 
-        // Метка нашего корабля — в центре.
-        DrawRect(new Rect2(center.X - 2f, center.Y - 2f, 5f, 4f), Green);
+        // Метка нашего корабля — маленький треугольник в центре: читается как корабль, а не
+        // случайный глиф/квадрат поверх блипов и колец.
+        _shipMarkerTriangle[0] = center + new Vector2(0f, -4f);
+        _shipMarkerTriangle[1] = center + new Vector2(3.5f, 3f);
+        _shipMarkerTriangle[2] = center + new Vector2(-3.5f, 3f);
+        DrawColoredPolygon(_shipMarkerTriangle, new Color(0.01f, 0.03f, 0.02f, 0.95f));
+        _shipMarkerOutline[0] = _shipMarkerTriangle[0];
+        _shipMarkerOutline[1] = _shipMarkerTriangle[1];
+        _shipMarkerOutline[2] = _shipMarkerTriangle[2];
+        _shipMarkerOutline[3] = _shipMarkerTriangle[0];
+        DrawPolyline(_shipMarkerOutline, Green, 1f);
         DrawTextSmall(new Vector2(sx + 4f, sy + 10f), "СКАНЕР");
         DrawTextSmall(new Vector2(sx + sw - 52f, sy + 10f), $"{ScannerRange:0} а.е.");
     }
