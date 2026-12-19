@@ -17,6 +17,13 @@ namespace DarkSpace.Core.SkyEvents;
 /// поэтому перекрывающиеся окна дают согласованные расписания на общем участке.
 /// </para>
 /// <para>
+/// Поверх сетки работают кулдауны (<see cref="SkyEventPlanConfig.CategoryCooldownSeconds"/>,
+/// <see cref="SkyEventPlanConfig.RareCooldownSeconds"/>): кандидат из слота отбрасывается, если
+/// недавно был кандидат той же категории (или недавнее редкое событие). Проверка смотрит только
+/// назад по глобальной сетке и не зависит от начала окна, поэтому расписание остаётся
+/// воспроизводимым и согласованным между окнами.
+/// </para>
+/// <para>
 /// События — производный презентационный слой: они не входят в <c>SimulationSnapshot</c>,
 /// не меняют digest/golden и не влияют на экономику или A-Life.
 /// </para>
@@ -78,14 +85,98 @@ public static class SkyEventPlanner
     }
 
     /// <summary>
-    /// Строит событие одного слота времени (или <see langword="null"/>, если слот пуст или событие
-    /// невозможно в этих условиях).
+    /// Строит событие одного слота времени с учётом кулдаунов (или <see langword="null"/>, если
+    /// слот пуст, событие невозможно или его съел кулдаун).
     /// </summary>
     /// <param name="context">Контекст планеты.</param>
     /// <param name="config">Настройки планировщика.</param>
     /// <param name="slotIndex">Номер слота на глобальной сетке.</param>
     /// <exception cref="ArgumentNullException">Если аргументы равны <see langword="null"/>.</exception>
     public static SkyEventInstance? BuildSlotEvent(
+        SkyEventPlanetContext context,
+        SkyEventPlanConfig config,
+        long slotIndex)
+    {
+        SkyEventInstance? candidate = BuildRawSlotEvent(context, config, slotIndex);
+        if (candidate is null)
+        {
+            return null;
+        }
+
+        return IsCooldownSuppressed(context, config, candidate) ? null : candidate;
+    }
+
+    /// <summary>
+    /// Проверяет, блокирует ли кулдаун кандидата: недавняя категория или недавнее редкое событие.
+    /// </summary>
+    /// <param name="context">Контекст планеты.</param>
+    /// <param name="config">Настройки планировщика.</param>
+    /// <param name="candidate">Кандидат из слота (собран без проверки кулдаунов).</param>
+    /// <exception cref="ArgumentNullException">Если аргументы равны <see langword="null"/>.</exception>
+    public static bool IsCooldownSuppressed(
+        SkyEventPlanetContext context,
+        SkyEventPlanConfig config,
+        SkyEventInstance candidate)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(candidate);
+
+        double categoryCooldown = config.CategoryCooldownSeconds;
+        double rareCooldown = config.RareCooldownSeconds;
+        if (categoryCooldown <= 0.0 && rareCooldown <= 0.0)
+        {
+            return false;
+        }
+
+        int lookback = config.CooldownLookbackSlots();
+        if (lookback <= 0)
+        {
+            return false;
+        }
+
+        long slot = config.SlotIndexAt(candidate.StartSeconds);
+        bool candidateRare = candidate.Rarity >= SkyEventRarity.Rare;
+        for (long previous = slot - 1; previous >= slot - lookback; previous--)
+        {
+            SkyEventInstance? earlier = BuildRawSlotEvent(context, config, previous);
+            if (earlier is null || earlier.StartSeconds >= candidate.StartSeconds)
+            {
+                continue;
+            }
+
+            double gap = candidate.StartSeconds - earlier.StartSeconds;
+            if (categoryCooldown > 0.0
+                && earlier.Category == candidate.Category
+                && gap < categoryCooldown)
+            {
+                return true;
+            }
+
+            if (candidateRare
+                && rareCooldown > 0.0
+                && earlier.Rarity >= SkyEventRarity.Rare
+                && gap < rareCooldown)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Строит событие слота без проверки кулдаунов: «сырой» кандидат глобальной сетки.
+    /// </summary>
+    /// <remarks>
+    /// Используется и планировщиком, и проверкой кулдаунов: сырой кандидат зависит только от
+    /// <c>(контекст, настройки, слот)</c>, поэтому кулдаун не ломает согласованность окон.
+    /// </remarks>
+    /// <param name="context">Контекст планеты.</param>
+    /// <param name="config">Настройки планировщика.</param>
+    /// <param name="slotIndex">Номер слота на глобальной сетке.</param>
+    /// <exception cref="ArgumentNullException">Если аргументы равны <see langword="null"/>.</exception>
+    public static SkyEventInstance? BuildRawSlotEvent(
         SkyEventPlanetContext context,
         SkyEventPlanConfig config,
         long slotIndex)

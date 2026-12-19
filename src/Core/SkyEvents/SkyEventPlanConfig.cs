@@ -3,8 +3,8 @@ using System;
 namespace DarkSpace.Core.SkyEvents;
 
 /// <summary>
-/// Настройки планировщика событий неба: длина слота, окно планирования и вероятность события
-/// в слоте.
+/// Настройки планировщика событий неба: длина слота, окно планирования, вероятность события
+/// в слоте и кулдауны повторов.
 /// </summary>
 /// <remarks>
 /// Расписание строится по глобальной сетке слотов: слот <c>k</c> покрывает
@@ -21,6 +21,15 @@ public sealed record SkyEventPlanConfig
 
     /// <summary>Вероятность события в слоте по умолчанию, базисные пункты (30 %).</summary>
     public const int DefaultEventChanceBasisPoints = 3000;
+
+    /// <summary>Кулдаун одной категории событий по умолчанию, секунды (два слота).</summary>
+    public const double DefaultCategoryCooldownSeconds = 240.0;
+
+    /// <summary>Кулдаун редких/исключительных событий по умолчанию, секунды (шесть слотов).</summary>
+    public const double DefaultRareCooldownSeconds = 720.0;
+
+    /// <summary>Максимальный кулдаун планировщика, секунды.</summary>
+    public const double MaxCooldownSeconds = 3600.0;
 
     /// <summary>Минимальная длительность слота, секунды.</summary>
     public const double MinSlotSeconds = 20.0;
@@ -42,6 +51,18 @@ public sealed record SkyEventPlanConfig
 
     /// <summary>Вероятность появления события в слоте, базисные пункты 0..10000.</summary>
     public int EventChanceBasisPoints { get; init; } = DefaultEventChanceBasisPoints;
+
+    /// <summary>
+    /// Кулдаун одной категории событий, секунды: повтор той же категории раньше этого срока
+    /// отбрасывается. 0 — без кулдауна.
+    /// </summary>
+    public double CategoryCooldownSeconds { get; init; } = DefaultCategoryCooldownSeconds;
+
+    /// <summary>
+    /// Кулдаун редких и исключительных событий, секунды: редкости не должны идти пачкой.
+    /// 0 — без кулдауна.
+    /// </summary>
+    public double RareCooldownSeconds { get; init; } = DefaultRareCooldownSeconds;
 
     /// <summary>Настройки по умолчанию (слот 120 с, окно 960 с, шанс 30 %).</summary>
     public static SkyEventPlanConfig Default { get; } = new();
@@ -90,6 +111,43 @@ public sealed record SkyEventPlanConfig
                 EventChanceBasisPoints,
                 "Шанс события в слоте задаётся в базисных пунктах 0..10000.");
         }
+
+        if (!double.IsFinite(CategoryCooldownSeconds)
+            || CategoryCooldownSeconds < 0.0
+            || CategoryCooldownSeconds > MaxCooldownSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(CategoryCooldownSeconds),
+                CategoryCooldownSeconds,
+                $"Кулдаун категории должен быть 0..{MaxCooldownSeconds} с.");
+        }
+
+        if (!double.IsFinite(RareCooldownSeconds) || RareCooldownSeconds < 0.0 || RareCooldownSeconds > MaxCooldownSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(RareCooldownSeconds),
+                RareCooldownSeconds,
+                $"Кулдаун редких событий должен быть 0..{MaxCooldownSeconds} с.");
+        }
+    }
+
+    /// <summary>
+    /// Сколько прошлых слотов нужно просмотреть, чтобы проверить кулдаун (не меньше 0).
+    /// </summary>
+    /// <remarks>
+    /// Заглядываем на максимальный из двух кулдаунов: редкое событие может блокироваться
+    /// кулдауном редкости, а обычное — только кулдауном категории.
+    /// </remarks>
+    public int CooldownLookbackSlots()
+    {
+        double cooldown = Math.Max(CategoryCooldownSeconds, RareCooldownSeconds);
+        if (cooldown <= 0.0 || !double.IsFinite(cooldown) || SlotSeconds <= 0.0)
+        {
+            return 0;
+        }
+
+        // +1 запас: событие могло начаться в конце прошлого слота и «дотянуться» до текущего.
+        return (int)Math.Ceiling(cooldown / SlotSeconds) + 1;
     }
 
     /// <summary>Номер слота, содержащего момент времени.</summary>

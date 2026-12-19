@@ -25,7 +25,11 @@ public static class SkyEventSeeds
     public const int ContentVersion = 1;
 
     /// <summary>Версия правил/формул планировщика (входит в корневой сид).</summary>
-    public const int RulesetVersion = 1;
+    /// <remarks>
+    /// 2 — добавлены кулдауны категорий и редких событий (<see cref="SkyEventPlanConfig"/>),
+    /// поэтому прежние расписания небо перестают совпадать: версия обязана расти.
+    /// </remarks>
+    public const int RulesetVersion = 2;
 
     /// <summary>Назначение: бросок «в этом слоте что-то есть».</summary>
     public const ulong PurposeSpawn = 1;

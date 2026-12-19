@@ -32,6 +32,7 @@ public partial class SystemFlightView
     private readonly List<string> _skyConsequenceResults = new();
     private SkyEventDirector? _skyDirector;
     private SkyEventConsequences? _skyConsequences;
+    private SkyEventAnnouncer? _skyAnnouncer;
     private SkyConsequenceOverlay? _skyConsequenceHud;
     private string _skyWarnLine = string.Empty;
     private int _skyWarnSeverity;
@@ -75,6 +76,7 @@ public partial class SystemFlightView
         {
             ClearSkyHud();
             HideSkyRig();
+            HideSkyFlightRig();
             return;
         }
 
@@ -100,6 +102,7 @@ public partial class SystemFlightView
         {
             _skySurfaceLine = line;
             _skyFlightLine = string.Empty;
+            HideSkyFlightRig();
             EnsureSkyRig();
             UpdateSkyVisuals(present, primary, simTime);
             UpdateSkyConsequenceHud(consequence, delta);
@@ -109,6 +112,9 @@ public partial class SystemFlightView
             _skyFlightLine = line;
             _skySurfaceLine = string.Empty;
             HideSkyRig();
+            // Космос настоящий: в полёте те же события видны процедурными объектами вокруг корабля,
+            // а не только строкой HUD.
+            UpdateSkyFlightVisuals(present, primary, simTime);
             _skyResultTimer = Math.Max(0.0, _skyResultTimer - delta);
             if (_skyResultTimer <= 0.0)
             {
@@ -133,6 +139,7 @@ public partial class SystemFlightView
     {
         _skyDirector = null;
         _skyConsequences = null;
+        _skyAnnouncer = null;
         _skyStates.Clear();
         _skyState = new SkyEventState();
         _skyObservatoryKey = 0UL;
@@ -146,6 +153,7 @@ public partial class SystemFlightView
         _skyConsequenceDetails.Clear();
         _skyConsequenceResults.Clear();
         HideSkyRig();
+        HideSkyFlightRig();
         HideSkyConsequenceHud();
         if (_surfaceHud is not null)
         {
@@ -228,6 +236,11 @@ public partial class SystemFlightView
             _skyConsequences.Reconfigure(context, present.SimTime);
         }
 
+        // Фильтр уведомлений привязан к месту наблюдения: на площадке сообщаем обо всех явлениях,
+        // в полёте — только об опасных и редких. Смена места/планеты сбрасывает историю кулдаунов.
+        _skyAnnouncer = new SkyEventAnnouncer(
+            context.IsGround ? SkyAnnouncementScope.Ground : SkyAnnouncementScope.Flight);
+
         DarkSpace.Core.Utils.Logging.Log.Info(
             "SystemFlightView",
             $"Небо: планета {context.BodyIndex} ({context.PlanetType}), место {context.Site}, сторона дня {context.Daylight01:0.00}, событий в окне {_skyDirector.Plan.Count}.");
@@ -289,7 +302,21 @@ public partial class SystemFlightView
 
     private void ObserveSkyEvent(SkyEventInstance instance, SimulationSnapshot present)
     {
+        // Журнал ведём всегда: «увидел» и «показали тост» — разные вещи.
         _skyState.Record(instance);
+
+        DarkSpace.Core.Utils.Logging.Log.Info(
+            "SystemFlightView",
+            $"Небо: {instance.TypeId} «{instance.Title}» на {instance.StartSeconds:0} с, азимут {instance.AzimuthDeg:0}°, высота {instance.AltitudeDeg:0}°.");
+
+        // Уведомление проходит детерминированный фильтр (зазор между сообщениями + кулдауны
+        // категории/редкости): два события подряд не превращаются в очередь тостов.
+        SkyEventAnnouncement? announcement = _skyAnnouncer?.Consider(instance, present.SimTime);
+        if (announcement is null)
+        {
+            return;
+        }
+
         SkyEventSnapshot snapshot = instance.ToSnapshot(present.SimTime);
         string toast = SkyEventText.ToastText(snapshot);
         if (_surfaceWalking)
@@ -297,15 +324,12 @@ public partial class SystemFlightView
             _surfaceToast = toast;
             _surfaceToastTimer = SurfaceToastSeconds;
         }
-        else if (snapshot.DangerLevel >= 1 || snapshot.Consequence is SkyConsequenceKind.Help or SkyConsequenceKind.Radiation)
+        else
         {
-            // В полёте не спамим визуальными событиями: только то, что требует реакции.
+            // В кокпите/полёте показываем сообщение только для того, что фильтр счёл важным:
+            // торговая мелочь остаётся строкой HUD, а не всплывающим окном.
             ShowMessage(toast);
         }
-
-        DarkSpace.Core.Utils.Logging.Log.Info(
-            "SystemFlightView",
-            $"Небо: {instance.TypeId} «{instance.Title}» на {instance.StartSeconds:0} с, азимут {instance.AzimuthDeg:0}°, высота {instance.AltitudeDeg:0}°.");
     }
 
     private string ComposeSkyLine(SkyEventInstance? primary, double simTime)
@@ -469,14 +493,15 @@ public partial class SystemFlightView
         var meteorMaterial = SkyMaterial(new Color(1.0f, 0.92f, 0.72f), 0.95f, additive: true, billboard: false);
         _skyMeteorRoot = new Node3D { Name = "Meteors", Visible = false };
         _skyRig.AddChild(_skyMeteorRoot);
-        int meteors = lowSpec ? 4 : 8;
+        int meteors = SkyEventVisualRules.StreakCount(SkyEventKind.MeteorShower, lowSpec);
         for (int i = 0; i < meteors; i++)
         {
             var streak = new MeshInstance3D
             {
                 Name = $"Meteor{i}",
                 Mesh = new BoxMesh { Size = new Vector3(3.2f, 3.2f, 46.0f) },
-                MaterialOverride = meteorMaterial,
+                // Свой материал на штрих: прозрачность каждого гаснет по своей фазе, а не общей.
+                MaterialOverride = (StandardMaterial3D)meteorMaterial.Duplicate(),
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             };
             _skyMeteorRoot.AddChild(streak);
@@ -486,7 +511,7 @@ public partial class SystemFlightView
         var auroraMaterial = SkyMaterial(new Color(0.35f, 1.0f, 0.78f), 0.55f, additive: true, billboard: true);
         _skyAuroraRoot = new Node3D { Name = "Aurora", Visible = false };
         _skyRig.AddChild(_skyAuroraRoot);
-        int bands = lowSpec ? 4 : 7;
+        int bands = SkyEventVisualRules.AuroraBandCount(lowSpec);
         for (int i = 0; i < bands; i++)
         {
             var band = new MeshInstance3D
@@ -511,7 +536,7 @@ public partial class SystemFlightView
         var stormMaterial = SkyMaterial(stormColor, 0.35f, additive: false, billboard: true);
         _skyStormRoot = new Node3D { Name = "Storms", Visible = false };
         _skyRig.AddChild(_skyStormRoot);
-        int sheets = lowSpec ? 5 : 9;
+        int sheets = SkyEventVisualRules.StormSheetCount(lowSpec);
         for (int i = 0; i < sheets; i++)
         {
             var sheet = new MeshInstance3D
@@ -528,7 +553,7 @@ public partial class SystemFlightView
         var tideMaterial = SkyMaterial(new Color(0.82f, 0.94f, 1.0f), 0.45f, additive: false, billboard: false);
         _skyTideRoot = new Node3D { Name = "Tide", Visible = false };
         _skyRig.AddChild(_skyTideRoot);
-        int foamSheets = lowSpec ? 3 : 6;
+        int foamSheets = SkyEventVisualRules.TideFoamCount(lowSpec);
         for (int i = 0; i < foamSheets; i++)
         {
             var foam = new MeshInstance3D
