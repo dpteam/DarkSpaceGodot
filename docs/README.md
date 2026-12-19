@@ -205,6 +205,8 @@
 | [`surface-world-quality.md`](surface-world-quality.md) | реализовано | пресеты качества мира управляют поверхностью (LOD/облака/тени) |
 | [`seamless-atmo-flight-phase1b.md`](seamless-atmo-flight-phase1b.md) | Phase 1B | реальный полёт/посадка/второй круг/взлёт в одной сцене (опция) |
 | [`roadmap-wave9.md`](roadmap-wave9.md) | реализовано | 20 веток: станции-мегаполисы, лифт, 200× жителей и 13 задач ROADMAP |
+| [`station-crowd-races-collision.md`](station-crowd-races-collision.md) | реализовано | 8 рас толпы, синтетики меньшинство, мягкие коллизии NPC с игроком/мебелью |
+| [`bugfix-wave10.md`](bugfix-wave10.md) | исправления | диалог/HUD, растянутый полётный HUD, обзор мышью, позиция окна, расы NPC, 3D-карта, Issue #3 16–19 |
 | [`diagnostics-journal.md`](diagnostics-journal.md) | реализовано | диагностический журнал `F3`: категории/фильтры/поиск, координаты, копирование/экспорт txt+json, системная информация |
 | [`sandbox-phase0.md`](sandbox-phase0.md) | Phase 0 | песочница: бесплатные покупки/крафт/рецепты/миссии/спавн/телепорт, роли и права, изоляция сейвов, аудит |
 | [`cosmic-events-phase0.md`](cosmic-events-phase0.md) | Phase 0 | A-Life космические события: 27 типов, адреса вселенная→тело, планировщик/директор, наблюдаемость/последствия, журнал/JSON |
