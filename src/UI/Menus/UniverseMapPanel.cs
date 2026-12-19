@@ -8,6 +8,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Travel;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay;
@@ -320,6 +321,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private string? _homeNodeId;
     private JumpTech _tech = JumpTech.Standard;
     private TravelCapability _capability = TravelCapabilityCatalog.Starter;
+    private TravelProgress? _travelProgress;
+    private TravelUnlockStatus? _unlockStatus;
+    private JumpTech _unlockedTech = JumpTech.PhysicsHack;
     private IReadOnlyList<UniverseDestinationStatus> _targets = Array.Empty<UniverseDestinationStatus>();
     private string _targetsKey = string.Empty;
     private MapUxFilter _filters = MapUxFilters.Default;
@@ -355,6 +359,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     private bool _creativeMode;
     private NavigationTarget? _flightTarget;
     private TravelPlan? _flightPlan;
+    private TravelGateReport? _flightGates;
     private string _flightPlanKey = string.Empty;
     private double _currentFuel = double.NaN;
     private double _shipGameTime;
@@ -367,6 +372,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     /// <summary>Последний рассчитанный план полёта к выбранной цели (для отладки/визуального прогона).</summary>
     public TravelPlan? FlightPlan => _flightPlan;
+
+    /// <summary>Гейты последнего плана полёта (или <see langword="null"/> в демо-режиме).</summary>
+    public TravelGateReport? FlightGates => _flightGates;
 
     /// <summary>Журнал посещённых мест, переданный панели (или <see langword="null"/>).</summary>
     public VisitedPlaceLedger? VisitedPlaces => _visitedLedger;
@@ -495,6 +503,39 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         QueueRedraw();
     }
 
+    /// <summary>Профиль путешествий, переданный панели (или <see langword="null"/>).</summary>
+    public TravelProgress? TravelProgress => _travelProgress;
+
+    /// <summary>Состояние анлока технологий для карточки/футера (или <see langword="null"/>).</summary>
+    public TravelUnlockStatus? UnlockStatus => _unlockStatus;
+
+    /// <summary>
+    /// Передаёт профиль путешествий: карта берёт текущую технологию, топливо и анлоки из него,
+    /// а не из свободного прогноза. <see langword="null"/> возвращает демо-режим (все технологии).
+    /// </summary>
+    /// <param name="progress">Профиль путешествий или <see langword="null"/>.</param>
+    public void SetTravelProgress(TravelProgress? progress)
+    {
+        if (progress is null)
+        {
+            _travelProgress = null;
+            _unlockStatus = null;
+            _unlockedTech = JumpTech.PhysicsHack;
+            QueueRedraw();
+            return;
+        }
+
+        TravelProgress normalized = progress.Normalized(_worldSeed == 0UL ? progress.WorldSeed : _worldSeed, out _);
+        _travelProgress = normalized;
+        _unlockStatus = TravelProgression.Evaluate(normalized);
+        _unlockedTech = normalized.UnlockedTech;
+        _tech = normalized.Tech;
+        _capability = normalized.Capability;
+        _currentFuel = normalized.Fuel;
+        InvalidateFlightCache();
+        QueueRedraw();
+    }
+
     /// <summary>Включает слой «Аттракторы» (без выключения остальных слоёв).</summary>
     /// <returns><see langword="true"/>, если слой теперь включён.</returns>
     public bool EnsureAttractorLayer()
@@ -550,6 +591,7 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     /// <param name="currentFuel">Текущее топливо корабля или <see langword="null"/> (проверять только бак).</param>
     /// <param name="gameTime">Игровое время для детерминированного id заказа.</param>
     /// <param name="creativeMode">Включить креативный режим карты (бесплатный/мгновенный маршрут).</param>
+    /// <param name="travelProgress">Профиль путешествий (технология/топливо/анлоки) или <see langword="null"/>.</param>
     public void Open(
         ulong worldSeed,
         int galaxyIndex,
@@ -557,7 +599,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         JumpTech tech = JumpTech.Standard,
         double? currentFuel = null,
         double gameTime = 0.0,
-        bool creativeMode = false)
+        bool creativeMode = false,
+        TravelProgress? travelProgress = null)
     {
         _worldSeed = worldSeed;
         _homeGalaxyIndex = galaxyIndex;
@@ -565,6 +608,10 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _tech = tech;
         _capability = TravelCapabilityCatalog.For(tech).Normalized();
         _currentFuel = currentFuel ?? double.NaN;
+        if (travelProgress is not null)
+        {
+            SetTravelProgress(travelProgress);
+        }
         _shipGameTime = gameTime;
         _currentSystemContext = null;
         _suppressed = false;
@@ -1718,12 +1765,34 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
 
     private void CycleTech()
     {
-        _tech = _tech switch
+        JumpTech previous = _tech;
+        if (_travelProgress is not null && !_creativeMode)
         {
-            JumpTech.Standard => JumpTech.PartialLightCheat,
-            JumpTech.PartialLightCheat => JumpTech.PhysicsHack,
-            _ => JumpTech.Standard,
-        };
+            // Прогресс ограничивает прогноз: доступны только изученные технологии, а следующая
+            // показывается с условиями анлока (прыжки/системы/исследования).
+            _tech = previous switch
+            {
+                JumpTech.Standard => _unlockedTech >= JumpTech.PartialLightCheat ? JumpTech.PartialLightCheat : JumpTech.Standard,
+                JumpTech.PartialLightCheat => _unlockedTech >= JumpTech.PhysicsHack ? JumpTech.PhysicsHack : JumpTech.Standard,
+                _ => JumpTech.Standard,
+            };
+            if (_tech == previous)
+            {
+                string message = _unlockStatus is null ? "технология ещё не изучена" : _unlockStatus.Message;
+                ShowStatus("ТЕХНОЛОГИЯ ЗАКРЫТА · " + message, Yellow);
+                return;
+            }
+        }
+        else
+        {
+            _tech = previous switch
+            {
+                JumpTech.Standard => JumpTech.PartialLightCheat,
+                JumpTech.PartialLightCheat => JumpTech.PhysicsHack,
+                _ => JumpTech.Standard,
+            };
+        }
+
         _capability = TravelCapabilityCatalog.For(_tech).Normalized();
         _targets = Array.Empty<UniverseDestinationStatus>();
         _targetsKey = string.Empty;
@@ -1734,6 +1803,19 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         ShowStatus(TechPreviewLabel + ": " + UniverseRouteRules.DescribeTech(_tech), Yellow);
         EnsureChainRoute();
         QueueRedraw();
+    }
+
+    private void InvalidateFlightCache()
+    {
+        _flightPlan = null;
+        _flightGates = null;
+        _flightPlanKey = string.Empty;
+        _targets = Array.Empty<UniverseDestinationStatus>();
+        _targetsKey = string.Empty;
+        _routeResult = null;
+        _routeKey = string.Empty;
+        _previewRoute = null;
+        _previewKey = string.Empty;
     }
 
     private void BeginSearch()
@@ -2465,7 +2547,20 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
 
         _flightPlanKey = key;
-        _flightPlan = TravelPlanner.Plan(_map, BuildFlightOrder(target, creative), PlanOptions);
+        MapTravelOrder order = BuildFlightOrder(target, creative);
+        if (_travelProgress is not null)
+        {
+            // Профиль ограничивает прыжок: план + явные гейты технологии/топлива/дальности/ETA/риска.
+            TravelJumpDecision decision = TravelJumpPlanner.Prepare(_map, _travelProgress, order, PlanOptions);
+            _flightGates = decision.Gates;
+            _flightPlan = decision.Plan;
+        }
+        else
+        {
+            _flightGates = null;
+            _flightPlan = TravelPlanner.Plan(_map, order, PlanOptions);
+        }
+
         return _flightPlan;
     }
 
@@ -2521,7 +2616,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         // игрок уже выбрал бесплатный мгновенный переход и не должен упираться в отказ топлива/технологии.
         bool useCreative = creative || _creativeMode;
         MapTravelOrder order = BuildFlightOrder(target, useCreative);
-        TravelPlan plan = TravelPlanner.Plan(_map, order, PlanOptions);
+        TravelPlan plan = _travelProgress is not null
+            ? TravelJumpPlanner.Prepare(_map, _travelProgress, order, PlanOptions).Plan
+            : TravelPlanner.Plan(_map, order, PlanOptions);
         _flightTarget = target;
         _flightPlan = plan;
         _flightPlanKey = string.Empty;

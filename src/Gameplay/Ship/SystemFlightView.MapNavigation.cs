@@ -10,6 +10,7 @@ using DarkSpace.Core.Navigation;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Missions;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Travel;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
@@ -41,6 +42,7 @@ public partial class SystemFlightView
     private bool _visitedPlacesOpen;
     private VisitedPlaceLedger? _visitedLedger;
     private bool _visitedLedgerLoaded;
+    private TravelProgress? _travelProgress;
     private string _lastVisitedSystemKey = string.Empty;
     private string _lastVisitedStationKey = string.Empty;
     private string _lastVisitedBodyKey = string.Empty;
@@ -159,6 +161,64 @@ public partial class SystemFlightView
         _universeMap?.SetVisitedPlaces(_visitedLedger);
     }
 
+    /// <summary>
+    /// Профиль путешествий текущего рейса: восстанавливается из аддитивного блока сейва,
+    /// синхронизируется с исследованием (посещённые системы и находки) и топливом снимка.
+    /// </summary>
+    private TravelProgress EnsureTravelProgress(SimulationSnapshot? latest)
+    {
+        TravelProgress progress;
+        GameSession session = GameContext.GetOrCreate();
+        if (TravelProgress.TryFromJson(session.InitialTravelJson, out TravelProgress? restored, out string error)
+            && restored is not null
+            && (restored.WorldSeed == 0UL || restored.WorldSeed == _worldSeed))
+        {
+            progress = restored;
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(error))
+            {
+                Log.Warning("Navigation", $"Профиль путешествий не загружен: {error}");
+            }
+
+            progress = TravelProgress.Create(_worldSeed, latest?.Fuel ?? 0.0);
+        }
+
+        VisitedPlaceLedger ledger = EnsureVisitedLedger();
+        CountExploration(ledger, out int systems, out int research);
+        progress = progress.SyncExploration(systems, research);
+        if (latest is not null)
+        {
+            progress = progress.WithFuel(latest.Fuel);
+        }
+
+        _travelProgress = progress.Normalized(_worldSeed, out _);
+        return _travelProgress;
+    }
+
+    private static void CountExploration(VisitedPlaceLedger ledger, out int systems, out int research)
+    {
+        systems = 0;
+        research = 0;
+        for (int i = 0; i < ledger.Places.Count; i++)
+        {
+            VisitedPlaceKind kind = ledger.Places[i].Kind;
+            if (kind == VisitedPlaceKind.System)
+            {
+                systems++;
+            }
+            else if (kind is VisitedPlaceKind.Ruin or VisitedPlaceKind.Poi or VisitedPlaceKind.PowerPlace
+                or VisitedPlaceKind.Oasis or VisitedPlaceKind.Attractor)
+            {
+                research++;
+            }
+        }
+
+        // Стартовая система засчитывается даже без записи в журнале.
+        systems = Math.Max(1, systems);
+    }
+
     private void OpenUniverseMapWithContext()
     {
         if (_universeMap is null)
@@ -169,14 +229,16 @@ public partial class SystemFlightView
         SimulationSnapshot? latest = LatestSnapshot;
         bool creative = IsCreativeRun();
         _universeMap.SetVisitedPlaces(EnsureVisitedLedger());
+        TravelProgress progress = EnsureTravelProgress(latest);
         _universeMap.Open(
             GameContext.GetOrCreate().WorldSeed,
             _galaxyIndex,
             _systemIndex,
-            JumpTech.Standard,
-            latest?.Fuel,
+            progress.Tech,
+            progress.Fuel,
             latest?.SimTime ?? 0.0,
-            creative);
+            creative,
+            progress);
         if (creative)
         {
             // Креативная игра сразу отражается в панели: жёлтый баннер, бесплатные кнопки/маршрут.
@@ -210,15 +272,17 @@ public partial class SystemFlightView
         }
 
         _visitedPlacesOpen = true;
+        TravelProgress progress = EnsureTravelProgress(present);
         _visitedPlacesPanel.Open(
             ledger,
             _worldSeed,
             present?.GalaxyIndex ?? _galaxyIndex,
             present?.SystemIndex ?? _systemIndex,
-            JumpTech.Standard,
-            present?.Fuel,
+            progress.Tech,
+            progress.Fuel,
             present?.SimTime ?? 0.0,
-            IsCreativeRun());
+            IsCreativeRun(),
+            progress);
         _hudLayer.MoveChild(_visitedPlacesPanel, _hudLayer.GetChildCount() - 1);
         AudioDirector.PlayUi(UiCue.PanelOpen);
     }

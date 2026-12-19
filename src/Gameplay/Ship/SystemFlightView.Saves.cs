@@ -519,6 +519,8 @@ public partial class SystemFlightView
         // Розыск — локальное presentation-состояние: пишем его аддитивным блоком SaveGame.Wanted.
         session.PendingWantedJson = CaptureWantedJson();
         _checkpointWantedJson = session.PendingWantedJson;
+        // Прогресс путешествий — аддитивный блок SaveGame.Travel (технология, топливо, анлоки).
+        session.PendingTravelJson = _travelProgress?.ToJson();
         // Снимок вылазки снимается на потоке симуляции; в фон уходит только запись файла.
         ExpeditionSaveState expedition = _server.CaptureExpeditionSave();
         // Гараж верфи — аддитивный блок SaveGame.Shipyard: купленные корабли, активный и износ.

@@ -83,6 +83,18 @@ public sealed class SaveGame
     /// </remarks>
     public string? StartSetup { get; set; }
 
+    /// <summary>
+    /// Прогресс путешествий (JSON <c>DarkSpace.Core.Travel.TravelProgress</c>) — аддитивный блок.
+    /// </summary>
+    /// <remarks>
+    /// Поле необязательное: старые сохранения его не содержат (<see langword="null"/>), и игра
+    /// начинает с обычного прыжка. Схема <c>SaveGame</c> не меняется (тот же
+    /// <see cref="CurrentVersion"/>): блок пишется как nullable-свойство, а сериализатор опускает
+    /// <c>null</c>. Хранится строка JSON модуля путешествий, чтобы при загрузке пройти проверку
+    /// версии и нормализацию, а не собирать DTO сырым десериализатором.
+    /// </remarks>
+    public string? Travel { get; set; }
+
     /// <summary>Создаёт новое сохранение с настройками по умолчанию.</summary>
     public static SaveGame CreateNew(string playerName, ulong worldSeed) => new()
     {
