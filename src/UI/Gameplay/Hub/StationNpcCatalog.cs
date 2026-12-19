@@ -77,6 +77,12 @@ public enum StationNpcAction
 
     /// <summary>Открыть панель личного поручения NPC (<c>PersonalQuestOfferPanel</c>).</summary>
     PersonalQuest,
+
+    /// <summary>Открыть витрину/кассу жителя населения (данные котировки; без прямой мутации мира).</summary>
+    PopulationTrade,
+
+    /// <summary>Подтвердить обмен с жителем населения (отношение/журнал; товары — через интегратора).</summary>
+    PopulationBarter,
 }
 
 /// <summary>
