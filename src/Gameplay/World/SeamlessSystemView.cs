@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Seamless;
 using DarkSpace.Core.Systems.Orbital;
@@ -96,6 +97,8 @@ public partial class SeamlessSystemView : Node3D
         public MeshInstance3D Atmosphere = null!;
         public ShaderMaterial AtmosphereMaterial = null!;
         public float AtmoBase;
+        /// <summary>Множитель силы ореола от состава атмосферы (выводится один раз при сборке).</summary>
+        public float AtmoRimFactor = 1.0f;
         public MeshInstance3D Marker = null!;
         public ShaderMaterial MarkerMaterial = null!;
         public Color MarkerColor;
@@ -915,6 +918,15 @@ public partial class SeamlessSystemView : Node3D
             material.SetShaderParameter("octaves", 3);
             material.SetShaderParameter("low_spec", 0.0f);
 
+            // Состав атмосферы планеты (тот же сид, что у поверхности): цвет/плотность облаков и терминатор.
+            AtmosphereShaderLook atmosphereLook = AtmosphereVisuals.ForPlanet(
+                body.Planet.Seed,
+                body.Planet.Seed,
+                body.Planet.Type,
+                AtmosphereBiome.Auto,
+                AtmosphereVisuals.TierFromAtmosphereQuality(_plan.AtmosphereQuality));
+            AtmosphereShaderBinding.ApplyPlanetSurface(material, atmosphereLook);
+
             float atmoBase = palette.HasWater || palette.Clouds > 0.15f
                 ? Mathf.Clamp(0.24f + (palette.Clouds * 1.15f) + (palette.HasWater ? 0.34f : 0.0f), 0.22f, 0.95f)
                 : 0.10f;
@@ -929,11 +941,7 @@ public partial class SeamlessSystemView : Node3D
             AddChild(sphere);
 
             var atmoMaterial = new ShaderMaterial { Shader = _atmosphereShader };
-            atmoMaterial.SetShaderParameter("atmosphere_color", palette.Atmosphere);
-            atmoMaterial.SetShaderParameter(
-                "sunset_color",
-                body.Planet.Type == PlanetType.Volcanic ? new Color(1.0f, 0.35f, 0.12f) : new Color(1.0f, 0.52f, 0.25f));
-            atmoMaterial.SetShaderParameter("intensity", atmoBase * 1.1f);
+            AtmosphereShaderBinding.ApplyAtmosphereShell(atmoMaterial, atmosphereLook, atmoBase * 1.1f);
             atmoMaterial.SetShaderParameter("rim_power", 2.8f);
             atmoMaterial.SetShaderParameter("sun_direction", new Vector3(0.0f, 0.0f, 1.0f));
             atmoMaterial.SetShaderParameter("entry_heat", 0.0f);
@@ -972,6 +980,7 @@ public partial class SeamlessSystemView : Node3D
                 Atmosphere = atmosphere,
                 AtmosphereMaterial = atmoMaterial,
                 AtmoBase = atmoBase,
+                AtmoRimFactor = 0.55f + (0.65f * atmosphereLook.PlanetRimIntensity01),
                 Marker = marker,
                 MarkerMaterial = markerMaterial,
                 MarkerColor = markerColor,
@@ -2268,7 +2277,7 @@ public partial class SeamlessSystemView : Node3D
             planet.AtmosphereMaterial.SetShaderParameter("sun_direction", sunDir);
             planet.AtmosphereMaterial.SetShaderParameter("entry_heat", i == focus ? (float)Math.Clamp(entryHeat, 0.0, 1.0) : 0.0f);
             double shellBoost = i == focus ? 0.3 * entryHeat : 0.0;
-            planet.AtmosphereMaterial.SetShaderParameter("intensity", planet.AtmoBase * (float)(1.1 + shellBoost));
+            planet.AtmosphereMaterial.SetShaderParameter("intensity", planet.AtmoBase * (float)(1.1 + shellBoost) * planet.AtmoRimFactor);
 
             if (markerVisible)
             {

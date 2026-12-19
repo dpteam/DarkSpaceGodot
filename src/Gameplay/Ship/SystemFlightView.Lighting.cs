@@ -6,6 +6,7 @@ using DarkSpace.Core.Lighting;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
+using DarkSpace.Gameplay.Visuals;
 using Godot;
 
 namespace DarkSpace.Gameplay.Ship;
@@ -507,7 +508,15 @@ public partial class SystemFlightView
             atmosphere.SetShaderParameter(
                 "light_energy",
                 Mathf.Clamp((float)(primary.Energy / RenderLightPlan.ReferenceStarEnergy), 0.20f, 2.0f));
-            atmosphere.SetShaderParameter("sunset_color", ToColor(plan.SunsetColor));
+
+            // Свет звезды задаёт оттенок, но терминатор сохраняет химию атмосферы (кислота/метан/пыль).
+            Color sunset = ToColor(plan.SunsetColor);
+            if (_atmosphereLooks.TryGetValue(bodyIndex, out AtmosphereShaderLook? look) && look is not null)
+            {
+                sunset = AtmosphereShaderBinding.ToColor(look.Terminator).Lerp(sunset, 0.5f);
+            }
+
+            atmosphere.SetShaderParameter("sunset_color", sunset);
         }
     }
 

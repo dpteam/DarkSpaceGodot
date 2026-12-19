@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Audio;
+using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Cameras;
 using DarkSpace.Core.Computers;
@@ -27,6 +28,7 @@ using DarkSpace.Gameplay;
 using DarkSpace.Gameplay.Diagnostics;
 using DarkSpace.Gameplay.Landing;
 using DarkSpace.Gameplay.Station;
+using DarkSpace.Gameplay.Visuals;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Gameplay.Emotes;
 using DarkSpace.UI.Gameplay.Hub;
@@ -192,6 +194,9 @@ public partial class SystemFlightView : Node3D
     private readonly List<MeshInstance3D> _planetNodes = new();
     private readonly List<ShaderMaterial> _planetMaterials = new();
     private readonly List<(int BodyIndex, MeshInstance3D Node, ShaderMaterial Material)> _atmosphereMaterials = new();
+
+    /// <summary>Облик атмосферы по телу: химия для терминатора/дымки, чтобы свет звезды не стирал её.</summary>
+    private readonly Dictionary<int, AtmosphereShaderLook> _atmosphereLooks = new();
 
     private MultiMesh _dust = null!;
     private MultiMeshInstance3D _dustNode = null!;
@@ -1073,9 +1078,16 @@ ConfigureDiary(worldSeed);
                 {
                     Shader = GD.Load<Shader>("res://assets/shaders/planet_atmosphere.gdshader"),
                 };
-                atmosphereMaterial.SetShaderParameter("atmosphere_color", palette.Atmosphere);
-                atmosphereMaterial.SetShaderParameter("intensity", 0.75f);
+                // Состав атмосферы (сид планеты): закат/терминатор, дымка и сила ореола вместо только палитры.
+                AtmosphereShaderLook atmosphereLook = AtmosphereVisuals.ForPlanet(
+                    body.Planet.Seed,
+                    body.Planet.Seed,
+                    planetType,
+                    AtmosphereBiome.Auto,
+                    FlightQuality.LowSpecShaders ? AtmosphereVisualTier.Low : AtmosphereVisualTier.High);
+                AtmosphereShaderBinding.ApplyAtmosphereShell(atmosphereMaterial, atmosphereLook, 0.75f);
                 atmosphereMaterial.SetShaderParameter("rim_power", 2.6f);
+                _atmosphereLooks[i] = atmosphereLook;
 
                 var atmosphereNode = new MeshInstance3D
                 {

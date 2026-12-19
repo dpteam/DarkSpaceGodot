@@ -348,15 +348,7 @@ public readonly record struct LandingAtmosphereLook
     /// <param name="kind">Тип осадков.</param>
     /// <param name="cloudColor">Цвет облачного слоя (основа для пепла/дымки).</param>
     public static AtmosphereColor PrecipitationColorFor(AtmospherePrecipitationKind kind, AtmosphereColor cloudColor)
-        => kind switch
-        {
-            AtmospherePrecipitationKind.AcidRain => new AtmosphereColor(0.82, 0.92, 0.34),
-            AtmospherePrecipitationKind.WaterRain => new AtmosphereColor(0.72, 0.84, 0.98),
-            AtmospherePrecipitationKind.MethaneRain => new AtmosphereColor(0.62, 0.80, 0.90),
-            AtmospherePrecipitationKind.Snow => new AtmosphereColor(0.94, 0.97, 1.0),
-            AtmospherePrecipitationKind.AshFall => cloudColor.Lerp(new AtmosphereColor(0.46, 0.39, 0.34), 0.55),
-            _ => cloudColor,
-        };
+        => AtmosphereVisuals.PrecipitationColor(kind, cloudColor);
 
     private static float NightScale(SurfaceSun sun)
     {
