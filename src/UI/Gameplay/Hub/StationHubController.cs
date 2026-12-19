@@ -10,6 +10,7 @@ using DarkSpace.Core.Diary;
 using DarkSpace.Core.Factions;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Media;
+using DarkSpace.Core.Population;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Simulation.Buffet;
 using DarkSpace.Core.Simulation.Missions;
@@ -82,6 +83,7 @@ public sealed partial class StationHubController
     private readonly Action? _abandonMission;
     private readonly Action<BarOrderRequest>? _orderBar;
     private readonly Func<string?>? _wantedLine;
+    private readonly Func<int>? _wantedLevel;
     private readonly HubSaveBridge? _saveBridge;
     private readonly DiaryJournal? _diaryJournal;
     private readonly DiaryHost? _diaryHost;
@@ -89,6 +91,9 @@ public sealed partial class StationHubController
     private readonly StationLifeOverlay _lifeOverlay;
     private readonly StationHubInfoOverlay _info;
     private readonly StationDialoguePanel _dialogue;
+    private readonly PopulationRosterPanel _populationPanel;
+    private readonly PopulationPlan _populationPlan;
+    private readonly PopulationStateStore _populationStore;
     private readonly StationMissionBoardPanel _board;
     private readonly BuffetOrderPanel _buffetPanel;
     private readonly ArcadePanel _arcade;
@@ -122,6 +127,11 @@ public sealed partial class StationHubController
     private bool _monkBlessed;
     private bool _switchingToBoard;
     private bool _switchingToBuffet;
+    private bool _switchingToPopulationDialogue;
+    private PopulationState _populationState;
+    private PopulationRosterModel? _populationRoster;
+    private NpcPopulationMember? _populationDialogueMember;
+    private PopulationDialogueTree? _populationDialogueTree;
     private bool _disposed;
     private long _lastRefreshTick = long.MinValue;
     private string _statusLine = string.Empty;
@@ -161,6 +171,9 @@ public sealed partial class StationHubController
     /// <param name="wantedLine">
     /// Поставщик строки розыска для статуса хаба («Розыск 2/5 · В розыске»); <see langword="null"/> — строки нет.
     /// </param>
+    /// <param name="wantedLevel">
+    /// Поставщик числового уровня розыска 0…6 для реакций жителей населения; <see langword="null"/> — 0.
+    /// </param>
     /// <param name="saveBridge">
     /// Мост точек сохранения (доковый хаб): панель слотов, запись через <c>GameSession</c> и возврат
     /// управления. <see langword="null"/> — предрейсовый хаб: точка честно сообщает, что смена ещё
@@ -186,6 +199,7 @@ public sealed partial class StationHubController
         Action? abandonMission = null,
         Action<BarOrderRequest>? orderBar = null,
         Func<string?>? wantedLine = null,
+        Func<int>? wantedLevel = null,
         HubSaveBridge? saveBridge = null,
         DiaryJournal? diary = null)
     {
@@ -203,11 +217,20 @@ public sealed partial class StationHubController
         _abandonMission = abandonMission;
         _orderBar = orderBar;
         _wantedLine = wantedLine;
+        _wantedLevel = wantedLevel;
         _saveBridge = saveBridge;
         _diaryJournal = diary;
 
         _catalog = StationNpcCatalog.Generate(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
         _livingStation = BuildLivingStationSnapshot();
+
+        // Жители станции (Phase 2): тот же детерминированный план, что и ростер населения.
+        // Состояние отношений хранится отдельным JSON в user:// и не входит в golden/снимок.
+        _populationPlan = HubPopulationCompanion.BuildStationPlan(_worldSeed, _stationName, _planetType, _systemIndex, _runIndex);
+        _populationStore = new PopulationStateStore(
+            ProjectSettings.GlobalizePath("user://population_memory.json"));
+        _populationStore.Load(_worldSeed);
+        _populationState = _populationStore.Current;
 
         // Терминал «Галнет»: живой стол СМИ станции (издания региона + новости табло A-Life).
         _mediaDesk = CreateMediaDesk();
@@ -242,6 +265,17 @@ public sealed partial class StationHubController
         _dialogue = new StationDialoguePanel { Name = "HubDialogue" };
         _uiLayer.AddChild(_dialogue);
         _dialogue.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        _populationPanel = new PopulationRosterPanel
+        {
+            Name = "HubPopulation",
+            HandleShortcut = true,
+            PlanProvider = () => _populationPlan,
+            RosterProvider = plan => _populationRoster ??= PopulationRosterModel.ForPlan(plan, 96),
+            CanOpenShortcut = CanOpenPopulationRoster,
+        };
+        _uiLayer.AddChild(_populationPanel);
+        _populationPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _board = new StationMissionBoardPanel { Name = "HubMissionBoard" };
         _uiLayer.AddChild(_board);
@@ -343,6 +377,10 @@ public sealed partial class StationHubController
         _dialogue.ChoiceSelected += OnDialogueChoiceSelected;
         _dialogue.ChoiceActivated += OnDialogueChoiceActivated;
         _dialogue.TextBlip += OnDialogueTextBlip;
+
+        _populationPanel.Opened += OnPopulationRosterOpened;
+        _populationPanel.Closed += OnPopulationRosterClosed;
+        _populationPanel.MemberConfirmed += OnPopulationMemberConfirmed;
 
         _board.Closed += OnBoardClosed;
         _board.OfferAccepted += OnOfferAccepted;
@@ -723,6 +761,11 @@ public sealed partial class StationHubController
             _labs.Close();
         }
 
+        if (_populationPanel.IsOpen)
+        {
+            _populationPanel.Close();
+        }
+
         CloseHubChatForTeardown();
         if (_diaryHost is { IsOpen: true })
         {
@@ -730,8 +773,10 @@ public sealed partial class StationHubController
         }
 
         DisposeQuests();
+        PersistPopulationState(force: true);
         _disposed = true;
         _megaMap.HandleShortcut = false;
+        _populationPanel.HandleShortcut = false;
         _hub.DiaryRequested -= OnDiaryRequested;
         if (_diaryHost is not null)
         {
@@ -751,6 +796,9 @@ public sealed partial class StationHubController
         _dialogue.ChoiceSelected -= OnDialogueChoiceSelected;
         _dialogue.ChoiceActivated -= OnDialogueChoiceActivated;
         _dialogue.TextBlip -= OnDialogueTextBlip;
+        _populationPanel.Opened -= OnPopulationRosterOpened;
+        _populationPanel.Closed -= OnPopulationRosterClosed;
+        _populationPanel.MemberConfirmed -= OnPopulationMemberConfirmed;
         _board.Closed -= OnBoardClosed;
         _board.OfferAccepted -= OnOfferAccepted;
         _board.AbandonRequested -= OnBoardAbandonRequested;
@@ -1037,7 +1085,7 @@ TearDownCurrencyExchange();
     }
 
     private bool IsAnyHubModalOpen()
-        => _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        => _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen
             || _mediaHost.IsOpen || _drawingBoardPanel.IsOpen;
 
@@ -1074,7 +1122,7 @@ TearDownCurrencyExchange();
     /// </summary>
     private void OpenDrawingBoard()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1131,7 +1179,7 @@ TearDownCurrencyExchange();
 
     private void OpenShipyard()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1164,7 +1212,7 @@ TearDownCurrencyExchange();
 
     private void OpenKaraoke()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1198,7 +1246,7 @@ TearDownCurrencyExchange();
 
     private void OpenArcade()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1287,7 +1335,7 @@ TearDownCurrencyExchange();
     private void OnDiaryRequested()
     {
         if (_disposed || _diaryHost is null || !_hub.IsPlaying || _hub.IsInputBlocked
-            || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen
+            || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen
             || _arcadeMatch.IsOpen || _karaoke.IsOpen || _shipyard.IsOpen || _saveSlots.IsOpen || _megaMap.IsOpen)
         {
             return;
@@ -1358,7 +1406,7 @@ TearDownCurrencyExchange();
 
     private void OnNpcInteracted(string npcId, string displayName)
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1468,6 +1516,202 @@ TearDownCurrencyExchange();
         return id;
     }
 
+    // ------------------------------------------------------------------ Жители станции (Population Phase 2)
+
+    private bool CanOpenPopulationRoster()
+    {
+        if (_disposed || !_hub.IsPlaying || _hub.IsInputBlocked || _populationPanel.IsOpen)
+        {
+            return false;
+        }
+
+        return !_dialogue.IsOpen && !_board.IsOpen && !_buffetPanel.IsOpen && !_arcade.IsOpen
+            && !_arcadeMatch.IsOpen && !_karaoke.IsOpen && !_shipyard.IsOpen && !_drawingBoardPanel.IsOpen
+            && !_saveSlots.IsOpen && !_megaMap.IsOpen;
+    }
+
+    private void OnPopulationRosterOpened()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _hub.SetInputBlocked(true);
+        if (!Controls.In(InputContext.StationModal))
+        {
+            Controls.Push(InputContext.StationModal);
+        }
+
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+    }
+
+    private void OnPopulationRosterClosed()
+    {
+        if (_disposed || _switchingToPopulationDialogue || _dialogue.IsOpen)
+        {
+            return;
+        }
+
+        if (Controls.In(InputContext.StationModal))
+        {
+            Controls.Pop(InputContext.StationModal);
+        }
+
+        if (_hub.IsPlaying)
+        {
+            _hub.SetInputBlocked(false);
+        }
+
+        _info.Visible = true;
+        Refresh(force: true);
+        AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    private void OnPopulationMemberConfirmed(NpcPopulationMember member)
+    {
+        if (_disposed || member is null || _dialogue.IsOpen)
+        {
+            return;
+        }
+
+        _switchingToPopulationDialogue = true;
+        _populationPanel.Close();
+        _switchingToPopulationDialogue = false;
+        OpenPopulationDialogue(member);
+    }
+
+    private void OpenPopulationDialogue(NpcPopulationMember member)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        long second = PopulationGameSecond();
+        bool firstMeeting = _populationState.FindMember(_populationPlan.SiteKey, member.Slot) is null;
+        _populationState.MeetMember(_populationPlan, member, second, 0);
+        if (firstMeeting)
+        {
+            SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+            _diaryJournal?.FriendMet(
+                "population:" + _populationPlan.SiteKey + ":" + member.Slot.ToString(CultureInfo.InvariantCulture),
+                member.Name,
+                DiarySecond(snapshot),
+                BuildDiaryPlace(snapshot));
+        }
+
+        PopulationPlayerContext context = BuildPopulationPlayerContext();
+        PopulationDialogueTree tree = PopulationDialogueBuilder.Build(_populationPlan, member, context);
+        _populationDialogueMember = member;
+        _populationDialogueTree = tree;
+        _hub.SetInputBlocked(true);
+        if (!Controls.In(InputContext.StationModal))
+        {
+            Controls.Push(InputContext.StationModal);
+        }
+
+        _lifeOverlay.HideOverlay();
+        _info.Visible = false;
+        _dialogue.StatusLine = PopulationDialogueAdapter.StatusLine(tree);
+        _dialogue.Open(PopulationDialogueAdapter.ToStationNpc(tree));
+        AudioDirector.PlayUi(UiCue.PanelOpen);
+        AudioDirector.PlayUi(UiCue.Click, -3f);
+    }
+
+    private PopulationPlayerContext BuildPopulationPlayerContext()
+    {
+        PopulationSiteStandingEntry? relation = _populationState.FindRelation(_populationPlan.SiteKey, _populationPlan.FactionId);
+        string playerName = GameContext.CurrentStartPlan?.PlayerName ?? string.Empty;
+        return new PopulationPlayerContext
+        {
+            PlayerName = playerName,
+            Standing = relation?.Standing ?? 0,
+            WantedLevel = Math.Clamp(_wantedLevel?.Invoke() ?? 0, 0, 6),
+            RaceRelation = 0,
+            WeaponDrawn = false,
+            SameFaith = false,
+            // Станционный переводчик считаем доступным: иначе инопланетные жители были бы
+            // недоступны в хабе до отдельной механики переводчика.
+            TranslatorAvailable = true,
+        };
+    }
+
+    private long PopulationGameSecond()
+    {
+        SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
+        return DiarySecond(snapshot);
+    }
+
+    private void ApplyPopulationDialogueChoice(string choiceId)
+    {
+        if (_populationDialogueMember is null || _disposed)
+        {
+            return;
+        }
+
+        int delta = choiceId switch
+        {
+            "pop.talk" => 2,
+            "pop.talk.back" => 1,
+            "pop.rumors" => 1,
+            "pop.trade" => 1,
+            "pop.trade.confirm" => 1,
+            "pop.quest.accept" => 2,
+            _ => 0,
+        };
+        if (delta == 0)
+        {
+            return;
+        }
+
+        int standing = _populationState.AdjustMemberStanding(
+            _populationPlan,
+            _populationDialogueMember,
+            delta,
+            PopulationGameSecond());
+        _populationStore.MarkDirty();
+        if (_populationDialogueTree is not null)
+        {
+            _dialogue.StatusLine = PopulationDialogueAdapter.StatusLine(_populationDialogueTree)
+                + " · отношение " + standing.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private void ApplyPopulationBarter()
+    {
+        if (_populationDialogueMember is null || _disposed)
+        {
+            return;
+        }
+
+        int standing = _populationState.AdjustMemberStanding(
+            _populationPlan,
+            _populationDialogueMember,
+            5,
+            PopulationGameSecond());
+        _populationStore.MarkDirty();
+        if (_populationDialogueTree is not null)
+        {
+            _dialogue.StatusLine = PopulationDialogueAdapter.StatusLine(_populationDialogueTree)
+                + " · обмен, отношение " + standing.ToString(CultureInfo.InvariantCulture);
+        }
+
+        AudioDirector.PlayUi(UiCue.Confirm);
+    }
+
+    private void PersistPopulationState(bool force)
+    {
+        if (force)
+        {
+            _populationStore.MarkDirty();
+        }
+
+        _populationStore.SaveNowIfDirty();
+    }
+
     private void OnBoardingRequested()
     {
         // Чат закрывается молча: сцена старта уже забирает управление и прячет плашки.
@@ -1479,7 +1723,7 @@ TearDownCurrencyExchange();
 
     private void OnMissionTerminal()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1490,7 +1734,7 @@ TearDownCurrencyExchange();
 
     private void OnRefuelKiosk()
     {
-        if (_disposed || _dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_disposed || _dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen)
         {
             return;
@@ -1614,6 +1858,11 @@ TearDownCurrencyExchange();
             return;
         }
 
+        if (_populationDialogueMember is not null && choiceId.StartsWith("pop.", StringComparison.Ordinal))
+        {
+            ApplyPopulationDialogueChoice(choiceId);
+        }
+
         if (string.Equals(choiceId, "refuel.confirm", StringComparison.Ordinal))
         {
             SimulationSnapshot? refuel = _dockedMode ? _dockedSnapshot?.Invoke() : null;
@@ -1687,6 +1936,16 @@ TearDownCurrencyExchange();
                 AudioDirector.PlayUi(UiCue.Back, -3f);
                 break;
 
+            case StationNpcAction.PopulationTrade:
+                // Витрина жителя — данные ядра; реальная покупка/перенос в трюм выполняется
+                // интегратором экономики, UI не мутирует мир напрямую (AGENT.md §4.7).
+                AudioDirector.PlayUi(UiCue.Click, -4f);
+                break;
+
+            case StationNpcAction.PopulationBarter:
+                ApplyPopulationBarter();
+                break;
+
             default:
                 // Действия с Action == None (например, refuel.confirm) обрабатываются в OnDialogueChoiceSelected.
                 break;
@@ -1695,7 +1954,19 @@ TearDownCurrencyExchange();
 
     private void OnDialogueClosed()
     {
-        if (_disposed || _switchingToBoard || _switchingToBuffet || _switchingToQuestOffer)
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_populationDialogueMember is not null)
+        {
+            PersistPopulationState(force: true);
+            _populationDialogueMember = null;
+            _populationDialogueTree = null;
+        }
+
+        if (_switchingToBoard || _switchingToBuffet || _switchingToQuestOffer)
         {
             return;
         }
@@ -1983,7 +2254,7 @@ TearDownCurrencyExchange();
             return;
         }
 
-        if (_dialogue.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
+        if (_dialogue.IsOpen || _populationPanel.IsOpen || _board.IsOpen || _buffetPanel.IsOpen || _arcade.IsOpen || _arcadeMatch.IsOpen
             || _karaoke.IsOpen || _shipyard.IsOpen || _drawingBoardPanel.IsOpen || _saveSlots.IsOpen
             || IsAnyHubModalOpen())
         {

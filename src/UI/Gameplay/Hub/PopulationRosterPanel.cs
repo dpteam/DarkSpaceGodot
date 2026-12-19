@@ -64,6 +64,9 @@ public partial class PopulationRosterPanel : Control
     private int _scrollTop;
     private ulong _openedFrame;
 
+    /// <summary>Панель открыта (в том числе горячей клавишей <c>P</c>).</summary>
+    public event Action? Opened;
+
     /// <summary>Панель закрыта (<c>Esc</c>, ПКМ, долгий тап, Back или <see cref="Close"/>).</summary>
     public event Action? Closed;
 
@@ -94,6 +97,22 @@ public partial class PopulationRosterPanel : Control
     /// <summary>Верхняя позиция окна списка.</summary>
     public int ScrollTop => _scrollTop;
 
+    /// <summary>
+    /// Закрытая панель перехватывает клавишу <c>P</c> (и RB на геймпаде), если заданы
+    /// <see cref="PlanProvider"/> и <see cref="CanOpenShortcut"/>; контроллер хаба подписывается
+    /// на <see cref="Opened"/>/<see cref="Closed"/>, чтобы заблокировать ввод 3D-хаба.
+    /// </summary>
+    public bool HandleShortcut { get; set; }
+
+    /// <summary>Поставщик плана населения для открытия горячей клавишей.</summary>
+    public Func<PopulationPlan?>? PlanProvider { get; set; }
+
+    /// <summary>Поставщик кэшированной модели списка (необязательно).</summary>
+    public Func<PopulationPlan, PopulationRosterModel>? RosterProvider { get; set; }
+
+    /// <summary>Разрешено ли открывать панель с клавиатуры/геймпада (проверка модалок хаба).</summary>
+    public Func<bool>? CanOpenShortcut { get; set; }
+
     /// <inheritdoc />
     public override void _Ready()
     {
@@ -112,7 +131,7 @@ public partial class PopulationRosterPanel : Control
     {
         ArgumentNullException.ThrowIfNull(plan);
         _plan = plan;
-        _model = model ?? PopulationRosterModel.ForPlan(plan, MaxMembersForPanel);
+        _model = model ?? RosterProvider?.Invoke(plan) ?? PopulationRosterModel.ForPlan(plan, MaxMembersForPanel);
         _scrollTop = 0;
         _onClosed = onClosed;
         _isOpen = true;
@@ -121,6 +140,7 @@ public partial class PopulationRosterPanel : Control
         _scrollTop = _model.EnsureVisible(0, VisibleRows);
         Visible = true;
         QueueRedraw();
+        Opened?.Invoke();
     }
 
     /// <summary>Открывает панель по готовой модели.</summary>
@@ -260,6 +280,7 @@ public partial class PopulationRosterPanel : Control
         switch (key)
         {
             case Key.Escape:
+            case Key.P:
                 Close();
                 return;
             case Key.Up:
@@ -360,6 +381,7 @@ public partial class PopulationRosterPanel : Control
     {
         if (!_isOpen)
         {
+            PollGamepadShortcut();
             _touch.Reset();
             return;
         }
@@ -381,6 +403,19 @@ public partial class PopulationRosterPanel : Control
     {
         if (!_isOpen)
         {
+            if (HandleShortcut && @event is InputEventKey shortcutKey
+                && shortcutKey.Pressed && !shortcutKey.Echo
+                && (shortcutKey.Keycode == Key.P || shortcutKey.PhysicalKeycode == Key.P)
+                && (CanOpenShortcut is null || CanOpenShortcut()))
+            {
+                PopulationPlan? plan = PlanProvider?.Invoke();
+                if (plan is not null)
+                {
+                    Open(plan);
+                    GetViewport()?.SetInputAsHandled();
+                }
+            }
+
             return;
         }
 
@@ -463,7 +498,7 @@ public partial class PopulationRosterPanel : Control
         if (@event is InputEventKey { Pressed: true, Echo: false } keyEvent)
         {
             Key code = keyEvent.Keycode != Key.None ? keyEvent.Keycode : keyEvent.PhysicalKeycode;
-            if (code is Key.F or Key.Q or Key.G or Key.T or Key.V)
+            if (code is Key.F or Key.Q or Key.G or Key.T or Key.V or Key.P)
             {
                 HandleKey(code);
             }
@@ -535,7 +570,7 @@ public partial class PopulationRosterPanel : Control
         DrawList(font);
         DrawCard(font);
 
-        string footer = "W/S — выбор · A/D — фильтр · F — раздел · G — значение · T — этаж · V — сброс · Enter — выбрать · Esc — закрыть";
+        string footer = "W/S — выбор · A/D — фильтр · F — раздел · G — значение · T — этаж · V — сброс · Enter — диалог · P/Esc — закрыть";
         DrawString(
             font,
             new Vector2(x + 14f, y + 456f),
@@ -957,9 +992,37 @@ public partial class PopulationRosterPanel : Control
         _ => "без маски",
     };
 
+    private void PollGamepadShortcut()
+    {
+        if (!HandleShortcut || !IsInsideTree() || (CanOpenShortcut is not null && !CanOpenShortcut()))
+        {
+            return;
+        }
+
+        if (Controls.LastDevice == InputDeviceKind.KeyboardMouse)
+        {
+            return;
+        }
+
+        if (!Controls.PressedOnce(InputAction.UiTabNext))
+        {
+            return;
+        }
+
+        PopulationPlan? plan = PlanProvider?.Invoke();
+        if (plan is null)
+        {
+            return;
+        }
+
+        Controls.Consume(InputAction.UiTabNext);
+        Open(plan);
+        GetViewport()?.SetInputAsHandled();
+    }
+
     private void HandleActions()
     {
-        if (!_isOpen || _model is null)
+        if (!_isOpen || _model is null || Engine.GetProcessFrames() == _openedFrame)
         {
             return;
         }

@@ -2171,6 +2171,7 @@ onBoardShip: CloseDockedHubAfterBoarding,
                 }
             },
             wantedLine: WantedHubLine,
+            wantedLevel: () => _wantedModel?.Level ?? 0,
             saveBridge: CreateHubSaveBridge(),
             diary: _diaryJournal);
 

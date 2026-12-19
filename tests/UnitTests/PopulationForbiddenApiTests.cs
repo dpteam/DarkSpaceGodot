@@ -84,6 +84,9 @@ public sealed class PopulationForbiddenApiTests
             "PopulationState.cs",
             "PopulationRosterModel.cs",
             "HubPopulationAdapter.cs",
+            "PopulationDialogue.cs",
+            "PopulationTrade.cs",
+            "PopulationStateStore.cs",
         };
         foreach (string file in expectedFiles)
         {
@@ -110,8 +113,10 @@ public sealed class PopulationForbiddenApiTests
         string root = PopulationTestKit.RequireRepoRoot();
         string panelPath = Path.Combine(root, "src", "UI", "Gameplay", "Hub", "PopulationRosterPanel.cs");
         string companionPath = Path.Combine(root, "src", "UI", "Gameplay", "Hub", "HubPopulationCompanion.cs");
+        string adapterPath = Path.Combine(root, "src", "UI", "Gameplay", "Hub", "PopulationDialogueAdapter.cs");
         Assert.True(File.Exists(panelPath));
         Assert.True(File.Exists(companionPath));
+        Assert.True(File.Exists(adapterPath));
         string panel = File.ReadAllText(panelPath);
         Assert.Contains("class PopulationRosterPanel", panel, StringComparison.Ordinal);
         Assert.Contains("PopulationRosterModel", panel, StringComparison.Ordinal);
@@ -123,6 +128,15 @@ public sealed class PopulationForbiddenApiTests
         Assert.Contains("HandleAction(", panel, StringComparison.Ordinal);
         Assert.Contains("CycleFloor", panel, StringComparison.Ordinal);
         Assert.Contains("DrawMiniPortrait", panel, StringComparison.Ordinal);
+        // Горячая клавиша P и геймпадный RB открывают ростер без новых сцен/загрузок.
+        Assert.Contains("HandleShortcut", panel, StringComparison.Ordinal);
+        Assert.Contains("Key.P", panel, StringComparison.Ordinal);
+        Assert.Contains("UiTabNext", panel, StringComparison.Ordinal);
+        string adapter = File.ReadAllText(adapterPath);
+        Assert.Contains("class PopulationDialogueAdapter", adapter, StringComparison.Ordinal);
+        Assert.Contains("PopulationDialogueTree", adapter, StringComparison.Ordinal);
+        Assert.Contains("StationDialoguePanel", adapter, StringComparison.Ordinal);
+        Assert.Contains("StationNpcAction.PopulationBarter", adapter, StringComparison.Ordinal);
         string companion = File.ReadAllText(companionPath);
         Assert.Contains("class HubPopulationCompanion", companion, StringComparison.Ordinal);
         Assert.Contains("CreateStationRequest", companion, StringComparison.Ordinal);

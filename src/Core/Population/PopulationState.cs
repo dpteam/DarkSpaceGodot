@@ -453,6 +453,57 @@ public sealed class PopulationState
         entry.Race = member.RaceArchetype;
     }
 
+    /// <summary>Корректирует личное отношение к NPC без инкремента счётчика разговоров.</summary>
+    /// <param name="plan">План места.</param>
+    /// <param name="member">Участник населения.</param>
+    /// <param name="delta">Изменение −1000…+1000 (клампится итог).</param>
+    /// <param name="gameSecond">Игровая секунда.</param>
+    /// <returns>Итоговое отношение −1000…+1000.</returns>
+    /// <remarks>
+    /// Если записи ещё нет, она создаётся с базовым отношением участника и без «встречи»
+    /// (встречу отмечает <see cref="MeetMember"/> при открытии диалога). Используется
+    /// диалоговыми выборами: благодарность/обмен/грубость меняют отношение, но не число бесед.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">Если <paramref name="plan"/> или <paramref name="member"/> равны <see langword="null"/>.</exception>
+    public int AdjustMemberStanding(
+        PopulationPlan plan,
+        NpcPopulationMember member,
+        int delta,
+        long gameSecond)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(member);
+        long second = Math.Max(0L, gameSecond);
+        VisitSite(plan, second);
+        PopulationMemberMemoryEntry? entry = FindMember(plan.SiteKey, member.Slot);
+        if (entry is null)
+        {
+            if (Members.Count >= MaxMembers)
+            {
+                Clamped = true;
+                return member.PlayerStanding;
+            }
+
+            entry = new PopulationMemberMemoryEntry
+            {
+                SiteKey = plan.SiteKey,
+                Slot = member.Slot,
+                MemberId = member.MemberId,
+                Race = member.RaceArchetype,
+                Name = member.Name,
+                Met = false,
+                Talks = 0,
+                Standing = Math.Clamp(member.PlayerStanding, -1000, 1000),
+                LastTalkSecond = 0,
+            };
+            Members.Add(entry);
+        }
+
+        entry.Standing = Math.Clamp(entry.Standing + Math.Clamp(delta, -1000, 1000), -1000, 1000);
+        entry.LastTalkSecond = Math.Max(entry.LastTalkSecond, second);
+        return entry.Standing;
+    }
+
     /// <summary>Записывает редкую встречу (особый NPC/редкий визитёр).</summary>
     /// <param name="plan">План места.</param>
     /// <param name="member">Участник населения.</param>
