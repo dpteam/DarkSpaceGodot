@@ -14,6 +14,9 @@ public enum NewsCategory
 
     /// <summary>Дефицит товара.</summary>
     Shortage = 3,
+
+    /// <summary>Космическое событие A-Life: сверхновая, слияние ЧД, магнитная буря, разрушение станции.</summary>
+    Cosmic = 4,
 }
 
 /// <summary>
