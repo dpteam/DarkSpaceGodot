@@ -98,6 +98,15 @@ public sealed record MediaReaderOutletRow
 
     /// <summary>Число непрочитанных статей издания.</summary>
     public required int UnreadCount { get; init; }
+
+    /// <summary>Наблюдаемая надёжность издания 0..1.</summary>
+    public required double Accuracy01 { get; init; }
+
+    /// <summary>Подпись надёжности: «надёжное», «сомнительное» и т.д.</summary>
+    public required string AccuracyLabel { get; init; }
+
+    /// <summary>Условия доступа к изданию.</summary>
+    public required string AccessLabel { get; init; }
 }
 
 /// <summary>Версия события у конкретного издания.</summary>

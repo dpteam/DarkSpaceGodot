@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using DarkSpace.Core.Factions;
 
 namespace DarkSpace.Core.Media.Reader;
 
@@ -237,6 +238,60 @@ public sealed class MediaReaderModel
     {
         Filter = Filter with { OutletId = outletId };
         Refresh();
+    }
+
+    /// <summary>Задаёт фильтр языка изданий или <see langword="null"/> для всех языков.</summary>
+    /// <param name="language">Язык или <see langword="null"/>.</param>
+    public void SetLanguage(MediaLanguage? language)
+    {
+        Filter = Filter with { Language = language };
+        Refresh();
+    }
+
+    /// <summary>Переключает язык по кругу: все → языки → все.</summary>
+    /// <param name="step">Шаг (+1 / −1).</param>
+    public void CycleLanguage(int step)
+    {
+        int total = Enum.GetValues<MediaLanguage>().Length + 1;
+        int current = Filter.Language.HasValue ? (int)Filter.Language.Value + 1 : 0;
+        int next = (((current + step) % total) + total) % total;
+        SetLanguage(next == 0 ? null : (MediaLanguage)(next - 1));
+    }
+
+    /// <summary>Задаёт фильтр фракции-владельца или <see langword="null"/>.</summary>
+    /// <param name="faction">Фракция или <see langword="null"/>.</param>
+    public void SetOwnerFaction(FactionId? faction)
+    {
+        Filter = Filter with { OwnerFaction = faction };
+        Refresh();
+    }
+
+    /// <summary>Переключает фракцию-владельца по кругу: все → фракции → все.</summary>
+    /// <param name="step">Шаг (+1 / −1).</param>
+    public void CycleOwnerFaction(int step)
+    {
+        int total = Enum.GetValues<FactionId>().Length + 1;
+        int current = Filter.OwnerFaction.HasValue ? (int)Filter.OwnerFaction.Value + 1 : 0;
+        int next = (((current + step) % total) + total) % total;
+        SetOwnerFaction(next == 0 ? null : (FactionId)(next - 1));
+    }
+
+    /// <summary>Задаёт фильтр предвзятости изданий или <see langword="null"/>.</summary>
+    /// <param name="bias">Предвзятость или <see langword="null"/>.</param>
+    public void SetBias(MediaBias? bias)
+    {
+        Filter = Filter with { Bias = bias };
+        Refresh();
+    }
+
+    /// <summary>Переключает предвзятость по кругу: все → bias → все.</summary>
+    /// <param name="step">Шаг (+1 / −1).</param>
+    public void CycleBias(int step)
+    {
+        int total = Enum.GetValues<MediaBias>().Length + 1;
+        int current = Filter.Bias.HasValue ? (int)Filter.Bias.Value + 1 : 0;
+        int next = (((current + step) % total) + total) % total;
+        SetBias(next == 0 ? null : (MediaBias)(next - 1));
     }
 
     /// <summary>Переключает издание по кругу: все → издания по архетипу → все.</summary>
@@ -490,7 +545,8 @@ public sealed class MediaReaderModel
 
                 bool isRead = State.Feed.IsRead(article.Id);
                 bool isSubscribed = State.Feed.IsSubscribed(article.OutletId);
-                if (Filter.Match(article, asOf, isRead, isSubscribed, isBookmarked, feedFilter))
+                if (Filter.Match(article, asOf, isRead, isSubscribed, isBookmarked, feedFilter)
+                    && MatchesOutletProfile(article))
                 {
                     matched.Add(article);
                 }
@@ -596,9 +652,12 @@ public sealed class MediaReaderModel
             }
 
             string frequency = MediaText.FrequencyLabel(outlet.PublicationIntervalSeconds);
+            MediaOutletStanding standing = MediaReputation.Compute(outlet, articles);
+            MediaAccess access = MediaAccessPolicy.Evaluate(outlet, subscription is { Enabled: true });
             string meta = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{outlet.OwnerName} · доверие {outlet.Trust}/100 · {frequency}");
+                $"{outlet.OwnerName} · доверие {outlet.Trust}/100 · {frequency} · "
+                + $"{standing.Label} {standing.AccuracyPercent}% · {access.Label}");
             _outletRows.Add(new MediaReaderOutletRow
             {
                 Index = i,
@@ -612,6 +671,9 @@ public sealed class MediaReaderModel
                 SubscriptionPriority = subscription?.Priority ?? 0,
                 ArticleCount = articleCount,
                 UnreadCount = unreadCount,
+                Accuracy01 = standing.Accuracy01,
+                AccuracyLabel = standing.Label,
+                AccessLabel = access.Label,
             });
         }
     }
@@ -642,11 +704,15 @@ public sealed class MediaReaderModel
             _versions.Count);
         MediaOutlet? outlet = State.FindOutlet(article.OutletId);
         MediaLanguage language = outlet?.Language ?? MediaLanguage.Imperial;
-        string alienTitle = MediaReaderAlienText.Render(article.Title, article.Seed, language);
+        MediaTranslationResult translation = MediaReaderTranslation.Translate(article.Title, article.Seed, language);
+        string alienTitle = translation.AlienText;
         string title = TitleMode == MediaReaderTitleMode.Alien ? alienTitle : article.Title;
         string subtitle = TitleMode == MediaReaderTitleMode.Alien
-            ? "перевод: " + article.Title
-            : "оригинал: " + alienTitle + " · " + MediaReaderAlienText.LanguageLabel(language);
+            ? "перевод: " + article.Title + " · " + translation.ScriptName
+            : "оригинал: " + alienTitle + " · " + MediaReaderAlienText.LanguageLabel(language)
+                + (translation.NeedsTranslator
+                    ? " · нужен переводчик ур. " + translation.TranslatorTier.ToString(CultureInfo.InvariantCulture)
+                    : string.Empty);
         string outletLine = string.Create(
             CultureInfo.InvariantCulture,
             $"{(outlet?.Logo ?? "◉")} {article.OutletName} · {MediaText.OutletKindLabel(article.OutletKind)} · "
@@ -660,6 +726,30 @@ public sealed class MediaReaderModel
             $"Достоверность: {MediaText.VerificationLabel(article.Verification)} · "
             + $"уверенность {(int)Math.Round(article.Confidence01 * 100.0, MidpointRounding.AwayFromZero)}% · "
             + $"опасность {article.DangerLevel}/5 · важность {article.Importance}");
+        string editorialLine = outlet == null
+            ? "Линия: " + MediaText.BiasLabel(article.Bias)
+            : MediaEditorialLine.Describe(outlet, article).Line;
+        string standingLine;
+        string accessLine;
+        if (outlet == null)
+        {
+            standingLine = "Надёжность: нет данных";
+            accessLine = "Доступ: неизвестен";
+        }
+        else
+        {
+            MediaOutletStanding standing = MediaReputation.Compute(outlet, State.Feed.CaptureArticles());
+            standingLine = MediaReputation.Line(standing);
+            MediaAccess access = MediaAccessPolicy.Evaluate(outlet, isSubscribed);
+            accessLine = access.Kind == MediaAccessKind.Credential
+                ? "Доступ: " + access.Label
+                    + " · нужна репутация " + access.RequiredStanding.ToString(CultureInfo.InvariantCulture)
+                : "Доступ: " + access.Label;
+        }
+
+        string correctionLine = BuildCorrectionLine(article);
+        MediaMissionLead? missionLead = MediaIntegration.TryBuildMissionLead(State, article, asOf);
+        string missionLine = missionLead == null ? string.Empty : "Наводка: " + missionLead.Line;
         string speechTitle = TitleMode == MediaReaderTitleMode.Alien ? alienTitle : string.Empty;
         return new MediaReaderDetail
         {
@@ -686,7 +776,51 @@ public sealed class MediaReaderModel
             VersionCount = _versions.Count,
             Versions = _versions.ToArray(),
             ReadAlong = MediaReadAlongBuilder.Build(article, speechTitle),
+            Translation = translation,
+            EditorialLine = editorialLine,
+            StandingLine = standingLine,
+            AccessLine = accessLine,
+            CorrectionLine = correctionLine,
+            MissionLine = missionLine,
         };
+    }
+
+    private string BuildCorrectionLine(MediaArticle article)
+    {
+        if (article.EventId == 0UL)
+        {
+            return string.Empty;
+        }
+
+        MediaArticle[] articles = State.Feed.CaptureArticles();
+        var parts = new List<string>(4);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < articles.Length && parts.Count < 4; i++)
+        {
+            MediaArticle other = articles[i];
+            if (other.Id == article.Id || other.EventId != article.EventId)
+            {
+                continue;
+            }
+
+            string? kind = other.IsRetraction
+                ? "опровержение"
+                : other.Verification == MediaVerification.Disputed
+                    ? "оспаривание"
+                    : other.IsRumor ? "слух" : null;
+            if (kind == null)
+            {
+                continue;
+            }
+
+            string label = kind + " — «" + other.OutletName + "»";
+            if (seen.Add(label))
+            {
+                parts.Add(label);
+            }
+        }
+
+        return parts.Count == 0 ? string.Empty : "Версии: " + string.Join(", ", parts);
     }
 
     private void CollectVersions(MediaArticle article)
@@ -828,9 +962,45 @@ public sealed class MediaReaderModel
             return article.Title;
         }
 
+        return AlienTitleOf(article);
+    }
+
+    private string AlienTitleOf(MediaArticle article)
+    {
         MediaOutlet? outlet = State.FindOutlet(article.OutletId);
         MediaLanguage language = outlet?.Language ?? MediaLanguage.Imperial;
-        return MediaReaderAlienText.Render(article.Title, article.Seed, language);
+        return MediaReaderTranslation.TranslateText(article.Title, article.Seed, language);
+    }
+
+    private bool MatchesOutletProfile(MediaArticle article)
+    {
+        if (!Filter.HasOutletProfileFilter)
+        {
+            return true;
+        }
+
+        MediaOutlet? outlet = State.FindOutlet(article.OutletId);
+        if (outlet == null)
+        {
+            return false;
+        }
+
+        if (Filter.Language.HasValue && outlet.Language != Filter.Language.Value)
+        {
+            return false;
+        }
+
+        if (Filter.OwnerFaction.HasValue && outlet.OwnerFaction != Filter.OwnerFaction.Value)
+        {
+            return false;
+        }
+
+        if (Filter.Bias.HasValue && outlet.Bias != Filter.Bias.Value)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private MediaOutlet[] SortedOutlets()

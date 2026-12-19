@@ -57,6 +57,24 @@ public enum MediaSeedPurpose : ulong
 
     /// <summary>Выбор архетипа при генерации набора изданий.</summary>
     OutletSetPick = 17,
+
+    /// <summary>Решение издания выпустить уточнение, слух или опровержение.</summary>
+    ArticleCorrection = 18,
+
+    /// <summary>Идентификатор статьи-опровержения или уточнения.</summary>
+    CorrectionId = 19,
+
+    /// <summary>Идентификатор и параметры розыскного бюллетеня.</summary>
+    WantedNotice = 20,
+
+    /// <summary>Награда и срок розыскного бюллетеня.</summary>
+    WantedReward = 21,
+
+    /// <summary>Идентификатор миссии, выведенной из новости.</summary>
+    MissionLead = 22,
+
+    /// <summary>Награда и тип миссии, выведенной из новости.</summary>
+    MissionReward = 23,
 }
 
 /// <summary>
