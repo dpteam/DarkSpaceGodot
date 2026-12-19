@@ -19,6 +19,19 @@ uniform float low_spec = 0.0;
 // атмосферу непрерывно (и обратно), без мгновенной подмены окружения на стыке слоёв посадки.
 uniform float space_blend = 0.0;
 
+// Состав атмосферы → небо (выставляет AtmosphereShaderBinding из AtmosphereShaderLook).
+// Нулевые силы/нейтральный cloud_density сохраняют прежнее поведение неба (совместимость).
+uniform vec3 haze_color : source_color = vec3(0.88, 0.92, 1.0);
+uniform float haze_strength = 0.0;
+uniform vec3 terminator_color : source_color = vec3(1.0, 0.55, 0.28);
+uniform float terminator_strength = 0.0;
+uniform vec3 cloud_tint : source_color = vec3(0.95, 0.97, 1.0);
+uniform float cloud_density = 1.0;
+uniform vec3 precip_tint : source_color = vec3(0.72, 0.84, 0.98);
+uniform float precip_strength = 0.0;
+// 0 — нет, 1 — кислотный дождь, 2 — вода, 3 — метан, 4 — снег, 5 — пепел.
+uniform float precip_kind = 0.0;
+
 float hash31(vec3 p) {
     p = fract(p * vec3(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yzx + 33.33);
@@ -73,6 +86,18 @@ void sky() {
 
     vec3 sd = normalize(sun_direction);
     float sun_dot = max(dot(d, sd), 0.0);
+
+    // Терминатор: у низкого солнца горизонт теплеет (Венера/Марс/Титан сохраняют свой оттенок).
+    // Сила 0 (по умолчанию) — прежнее небо без тёплой полосы.
+    float low_sun = 1.0 - smoothstep(0.03, 0.38, sd.y);
+    float horizon_weight = pow(1.0 - clamp(up, 0.0, 1.0), 3.0);
+    float warm = clamp(low_sun * horizon_weight * terminator_strength * (1.0 - space), 0.0, 0.60);
+    col = mix(col, terminator_color.rgb, warm);
+
+    // Дымка состава (пепел/пыль/кислота/метан) садится на горизонт, не заливая зенит.
+    float haze_mix = clamp(haze_strength * horizon_weight * 0.6, 0.0, 0.55);
+    col = mix(col, haze_color.rgb, haze_mix);
+
     float sun_disc = smoothstep(0.9992, 0.9998, sun_dot);
     col += sun_color.rgb * sun_disc * 3.2;
     col += sun_color.rgb * pow(sun_dot, 16.0) * 0.32;
@@ -100,9 +125,23 @@ void sky() {
         vec2 cp = (d.xz / (up + 0.24)) * 1.55 + vec2(seed * 0.71, seed * 0.43);
         float n = fbm3(vec3(cp.x, cp.y, seed * 0.13));
         float cloud = smoothstep(0.50, 0.80, n) * cloud_amount * smoothstep(0.0, 0.22, up) * (1.0 - (0.92 * space));
-        vec3 cloud_col = mix(sky_horizon.rgb, vec3(0.95, 0.97, 1.0), 0.6);
+        // Химия облаков: водные белые, кислотные жёлто-белые, метановые кремовые, пепельные тёмные.
+        vec3 cloud_col = mix(mix(sky_horizon.rgb, vec3(0.95, 0.97, 1.0), 0.6), cloud_tint.rgb, 0.65);
         cloud_col += sun_color.rgb * pow(sun_dot, 4.0) * 0.22;
-        col = mix(col, cloud_col, clamp(cloud, 0.0, 0.85));
+        col = mix(col, cloud_col, clamp(cloud * cloud_density, 0.0, 0.85));
+    }
+
+    // Осадки: редкие вертикальные штрихи в проекции неба, цвет — из состава (кислота/метан/пепел).
+    // low_spec режет плотность штрихов, но не убирает их совсем.
+    if (precip_strength > 0.01 && up > 0.02) {
+        float fall = (precip_kind > 3.5) ? 0.35 : 1.0;
+        vec2 pp = (d.xz / (up + 0.30)) * 9.0;
+        pp.y += TIME * fall * 1.6;
+        vec2 cell = floor(pp);
+        float streak = smoothstep(0.78, 0.98, hash31(vec3(cell, (seed * 7.0) + precip_kind)));
+        float fade = smoothstep(0.0, 0.25, up) * (1.0 - (0.92 * space));
+        float density = mix(1.0, 0.55, low_spec);
+        col = mix(col, precip_tint.rgb, clamp(streak * precip_strength * fade * density, 0.0, 0.55));
     }
 
     COLOR = clamp(col, vec3(0.0), vec3(4.0));

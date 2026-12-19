@@ -910,6 +910,12 @@ public partial class SurfaceWorldView : Node3D
         skyMaterial.SetShaderParameter("seed", (float)identity.SkySeed01);
         skyMaterial.SetShaderParameter("low_spec", _lowSpec ? 1.0f : 0.0f);
 
+        // Состав → небо: дымка, терминатор, оттенок облаков и осадки (те же данные, что HUD и облачный слой).
+        AtmosphereShaderLook atmosphereShader = LandingAtmosphereVisuals.Derive(
+            identity.Atmosphere,
+            _lowSpec ? AtmosphereVisualTier.Low : AtmosphereVisualTier.High);
+        AtmosphereShaderBinding.ApplySurfaceSky(skyMaterial, atmosphereShader, _lowSpec);
+
         var sky = new Sky
         {
             SkyMaterial = skyMaterial,

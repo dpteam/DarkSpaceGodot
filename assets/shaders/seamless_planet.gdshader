@@ -28,6 +28,12 @@ uniform float low_spec : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 fog_color : source_color = vec3(0.45, 0.6, 0.85);
 uniform float fog_start = 1000000000.0;
 uniform float fog_end = 2000000000.0;
+// Состав атмосферы → диск планеты (выставляет AtmosphereShaderBinding из AtmosphereShaderLook).
+// cloud_density = 1 и terminator_strength = 0 по умолчанию сохраняют прежний вид.
+uniform vec3 cloud_color : source_color = vec3(0.88, 0.92, 0.98);
+uniform float cloud_density : hint_range(0.0, 1.0) = 1.0;
+uniform vec3 terminator_color : source_color = vec3(1.0, 0.55, 0.28);
+uniform float terminator_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_dir;
 
@@ -180,6 +186,10 @@ void fragment()
     float light = mix(0.12, 1.0, day);
     vec3 col = (surf * light) + (surf * color_atmo * (0.10 * (1.0 - day)));
 
+    // Тёплая полоса терминатора: химия атмосферы задаёт цвет, сила 0 — прежний вид.
+    float terminator_band = pow(clamp(1.0 - abs(ndl), 0.0, 1.0), 5.0) * smoothstep(-0.40, 0.05, ndl);
+    col += terminator_color * (terminator_band * terminator_strength * 0.45);
+
     // Облака (кроме газовых гигантов): медленный дрейф по anim_time.
     if (planet_kind != 3 && cloud_cover > 0.01)
     {
@@ -190,7 +200,7 @@ void fragment()
         float clouds = smoothstep(th, th + 0.14, cn);
         clouds = clamp(clouds * cloud_cover * 1.7, 0.0, 0.92);
         float cloud_light = mix(0.13, 1.0, day);
-        col = mix(col, vec3(0.88, 0.92, 0.98) * cloud_light, clouds);
+        col = mix(col, cloud_color * cloud_light, clouds * cloud_density);
     }
 
     vec3 vn = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

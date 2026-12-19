@@ -1,4 +1,6 @@
+using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Utils;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -113,7 +115,11 @@ public sealed partial class ProceduralPlanetView : Node3D
         };
         view.AddChild(view.Surface);
 
-        view.BuildAtmosphere(type, palette, radius, opts);
+        // Состав атмосферы (сид планеты) → оболочка: цвет ореола, закат/терминатор и сила.
+        AtmosphereShaderLook atmosphereLook = LandingAtmosphereVisuals.Derive(
+            PlanetPalettes.WithAtmosphere(type, seed).AtmosphereLook,
+            TierForQuality(opts.Quality));
+        view.BuildAtmosphere(type, radius, opts, atmosphereLook);
         if (opts.RingSystem)
         {
             view.BuildRings(seed, palette, radius, opts.RingTiltDegrees);
@@ -122,6 +128,16 @@ public sealed partial class ProceduralPlanetView : Node3D
         view.SetSunDirection(sunDirection);
         return view;
     }
+
+    /// <summary>Тир визуала атмосферы по качеству шейдера планеты (0 — Low, 1 — Medium, 2+ — High).</summary>
+    /// <param name="quality">Качество шейдера поверхности.</param>
+    /// <returns>Тир LowSpec/Medium/High.</returns>
+    public static AtmosphereVisualTier TierForQuality(int quality) => quality switch
+    {
+        <= 0 => AtmosphereVisualTier.Low,
+        1 => AtmosphereVisualTier.Medium,
+        _ => AtmosphereVisualTier.High,
+    };
 
     /// <summary>Включает или выключает видимость планеты (поверхность, атмосфера и кольца).</summary>
     /// <param name="visible">Новое состояние видимости.</param>
@@ -161,7 +177,11 @@ public sealed partial class ProceduralPlanetView : Node3D
     /// <returns>Цветовая палитра из <see cref="PlanetVisuals"/>.</returns>
     public static PlanetVisuals.Palette PaletteFor(PlanetType type) => PlanetVisuals.For(type);
 
-    private void BuildAtmosphere(PlanetType type, PlanetVisuals.Palette palette, float radius, PlanetViewOptions opts)
+    private void BuildAtmosphere(
+        PlanetType type,
+        float radius,
+        PlanetViewOptions opts,
+        AtmosphereShaderLook atmosphereLook)
     {
         if (!opts.Atmosphere)
         {
@@ -183,11 +203,8 @@ public sealed partial class ProceduralPlanetView : Node3D
         }
 
         var material = new ShaderMaterial { Shader = shader };
-        material.SetShaderParameter("atmosphere_color", palette.Atmosphere);
-        material.SetShaderParameter("sunset_color", SunsetColor(type));
-        material.SetShaderParameter("intensity", strength);
+        AtmosphereShaderBinding.ApplyAtmosphereShell(material, atmosphereLook, strength);
         material.SetShaderParameter("rim_power", 2.6f);
-        material.SetShaderParameter("density", 1.0f);
         material.SetShaderParameter("sun_direction", _sunDirection);
         _atmosphereMaterial = material;
 
@@ -315,17 +332,6 @@ public sealed partial class ProceduralPlanetView : Node3D
         PlanetType.Volcanic => 0.32f,
         PlanetType.Desert => 0.20f,
         _ => 0.0f,
-    };
-
-    private static Color SunsetColor(PlanetType type) => type switch
-    {
-        PlanetType.Toxic => new Color(0.55f, 0.80f, 0.25f),
-        PlanetType.Radioactive => new Color(0.45f, 0.85f, 0.30f),
-        PlanetType.Exotic => new Color(0.80f, 0.35f, 0.95f),
-        PlanetType.Volcanic => new Color(0.95f, 0.35f, 0.12f),
-        PlanetType.Ice => new Color(0.55f, 0.72f, 0.92f),
-        PlanetType.Desert => new Color(0.95f, 0.62f, 0.30f),
-        _ => new Color(1.0f, 0.45f, 0.18f),
     };
 
     private static ShaderMaterial? CreateSurfaceMaterial(
