@@ -128,6 +128,10 @@ public partial class StationHubView
         // Схема «как построено»: зоны и проёмы фактической геометрии этой же сцены. По ней карта
         // станции рисует реальные коридоры/двери и строит маршрут, а тесты проверяют связность.
         _hubScheme = HubAsBuiltSchemeBuilder.Build(plan, layout, _megaDistrictPlan);
+
+        // Маяк ведения строится заранее в той же сцене (скрыт до выбора цели): без подгрузок
+        // в момент нажатия «вести» и без отдельной сцены/оверлея.
+        EnsureNavigationBeacon();
         Log.Info(
             "StationHub",
             $"Схема хаба: зон {_hubScheme.Areas.Count}, проёмов {_hubScheme.Passages.Count}, "
@@ -137,6 +141,8 @@ public partial class StationHubView
     /// <summary>Удаляет отсеки прошлого запуска, их зоны, терминалы и интерактивные точки.</summary>
     private void ClearMegaHubAnnexes()
     {
+        // Станция пересобирается: ведение к зоне прошлой геометрии больше не имеет смысла.
+        ClearNavigationTarget();
         for (int i = 0; i < _megaAnnexInteractables.Count; i++)
         {
             _interactables.Remove(_megaAnnexInteractables[i]);

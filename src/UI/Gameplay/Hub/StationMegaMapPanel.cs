@@ -5,6 +5,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.Station;
 using DarkSpace.Core.StationGen;
 using DarkSpace.Core.Station.Mega;
+using DarkSpace.Core.Station.Nav;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Input;
@@ -28,8 +29,10 @@ namespace DarkSpace.UI.Gameplay.Hub;
 /// <para>
 /// Управление: <c>W/A/S/D</c> или стрелки — выбор комнаты; <c>Q/E</c>, <c>Tab/Shift+Tab</c>,
 /// <c>PgUp/PgDn</c>, <c>LB/RB</c>, колесо мыши или клик по вкладке палубы — смена палубы;
-/// <c>F</c> или клик по кнопке фильтра — фильтр служб; <c>Enter/A</c> — перейти к комнате игрока;
-/// <c>Esc/B/ПКМ/долгий тап</c> — закрыть; <c>ЛКМ/тап</c> — выбрать комнату/палубу.
+/// <c>F</c> или клик по кнопке фильтра — фильтр служб; <c>/</c> — поиск службы/NPC/комнаты/лифта
+/// (печатные клавиши идут в строку, Enter — выбрать); <c>L</c> — вызвать/посадить лифт маршрута;
+/// <c>T</c> — вести по станции в 3D (карта закрывается, хаб ставит маяк); <c>Enter/A</c> — перейти
+/// к комнате игрока; <c>Esc/B/ПКМ/долгий тап</c> — закрыть; <c>ЛКМ/тап</c> — выбрать комнату/палубу.
 /// </para>
 /// </remarks>
 public partial class StationMegaMapPanel : Control, IUiHandTarget
@@ -91,6 +94,24 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     private readonly List<string> _hubRoute = new();
     private readonly HashSet<string> _hubRouteAreas = new(StringComparer.Ordinal);
     private readonly List<(string A, string B)> _hubRouteEdges = new();
+
+    // Навигация: маршрут по реальному графу связей, поиск службы/NPC/комнаты, вызов лифта.
+    private StationNavigator? _navigator;
+    private StationLiftDirector? _liftDirector;
+    private readonly List<int> _routeLiftIndexes = new();
+    private int _routeLiftTargetDeck = -1;
+    private int _activeLiftIndex = -1;
+    private double _liftAccumulatorMs;
+    private bool _searchActive;
+    private string _searchQuery = string.Empty;
+    private IReadOnlyList<StationSearchHit> _searchHits = Array.Empty<StationSearchHit>();
+    private int _searchSelected;
+    private int _hoverSearchHit = -1;
+    private int _navTargetRoomId = -1;
+    private string _navTargetLabel = string.Empty;
+    private string _liftStatus = string.Empty;
+    private StationLiftPhase _lastLiftPhase = StationLiftPhase.Idle;
+    private int _lastLiftDeck = -1;
 
     // Клавиатура приходит двумя путями: сырые клавиши в _Input и действия Controls (опрос в _Process).
     // SetInputAsHandled не отключает опрос Controls, поэтому без этого флага один тап двигал бы
@@ -160,6 +181,33 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     /// <summary>Маршрут по реальным проёмам от зоны игрока до выбранной зоны (идентификаторы зон).</summary>
     public IReadOnlyList<string> HubRoute => _hubRoute;
 
+    /// <summary>Навигатор по станции (маршруты, поиск, лифты) или <see langword="null"/> до открытия.</summary>
+    public StationNavigator? Navigator => _navigator;
+
+    /// <summary>Детерминированный диспетчер лифтов открытой станции или <see langword="null"/>.</summary>
+    public StationLiftDirector? LiftDirector => _liftDirector;
+
+    /// <summary>Активен ли ввод строки поиска по станции.</summary>
+    public bool IsSearchActive => _searchActive;
+
+    /// <summary>Текущая строка поиска.</summary>
+    public string SearchQuery => _searchQuery;
+
+    /// <summary>Результаты поиска по станции (службы, NPC, комнаты, лифты).</summary>
+    public IReadOnlyList<StationSearchHit> SearchHits => _searchHits;
+
+    /// <summary>Идентификатор комнаты, назначенной целью навигации в 3D-хабе, или -1.</summary>
+    public int NavigationTargetRoomId => _navTargetRoomId;
+
+    /// <summary>Текущая строка статуса лифта (вызов/поездка) или пустая строка.</summary>
+    public string LiftStatus => _liftStatus;
+
+    /// <summary>Игрок запросил ведение к комнате мега-плана (карта закрывается, хаб ставит маркер).</summary>
+    public event Action<int, string>? NavigationTargetSelected;
+
+    /// <summary>Игрок запросил ведение к зоне реальной схемы хаба (подписи/маркер в 3D).</summary>
+    public event Action<string, string>? HubZoneNavigationSelected;
+
     /// <summary>Панель открыта (для интегратора: заблокировать ввод хаба и показать мышь).</summary>
     public event Action? Opened;
 
@@ -195,6 +243,11 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
         _plan = plan;
         _state = state ?? MegaStationState.Create(plan);
+        _navigator = StationNavigator.Create(plan, _state);
+        _liftDirector = StationLiftDirector.Create(_navigator.Lifts);
+        _activeLiftIndex = -1;
+        _liftAccumulatorMs = 0.0;
+        _liftStatus = string.Empty;
         _onClosed = onClosed;
         int entryRoomId = plan.EntryRoomId >= 0 && plan.EntryRoomId < plan.Rooms.Count ? plan.EntryRoomId : 0;
         _playerRoomId = playerRoomId >= 0 && playerRoomId < plan.Rooms.Count ? playerRoomId : entryRoomId;
@@ -214,6 +267,13 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             : PickDefaultRoomOnDeck(_selectedDeckIndex);
         _hoverRoomId = -1;
         _hoverDeckIndex = -1;
+        _searchActive = false;
+        _searchQuery = string.Empty;
+        _searchHits = Array.Empty<StationSearchHit>();
+        _searchSelected = 0;
+        _hoverSearchHit = -1;
+        _navTargetRoomId = -1;
+        _navTargetLabel = string.Empty;
         RefreshHubScheme();
         _openedFrame = Engine.GetProcessFrames();
         _rawKeyHandledFrame = false;
@@ -304,6 +364,10 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _statusLine = string.Empty;
         _showHubScheme = false;
         _hubHoverArea = -1;
+        _searchActive = false;
+        _searchHits = Array.Empty<StationSearchHit>();
+        _searchSelected = 0;
+        _hoverSearchHit = -1;
         _onClosed?.Invoke();
         Closed?.Invoke();
     }
@@ -323,6 +387,11 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _selectedRoomId = PickDefaultRoomOnDeck(deckIndex);
         _hoverRoomId = -1;
         _statusLine = string.Empty;
+        if (_searchActive)
+        {
+            EndSearch();
+        }
+
         RebuildRoute();
         QueueRedraw();
         return true;
@@ -378,6 +447,11 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _selectedDeckIndex = room.DeckIndex;
         _selectedRoomId = roomId;
         _statusLine = string.Empty;
+        if (_searchActive)
+        {
+            EndSearch();
+        }
+
         RebuildRoute();
         QueueRedraw();
         return true;
@@ -466,6 +540,280 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         }
 
         SelectRoom(_playerRoomId);
+    }
+
+    /// <summary>
+    /// Включает поиск по станции (служба/NPC/комната/лифт). Ввод строки идёт в <see cref="_Input"/>,
+    /// поэтому WASD/стрелки при активном поиске не двигают выбор карты.
+    /// </summary>
+    public void BeginSearch()
+    {
+        if (!_isOpen || _plan is null)
+        {
+            return;
+        }
+
+        _searchActive = true;
+        _searchSelected = 0;
+        _statusLine = "ПОИСК: введите службу, NPC, код комнаты или «лифт» · Enter — выбрать · Esc — отмена";
+        RefreshSearch();
+        QueueRedraw();
+    }
+
+    /// <summary>Выключает поиск и очищает результаты (строка запроса сохраняется для подсказки).</summary>
+    public void EndSearch()
+    {
+        if (!_searchActive)
+        {
+            return;
+        }
+
+        _searchActive = false;
+        _hoverSearchHit = -1;
+        _searchHits = Array.Empty<StationSearchHit>();
+        QueueRedraw();
+    }
+
+    /// <summary>Задаёт строку поиска программно (мышь/тест) и обновляет результаты.</summary>
+    /// <param name="query">Новая строка поиска.</param>
+    public void SetSearchQuery(string? query)
+    {
+        _searchQuery = query ?? string.Empty;
+        if (_searchQuery.Length > 24)
+        {
+            _searchQuery = _searchQuery.Substring(0, 24);
+        }
+
+        _searchSelected = 0;
+        if (_searchActive)
+        {
+            RefreshSearch();
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>Перемещает выбор в списке результатов поиска.</summary>
+    /// <param name="delta">+1 — вниз, -1 — вверх.</param>
+    public void MoveSearchSelection(int delta)
+    {
+        if (_searchHits.Count == 0)
+        {
+            return;
+        }
+
+        _searchSelected = ((_searchSelected + delta) % _searchHits.Count + _searchHits.Count) % _searchHits.Count;
+        QueueRedraw();
+    }
+
+    /// <summary>Выбирает текущий результат поиска и завершает поиск.</summary>
+    /// <returns><see langword="true"/>, если результат выбран.</returns>
+    public bool CommitSearchHit()
+    {
+        if (!_searchActive || _searchHits.Count == 0)
+        {
+            return false;
+        }
+
+        return SelectSearchHit(_searchSelected);
+    }
+
+    /// <summary>Выбирает результат поиска по индексу и завершает поиск.</summary>
+    /// <param name="index">Индекс в <see cref="SearchHits"/>.</param>
+    /// <returns><see langword="true"/>, если результат выбран.</returns>
+    public bool SelectSearchHit(int index)
+    {
+        if (index < 0 || index >= _searchHits.Count)
+        {
+            return false;
+        }
+
+        StationSearchHit hit = _searchHits[index];
+        if (hit.LiftIndex >= 0)
+        {
+            _activeLiftIndex = hit.LiftIndex;
+            RefreshLiftStatus();
+        }
+
+        EndSearch();
+        if (hit.RoomId >= 0 && SelectRoom(hit.RoomId))
+        {
+            _statusLine = $"НАЙДЕНО: {hit.Title} · {hit.Subtitle} · T — вести, L — лифт";
+            QueueRedraw();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Назначает выбранную комнату (или зону схемы хаба) целью навигации и закрывает карту:
+    /// хаб получает маркер/подсказки в 3D по реальной геометрии.
+    /// </summary>
+    /// <returns><see langword="true"/>, если цель назначена.</returns>
+    public bool RequestNavigation()
+    {
+        if (!_isOpen)
+        {
+            return false;
+        }
+
+        if (_showHubScheme && _hubScheme is not null)
+        {
+            if (_hubSelectedArea < 0 || _hubSelectedArea >= _hubScheme.Areas.Count)
+            {
+                return false;
+            }
+
+            HubAreaSpec area = _hubScheme.Areas[_hubSelectedArea];
+            if (area.MegaRoomId >= 0)
+            {
+                _navTargetRoomId = area.MegaRoomId;
+                _navTargetLabel = area.Title;
+                NavigationTargetSelected?.Invoke(area.MegaRoomId, area.Title);
+            }
+            else
+            {
+                HubZoneNavigationSelected?.Invoke(area.ZoneId, area.Title);
+            }
+
+            _statusLine = "ВЕДЕНИЕ: " + area.Title;
+            Close();
+            return true;
+        }
+
+        if (_plan is null || _selectedRoomId < 0 || _selectedRoomId >= _plan.Rooms.Count)
+        {
+            return false;
+        }
+
+        StationRoom room = _plan.Rooms[_selectedRoomId];
+        if (!IsRoomSelectable(room))
+        {
+            _statusLine = "ВЕДЕНИЕ: скрытая комната сначала должна быть найдена";
+            QueueRedraw();
+            return false;
+        }
+
+        _navTargetRoomId = room.Id;
+        _navTargetLabel = room.Name;
+        NavigationTargetSelected?.Invoke(room.Id, room.Name);
+        _statusLine = "ВЕДЕНИЕ: " + room.Name;
+        Close();
+        return true;
+    }
+
+    /// <summary>
+    /// Вызывает лифт для текущего маршрута (клавиша <c>L</c>): первый вертикальный переход
+    /// маршрута. Если двери уже открыты на палубе игрока — начинается поездка на палубу маршрута.
+    /// </summary>
+    /// <returns><see langword="true"/>, если вызов/посадка приняты.</returns>
+    public bool CallRouteLift()
+    {
+        if (!_isOpen || _plan is null || _navigator is null || _liftDirector is null)
+        {
+            return false;
+        }
+
+        if (_activeLiftIndex < 0 || _activeLiftIndex >= _navigator.Lifts.Count)
+        {
+            _statusLine = "ЛИФТ: выберите комнату на другой палубе — маршрут покажет лифт";
+            QueueRedraw();
+            return false;
+        }
+
+        StationLiftSpec lift = _navigator.Lifts[_activeLiftIndex];
+        int playerDeck = _plan.Rooms[_playerRoomId].DeckIndex;
+        StationLiftState state = _liftDirector.GetState(_activeLiftIndex);
+        if (state.CanBoard && state.CabinDeck == playerDeck && _routeLiftTargetDeck >= 0)
+        {
+            if (_liftDirector.Board(_activeLiftIndex, _routeLiftTargetDeck))
+            {
+                _statusLine = $"ЛИФТ {lift.Label}: поездка на палубу {_plan.Decks[_routeLiftTargetDeck].Code}";
+                RefreshLiftStatus();
+                QueueRedraw();
+                return true;
+            }
+        }
+
+        if (_liftDirector.Call(_activeLiftIndex, playerDeck))
+        {
+            _statusLine = $"ЛИФТ {lift.Label}: вызов на палубу {_plan.Decks[playerDeck].Code}";
+            RefreshLiftStatus();
+            QueueRedraw();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Обновляет результаты поиска по текущей строке (детерминированный порядок).</summary>
+    private void RefreshSearch()
+    {
+        if (_navigator is null || !_searchActive)
+        {
+            _searchHits = Array.Empty<StationSearchHit>();
+            return;
+        }
+
+        _searchHits = _navigator.Search(_searchQuery, 5);
+        if (_searchSelected >= _searchHits.Count)
+        {
+            _searchSelected = Math.Max(0, _searchHits.Count - 1);
+        }
+    }
+
+    /// <summary>Пересобирает строку статуса активного лифта (без обращения к времени/движку).</summary>
+    private void RefreshLiftStatus()
+    {
+        if (_liftDirector is null || _navigator is null || _activeLiftIndex < 0
+            || _activeLiftIndex >= _navigator.Lifts.Count)
+        {
+            _liftStatus = string.Empty;
+            return;
+        }
+
+        StationLiftSpec lift = _navigator.Lifts[_activeLiftIndex];
+        StationLiftState state = _liftDirector.GetState(_activeLiftIndex);
+        _liftStatus = $"ЛИФТ {lift.Label} · {state.StatusLine}";
+    }
+
+    /// <summary>
+    /// Продвигает детерминированный диспетчер лифтов на прошедшее время кадра. Время подаётся
+    /// целыми миллисекундами, поэтому состояние не зависит от частоты кадров и рантайма.
+    /// </summary>
+    /// <param name="delta">Секунды с прошлого кадра.</param>
+    private void AdvanceLifts(double delta)
+    {
+        if (_liftDirector is null || _activeLiftIndex < 0)
+        {
+            return;
+        }
+
+        _liftAccumulatorMs += delta * 1000.0;
+        int step = (int)_liftAccumulatorMs;
+        if (step <= 0)
+        {
+            return;
+        }
+
+        // Скачок кадра после паузы не должен «телепортировать» кабину: диспетчер тоже клампит шаг.
+        step = (int)Math.Min(step, StationLiftDirector.MaxAdvanceMilliseconds);
+        _liftAccumulatorMs -= step;
+        _liftDirector.Advance(step);
+        StationLiftState state = _liftDirector.GetState(_activeLiftIndex);
+        RefreshLiftStatus();
+        if (state.Phase != _lastLiftPhase || state.CabinDeck != _lastLiftDeck)
+        {
+            _lastLiftPhase = state.Phase;
+            _lastLiftDeck = state.CabinDeck;
+            if (state.Phase == StationLiftPhase.DoorsOpen && _plan is not null)
+            {
+                _statusLine = $"ЛИФТ: двери открыты · палуба {_plan.Decks[state.CabinDeck].Code}";
+            }
+
+            QueueRedraw();
+        }
     }
 
     /// <summary>Циклически переключает фильтр служб: все → службы станции по порядку → все.</summary>
@@ -565,6 +913,29 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             case Key.F:
                 CycleFilter();
                 return;
+            case Key.Slash:
+                BeginSearch();
+                return;
+            case Key.T:
+                RequestNavigation();
+                return;
+            case Key.L:
+                if (_showHubScheme)
+                {
+                    _statusLine = "ЛИФТ доступен на плане палуб [G]";
+                    QueueRedraw();
+                    return;
+                }
+
+                CallRouteLift();
+                return;
+            case Key.Backspace:
+                if (_searchActive)
+                {
+                    SetSearchQuery(_searchQuery.Length > 0 ? _searchQuery[..^1] : string.Empty);
+                }
+
+                return;
             case Key.G:
                 ToggleHubScheme();
                 return;
@@ -573,6 +944,48 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             case Key.Space:
                 SelectPlayerRoom();
                 return;
+        }
+    }
+
+    /// <summary>
+    /// Обрабатывает клавишу в режиме поиска: печатные символы идут в запрос, стрелки — выбор
+    /// результата, Enter — переход к комнате, Esc — отмена поиска (карта остаётся открытой).
+    /// </summary>
+    /// <param name="code">Код клавиши.</param>
+    /// <param name="unicode">Юникод-символ нажатия (учитывает раскладку).</param>
+    private void HandleSearchKey(Key code, long unicode)
+    {
+        switch (code)
+        {
+            case Key.Escape:
+                EndSearch();
+                _statusLine = string.Empty;
+                return;
+            case Key.Enter:
+            case Key.KpEnter:
+                CommitSearchHit();
+                return;
+            case Key.Backspace:
+                SetSearchQuery(_searchQuery.Length > 0 ? _searchQuery[..^1] : string.Empty);
+                return;
+            case Key.Up:
+                MoveSearchSelection(-1);
+                return;
+            case Key.Down:
+                MoveSearchSelection(1);
+                return;
+            case Key.Tab:
+                EndSearch();
+                return;
+        }
+
+        if (unicode >= 32L && unicode < 0x10000L)
+        {
+            char symbol = (char)unicode;
+            if (!char.IsControl(symbol))
+            {
+                SetSearchQuery(_searchQuery + symbol);
+            }
         }
     }
 
@@ -594,6 +1007,9 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return;
         }
 
+        // Лифт живёт по тем же часам, что и карта: целые миллисекунды, без DateTime/таймеров.
+        AdvanceLifts(delta);
+
         // Сырая клавиша уже обработана в _Input в этом кадре: не повторяем шаг через Controls.
         bool keyboardHandled = _rawKeyHandledFrame;
         _rawKeyHandledFrame = false;
@@ -605,12 +1021,25 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
                 return;
             }
 
-            // Геймпад в схеме хаба: MapToggle (D-pad вправо / Y) переключает «план ↔ схема».
+            // Геймпад в схеме хаба: MapToggle (D-pad вправо / Y) переключает «план ↔ схема»,
+            // а на плане палуб ведёт игрока к выбранной комнате (или сажает в вызванный лифт).
             if (Controls.LastDevice != InputDeviceKind.KeyboardMouse
                 && Controls.PressedOnce(InputAction.MapToggle))
             {
                 Controls.Consume(InputAction.MapToggle);
-                ToggleHubScheme();
+                if (_showHubScheme)
+                {
+                    ToggleHubScheme();
+                }
+                else if (_liftDirector is not null && _activeLiftIndex >= 0
+                    && _liftDirector.GetState(_activeLiftIndex).CanBoard)
+                {
+                    CallRouteLift();
+                }
+                else
+                {
+                    RequestNavigation();
+                }
             }
 
             if (Controls.PressedOnce(InputAction.UiTabNext) || Controls.RepeatPressed(InputAction.UiPageDown))
@@ -733,6 +1162,14 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         {
             Key code = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
             _rawKeyHandledFrame = true;
+            if (_searchActive)
+            {
+                // При активном поиске весь ввод уходит в строку: WASD — это буквы, а не выбор комнаты.
+                HandleSearchKey(code, key.Unicode);
+                ConsumeInput();
+                return;
+            }
+
             if (code == Key.M)
             {
                 // Повторное M закрывает карту (как и подсказка в шапке «M / Esc — закрыть»).
@@ -837,6 +1274,28 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             return;
         }
 
+        if (SearchButtonRect().HasPoint(local))
+        {
+            BeginSearch();
+            return;
+        }
+
+        if (LiftButtonRect().HasPoint(local))
+        {
+            CallRouteLift();
+            return;
+        }
+
+        if (_searchActive)
+        {
+            int hit = SearchHitAt(local);
+            if (hit >= 0)
+            {
+                SelectSearchHit(hit);
+                return;
+            }
+        }
+
         if (FilterButtonRect().HasPoint(local))
         {
             CycleFilter();
@@ -901,6 +1360,13 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         }
 
         List<(int DeckIndex, Rect2 Rect)> tabs = GetDeckTabRects();
+        int hoverHit = _searchActive ? SearchHitAt(local) : -1;
+        if (hoverHit != _hoverSearchHit)
+        {
+            _hoverSearchHit = hoverHit;
+            QueueRedraw();
+        }
+
         for (int i = 0; i < tabs.Count; i++)
         {
             if (tabs[i].Rect.HasPoint(local))
@@ -1157,6 +1623,10 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         _route.Clear();
         _routeRooms.Clear();
         _routeEdges.Clear();
+        _routeLiftIndexes.Clear();
+        _routeLiftTargetDeck = -1;
+        _activeLiftIndex = -1;
+        _liftStatus = string.Empty;
         if (_plan is null || _selectedRoomId < 0 || _selectedRoomId >= _plan.Rooms.Count)
         {
             return;
@@ -1184,6 +1654,66 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             {
                 _routeEdges.Add((route[i], route[i + 1]));
             }
+        }
+
+        CollectRouteLifts();
+    }
+
+    /// <summary>
+    /// Собирает лифты маршрута по реальным вертикальным связям: первый используется кнопкой вызова,
+    /// остальные подхватываются после поездки. Маршрут в пределах палубы лифтов не даёт.
+    /// </summary>
+    private void CollectRouteLifts()
+    {
+        if (_navigator is null || _route.Count < 2)
+        {
+            return;
+        }
+
+        for (int i = 1; i < _route.Count; i++)
+        {
+            StationRoom previous = _plan!.Rooms[_route[i - 1]];
+            StationRoom current = _plan.Rooms[_route[i]];
+            if (previous.DeckIndex == current.DeckIndex)
+            {
+                continue;
+            }
+
+            for (int l = 0; l < _navigator.Lifts.Count; l++)
+            {
+                StationLiftSpec lift = _navigator.Lifts[l];
+                bool pairs = (lift.RoomAId == previous.Id && lift.RoomBId == current.Id)
+                    || (lift.RoomAId == current.Id && lift.RoomBId == previous.Id);
+                if (!pairs)
+                {
+                    continue;
+                }
+
+                _routeLiftIndexes.Add(lift.Index);
+                if (_routeLiftTargetDeck < 0)
+                {
+                    _routeLiftTargetDeck = current.DeckIndex;
+                }
+
+                break;
+            }
+        }
+
+        if (_routeLiftIndexes.Count > 0)
+        {
+            _activeLiftIndex = _routeLiftIndexes[0];
+            // Выбор маршрута сам вызывает кабину (как кнопка у шахты): это подсказка на карте,
+            // игрок не телепортируется — поездка идёт по реальной вертикальной связи.
+            if (_liftDirector is not null && _plan is not null)
+            {
+                StationLiftState state = _liftDirector.GetState(_activeLiftIndex);
+                if (state.Phase == StationLiftPhase.Idle)
+                {
+                    _liftDirector.Call(_activeLiftIndex, _plan.Rooms[_playerRoomId].DeckIndex);
+                }
+            }
+
+            RefreshLiftStatus();
         }
     }
 
@@ -1228,6 +1758,37 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
     }
 
     private static Rect2 FilterButtonRect() => new(488f, LegendY - 1f, 140f, 20f);
+
+    /// <summary>Кнопка «ПОИСК» в нижней части информационной колонки.</summary>
+    private static Rect2 SearchButtonRect() => new(InfoX + 1f, InfoY + InfoH - 24f, 92f, 20f);
+
+    /// <summary>Кнопка «ЛИФТ» рядом с поиском (вызов/посадка по маршруту).</summary>
+    private static Rect2 LiftButtonRect() => new(InfoX + 97f, InfoY + InfoH - 24f, InfoW - 98f, 20f);
+
+    /// <summary>Прямоугольник строки результата поиска по индексу.</summary>
+    /// <param name="index">Индекс результата.</param>
+    private static Rect2 SearchHitRect(int index)
+        => new(InfoX + 4f, InfoY + 58f + (index * 34f), InfoW - 8f, 32f);
+
+    /// <summary>Индекс результата поиска под курсором или -1.</summary>
+    /// <param name="local">Локальная точка клика.</param>
+    private int SearchHitAt(Vector2 local)
+    {
+        if (!_searchActive)
+        {
+            return -1;
+        }
+
+        for (int i = 0; i < _searchHits.Count && i < 5; i++)
+        {
+            if (SearchHitRect(i).HasPoint(local))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     private List<(int DeckIndex, Rect2 Rect)> GetDeckTabRects()
     {
@@ -1530,20 +2091,29 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             }
 
             // Маркер лифта/вертикальной связи.
-            bool hasVertical = false;
-            for (int c = 0; c < _plan.Connections.Count; c++)
+            // Маркер лифта: реальная вертикальная связь плана и палуба кабины (детерминированный диспетчер).
+            string liftBadge = string.Empty;
+            Color liftBadgeColor = StationHubUiTheme.Cyan;
+            if (_navigator is not null)
             {
-                StationConnection conn = _plan.Connections[c];
-                if (!conn.IsSecret && conn.IsVertical && (conn.RoomAId == room.Id || conn.RoomBId == room.Id))
+                for (int l = 0; l < _navigator.Lifts.Count; l++)
                 {
-                    hasVertical = true;
+                    StationLiftSpec spec = _navigator.Lifts[l];
+                    if (spec.RoomAId != room.Id && spec.RoomBId != room.Id)
+                    {
+                        continue;
+                    }
+
+                    StationLiftState? liftState = _liftDirector?.GetState(spec.Index);
+                    liftBadge = liftState is null ? "ЛФ" : $"↕{liftState.CabinDeck + 1}";
+                    liftBadgeColor = _routeLiftIndexes.Contains(spec.Index) ? Orange : StationHubUiTheme.Cyan;
                     break;
                 }
             }
 
-            if (hasVertical && rect.Size.X >= 26f)
+            if (liftBadge.Length > 0 && rect.Size.X >= 26f)
             {
-                DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y - 2f), "ЛФ", HorizontalAlignment.Right, rect.Size.X - 2f, 7, StationHubUiTheme.Cyan);
+                DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y - 2f), liftBadge, HorizontalAlignment.Right, rect.Size.X - 2f, 7, liftBadgeColor);
             }
 
             // Маркер узла-якоря текущего 3D-хаба (комната, в которую ведёт зона хаба).
@@ -1561,6 +2131,13 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         DrawRect(infoRect, StationHubUiTheme.DimBorder, false, 1f);
         if (_plan is null || _state is null)
         {
+            return;
+        }
+
+        if (_searchActive)
+        {
+            DrawSearchPanel(font);
+            DrawNavButtons(font);
             return;
         }
 
@@ -1622,7 +2199,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         }
 
         y = DrawSecretsAndRumors(font, room, x, y, width);
-        y = Math.Min(y, InfoY + InfoH - 38f);
+        y = Math.Min(y, InfoY + InfoH - 56f);
 
         if (room.Id == _playerRoomId)
         {
@@ -1640,11 +2217,144 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
 
             string routeLine = $"МАРШРУТ: {transitions} переходов · палуб {decksOnRoute.Count}";
             DrawString(font, new Vector2(x, y), StationHubUiTheme.FitSingleLine(font, routeLine, width, InfoFont), HorizontalAlignment.Left, width, InfoFont, Orange);
+            y += 12f;
         }
         else
         {
             DrawString(font, new Vector2(x, y), "Маршрут не найден", HorizontalAlignment.Left, width, InfoFont, StationHubUiTheme.TextDim);
+            y += 12f;
         }
+
+        // Лифт маршрута: реальная вертикальная связь плана + детерминированный статус кабины.
+        if (_liftStatus.Length > 0 && y < InfoY + InfoH - 28f)
+        {
+            StationLiftState? liftState = _activeLiftIndex >= 0 ? _liftDirector?.GetState(_activeLiftIndex) : null;
+            Color liftColor = liftState is { CanBoard: true } ? StationHubUiTheme.Green : StationHubUiTheme.Cyan;
+            DrawString(
+                font,
+                new Vector2(x, y),
+                StationHubUiTheme.FitSingleLine(font, _liftStatus, width, SmallFont),
+                HorizontalAlignment.Left,
+                width,
+                SmallFont,
+                liftColor);
+            y += 11f;
+        }
+
+        if (_navTargetRoomId == room.Id && y < InfoY + InfoH - 26f)
+        {
+            DrawString(font, new Vector2(x, y), "ЦЕЛЬ ВЕДЕНИЯ В 3D · T", HorizontalAlignment.Left, width, SmallFont, StationHubUiTheme.Green);
+        }
+
+        DrawNavButtons(font);
+    }
+
+    /// <summary>
+    /// Рисует панель поиска: строка запроса, результаты (служба/NPC/комната/лифт) и подсказки.
+    /// Выбор и переход делает <see cref="SelectSearchHit"/>; панель ничего не меняет сама.
+    /// </summary>
+    private void DrawSearchPanel(Font font)
+    {
+        float x = InfoX + 8f;
+        float width = InfoW - 16f;
+        float y = InfoY + 14f;
+        DrawString(font, new Vector2(x, y), "ПОИСК ПО СТАНЦИИ", HorizontalAlignment.Left, width, InfoTitleFont, StationHubUiTheme.Green);
+        y += 18f;
+        string query = _searchQuery.Length == 0 ? ">" : "> " + _searchQuery + "_";
+        DrawString(
+            font,
+            new Vector2(x, y),
+            StationHubUiTheme.FitSingleLine(font, query, width, InfoFont),
+            HorizontalAlignment.Left,
+            width,
+            InfoFont,
+            StationHubUiTheme.Yellow);
+        y += 13f;
+        string hint = "служба · NPC · код · «лифт»";
+        DrawString(font, new Vector2(x, y), hint, HorizontalAlignment.Left, width, SmallFont, StationHubUiTheme.TextDim);
+
+        if (_searchHits.Count == 0)
+        {
+            DrawString(
+                font,
+                new Vector2(x, y + 26f),
+                _searchQuery.Length == 0 ? "Начните вводить запрос" : "Ничего не найдено",
+                HorizontalAlignment.Left,
+                width,
+                InfoFont,
+                StationHubUiTheme.TextDim);
+            return;
+        }
+
+        for (int i = 0; i < _searchHits.Count && i < 5; i++)
+        {
+            StationSearchHit hit = _searchHits[i];
+            Rect2 rect = SearchHitRect(i);
+            bool selected = i == _searchSelected;
+            bool hovered = i == _hoverSearchHit;
+            Color kindColor = hit.Kind switch
+            {
+                StationNavHitKind.Service => StationHubUiTheme.Cyan,
+                StationNavHitKind.Npc => StationHubUiTheme.Yellow,
+                StationNavHitKind.Lift => Violet,
+                _ => StationHubUiTheme.TextMain,
+            };
+            DrawRect(rect, StationHubUiTheme.CardBg);
+            DrawRect(
+                rect,
+                selected ? StationHubUiTheme.Green : hovered ? StationHubUiTheme.Cyan : StationHubUiTheme.DimBorder,
+                false,
+                selected ? 2f : 1f);
+            string title = StationHubUiTheme.FitSingleLine(font, $"{hit.Code} · {hit.Title}", rect.Size.X - 8f, InfoFont);
+            DrawString(font, rect.Position + new Vector2(4f, 12f), title, HorizontalAlignment.Left, rect.Size.X - 8f, InfoFont, kindColor);
+            string subtitle = StationHubUiTheme.FitSingleLine(font, hit.Subtitle, rect.Size.X - 8f, SmallFont);
+            DrawString(font, rect.Position + new Vector2(4f, 25f), subtitle, HorizontalAlignment.Left, rect.Size.X - 8f, SmallFont, StationHubUiTheme.TextDim);
+        }
+
+        string footer = "Enter — выбрать · T — вести · Esc — отмена";
+        DrawString(
+            font,
+            new Vector2(x, InfoY + InfoH - 34f),
+            StationHubUiTheme.FitSingleLine(font, footer, width, SmallFont),
+            HorizontalAlignment.Left,
+            width,
+            SmallFont,
+            StationHubUiTheme.TextDim);
+    }
+
+    /// <summary>Рисует кнопки «ПОИСК [/]» и «ЛИФТ [L]» в нижней части информационной колонки.</summary>
+    private void DrawNavButtons(Font font)
+    {
+        Rect2 search = SearchButtonRect();
+        DrawRect(search, StationHubUiTheme.CardBg);
+        DrawRect(search, _searchActive ? StationHubUiTheme.Green : StationHubUiTheme.DimBorder, false, 1f);
+        DrawString(
+            font,
+            search.Position + new Vector2(5f, 13f),
+            "ПОИСК [/]",
+            HorizontalAlignment.Left,
+            search.Size.X - 8f,
+            SmallFont,
+            _searchActive ? StationHubUiTheme.Green : StationHubUiTheme.TextMain);
+
+        Rect2 liftRect = LiftButtonRect();
+        bool hasLift = _activeLiftIndex >= 0;
+        StationLiftState? liftState = hasLift ? _liftDirector?.GetState(_activeLiftIndex) : null;
+        DrawRect(liftRect, StationHubUiTheme.CardBg);
+        DrawRect(
+            liftRect,
+            liftState is { CanBoard: true } ? StationHubUiTheme.Green : hasLift ? StationHubUiTheme.Cyan : StationHubUiTheme.DimBorder,
+            false,
+            1f);
+        string liftLabel = hasLift ? "ЛИФТ [L]" : "ЛИФТ ·";
+        DrawString(
+            font,
+            liftRect.Position + new Vector2(5f, 13f),
+            StationHubUiTheme.FitSingleLine(font, liftLabel, liftRect.Size.X - 8f, SmallFont),
+            HorizontalAlignment.Left,
+            liftRect.Size.X - 8f,
+            SmallFont,
+            hasLift ? StationHubUiTheme.TextMain : StationHubUiTheme.WithAlpha(StationHubUiTheme.TextDim, 0.7f));
     }
 
     private string BuildSlotsLine(StationRoom room)
@@ -1747,6 +2457,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         DrawLegendItem(font, ref x, y, "ВЫ", StationHubUiTheme.Yellow);
         DrawLegendItem(font, ref x, y, "маршрут", Orange);
         DrawLegendItem(font, ref x, y, "служба", StationHubUiTheme.Cyan);
+        DrawLegendItem(font, ref x, y, "лифт", new Color(0.55f, 0.9f, 1.0f));
         DrawLegendItem(font, ref x, y, "???", StationHubUiTheme.TextDim);
         DrawLegendItem(font, ref x, y, "тайна", Violet);
         DrawLegendItem(font, ref x, y, "узел хаба", StationHubUiTheme.Cyan);
@@ -1774,7 +2485,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         {
             firstLine = _statusLine.Length > 0
                 ? _statusLine
-                : "СХЕМА ХАБА · ЛКМ/тап — зона · WASD/стрелки — выбор · Q/E, Tab — зона · G — план станций";
+                : "СХЕМА ХАБА · ЛКМ/тап — зона · WASD/стрелки — выбор · Q/E, Tab — зона · T — вести · G — план станций";
             second = "Маршрут строится по реальным проёмам сцены: зал ↔ коридоры ↔ комнаты ↔ район ↔ галерея";
             if (_hubScheme is not null)
             {
@@ -1785,8 +2496,8 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         {
             firstLine = _statusLine.Length > 0
                 ? _statusLine
-                : "WASD/стрелки — выбор · Q/E, Tab, LB/RB, колесо — палуба · F — фильтр · G — схема хаба · ЛКМ/тап — выбрать · Esc/B — закрыть";
-            second = "Enter/A — к комнате игрока · ПКМ/долгий тап — закрыть · маршрут строится по графу коридоров и лифтов";
+                : "WASD — выбор · Q/E — палуба · F — фильтр · / — поиск · L — лифт · T — вести · G — схема хаба · Esc — закрыть";
+            second = "Enter/A — к комнате игрока · лифты — реальные вертикальные связи плана · ПКМ — закрыть";
             if (_plan is not null)
             {
                 second += $" · сид 0x{_plan.StationSeed:X16}";
