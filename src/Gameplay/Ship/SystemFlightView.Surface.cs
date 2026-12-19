@@ -155,11 +155,20 @@ public partial class SystemFlightView
             _visibleCollectedMask = 0;
             _surfacePresence.ResetExploration();
             _surfaceFeatures.Reset();
-            _surfaceWorld.Build(_surfaceLayout, planet, PlatformProfile.LowSpec, _surfaceAnchor, _surfaceVisual);
+            SurfaceQualityPlan surfaceQuality = SurfaceQualityPlan.From(SeamlessQuality);
+            _surfaceWorld.Build(
+                _surfaceLayout,
+                planet,
+                PlatformProfile.LowSpec,
+                _surfaceAnchor,
+                _surfaceVisual,
+                surfaceQuality);
+            _surfaceQuality = surfaceQuality;
             LandingAtmosphereLook atmosphere = _surfaceVisual.Atmosphere;
             Log.Info(
                 "SystemFlightView",
                 $"Поверхность построена: тело {landing.BodyIndex}, тип {planet.Type}, площадка {landing.SiteSeed}, визуальный сид {_surfaceVisual.VisualSeed}, день {_surfaceVisual.Sun.Daylight01:0.00}, мировые координаты корабля {_surfaceAnchor.ShipWorldPositionAu} а.е.; "
+                + $"качество поверхности {surfaceQuality.Describe()}; "
                 + $"атмосфера {atmosphere.Preset}: {atmosphere.CompositionCode} · {atmosphere.SurfacePressureKPa:0.##} кПа · {atmosphere.SurfaceTemperatureC:0.#} °C · облака {atmosphere.CloudKind} (покрытие {atmosphere.CloudCoverage01:0.00}), видимость {atmosphere.VisibilityKm:0.0} км, осадки {atmosphere.Precipitation}.");
         }
 

@@ -198,3 +198,23 @@ SeamlessRenderSettings plan = QualityRenderPlan.From(stored, PlatformProfile.Low
 | Не подключено в полёте | `MaxActiveObjects`, `LandLod`/`TerrainDetail` (посадка/surface не менялись), `AtmosphereSteps` (шейдер аналитический), `OrbitSamples` (орбит-линий в полёте нет), `TextureDetail` для газовых гигантов/льда/базового `planet_surface` (нет юниформ), генерационные бюджеты — только через `SeamlessFlightRig`. |
 | Тесты | `tests/UnitTests/FlightRenderQualityPlanTests.cs` — 77 кейсов: пресеты → числа, High School = прежний вид, Potato/Quantum, монотонность, `null`/ошибка → `Legacy`, LowSpec-минимумы, `Auto`, `PowerSaving`, клампы, разбор `--preset`, `Describe`, ручные ползунки, детерминизм. |
 | Проверка | `dotnet build` 0/0; unit 3120, integration 42 зелёные; headless smoke полёта (обычный / `DARKSPACE_LOW_SPEC=1` / `-- --preset=potato`) exit 0; стенд gl_compatibility/ANGLE 640×480: кадры Potato/Гадалка/High/DPT/LowSpec в O- и P-полосах, замеры draw calls/primitives/process_ms и звёзд; горячее переключение; временные `zz_*` удалены, `.local/qa` не тронут. |
+
+---
+
+## 8. Поверхность планеты (`SurfaceWorldView`) — world-quality, 2026-12-19
+
+Раньше поверхность не читала настройки: участок всегда строился с 60/34 сегментами рельефа,
+26/11 облаками, 96/30 частицами осадков и включёнными тенями 140 м. Теперь при сборке участка
+`SystemFlightView.Surface.cs` передаёт `SurfaceQualityPlan.From(SeamlessQuality)`:
+
+| Настройка | Что меняет на поверхности |
+|---|---|
+| `LandLod` + `TerrainDetail` | Число сегментов сетки рельефа (High School 60, Potato 32, Quantum 71; LowSpec-пол 34). |
+| `Particles` + `AtmosphereQuality` | Целевое число облачных блобов (26 / 12 / 32; LowSpec-пол 11) и базовое число частиц осадков (96 / 64 / 96; LowSpec-пол 30). Погода по-прежнему уменьшает их по покрытию/интенсивности. |
+| `Shadows` | Включение карты теней и дальность (0 / 70 / 140 / 210 м) для ортогонального каскада солнца поверхности. |
+| `PowerSaving` | Облака и осадки обновляются через кадр (чистая визуальная анимация, симуляция не затрагивается). |
+
+Горячая смена пресета в паузе обновляет тени/`low_spec`/троттлинг сразу (`ApplyQuality`), а сетка
+рельефа и число облаков — при следующей посадке/пересборке площадки (иначе пришлось бы ломать
+прогулку игрока). High School = прежние константы, golden-снимок симуляции не меняется. Подробности
+и формулы — `docs/surface-world-quality.md`, тесты — `tests/UnitTests/SurfaceQualityPlanTests.cs`.

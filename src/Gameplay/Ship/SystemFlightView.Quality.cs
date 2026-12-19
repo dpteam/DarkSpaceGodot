@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Landing;
 using DarkSpace.Core.Seamless;
 using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils.Logging;
@@ -36,6 +37,7 @@ public partial class SystemFlightView
     private const int ThemedMeshPruneThreshold = 64;
 
     private FlightQualitySettings _flightQuality = FlightRenderQualityPlan.Legacy(PlatformProfile.LowSpec);
+    private SurfaceQualityPlan _surfaceQuality = SurfaceQualityPlan.Default;
     private readonly List<MeshInstance3D> _stationBeacons = new();
     private readonly List<PlanetType> _planetTypes = new();
     // Меши, которым пресеты материалов назначены явно (корпус/панели/кольцо станции, небесные
@@ -154,9 +156,12 @@ public partial class SystemFlightView
 
         _qualityPollTimer = 0.0;
         FlightQualitySettings plan;
+        SeamlessQualityBinding binding;
         try
         {
-            plan = FlightRenderQualityPlan.From(SettingsStore.Current.WorldQuality, PlatformProfile.LowSpec);
+            WorldQualitySettings settings = SettingsStore.Current.WorldQuality;
+            binding = SeamlessQualityBinding.Get(settings, PlatformProfile.LowSpec);
+            plan = FlightRenderQualityPlan.From(binding);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -172,7 +177,26 @@ public partial class SystemFlightView
         }
 
         _qualityReadFailed = false;
-        if (!plan.SettingsAvailable || plan == _flightQuality)
+        if (!plan.SettingsAvailable)
+        {
+            return;
+        }
+
+        // Поверхность читает свой план из того же снимка настроек: Land LOD/террейн/облака/тени
+        // меняются в паузе, даже если план полёта по значению не изменился.
+        _seamlessQuality = binding;
+        SurfaceQualityPlan surfacePlan = SurfaceQualityPlan.From(binding);
+        if (surfacePlan != _surfaceQuality && _surfaceWorld is not null && IsInstanceValid(_surfaceWorld))
+        {
+            _surfaceWorld.ApplyQuality(surfacePlan);
+            _surfaceQuality = surfacePlan;
+            if (_surfaceLayout is not null)
+            {
+                Log.Info(FlightQualityLogCategory, $"Применён план качества поверхности: {surfacePlan.Describe()}");
+            }
+        }
+
+        if (plan == _flightQuality)
         {
             return;
         }
