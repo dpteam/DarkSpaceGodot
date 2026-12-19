@@ -19,11 +19,17 @@ namespace DarkSpace.Core.Population;
 /// </remarks>
 public static class PopulationMemberGenerator
 {
-    private const int MaxSlot = 4095;
+    private const int MaxSlot = PopulationSlotLimits.MaxSlot;
     private const int NotableInterval = 13;
     private const int NotableOffset = 7;
     private const int RareInterval = 29;
     private const int RareOffset = 11;
+
+    /// <summary>Сколько особых ролей максимум на место (плотность не должна плодить послов).</summary>
+    private const int MaxNotableSlots = 12;
+
+    /// <summary>Сколько редких визитёров максимум на место.</summary>
+    private const int MaxRareSlots = 6;
 
     private static readonly PopulationOutfitKind[] FallbackOutfits =
     {
@@ -269,6 +275,22 @@ public static class PopulationMemberGenerator
         ulong seed,
         int slot)
     {
+        int[] weights = RaceWeights(plan, district);
+        ulong hash = PopulationSeeds.For(root, PopulationSeedPurpose.MemberRace, seed, slot, 0);
+        int pick = PopulationRules.PickWeighted(weights, hash);
+        return plan.Races[Math.Clamp(pick, 0, plan.Races.Count - 1)];
+    }
+
+    /// <summary>
+    /// Веса рас для квартала: доля расы в месте, усиление доминирующей расы квартала и
+    /// «квартала предпочтения» (те же правила, что при генерации участника).
+    /// </summary>
+    /// <param name="plan">План места.</param>
+    /// <param name="district">Квартал.</param>
+    public static int[] RaceWeights(PopulationPlan plan, PopulationDistrict district)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(district);
         var weights = new int[plan.Races.Count];
         for (int i = 0; i < plan.Races.Count; i++)
         {
@@ -287,14 +309,13 @@ public static class PopulationMemberGenerator
             weights[i] = weight;
         }
 
-        ulong hash = PopulationSeeds.For(root, PopulationSeedPurpose.MemberRace, seed, slot, 0);
-        int pick = PopulationRules.PickWeighted(weights, hash);
-        return plan.Races[Math.Clamp(pick, 0, plan.Races.Count - 1)];
+        return weights;
     }
 
     private static PopulationNotableKind ResolveNotable(PopulationPlan plan, int slot, ulong root, ulong seed)
     {
-        if (slot > 0 && slot % NotableInterval == NotableOffset && plan.NotableKinds.Count > 0)
+        int notableInterval = Math.Max(NotableInterval, plan.ResidentCount / Math.Max(1, MaxNotableSlots));
+        if (slot > 0 && slot % notableInterval == NotableOffset && plan.NotableKinds.Count > 0)
         {
             int index = PopulationSeeds.Range(
                 PopulationSeeds.For(root, PopulationSeedPurpose.MemberNotable, seed, slot, 0),
@@ -313,7 +334,8 @@ public static class PopulationMemberGenerator
             }
         }
 
-        if (hasRare && slot > 0 && slot % RareInterval == RareOffset)
+        int rareInterval = Math.Max(RareInterval, plan.ResidentCount / Math.Max(1, MaxRareSlots));
+        if (hasRare && slot > 0 && slot % rareInterval == RareOffset)
         {
             return PopulationNotableKind.RareVisitor;
         }
@@ -361,11 +383,24 @@ public static class PopulationMemberGenerator
             return (slot % 3) == 0 ? NpcArchetype.Priest : NpcArchetype.Pilgrim;
         }
 
-        int[] weights = BuildArchetypeWeights(plan, district);
+        int[] weights = ArchetypeWeights(plan, district);
         int pick = PopulationRules.PickWeighted(
             weights,
             PopulationSeeds.For(root, PopulationSeedPurpose.MemberArchetype, seed, slot, 0));
         return (NpcArchetype)Math.Clamp(pick, 0, weights.Length - 1);
+    }
+
+    /// <summary>
+    /// Веса архетипов (ролей) для квартала — те же правила, что при генерации участника:
+    /// тип места, квартал, фракция, специализация станции. Используются и LOD-агрегатами.
+    /// </summary>
+    /// <param name="plan">План места.</param>
+    /// <param name="district">Квартал.</param>
+    public static int[] ArchetypeWeights(PopulationPlan plan, PopulationDistrict district)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(district);
+        return BuildArchetypeWeights(plan, district);
     }
 
     private static int[] BuildArchetypeWeights(PopulationPlan plan, PopulationDistrict district)
@@ -1049,6 +1084,14 @@ public static class PopulationMemberGenerator
             return PopulationShift.Rest;
         }
 
+        return ShiftForRole(role);
+    }
+
+    /// <summary>Смена по роли (без учёта отдыха): по часу начала смены профессии.</summary>
+    /// <param name="role">Профиль роли.</param>
+    public static PopulationShift ShiftForRole(PopulationRoleProfile role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
         int start = role.ShiftStartHour;
         return start switch
         {
@@ -1058,6 +1101,22 @@ public static class PopulationMemberGenerator
             < 23 => PopulationShift.Evening,
             _ => PopulationShift.Night,
         };
+    }
+
+    /// <summary>
+    /// Доля отдыхающих в квартале по правилу генератора: каждый 11-й слот с номером 9,
+    /// кроме охраны, наёмников и жрецов.
+    /// </summary>
+    /// <param name="archetype">Архетип NPC.</param>
+    /// <param name="count">Число жителей этого архетипа.</param>
+    public static int RestShare(NpcArchetype archetype, int count)
+    {
+        if (count <= 0 || archetype is NpcArchetype.Guard or NpcArchetype.Mercenary or NpcArchetype.Priest)
+        {
+            return 0;
+        }
+
+        return count / 11;
     }
 
     private static IReadOnlyList<PopulationScheduleEntry> BuildSchedule(

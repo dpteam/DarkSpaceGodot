@@ -87,8 +87,8 @@ public sealed class HubPopulationAdapter
     /// <summary>Начало диапазона синтетических id NPC в <see cref="HubPresenceRoster"/>.</summary>
     public const int NpcIdBase = 1_000_000;
 
-    /// <summary>Максимальный id NPC адаптера.</summary>
-    public const int MaxNpcSlots = 4096;
+    /// <summary>Максимальный id NPC адаптера (по числу адресуемых слотов населения).</summary>
+    public const int MaxNpcSlots = PopulationSlotLimits.MaxSlots;
 
     private readonly HashSet<int> _managedIds = new();
 

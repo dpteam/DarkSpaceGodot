@@ -33,10 +33,19 @@ public sealed class PopulationLodPolicy
     /// <summary>Максимум резидентных NPC в кэше.</summary>
     public int MaxCached { get; init; } = 96;
 
+    /// <summary>
+    /// Максимум слотов-кандидатов на ячейку за кадр: плотные кварталы (тысячи жителей)
+    /// просматриваются с детерминированным шагом, а не целиком.
+    /// </summary>
+    public int MaxCandidatesPerCell { get; init; } = 96;
+
+    /// <summary>Бюджет генераций (материализаций NPC) за кадр: ограничение по тикам/памяти.</summary>
+    public int MaxGeneratedPerFrame { get; init; } = 128;
+
     /// <summary>Политика по умолчанию.</summary>
     public static PopulationLodPolicy Default { get; } = new();
 
-    /// <summary>Пресет слабых устройств/LowSpec: меньше радиусы, лимиты и кэш.</summary>
+    /// <summary>Пресет слабых устройств/LowSpec: меньше радиусы, лимиты, кэш и бюджеты кадра.</summary>
     public static PopulationLodPolicy LowSpec { get; } = new()
     {
         ActiveDistance = 5f,
@@ -47,11 +56,14 @@ public sealed class PopulationLodPolicy
         MaxVisible = 10,
         MaxBackground = 18,
         MaxCached = 48,
+        MaxCandidatesPerCell = 28,
+        MaxGeneratedPerFrame = 40,
     };
 
     /// <summary>Возвращает True, если политика задаёт положительные бюджеты.</summary>
     public bool IsValid => MaxActive > 0 && MaxVisible > 0 && MaxBackground >= 0
-        && MaxCached > 0 && ActiveDistance >= 0f && VisibleDistance >= ActiveDistance
+        && MaxCached > 0 && MaxCandidatesPerCell > 0 && MaxGeneratedPerFrame > 0
+        && ActiveDistance >= 0f && VisibleDistance >= ActiveDistance
         && BackgroundDistance >= VisibleDistance && CullDistance >= BackgroundDistance;
 }
 
@@ -84,6 +96,12 @@ public sealed class PopulationViewRequest
 
     /// <summary>Использовать ли бюджет LowSpec.</summary>
     public bool LowSpec { get; init; }
+
+    /// <summary>
+    /// Стриминг по комнате: ключ ячейки (<see cref="PopulationCell.Key"/>). Пусто — весь
+    /// квартал/этаж по LOD; иначе материализуются только жители этой комнаты.
+    /// </summary>
+    public string? OnlyCellKey { get; init; }
 }
 
 /// <summary>Ячейка населения: квартал/этаж с центром, радиусом и якорями.</summary>
@@ -243,20 +261,27 @@ public sealed class PopulationFrame
         IReadOnlyList<PopulationPlacedMember> active,
         IReadOnlyList<PopulationPlacedMember> visible,
         IReadOnlyList<PopulationPlacedMember> background,
+        IReadOnlyList<PopulationCellAggregate> aggregates,
         int culledSlots,
+        int sampledSlots,
+        int skippedByBudget,
         int generatedCount,
         int cacheHits,
         int cacheMisses,
         int evictedCount,
         int cachedCount,
         int totalSlots,
-        bool lowSpec)
+        bool lowSpec,
+        string? onlyCellKey)
     {
         FrameIndex = frameIndex;
         Active = active;
         Visible = visible;
         Background = background;
+        Aggregates = aggregates;
         CulledSlots = culledSlots;
+        SampledSlots = sampledSlots;
+        SkippedByBudget = skippedByBudget;
         GeneratedCount = generatedCount;
         CacheHits = cacheHits;
         CacheMisses = cacheMisses;
@@ -264,6 +289,7 @@ public sealed class PopulationFrame
         CachedCount = cachedCount;
         TotalSlots = totalSlots;
         LowSpec = lowSpec;
+        OnlyCellKey = onlyCellKey;
     }
 
     /// <summary>Номер кадра планировщика (с 1).</summary>
@@ -278,8 +304,20 @@ public sealed class PopulationFrame
     /// <summary>Фоновые NPC (краткая массовка, не кэшируются).</summary>
     public IReadOnlyList<PopulationPlacedMember> Background { get; }
 
+    /// <summary>
+    /// LOD-агрегаты всех ячеек (кварталов/этажей): тысячи жителей без объектов NPC.
+    /// Сумма <see cref="PopulationCellAggregate.ResidentCount"/> равна <see cref="TotalSlots"/>.
+    /// </summary>
+    public IReadOnlyList<PopulationCellAggregate> Aggregates { get; }
+
     /// <summary>Число отсечённых (нерезидентных) слотов.</summary>
     public int CulledSlots { get; }
+
+    /// <summary>Сколько слотов просмотрено как кандидаты (с учётом шага по плотным ячейкам).</summary>
+    public int SampledSlots { get; }
+
+    /// <summary>Сколько слот-кандидатов отложено из-за бюджета генерации за кадр.</summary>
+    public int SkippedByBudget { get; }
 
     /// <summary>Сколько участников сгенерировано в этом кадре.</summary>
     public int GeneratedCount { get; }
@@ -302,8 +340,20 @@ public sealed class PopulationFrame
     /// <summary>Применён ли LowSpec-бюджет.</summary>
     public bool LowSpec { get; }
 
+    /// <summary>Ключ комнаты при стриминге по комнате (<see langword="null"/> — весь квартал/этаж).</summary>
+    public string? OnlyCellKey { get; }
+
     /// <summary>Суммарное число резидентных NPC в кадре.</summary>
     public int ResidentCount => Active.Count + Visible.Count + Background.Count;
+
+    /// <summary>Приблизительный объём кэша NPC в байтах (оценка по <see cref="PopulationPlanner.NpcCacheBytes"/>).</summary>
+    public int EstimatedCacheBytes => CachedCount * PopulationPlanner.NpcCacheBytes;
+
+    /// <summary>
+    /// Сколько жителей всего в месте: резидентные NPC + отсечённые + отложенные бюджетом.
+    /// Остаток (прореженные шагом слоты плотных ячеек) остаётся в LOD-агрегатах.
+    /// </summary>
+    public int AccountedResidents => ResidentCount + CulledSlots + SkippedByBudget;
 }
 
 /// <summary>
@@ -322,11 +372,22 @@ public sealed class PopulationFrame
 /// фоновые генерируются на кадр без сохранения. Один и тот же запрос на новом планировщике даёт
 /// идентичный кадр; счётчики кэша зависят от последовательности вызовов.
 /// </para>
+/// <para>
+/// Плотность: в месте могут быть тысячи жителей (<see cref="PopulationPlan.ResidentCount"/>).
+/// Кадр не перебирает их всех: отсечённые ячейки считаются арифметически, плотные ячейки
+/// просматриваются с детерминированным шагом (<see cref="PopulationLodPolicy.MaxCandidatesPerCell"/>),
+/// а число материализаций ограничено <see cref="PopulationLodPolicy.MaxGeneratedPerFrame"/>.
+/// Дальний состав доступен как <see cref="PopulationCellAggregate"/> без объектов NPC.
+/// </para>
 /// </remarks>
 public sealed class PopulationPlanner
 {
+    /// <summary>Оценка памяти одного закэшированного NPC (байты) — грубый бюджет памяти.</summary>
+    public const int NpcCacheBytes = 2048;
+
     private readonly Dictionary<int, NpcPopulationMember> _cache = new();
     private readonly List<int> _cacheOrder = new();
+    private readonly IReadOnlyList<PopulationCellAggregate> _aggregates;
     private int _frameIndex;
     private int _lastEvicted;
 
@@ -340,6 +401,7 @@ public sealed class PopulationPlanner
         Plan = plan;
         Policy = policy ?? PopulationLodPolicy.Default;
         Cells = BuildCells(plan);
+        _aggregates = BuildAggregatesFor(plan, Cells);
     }
 
     /// <summary>План населения.</summary>
@@ -351,8 +413,14 @@ public sealed class PopulationPlanner
     /// <summary>Ячейки (кварталы/этажи) места.</summary>
     public IReadOnlyList<PopulationCell> Cells { get; }
 
+    /// <summary>LOD-агрегаты всех ячеек (считаются один раз на план, без объектов NPC).</summary>
+    public IReadOnlyList<PopulationCellAggregate> Aggregates => _aggregates;
+
     /// <summary>Текущее число участников в кэше.</summary>
     public int CachedCount => _cache.Count;
+
+    /// <summary>Оценка памяти кэша NPC в байтах.</summary>
+    public int EstimatedCacheBytes => _cache.Count * NpcCacheBytes;
 
     /// <summary>Сколько участников вытеснено из кэша за последний кадр.</summary>
     public int LastEvictedCount => _lastEvicted;
@@ -395,9 +463,34 @@ public sealed class PopulationPlanner
         return null;
     }
 
+    /// <summary>Строит LOD-агрегат ячейки по ключу комнаты (без материализации NPC).</summary>
+    /// <param name="cellKey">Ключ ячейки/комнаты (см. <see cref="PopulationCell.Key"/>).</param>
+    /// <returns>Агрегат или <see langword="null"/>, если ключ неизвестен.</returns>
+    public PopulationCellAggregate? BuildAggregate(string? cellKey)
+    {
+        PopulationCell? cell = FindCell(cellKey);
+        return cell is null ? null : PopulationAggregateCalculator.Build(Plan, cell);
+    }
+
+    /// <summary>Строит LOD-агрегаты всех ячеек места (готовый список плана).</summary>
+    public IReadOnlyList<PopulationCellAggregate> BuildAggregates() => _aggregates;
+
+    private static IReadOnlyList<PopulationCellAggregate> BuildAggregatesFor(
+        PopulationPlan plan,
+        IReadOnlyList<PopulationCell> cells)
+    {
+        var result = new List<PopulationCellAggregate>(cells.Count);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            result.Add(PopulationAggregateCalculator.Build(plan, cells[i]));
+        }
+
+        return result.AsReadOnly();
+    }
+
     /// <summary>Строит кадр стриминга населения для камеры/игрока.</summary>
-    /// <param name="request">Параметры камеры, зоны, этажа и бюджета.</param>
-    /// <returns>Кадр с активными, видимыми и фоновыми NPC и статистикой кэша.</returns>
+    /// <param name="request">Параметры камеры, зоны, этажа, комнаты и бюджета.</param>
+    /// <returns>Кадр с активными, видимыми и фоновыми NPC, LOD-агрегатами и статистикой кэша.</returns>
     /// <exception cref="ArgumentNullException">Если <paramref name="request"/> равен <see langword="null"/>.</exception>
     public PopulationFrame EvaluateFrame(PopulationViewRequest request)
     {
@@ -406,13 +499,19 @@ public sealed class PopulationPlanner
         PopulationLodPolicy effective = EffectivePolicy(Policy, request.LowSpec);
         var candidates = new List<Candidate>();
         int culledSlots = 0;
+        int sampledSlots = 0;
+        int skippedByBudget = 0;
         float fovRadians = Math.Clamp(request.FieldOfViewDegrees, 20f, 160f) * (MathF.PI / 180f);
         float halfFovCos = MathF.Cos(fovRadians * 0.5f);
         float yaw = request.CameraYawRadians;
+        string? onlyCellKey = string.IsNullOrWhiteSpace(request.OnlyCellKey) ? null : request.OnlyCellKey;
+        int perCellBudget = Math.Max(1, effective.MaxCandidatesPerCell);
 
         for (int c = 0; c < Cells.Count; c++)
         {
             PopulationCell cell = Cells[c];
+            bool roomMatch = onlyCellKey is null
+                || string.Equals(cell.Key, onlyCellKey, StringComparison.Ordinal);
             float dx = cell.CenterX - request.CameraX;
             float dy = cell.CenterY - request.CameraY;
             float dz = cell.CenterZ - request.CameraZ;
@@ -424,7 +523,12 @@ public sealed class PopulationPlanner
                 && (request.CurrentFloor < 0 || request.CurrentFloor == cell.Floor);
 
             PopulationLod cellLod;
-            if (current)
+            if (!roomMatch)
+            {
+                // Стриминг по комнате: чужие комнаты не материализуются, их состав — в агрегатах.
+                cellLod = PopulationLod.Culled;
+            }
+            else if (current)
             {
                 cellLod = PopulationLod.Active;
             }
@@ -445,17 +549,36 @@ public sealed class PopulationPlanner
                 cellLod = PopulationLod.Culled;
             }
 
-            for (int i = 0; i < cell.SlotCount; i++)
+            if (cellLod == PopulationLod.Culled)
+            {
+                // Отсечённые слоты считаются арифметически: без обхода тысяч жителей.
+                culledSlots += Math.Max(0, cell.SlotCount);
+                continue;
+            }
+
+            // Плотная ячейка просматривается с детерминированным шагом и смещением от сида,
+            // иначе кадр стоил бы O(жителей). Бюджет кандидатов ограничен политикой.
+            int stride = cell.SlotCount <= perCellBudget
+                ? 1
+                : (cell.SlotCount + perCellBudget - 1) / perCellBudget;
+            int offset = 0;
+            if (stride > 1)
+            {
+                ulong strideHash = PopulationSeeds.For(
+                    Plan.RootSeed,
+                    PopulationSeedPurpose.LodPick,
+                    Plan.Seed,
+                    cell.Index,
+                    cell.DistrictId + 1);
+                offset = (int)(strideHash % (ulong)stride);
+            }
+
+            int sampled = 0;
+            for (int i = offset; i < cell.SlotCount && sampled < perCellBudget; i += stride)
             {
                 int slot = cell.SlotStart + i;
                 if (slot < 0 || slot >= Plan.SlotCount)
                 {
-                    continue;
-                }
-
-                if (cellLod == PopulationLod.Culled)
-                {
-                    culledSlots++;
                     continue;
                 }
 
@@ -468,6 +591,8 @@ public sealed class PopulationPlanner
                 PopulationLod desired = slotActive ? PopulationLod.Active : cellLod;
                 double score = LodScore(desired, distance, inView, current, slot);
                 candidates.Add(new Candidate(slot, cell, desired, distance, inView, score));
+                sampled++;
+                sampledSlots++;
             }
         }
 
@@ -476,6 +601,7 @@ public sealed class PopulationPlanner
         int visibleLimit = Math.Max(0, effective.MaxVisible);
         int backgroundLimit = Math.Max(0, effective.MaxBackground);
         int cachedLimit = Math.Max(1, effective.MaxCached);
+        int generationBudget = Math.Max(1, effective.MaxGeneratedPerFrame);
 
         var active = new List<PopulationPlacedMember>();
         var visible = new List<PopulationPlacedMember>();
@@ -505,7 +631,7 @@ public sealed class PopulationPlanner
         for (int i = 0; i < activeCandidates.Count; i++)
         {
             Candidate candidate = activeCandidates[i];
-            if (active.Count < activeLimit)
+            if (active.Count < activeLimit && _lastGenerated < generationBudget)
             {
                 NpcPopulationMember member = ResolveMember(candidate.Slot, cache: true, residentCacheSlots, cachedLimit, out bool hit);
                 active.Add(Place(member, candidate, PopulationLod.Active, request, out _));
@@ -541,6 +667,12 @@ public sealed class PopulationPlanner
                 break;
             }
 
+            if (_lastGenerated >= generationBudget)
+            {
+                skippedByBudget += visibleCandidates.Count - i;
+                break;
+            }
+
             NpcPopulationMember member = ResolveMember(candidate.Slot, cache: true, residentCacheSlots, cachedLimit, out _);
             visible.Add(Place(member, candidate, PopulationLod.Visible, request, out _));
             visibleTaken++;
@@ -554,6 +686,12 @@ public sealed class PopulationPlanner
             if (activeExists(active, candidate.Slot) || visibleExists(visible, candidate.Slot))
             {
                 continue;
+            }
+
+            if (_lastGenerated >= generationBudget)
+            {
+                skippedByBudget += backgroundCandidates.Count - i;
+                break;
             }
 
             NpcPopulationMember member = ResolveMember(candidate.Slot, cache: false, residentCacheSlots, cachedLimit, out _);
@@ -592,14 +730,18 @@ public sealed class PopulationPlanner
             active.AsReadOnly(),
             visible.AsReadOnly(),
             background.AsReadOnly(),
+            _aggregates,
             culledSlots,
+            sampledSlots,
+            skippedByBudget,
             generated,
             hits,
             misses,
             evicted,
             _cache.Count,
             Plan.SlotCount,
-            request.LowSpec);
+            request.LowSpec,
+            onlyCellKey);
     }
 
     private int _lastHits;
@@ -751,6 +893,8 @@ public sealed class PopulationPlanner
             MaxVisible = Math.Min(policy.MaxVisible, low.MaxVisible),
             MaxBackground = Math.Min(policy.MaxBackground, low.MaxBackground),
             MaxCached = Math.Min(policy.MaxCached, low.MaxCached),
+            MaxCandidatesPerCell = Math.Min(policy.MaxCandidatesPerCell, low.MaxCandidatesPerCell),
+            MaxGeneratedPerFrame = Math.Min(policy.MaxGeneratedPerFrame, low.MaxGeneratedPerFrame),
         };
     }
 

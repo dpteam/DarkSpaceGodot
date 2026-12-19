@@ -28,9 +28,6 @@ namespace DarkSpace.Core.Population;
 public static class PopulationRules
 {
     private const int MinSiteSeedSalt = 1;
-    private const int SmallSlots = 24;
-    private const int MediumSlots = 48;
-    private const int LargeSlots = 96;
     private const int MaxRaces = 8;
     private const int RaceSeedStride = 131;
     private const int PersonNamePoolSize = 8;
@@ -48,7 +45,11 @@ public static class PopulationRules
         string siteKey = BuildSiteKey(normalized, siteSeed);
         string siteName = BuildSiteName(normalized, siteKey);
         PopulationSizeClass sizeClass = ResolveSizeClass(normalized);
-        int slotCount = ResolveSlotCount(sizeClass);
+        int densityMultiplier = PopulationDensity.NormalizeMultiplier(normalized.ResidentMultiplier);
+        int densityTierPermille = normalized.ResidentMultiplier == PopulationDensity.LegacyMultiplier
+            ? 1000
+            : PopulationDensity.TierPermille(normalized);
+        int residentCount = PopulationDensity.ResidentCount(sizeClass, densityMultiplier, densityTierPermille);
         int floorCount = ResolveFloorCount(normalized.SiteKind, sizeClass);
 
         int[] raceWeights = BuildRaceWeights(normalized, sizeClass);
@@ -109,7 +110,7 @@ public static class PopulationRules
 
         var cultures = BuildCultures(normalized, sizeClass, root, siteSeed);
         var factions = BuildFactions(normalized, sizeClass, root, siteSeed);
-        var districts = BuildDistricts(normalized, sizeClass, floorCount, slotCount, races, root, siteSeed, siteKey);
+        var districts = BuildDistricts(normalized, sizeClass, floorCount, residentCount, races, root, siteSeed, siteKey);
         AttachRaceDistricts(races, districts);
         var enclaves = BuildEnclaves(normalized, sizeClass, races, districts, root, siteSeed, siteKey);
         var visitors = BuildVisitors(normalized, sizeClass, races, root, siteSeed);
@@ -122,7 +123,9 @@ public static class PopulationRules
             siteKey,
             siteName,
             sizeClass,
-            slotCount,
+            residentCount,
+            densityMultiplier,
+            densityTierPermille,
             floorCount,
             races.AsReadOnly(),
             cultures,
@@ -189,6 +192,9 @@ public static class PopulationRules
             Migration = Math.Clamp(request.Migration, 0, 100),
             PrimaryDistrictId = Math.Clamp(request.PrimaryDistrictId, -1, 256),
             IsClosed = request.IsClosed,
+            ResidentMultiplier = request.ResidentMultiplier <= 0
+                ? PopulationDensity.DefaultMultiplier
+                : Math.Clamp(request.ResidentMultiplier, PopulationDensity.MinMultiplier, PopulationDensity.MaxMultiplier),
         };
     }
 
@@ -269,13 +275,6 @@ public static class PopulationRules
 
         return score >= 44 ? PopulationSizeClass.Medium : PopulationSizeClass.Small;
     }
-
-    private static int ResolveSlotCount(PopulationSizeClass size) => size switch
-    {
-        PopulationSizeClass.Large => LargeSlots,
-        PopulationSizeClass.Medium => MediumSlots,
-        _ => SmallSlots,
-    };
 
     private static int ResolveFloorCount(PopulationSiteKind kind, PopulationSizeClass size) => kind switch
     {
@@ -651,6 +650,19 @@ public static class PopulationRules
 
         NormalizeToSum(shares, 1000, count >= 1 ? 1 : 0);
         return shares;
+    }
+
+    /// <summary>
+    /// Распределяет <paramref name="total"/> целых единиц по весам (метод наибольших остатков,
+    /// минимум <paramref name="minEach"/> на элемент).
+    /// </summary>
+    /// <param name="total">Сумма распределения.</param>
+    /// <param name="weights">Веса элементов (отрицательные считаются нулевыми).</param>
+    /// <param name="minEach">Минимум на элемент.</param>
+    /// <returns>Массив долей, сумма которого равна <paramref name="total"/>, если это позволяет минимум.</returns>
+    public static int[] AllocateIntegerShares(int total, int[] weights, int minEach)
+    {
+        return AllocateInts(total, weights, minEach);
     }
 
     private static int[] AllocateInts(int total, int[] weights, int minEach)
@@ -1082,7 +1094,7 @@ public static class PopulationRules
         PopulationSiteRequest request,
         PopulationSizeClass size,
         int floorCount,
-        int slotCount,
+        int residentCount,
         List<PopulationRaceShare> races,
         ulong root,
         ulong siteSeed,
@@ -1210,7 +1222,7 @@ public static class PopulationRules
 
         int[] shares = AllocateInts(1000, weights, 20);
         NormalizeToSum(shares, 1000, 20);
-        int[] districtSlots = AllocateInts(slotCount, shares, 1);
+        int[] districtSlots = AllocateInts(residentCount, shares, 1);
         var districts = new List<PopulationDistrict>(ordered.Count);
         int slotCursor = 0;
         int racialCount = races.Count;

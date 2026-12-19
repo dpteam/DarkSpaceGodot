@@ -33,6 +33,9 @@ public sealed class PopulationVisitedSiteEntry
     /// <summary>Посещённые кварталы (id).</summary>
     public List<int> VisitedDistrictIds { get; set; } = new();
 
+    /// <summary>Число жителей места на момент посещения (плотность).</summary>
+    public int ResidentCount { get; set; }
+
     /// <summary>Посещённые этажи/палубы.</summary>
     public List<int> VisitedFloors { get; set; } = new();
 
@@ -154,6 +157,12 @@ public sealed class PopulationSiteStandingEntry
 /// <para>
 /// <see cref="Clamped"/> становится <see langword="true"/>, если <see cref="Normalize"/> изменил
 /// хотя бы одно значение (битые/выходящие за лимиты данные).
+/// </para>
+/// <para>
+/// Плотность населения не входит в состояние: хранится только то, что игрок видел
+/// (<see cref="PopulationVisitedSiteEntry.ResidentCount"/> — снимок числа жителей места).
+/// Номер слота адресуется до <see cref="PopulationSlotLimits.MaxSlot"/>; <see cref="MaxMembers"/>
+/// ограничивает память о встреченных NPC, а не население.
 /// </para>
 /// </remarks>
 public sealed class PopulationState
@@ -323,6 +332,7 @@ public sealed class PopulationState
         entry.FirstVisitSecond = entry.FirstVisitSecond <= 0L ? second : Math.Min(entry.FirstVisitSecond, second);
         entry.SiteSeed = plan.Seed;
         entry.SiteKind = plan.SiteKind;
+        entry.ResidentCount = Math.Max(0, plan.ResidentCount);
     }
 
     /// <summary>Отмечает посещение квартала/этажа.</summary>
@@ -680,6 +690,12 @@ public sealed class PopulationState
                 changed = true;
             }
 
+            if (entry.ResidentCount < 0 || entry.ResidentCount > PopulationSlotLimits.MaxSlots)
+            {
+                entry.ResidentCount = Math.Clamp(entry.ResidentCount, 0, PopulationSlotLimits.MaxSlots);
+                changed = true;
+            }
+
             if (entry.FirstVisitSecond < 0L)
             {
                 entry.FirstVisitSecond = 0L;
@@ -740,6 +756,7 @@ public sealed class PopulationState
                 existing.Visits = Math.Min(1_000_000, existing.Visits + entry.Visits);
                 existing.FirstVisitSecond = Math.Min(existing.FirstVisitSecond, entry.FirstVisitSecond);
                 existing.LastVisitSecond = Math.Max(existing.LastVisitSecond, entry.LastVisitSecond);
+                existing.ResidentCount = Math.Max(existing.ResidentCount, entry.ResidentCount);
                 for (int d = 0; d < entry.VisitedDistrictIds.Count; d++)
                 {
                     if (!existing.VisitedDistrictIds.Contains(entry.VisitedDistrictIds[d]))
@@ -823,9 +840,9 @@ public sealed class PopulationState
                 changed = true;
             }
 
-            if (entry.Slot < 0 || entry.Slot > 4095)
+            if (entry.Slot < 0 || entry.Slot > PopulationSlotLimits.MaxSlot)
             {
-                entry.Slot = Math.Clamp(entry.Slot, 0, 4095);
+                entry.Slot = Math.Clamp(entry.Slot, 0, PopulationSlotLimits.MaxSlot);
                 changed = true;
             }
 
@@ -1020,9 +1037,9 @@ public sealed class PopulationState
                 changed = true;
             }
 
-            if (entry.Slot < 0 || entry.Slot > 4095)
+            if (entry.Slot < 0 || entry.Slot > PopulationSlotLimits.MaxSlot)
             {
-                entry.Slot = Math.Clamp(entry.Slot, 0, 4095);
+                entry.Slot = Math.Clamp(entry.Slot, 0, PopulationSlotLimits.MaxSlot);
                 changed = true;
             }
 

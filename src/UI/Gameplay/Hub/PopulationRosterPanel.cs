@@ -521,7 +521,7 @@ public partial class PopulationRosterPanel : Control
         DrawString(font, new Vector2(x + 14f, y + 22f), title, HorizontalAlignment.Left, w - 250f, TitleFont, StationHubUiTheme.Green);
         string stats = string.Create(
             CultureInfo.InvariantCulture,
-            $"рас {_plan.Races.Count} · кварталов {_plan.Districts.Count} · слотов {_plan.SlotCount}");
+            $"рас {_plan.Races.Count} · кварталов {_plan.Districts.Count} · жителей {_plan.ResidentCount}");
         DrawString(font, new Vector2(x + w - 226f, y + 21f), stats, HorizontalAlignment.Right, 214f, SmallFont, StationHubUiTheme.Cyan);
         DrawLine(new Vector2(x + 10f, y + 30f), new Vector2(x + w - 10f, y + 30f), StationHubUiTheme.DimBorder, 1f);
 
