@@ -22,6 +22,9 @@ public partial class SystemFlightView
     /// <summary>Как часто пересобирается сцена освещения (позиции тел/станции), секунды.</summary>
     private const double CosmicLightingContextRefreshSeconds = 0.5;
 
+    /// <summary>Как часто пересчитывается план освещения интерьера (корабли/станции), секунды.</summary>
+    private const double InteriorLightingRefreshSeconds = 0.35;
+
     /// <summary>Период обновления униформ планет (High): направление на звезду меняется медленно.</summary>
     private const int PlanetLightingUpdateFrames = 6;
 
@@ -43,6 +46,7 @@ public partial class SystemFlightView
     private ulong _lightingSystemSeed;
     private int _lightingBodyCount = -1;
     private double _lightingContextTimer;
+    private double _interiorLightingTimer;
     private ulong _lightingPlanetFrame;
     private OmniLight3D? _stationLocalLight;
     private DirectionalLight3D? _secondarySunLight;
@@ -603,4 +607,73 @@ public partial class SystemFlightView
 
     /// <summary>Линейный цвет ядра освещения → Godot <see cref="Color"/> (display-referred 1:1).</summary>
     private static Color ToColor(LightingRgb color) => new((float)color.R, (float)color.G, (float)color.B);
+
+    /// <summary>
+    /// Строит план освещения интерьера (корабль/станция) из той же выборки, что полёт и поверхность:
+    /// светило/затмение/сумерки снаружи, стыковка и бюджет качества. Чистая математика ядра, без
+    /// изменения снимка/физики.
+    /// </summary>
+    /// <param name="snapshot">Презентационный снимок (позиция/время/док).</param>
+    /// <param name="docked">Интерьер станции в доке (тёплый свет дока).</param>
+    private InteriorLightingPlan BuildInteriorLighting(SimulationSnapshot snapshot, bool docked)
+    {
+        if (!_lightingReady)
+        {
+            SetupCosmicLighting();
+        }
+
+        if (_cosmicStars.Count == 0)
+        {
+            return InteriorLightingPlan.From(default, _lightingBudget, docked);
+        }
+
+        RenderPlanetLighting outside = RenderLightPlan.ForPlanet(
+            _cosmicStars,
+            snapshot.Position,
+            snapshot.SimTime,
+            _lightingBudget,
+            atmosphere: null,
+            surfaceAltitudeKm: 0.0,
+            occludingBodies: _cosmicReflectors,
+            selfReflectorIndex: -1);
+        return InteriorLightingPlan.From(outside, _lightingBudget, docked);
+    }
+
+    /// <summary>
+    /// Обновляет освещение 3D-интерьера корабля по плану (ambient/окно/лампы) с троттлингом по бюджету.
+    /// </summary>
+    /// <param name="view">3D-интерьер корабля.</param>
+    /// <param name="snapshot">Презентационный снимок.</param>
+    /// <param name="delta">Шаг кадра, с.</param>
+    private void UpdateShipInteriorLighting(ShipInteriorView view, SimulationSnapshot snapshot, double delta)
+    {
+        if (_model is null)
+        {
+            return;
+        }
+
+        _interiorLightingTimer -= delta;
+        if (_interiorLightingTimer > 0.0 && view.LastInteriorLighting is not null)
+        {
+            return;
+        }
+
+        InteriorLightingPlan plan = BuildInteriorLighting(snapshot, snapshot.DockedStation);
+        view.ApplyInteriorLighting(plan);
+        _interiorLightingTimer = InteriorLightingRefreshSeconds * Math.Max(1, plan.UpdatePeriodFrames);
+    }
+
+    /// <summary>Применяет план освещения интерьера к доку станции (та же единая модель).</summary>
+    /// <param name="snapshot">Презентационный снимок.</param>
+    private void ApplyDockedHubLighting(SimulationSnapshot snapshot)
+    {
+        if (_dockedHub is null)
+        {
+            return;
+        }
+
+        InteriorLightingPlan plan = BuildInteriorLighting(snapshot, docked: true);
+        _dockedHub.ApplyCosmicInteriorLighting(plan);
+        Log.Info(CosmicLightingLogCategory, $"Интерьер дока: {plan.Describe()}.");
+    }
 }

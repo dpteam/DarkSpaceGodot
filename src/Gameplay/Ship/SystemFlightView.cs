@@ -2110,6 +2110,8 @@ onBoardShip: CloseDockedHubAfterBoarding,
             // В доке посадка сразу возвращает в кабину той же сцены: карточка «СМЕНА НАЧАЛАСЬ»
             // и подсказка «пропустить» здесь не нужны (бесшовный мир, AGENT.md §3.2).
             boardingCutscene: false);
+        // Единая модель освещения: интерьер дока получает цвет светила/фазу/тёплый свет станции.
+        ApplyDockedHubLighting(latest);
         _dockedHub.BoardingRequested += OnDockedBoardingRequested;
         _dockedHub.PauseRequested += OnDockedHubPauseRequested;
         _dockedHub.RanksRequested += OnDockedHubRanksRequested;
