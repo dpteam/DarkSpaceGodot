@@ -3,6 +3,7 @@ using System.Globalization;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Factions;
 using DarkSpace.Core.Population;
+using DarkSpace.Core.Station.Crowd;
 
 namespace DarkSpace.UI.Gameplay.Hub;
 
@@ -74,6 +75,31 @@ public static class HubPopulationCompanion
         int runIndex = 0,
         FactionId faction = FactionId.FreeTradersGuild)
         => PopulationRules.BuildPlan(CreateStationRequest(worldSeed, stationName, planetType, systemIndex, runIndex, faction));
+
+    /// <summary>
+    /// Строит план процедурной 3D-толпы хаба, связанный с тем же <see cref="PopulationPlan"/>,
+    /// что и панель населения: жители получают стабильные слоты населения.
+    /// </summary>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="stationName">Название станции.</param>
+    /// <param name="planetType">Тип планеты-хозяина.</param>
+    /// <param name="density">Плотность толпы (0…200).</param>
+    /// <param name="systemIndex">Индекс системы.</param>
+    /// <param name="runIndex">Индекс смены.</param>
+    /// <param name="faction">Фракция станции.</param>
+    /// <returns>Детерминированный план толпы для <c>StationHubView</c>.</returns>
+    public static StationCrowdPlan BuildCrowdPlan(
+        ulong worldSeed,
+        string? stationName,
+        PlanetType planetType,
+        int density = StationCrowdCatalog.MaxResidents,
+        int systemIndex = 0,
+        int runIndex = 0,
+        FactionId faction = FactionId.FreeTradersGuild)
+    {
+        PopulationPlan population = BuildStationPlan(worldSeed, stationName, planetType, systemIndex, runIndex, faction);
+        return StationCrowdPlan.BuildWithPopulation(worldSeed, density, population.SlotCount);
+    }
 
     /// <summary>Создаёт запрос населения для города/поселения/столицы/аванпоста/каравана.</summary>
     /// <param name="kind">Тип места.</param>

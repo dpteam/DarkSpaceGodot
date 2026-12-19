@@ -551,6 +551,9 @@ public partial class StationHubView
         // Удалённые игроки (кооп-присутствие): интерполяция, походка и эмоции.
         UpdateRemotePlayers(dt);
 
+        // Процедурная толпа 200 жителей (MultiMesh + LOD + room-culling), детерминированная от сида.
+        UpdateCrowd(t);
+
         // Экстерьер за окнами зала.
         if (_windowPlanetView != null)
         {
