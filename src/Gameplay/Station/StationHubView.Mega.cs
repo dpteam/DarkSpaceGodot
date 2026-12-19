@@ -125,6 +125,21 @@ public partial class StationHubView
             Log.Warning("StationHub", $"Не удалось построить район мега-хаба: {districtEx.Message}");
         }
 
+        // Лифт: шахта с кабиной и площадками на всех палубах мега-плана. Пристраивается к
+        // лифтовому холлу района в той же сцене — без сцен, загрузок и телепортов.
+        try
+        {
+            if (_megaDistrictPlan?.FindSection(MegaHubDistrictBuilder.ElevatorLobbySectionId) != null)
+            {
+                BuildElevator(plan, binding);
+            }
+        }
+        catch (Exception elevatorEx)
+        {
+            ClearElevator();
+            Log.Warning("StationHub", $"Не удалось построить лифт станции: {elevatorEx.Message}");
+        }
+
         // Схема «как построено»: зоны и проёмы фактической геометрии этой же сцены. По ней карта
         // станции рисует реальные коридоры/двери и строит маршрут, а тесты проверяют связность.
         _hubScheme = HubAsBuiltSchemeBuilder.Build(plan, layout, _megaDistrictPlan);
@@ -144,6 +159,7 @@ public partial class StationHubView
 
         _megaAnnexInteractables.Clear();
         _megaAnnexZones.Clear();
+        ClearElevator();
         ClearMegaHubDistrict();
         if (_megaAnnexRoot != null && _world != null)
         {

@@ -323,6 +323,14 @@ public partial class StationHubView
             return;
         }
 
+        // Лифт тикает в физике: кабина/двери и «перенос» игрока идут одним шагом с движением.
+        TickElevator(dt);
+        if (_elevatorRiding)
+        {
+            UpdateHubCamera(dt);
+            return;
+        }
+
         bool blocked = _inputBlocked || EmoteWheelOpen || !Controls.In(InputContext.StationRoam);
         float inputX = 0.0f;
         float inputZ = 0.0f;

@@ -1185,7 +1185,9 @@ public static class HubAsBuiltSchemeBuilder
                     Title = section.Title,
                     Kind = section.IsRamp
                         ? HubAreaKind.Ramp
-                        : section.Level > 0 ? HubAreaKind.Gallery : HubAreaKind.Corridor,
+                        : section.IsLobby
+                            ? HubAreaKind.Room
+                            : section.Level > 0 ? HubAreaKind.Gallery : HubAreaKind.Corridor,
                     Rect = section.Rect,
                     Level = section.Level,
                     FloorY = section.FloorY,
