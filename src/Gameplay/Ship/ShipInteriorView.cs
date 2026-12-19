@@ -1146,6 +1146,8 @@ public partial class ShipInteriorView : Node3D
         float sz = z1 - z0;
         AddVisualBox(_world, name + "_Floor", new Vector3(cx, -0.04f, cz), new Vector3(sx + WallThickness, 0.08f, sz + WallThickness), Lit(floorColor));
         AddVisualBox(_world, name + "_Ceiling", new Vector3(cx, WallHeight + 0.05f, cz), new Vector3(sx + WallThickness, 0.10f, sz + WallThickness), Lit(ColCeiling));
+        // Коллайдер потолка отсека: сфера камеры не должна проходить выше обшивки и видеть космос.
+        AddColliderBox(_world, name + "_CeilingCollider", new Vector3(cx, WallHeight + 0.05f, cz), new Vector3(sx + WallThickness, 0.10f, sz + WallThickness));
     }
 
     private void BuildCockpit()

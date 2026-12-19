@@ -6,19 +6,23 @@ namespace DarkSpace.Gameplay.Cameras;
 
 /// <summary>
 /// Общий контроллер камеры пешей прогулки (станция, интерьер корабля): рыскание/наклон, плавный
-/// переход третье→первое лицо, безопасная дистанция до стен и скрытие модели игрока в первом лице.
+/// переход третье→первое лицо, безопасная дистанция до стен/пола/потолка и скрытие модели игрока.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Вся математика кадра — в чистой модели <see cref="WalkCameraModel"/> (детерминированная, без
-/// Godot); этот класс — тонкий адаптер: читает ввод (мышь, геймпад, тач), ставит
-/// <see cref="Camera3D"/> и делает луч из плеча, чтобы камера не проходила сквозь стены.
+/// Вся математика кадра — в чистой модели <see cref="WalkCameraModel"/>, границы — в
+/// <see cref="CameraCollisionModel"/> (детерминированные, без Godot); этот класс — тонкий адаптер:
+/// читает ввод (мышь, геймпад, тач), делает сферу от головы (shape cast, а не один луч) до
+/// желаемой точки камеры и ставит <see cref="Camera3D"/>. Сфера не даёт камере пройти сквозь стены,
+/// пол и потолок и увидеть внешнюю геометрию станции или пустоту; вертикальный кламп по лучам
+/// вверх/вниз работает даже там, где у визуального потолка нет коллайдера.
 /// </para>
 /// <para>
 /// Камера — ребёнок корня локации, а позиции игрока заданы в той же локальной системе, поэтому
 /// <c>Camera3D.Position</c> ставится напрямую (как в прежних <c>UpdateHubCamera</c>/
-/// <c>UpdateCamera</c>). Ничего не загружает и не меняет сцену: переключение вида — непрерывный
-/// управляемый переход без кат-сцен и телепортов (AGENT §3.2).
+/// <c>UpdateCamera</c>), а физические запросы переводятся в глобальные координаты через родителя.
+/// Ничего не загружает и не меняет сцену: переключение вида — непрерывный управляемый переход
+/// без кат-сцен и телепортов (AGENT §3.2).
 /// </para>
 /// </remarks>
 public abstract class WalkCameraRig
@@ -35,10 +39,27 @@ public abstract class WalkCameraRig
     /// <summary>Окно двойного тапа для переключения вида на тач-экране, секунды.</summary>
     public const float TouchDoubleTapSeconds = 0.32f;
 
+    /// <summary>Слой физики статической геометрии станции/интерьера (стены, пол, потолок).</summary>
+    private const uint CameraCollisionMask = 1u;
+
+    /// <summary>Длина вертикального луча-зонда пола/потолка, метры.</summary>
+    private const float VerticalProbeMeters = 4.0f;
+
     private readonly Camera3D _camera;
     private readonly Node3D? _body;
+
+    // Переиспользуемые объекты физических запросов: на LowSpec/60 к/с не аллоцируем каждый кадр.
+    private readonly PhysicsShapeQueryParameters3D _shapeQuery = new();
+    private readonly PhysicsRayQueryParameters3D _downRay =
+        PhysicsRayQueryParameters3D.Create(Vector3.Zero, Vector3.Zero, CameraCollisionMask);
+    private readonly PhysicsRayQueryParameters3D _upRay =
+        PhysicsRayQueryParameters3D.Create(Vector3.Zero, Vector3.Zero, CameraCollisionMask);
+    private SphereShape3D? _castSphere;
+    private float _castSphereRadius = -1.0f;
+
     private float _yaw;
     private float _pitch;
+    // Текущая допустимая длина хода сферы от головы до камеры, м (сглаживается).
     private float _distance;
     private float _tapTimer;
 
@@ -194,51 +215,126 @@ public abstract class WalkCameraRig
         Vector3 forward = new(-Mathf.Sin(_yaw) * cosPitch, -sinPitch, -Mathf.Cos(_yaw) * cosPitch);
         Vector3 right = new(Mathf.Cos(_yaw), 0.0f, -Mathf.Sin(_yaw));
 
+        // Голова — начало сферы: плечо и желаемая дистанция задают конец, а не старт луча.
+        // Поэтому смещение к плечу не может «закопать» начало запроса в стену (баг #3.24).
         Vector3 pivot = playerPosition + new Vector3(0.0f, (float)pose.PivotHeightMeters, 0.0f);
-        Vector3 target = pivot + (right * (float)pose.ShoulderOffsetMeters);
-        float desired = (float)pose.DistanceMeters;
-        float allowed = desired;
-        if (desired > 0.0001f)
+        Vector3 desiredPosition = pivot
+            + (right * (float)pose.ShoulderOffsetMeters)
+            - (forward * (float)pose.DistanceMeters)
+            + (forward * (float)pose.ForwardOffsetMeters);
+
+        Vector3 startGlobal = ToGlobal(pivot);
+        Vector3 desiredGlobal = ToGlobal(desiredPosition);
+        float segmentLength = startGlobal.DistanceTo(desiredGlobal);
+        float allowedLength = segmentLength;
+
+        World3D? world = _camera.IsInsideTree() ? _camera.GetWorld3D() : null;
+        if (world != null && segmentLength > (float)CameraCollisionModel.MinCastLengthMeters)
         {
-            Vector3 desiredPosition = target - (forward * desired);
-            World3D? world = _camera.IsInsideTree() ? _camera.GetWorld3D() : null;
-            if (world != null)
-            {
-                PhysicsDirectSpaceState3D space = world.DirectSpaceState;
-                PhysicsRayQueryParameters3D query = PhysicsRayQueryParameters3D.Create(target, desiredPosition, 1u);
-                Godot.Collections.Dictionary hit = space.IntersectRay(query);
-                if (hit.Count > 0)
-                {
-                    Vector3 hitPosition = hit["position"].AsVector3();
-                    allowed = (float)WalkCameraModel.ResolveCollisionDistance(
-                        desired,
-                        target.DistanceTo(hitPosition),
-                        Profile.WallMarginMeters,
-                        Profile.MinDistanceMeters);
-                }
-            }
+            // Радиус сферы не меньше near-clip текущего вида: в первом лице near меньше,
+            // но профильный радиус остаётся страховкой от прохода сквозь тонкую стену.
+            float radius = Mathf.Max(
+                (float)Profile.CameraRadiusMeters,
+                (float)CameraCollisionModel.RadiusFromNearPlane(pose.NearPlaneMeters, 1.5));
+            allowedLength = CastAllowedLength(world, startGlobal, desiredGlobal, segmentLength, radius);
         }
 
         _distance = snap
-            ? allowed
-            : (float)WalkCameraModel.SmoothDistance(_distance, allowed, dt);
+            ? allowedLength
+            : (float)WalkCameraModel.SmoothDistance(_distance, allowedLength, dt);
 
-        Vector3 cameraPosition = target - (forward * _distance) + (forward * (float)pose.ForwardOffsetMeters);
-        if (cameraPosition.Y < Profile.FloorClearanceMeters)
+        float used = Mathf.Clamp(_distance, 0.0f, segmentLength);
+        Vector3 direction = segmentLength > 0.0001f
+            ? (desiredGlobal - startGlobal) / segmentLength
+            : Vector3.Zero;
+        Vector3 cameraGlobal = startGlobal + (direction * used);
+
+        if (world != null)
         {
-            cameraPosition.Y = (float)Profile.FloorClearanceMeters;
+            cameraGlobal = ClampCameraHeight(world, startGlobal, cameraGlobal);
         }
 
-        _camera.Position = cameraPosition;
+        _camera.Position = ToLocal(cameraGlobal);
         _camera.Basis = Basis.LookingAt(forward, Vector3.Up);
         _camera.Fov = (float)pose.FovDegrees;
         _camera.Near = (float)pose.NearPlaneMeters;
 
         if (_body != null)
         {
-            _body.Visible = !pose.IsFirstPersonView;
+            // В узком коридоре камера поджимается к голове — модель игрока не должна закрывать кадр.
+            _body.Visible = !(pose.IsFirstPersonView || used <= (float)Profile.BodyHideDistanceMeters);
         }
     }
+
+    /// <summary>
+    /// Допустимая длина хода сферы камеры от головы: shape cast ловит стены, пол и потолок даже
+    /// на тонкой геометрии, а <see cref="CameraCollisionModel"/> вычитает радиус и зазор.
+    /// </summary>
+    private float CastAllowedLength(World3D world, Vector3 startGlobal, Vector3 endGlobal, float segmentLength, float radius)
+    {
+        if (_castSphere is null || Mathf.Abs(_castSphereRadius - radius) > 0.0001f)
+        {
+            _castSphere = new SphereShape3D { Radius = radius };
+            _castSphereRadius = radius;
+        }
+
+        _shapeQuery.Shape = _castSphere;
+        _shapeQuery.Transform = new Transform3D(Basis.Identity, startGlobal);
+        _shapeQuery.Motion = endGlobal - startGlobal;
+        _shapeQuery.CollisionMask = CameraCollisionMask;
+        _shapeQuery.CollideWithBodies = true;
+        _shapeQuery.CollideWithAreas = false;
+
+        float[] motion = world.DirectSpaceState.CastMotion(_shapeQuery);
+        float safeFraction = motion.Length > 0 ? motion[0] : 1.0f;
+        return (float)CameraCollisionModel.ResolveCastDistance(
+            segmentLength,
+            safeFraction,
+            Profile.WallMarginMeters);
+    }
+
+    /// <summary>
+    /// Клампит камеру по высоте между фактическим полом и потолком под/над головой: лучи 4 м
+    /// вверх/вниз работают в комнатах, лифте и узких коридорах без знания разметки помещений.
+    /// </summary>
+    private Vector3 ClampCameraHeight(World3D world, Vector3 headGlobal, Vector3 cameraGlobal)
+    {
+        PhysicsDirectSpaceState3D space = world.DirectSpaceState;
+        float floorY = float.NegativeInfinity;
+        float ceilingY = float.PositiveInfinity;
+
+        _downRay.From = headGlobal;
+        _downRay.To = headGlobal + (Vector3.Down * VerticalProbeMeters);
+        Godot.Collections.Dictionary floorHit = space.IntersectRay(_downRay);
+        if (floorHit.Count > 0)
+        {
+            floorY = floorHit["position"].AsVector3().Y;
+        }
+
+        _upRay.From = headGlobal;
+        _upRay.To = headGlobal + (Vector3.Up * VerticalProbeMeters);
+        Godot.Collections.Dictionary ceilingHit = space.IntersectRay(_upRay);
+        if (ceilingHit.Count > 0)
+        {
+            ceilingY = ceilingHit["position"].AsVector3().Y;
+        }
+
+        double clampedY = CameraCollisionModel.ClampHeight(
+            cameraGlobal.Y,
+            floorY,
+            ceilingY,
+            Profile.FloorClearanceMeters,
+            Profile.CeilingClearanceMeters);
+        return new Vector3(cameraGlobal.X, (float)clampedY, cameraGlobal.Z);
+    }
+
+    /// <summary>Локальная точка относительно родителя камеры → глобальные координаты физики.</summary>
+    private Vector3 ToGlobal(Vector3 localPosition) =>
+        _camera.GetParent() is Node3D parent ? parent.ToGlobal(localPosition) : localPosition;
+
+    /// <summary>Глобальная точка физики → локальные координаты родителя камеры.</summary>
+    private Vector3 ToLocal(Vector3 globalPosition) =>
+        _camera.GetParent() is Node3D parent ? parent.ToLocal(globalPosition) : globalPosition;
 
     private static float Scale(float sensitivityScale) =>
         float.IsFinite(sensitivityScale) && sensitivityScale > 0.0f ? sensitivityScale : 1.0f;
