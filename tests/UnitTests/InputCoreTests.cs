@@ -225,6 +225,8 @@ public class ContextResolverTests
     [InlineData(InputContext.Flight, PointerMode.Captured)]
     [InlineData(InputContext.FlightLanding, PointerMode.Captured)]
     [InlineData(InputContext.StationRoam, PointerMode.Captured)]
+    [InlineData(InputContext.ShipInterior, PointerMode.Captured)]
+    [InlineData(InputContext.PhotoMode, PointerMode.Captured)]
     [InlineData(InputContext.Menu, PointerMode.Visible)]
     [InlineData(InputContext.MenuModal, PointerMode.Visible)]
     [InlineData(InputContext.Intro, PointerMode.Visible)]
@@ -234,10 +236,46 @@ public class ContextResolverTests
     [InlineData(InputContext.GuideModal, PointerMode.Visible)]
     [InlineData(InputContext.Palette, PointerMode.Visible)]
     [InlineData(InputContext.Summary, PointerMode.Visible)]
+    [InlineData(InputContext.Pause, PointerMode.Visible)]
     [InlineData(InputContext.Transition, PointerMode.Visible)]
     public void MouseMode_IsDerivedFromContext(InputContext context, PointerMode expected)
     {
         Assert.Equal(expected, ContextResolver.MouseModeFor(context));
+    }
+
+    [Theory]
+    [InlineData(InputContext.Flight)]
+    [InlineData(InputContext.FlightLanding)]
+    [InlineData(InputContext.StationRoam)]
+    [InlineData(InputContext.ShipInterior)]
+    public void ModalPushPop_ReturnsPointerCaptureToRoamContext(InputContext roam)
+    {
+        // Открыли панель (мышь видима), закрыли — захват обязан вернуться: иначе обзор
+        // «умирает» после любого клика по UI (Issue #3, комментарий 19).
+        var resolver = new ContextResolver();
+        resolver.Reset(roam);
+        Assert.Equal(PointerMode.Captured, ContextResolver.MouseModeFor(resolver.Top));
+
+        Assert.True(resolver.Push(InputContext.FlightModal));
+        Assert.Equal(PointerMode.Visible, ContextResolver.MouseModeFor(resolver.Top));
+        Assert.True(resolver.Pop(InputContext.FlightModal));
+
+        Assert.Equal(roam, resolver.Top);
+        Assert.Equal(PointerMode.Captured, ContextResolver.MouseModeFor(resolver.Top));
+    }
+
+    [Fact]
+    public void NestedModals_PopToRoamRestoresCaptureWithoutStaleLayers()
+    {
+        var resolver = new ContextResolver();
+        resolver.Reset(InputContext.ShipInterior);
+        resolver.Push(InputContext.FlightModal);
+        resolver.Push(InputContext.Summary);
+
+        Assert.Equal(PointerMode.Visible, ContextResolver.MouseModeFor(resolver.Top));
+        Assert.True(resolver.PopTo(InputContext.FlightModal));
+        Assert.Equal(InputContext.ShipInterior, resolver.Top);
+        Assert.Equal(PointerMode.Captured, ContextResolver.MouseModeFor(resolver.Top));
     }
 
     [Fact]

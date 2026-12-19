@@ -806,6 +806,12 @@ public partial class SystemFlightView
     /// <inheritdoc />
     public override void _Input(InputEvent @event)
     {
+        // Обзор мышью в полёте/на поверхности — до GUI: HUD-панели не должны «съедать» движение.
+        if (!_interiorOpen && TryHandleFlightPointerLook(@event))
+        {
+            return;
+        }
+
         if (_inventoryPanel.IsOpen)
         {
             _inventoryPanel.HandleInput(@event);
@@ -862,7 +868,7 @@ public partial class SystemFlightView
 
         if (@event is InputEventMouseMotion motion)
         {
-            _interiorView?.AddLook(motion.Relative);
+            _interiorView?.AddLook(MouseLookMotion.Delta(motion));
             GetViewport()?.SetInputAsHandled();
         }
         else if (@event is InputEventScreenDrag drag)

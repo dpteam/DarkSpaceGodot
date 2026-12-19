@@ -2903,20 +2903,49 @@ onBoardShip: CloseDockedHubAfterBoarding,
             GetViewport().SetInputAsHandled();
             return;
         }
+    }
 
-        if (@event is InputEventMouseMotion motion)
+    /// <summary>
+    /// Обзор мышью в полёте и на поверхности. Обрабатывается в <c>_Input</c> (до GUI): иначе любой
+    /// полноэкранный Control с <c>MouseFilter = Stop</c> в HUD молча съедал движение и камера
+    /// переставала вращаться. В захваченном режиме курсор всё равно не нужен интерфейсу.
+    /// </summary>
+    /// <param name="event">Событие ввода.</param>
+    /// <returns><see langword="true"/>, если движение мыши применено к обзору.</returns>
+    private bool TryHandleFlightPointerLook(InputEvent @event)
+    {
+        if (@event is not InputEventMouseMotion motion || !FlightPointerLookAllowed())
         {
-            if (_surfaceWalking)
-            {
-                AccumulateSurfaceLook(motion.Relative);
-            }
-            else
-            {
-                // Копим движение мыши до ближайшего фиксированного тика: без затухания и clamp на событие,
-                // иначе импульс зависит от FPS и числа событий в кадре.
-                _mouseDelta += motion.Relative;
-            }
+            return false;
         }
+
+        Vector2 delta = MouseLookMotion.Delta(motion);
+        if (_surfaceWalking)
+        {
+            AccumulateSurfaceLook(delta);
+        }
+        else
+        {
+            // Копим движение мыши до ближайшего фиксированного тика: без затухания и clamp на событие,
+            // иначе импульс зависит от FPS и числа событий в кадре.
+            _mouseDelta += delta;
+        }
+
+        GetViewport()?.SetInputAsHandled();
+        return true;
+    }
+
+    /// <summary>Можно ли сейчас вращать камеру мышью (полёт/поверхность без модалок).</summary>
+    private bool FlightPointerLookAllowed()
+    {
+        if (_leaving || _interiorOpen || _dockedHubOpen || _netDisconnected || _pauseOpen || _photoOpen
+            || _outsidePhotoOpen || _summaryOpen || _onboardingExpanded || AnyModalOpen() || !Controls.AppFocused)
+        {
+            return false;
+        }
+
+        // SurfaceWalking — состояние внутри Flight; ShipInterior/PhotoMode — отдельные контексты.
+        return Controls.Current == InputContext.Flight;
     }
 
     private void HandleCommands(double delta)

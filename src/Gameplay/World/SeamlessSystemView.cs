@@ -11,6 +11,7 @@ using DarkSpace.Core.UI;
 using DarkSpace.Core.Utils;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
+using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
 using DarkSpace.UI.Widgets;
 using Godot;
@@ -456,8 +457,9 @@ public partial class SeamlessSystemView : Node3D
         {
             if (_manualMode && _mouseCaptured)
             {
-                _manualYaw += motion.Relative.X * 0.003;
-                _manualPitch = Math.Clamp(_manualPitch - (motion.Relative.Y * 0.003), -1.45, 1.45);
+                Vector2 look = MouseLookMotion.Delta(motion);
+                _manualYaw += look.X * 0.003;
+                _manualPitch = Math.Clamp(_manualPitch - (look.Y * 0.003), -1.45, 1.45);
             }
         }
     }
