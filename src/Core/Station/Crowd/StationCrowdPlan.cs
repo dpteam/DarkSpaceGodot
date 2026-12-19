@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using DarkSpace.Core.Data;
+using DarkSpace.Core.Population;
 using DarkSpace.Core.Utils;
 
 namespace DarkSpace.Core.Station.Crowd;
@@ -18,11 +20,16 @@ public sealed class StationCrowdPlan
 
     private readonly StationCrowdResident[] _residents;
 
-    private StationCrowdPlan(ulong worldSeed, StationCrowdResident[] residents, int populationSlotCount)
+    private StationCrowdPlan(
+        ulong worldSeed,
+        StationCrowdResident[] residents,
+        int populationSlotCount,
+        IReadOnlyList<StationCrowdRaceShare> raceShares)
     {
         WorldSeed = worldSeed;
         _residents = residents;
         PopulationSlotCount = populationSlotCount;
+        RaceShares = raceShares;
     }
 
     /// <summary>Мировой сид, из которого построен план.</summary>
@@ -33,13 +40,19 @@ public sealed class StationCrowdPlan
     /// </summary>
     public int PopulationSlotCount { get; }
 
+    /// <summary>
+    /// Доли рас, по которым распределены жители (промилле, сумма 1000).
+    /// Для станции с <c>PopulationPlan</c> совпадают с планом населения.
+    /// </summary>
+    public IReadOnlyList<StationCrowdRaceShare> RaceShares { get; }
+
     /// <summary>Число жителей в плане (плотность).</summary>
     public int Density => _residents.Length;
 
     /// <summary>Жители плана (порядок стабилен по слоту).</summary>
     public IReadOnlyList<StationCrowdResident> Residents => _residents;
 
-    /// <summary>Строит план толпы от мирового сида.</summary>
+    /// <summary>Строит план толпы от мирового сида (доли рас по умолчанию).</summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="density">Желаемая плотность; зажимается в [0; <see cref="StationCrowdCatalog.MaxResidents"/>].</param>
     /// <returns>Детерминированный план.</returns>
@@ -47,20 +60,47 @@ public sealed class StationCrowdPlan
         => BuildWithPopulation(worldSeed, density, 0);
 
     /// <summary>
-    /// Строит план толпы, связанный с планом населения станции: каждый житель получает
-    /// стабильный слот <c>PopulationPlan</c> (для имён/диалогов/внешности в будущем).
+    /// Строит план толпы, связанный с числом слотов плана населения станции.
+    /// Доли рас берутся по умолчанию (см. <see cref="StationCrowdRaceCatalog.DefaultShares"/>).
     /// </summary>
     /// <param name="worldSeed">Мировой сид вселенной.</param>
     /// <param name="density">Желаемая плотность; зажимается в [0; <see cref="StationCrowdCatalog.MaxResidents"/>].</param>
     /// <param name="populationSlotCount">Число слотов в плане населения (≤ 0 — без связи).</param>
     /// <returns>Детерминированный план.</returns>
     public static StationCrowdPlan BuildWithPopulation(ulong worldSeed, int density, int populationSlotCount)
+        => BuildInternal(worldSeed, density, Math.Max(0, populationSlotCount), null);
+
+    /// <summary>
+    /// Строит план толпы по <see cref="PopulationPlan"/> станции: слоты, расы и внешность
+    /// жителей согласованы с панелью населения (роботы остаются меньшинством, ксеносы видны).
+    /// </summary>
+    /// <param name="population">План населения станции.</param>
+    /// <param name="worldSeed">Мировой сид вселенной.</param>
+    /// <param name="density">Желаемая плотность; зажимается в [0; <see cref="StationCrowdCatalog.MaxResidents"/>].</param>
+    /// <returns>Детерминированный план.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="population"/> равен <see langword="null"/>.</exception>
+    public static StationCrowdPlan BuildForPopulation(
+        PopulationPlan population,
+        ulong worldSeed,
+        int density = StationCrowdCatalog.MaxResidents)
+    {
+        ArgumentNullException.ThrowIfNull(population);
+        return BuildInternal(worldSeed, density, Math.Max(0, population.SlotCount), population);
+    }
+
+    private static StationCrowdPlan BuildInternal(
+        ulong worldSeed,
+        int density,
+        int populationSlots,
+        PopulationPlan? population)
     {
         int count = Math.Clamp(density, 0, StationCrowdCatalog.MaxResidents);
-        int populationSlots = Math.Max(0, populationSlotCount);
+        IReadOnlyList<StationCrowdRaceShare> raceShares = population is null
+            ? StationCrowdRaceCatalog.DefaultShares
+            : SharesFromPopulation(population);
         if (count == 0)
         {
-            return new StationCrowdPlan(worldSeed, Array.Empty<StationCrowdResident>(), populationSlots);
+            return new StationCrowdPlan(worldSeed, Array.Empty<StationCrowdResident>(), populationSlots, raceShares);
         }
 
         IReadOnlyList<StationCrowdRoom> rooms = StationCrowdCatalog.Rooms;
@@ -72,11 +112,12 @@ public sealed class StationCrowdPlan
 
         if (totalWeight <= 0)
         {
-            return new StationCrowdPlan(worldSeed, Array.Empty<StationCrowdResident>(), populationSlots);
+            return new StationCrowdPlan(worldSeed, Array.Empty<StationCrowdResident>(), populationSlots, raceShares);
         }
 
         var residents = new StationCrowdResident[count];
         var usedStandSpots = new List<(float X, float Z)>[rooms.Count];
+        ulong raceSeedSalt = SeedHelper.FromString(SeedTag + "-race");
         for (int slot = 0; slot < count; slot++)
         {
             // Взвешенное «стратифицированное» распределение: каждая комната получает свою долю
@@ -85,6 +126,10 @@ public sealed class StationCrowdPlan
             int roomIndex = PickRoom(rooms, target);
             StationCrowdRoom room = rooms[roomIndex];
             var rng = new DeterministicRandom(SeedHelper.Combine(worldSeed, SeedTag, (ulong)slot));
+            var raceRng = new DeterministicRandom(SeedHelper.Combine(worldSeed, raceSeedSalt, (ulong)slot));
+            RaceArchetype race = PickRace(raceShares, raceRng);
+            StationCrowdRaceProfile raceProfile = StationCrowdRaceCatalog.Profile(race);
+            float heightScale = raceRng.NextFloat(raceProfile.MinHeightScale, raceProfile.MaxHeightScale);
             bool walking = rng.NextFloat() < WalkProbability(roomIndex);
             int palette = rng.NextInt(StationCrowdCatalog.PaletteCount);
             int populationSlot = populationSlots > 0 ? slot % populationSlots : -1;
@@ -120,7 +165,11 @@ public sealed class StationCrowdPlan
                     room.MaxX,
                     room.MinZ,
                     room.MaxZ,
-                    populationSlot);
+                    populationSlot,
+                    race,
+                    raceProfile.Body,
+                    heightScale,
+                    raceProfile.WidthScale);
             }
             else
             {
@@ -148,11 +197,62 @@ public sealed class StationCrowdPlan
                     room.MaxX,
                     room.MinZ,
                     room.MaxZ,
-                    populationSlot);
+                    populationSlot,
+                    race,
+                    raceProfile.Body,
+                    heightScale,
+                    raceProfile.WidthScale);
             }
         }
 
-        return new StationCrowdPlan(worldSeed, residents, populationSlots);
+        return new StationCrowdPlan(worldSeed, residents, populationSlots, raceShares);
+    }
+
+    private static IReadOnlyList<StationCrowdRaceShare> SharesFromPopulation(PopulationPlan population)
+    {
+        var shares = new List<StationCrowdRaceShare>(population.Races.Count);
+        for (int i = 0; i < population.Races.Count; i++)
+        {
+            PopulationRaceShare race = population.Races[i];
+            if (race.SharePermille > 0)
+            {
+                shares.Add(new StationCrowdRaceShare(race.Archetype, race.SharePermille));
+            }
+        }
+
+        return shares.Count > 0 ? shares : StationCrowdRaceCatalog.DefaultShares;
+    }
+
+    private static RaceArchetype PickRace(IReadOnlyList<StationCrowdRaceShare> shares, DeterministicRandom rng)
+    {
+        if (shares.Count == 0)
+        {
+            return RaceArchetype.Human;
+        }
+
+        int total = 0;
+        for (int i = 0; i < shares.Count; i++)
+        {
+            total += Math.Max(0, shares[i].SharePermille);
+        }
+
+        if (total <= 0)
+        {
+            return shares[0].Race;
+        }
+
+        int roll = rng.NextInt(total);
+        int cumulative = 0;
+        for (int i = 0; i < shares.Count; i++)
+        {
+            cumulative += Math.Max(0, shares[i].SharePermille);
+            if (roll < cumulative)
+            {
+                return shares[i].Race;
+            }
+        }
+
+        return shares[shares.Count - 1].Race;
     }
 
     private static int PickRoom(IReadOnlyList<StationCrowdRoom> rooms, double target)

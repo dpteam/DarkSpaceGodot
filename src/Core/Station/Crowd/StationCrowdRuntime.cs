@@ -17,6 +17,7 @@ public sealed class StationCrowdFrame
         int residentCount,
         int culledByRoom,
         int culledByBudget,
+        int pushedCount,
         int visibleRoomCount,
         bool lowSpec,
         StationCrowdBudget budget)
@@ -27,6 +28,7 @@ public sealed class StationCrowdFrame
         ResidentCount = residentCount;
         CulledByRoom = culledByRoom;
         CulledByBudget = culledByBudget;
+        PushedCount = pushedCount;
         VisibleRoomCount = visibleRoomCount;
         LowSpec = lowSpec;
         Budget = budget;
@@ -49,6 +51,9 @@ public sealed class StationCrowdFrame
 
     /// <summary>Сколько видимых жителей отсечено по дистанции/бюджету.</summary>
     public int CulledByBudget { get; }
+
+    /// <summary>Сколько видимых жителей мягко смещено из капсулы игрока/мебели в этом кадре.</summary>
+    public int PushedCount { get; }
 
     /// <summary>Сколько комнат считается видимыми в этом кадре.</summary>
     public int VisibleRoomCount { get; }
@@ -85,13 +90,28 @@ public sealed class StationCrowdRuntime
     private readonly List<StationCrowdInstance> _billboard = new();
     private readonly List<Candidate> _candidates = new();
 
+    private static readonly StationCrowdKeepout[] NoObstacles = Array.Empty<StationCrowdKeepout>();
+
     private readonly struct Candidate
     {
-        public Candidate(int index, double distance, int slot)
+        public Candidate(
+            int index,
+            double distance,
+            int slot,
+            float x,
+            float z,
+            float yaw,
+            float walkBlend,
+            float stepPhase)
         {
             Index = index;
             Distance = distance;
             Slot = slot;
+            X = x;
+            Z = z;
+            Yaw = yaw;
+            WalkBlend = walkBlend;
+            StepPhase = stepPhase;
         }
 
         public int Index { get; }
@@ -99,6 +119,16 @@ public sealed class StationCrowdRuntime
         public double Distance { get; }
 
         public int Slot { get; }
+
+        public float X { get; }
+
+        public float Z { get; }
+
+        public float Yaw { get; }
+
+        public float WalkBlend { get; }
+
+        public float StepPhase { get; }
     }
 
     /// <summary>Создаёт рантайм для плана толпы.</summary>
@@ -153,7 +183,9 @@ public sealed class StationCrowdRuntime
         _candidates.Clear();
 
         IReadOnlyList<StationCrowdResident> residents = Plan.Residents;
+        IReadOnlyList<StationCrowdKeepout> obstacles = StationCrowdCatalog.Obstacles;
         int culledByRoom = 0;
+        int pushedCount = 0;
         for (int i = 0; i < residents.Count; i++)
         {
             StationCrowdResident resident = residents[i];
@@ -163,12 +195,31 @@ public sealed class StationCrowdRuntime
                 continue;
             }
 
-            resident.Evaluate(timeSeconds, out float x, out float z, out _, out _, out _);
-            float dx = x - cameraX;
+            resident.Evaluate(timeSeconds, out float x, out float z, out float yaw, out float walkBlend, out float stepPhase);
+            // Мягкие коллизии: житель не проходит сквозь капсулу игрока и крупную мебель.
+            // Игрок при этом не блокируется — только слегка замедляется в толпе.
+            StationCrowdAvoidance.ResolveResident(
+                rooms[resident.RoomIndex],
+                resident.Behaviour == StationCrowdBehaviour.Walking ? obstacles : NoObstacles,
+                x,
+                z,
+                yaw,
+                cameraX,
+                cameraZ,
+                playerActive: true,
+                out float resolvedX,
+                out float resolvedZ,
+                out bool pushed);
+            if (pushed)
+            {
+                pushedCount++;
+            }
+
+            float dx = resolvedX - cameraX;
             float dy = -cameraY;
-            float dz = z - cameraZ;
+            float dz = resolvedZ - cameraZ;
             double distance = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-            _candidates.Add(new Candidate(i, distance, resident.Slot));
+            _candidates.Add(new Candidate(i, distance, resident.Slot, resolvedX, resolvedZ, yaw, walkBlend, stepPhase));
         }
 
         _candidates.Sort(CompareCandidates);
@@ -182,7 +233,7 @@ public sealed class StationCrowdRuntime
             Candidate candidate = _candidates[i];
             StationCrowdResident resident = residents[candidate.Index];
             float distance = (float)candidate.Distance;
-            StationCrowdInstance instance = BuildInstance(resident, timeSeconds);
+            StationCrowdInstance instance = BuildInstance(resident, candidate);
             if (distance <= budget.FullDistance && _full.Count < maxFull)
             {
                 _full.Add(instance);
@@ -208,31 +259,29 @@ public sealed class StationCrowdRuntime
             residents.Count,
             culledByRoom,
             culledByBudget,
+            pushedCount,
             visibleRoomCount,
             lowSpec,
             budget);
     }
 
-    private static StationCrowdInstance BuildInstance(StationCrowdResident resident, float timeSeconds)
+    private static StationCrowdInstance BuildInstance(StationCrowdResident resident, Candidate candidate)
     {
-        resident.Evaluate(
-            timeSeconds,
-            out float x,
-            out float z,
-            out float yaw,
-            out float walkBlend,
-            out float stepPhase);
         return new StationCrowdInstance(
             resident.Slot,
             resident.RoomIndex,
             resident.PaletteIndex,
-            x,
+            candidate.X,
             0.0f,
-            z,
-            yaw,
-            walkBlend,
-            stepPhase,
-            resident.Scale);
+            candidate.Z,
+            candidate.Yaw,
+            candidate.WalkBlend,
+            candidate.StepPhase,
+            resident.Scale,
+            resident.Race,
+            resident.Body,
+            resident.HeightScale,
+            resident.WidthScale);
     }
 
     private static int CompareCandidates(Candidate a, Candidate b)

@@ -13,12 +13,13 @@ namespace DarkSpace.Gameplay.Station;
 // Всё детерминировано от мирового сида: план/позы приходят из DarkSpace.Core.Station.Crowd.
 public partial class StationHubView
 {
-    private const int CrowdFullPartCount = 5;
     private const int CrowdBodyPart = 0;
     private const int CrowdArmLeftPart = 1;
     private const int CrowdArmRightPart = 2;
     private const int CrowdLegLeftPart = 3;
     private const int CrowdLegRightPart = 4;
+
+    private const int CrowdBodyFamilyCount = 4;
 
     // Пивоты конечностей в локальных координатах модели (пол — y = 0).
     private static readonly Vector3 CrowdArmLeftPivot = new(-0.26f, 1.26f, 0.0f);
@@ -46,7 +47,7 @@ public partial class StationHubView
     {
         public MultiMesh Mesh = null!;
         public MultiMeshInstance3D Node = null!;
-        public int[] LastPalette = Array.Empty<int>();
+        public Color[] LastColor = Array.Empty<Color>();
     }
 
     private Node3D? _crowdRoot;
@@ -59,13 +60,16 @@ public partial class StationHubView
     private bool _crowdEnabled = true;
     private int _crowdDensity = StationCrowdCatalog.MaxResidents;
 
-    private CrowdBuffer? _crowdBody;
     private CrowdBuffer? _crowdArmLeft;
     private CrowdBuffer? _crowdArmRight;
     private CrowdBuffer? _crowdLegLeft;
     private CrowdBuffer? _crowdLegRight;
-    private CrowdBuffer? _crowdSimplified;
     private CrowdBuffer? _crowdBillboard;
+
+    private readonly CrowdBuffer?[] _crowdBodies = new CrowdBuffer?[CrowdBodyFamilyCount];
+    private readonly CrowdBuffer?[] _crowdSimplifiedBodies = new CrowdBuffer?[CrowdBodyFamilyCount];
+    private readonly int[] _crowdBodyVisible = new int[CrowdBodyFamilyCount];
+    private readonly int[] _crowdSimplifiedVisible = new int[CrowdBodyFamilyCount];
 
     /// <summary>
     /// Включена ли процедурная толпа. Выключение скрывает только визуал: план и существующие
@@ -110,8 +114,8 @@ public partial class StationHubView
     /// <summary>Сколько инстансов толпы нарисовано в последнем кадре.</summary>
     public int CrowdDrawnCount => _crowdFrame?.DrawnCount ?? 0;
 
-    /// <summary>Число MultiMesh-узлов толпы (полные части, упрощённые, билборды).</summary>
-    public int CrowdBatchCount => _crowdBuilt ? CrowdFullPartCount + 2 : 0;
+    /// <summary>Число MultiMesh-узлов толпы (силуэты, конечности, упрощённые, билборды).</summary>
+    public int CrowdBatchCount => _crowdBuilt ? (CrowdBodyFamilyCount * 2) + 4 + 1 : 0;
 
     // ---------------------------------------------------------------------------------------------
     // Сборка геометрии и MultiMesh
@@ -136,12 +140,27 @@ public partial class StationHubView
         StandardMaterial3D billboardMaterial = CreateCrowdMaterial(billboard: true);
         int capacity = StationCrowdCatalog.MaxResidents;
 
-        _crowdBody = CreateCrowdBatch(_crowdRoot, "CrowdBody", BuildCrowdBodyMesh(), material, capacity);
+        for (int family = 0; family < CrowdBodyFamilyCount; family++)
+        {
+            StationCrowdBody body = (StationCrowdBody)family;
+            _crowdBodies[family] = CreateCrowdBatch(
+                _crowdRoot,
+                $"CrowdBody{body}",
+                BuildCrowdBodyMesh(body),
+                material,
+                capacity);
+            _crowdSimplifiedBodies[family] = CreateCrowdBatch(
+                _crowdRoot,
+                $"CrowdSimple{body}",
+                BuildCrowdSimplifiedMesh(body),
+                material,
+                capacity);
+        }
+
         _crowdArmLeft = CreateCrowdBatch(_crowdRoot, "CrowdArmL", BuildCrowdArmMesh(), material, capacity);
         _crowdArmRight = CreateCrowdBatch(_crowdRoot, "CrowdArmR", BuildCrowdArmMesh(), material, capacity);
         _crowdLegLeft = CreateCrowdBatch(_crowdRoot, "CrowdLegL", BuildCrowdLegMesh(), material, capacity);
         _crowdLegRight = CreateCrowdBatch(_crowdRoot, "CrowdLegR", BuildCrowdLegMesh(), material, capacity);
-        _crowdSimplified = CreateCrowdBatch(_crowdRoot, "CrowdSimple", BuildCrowdSimplifiedMesh(), material, capacity);
         _crowdBillboard = CreateCrowdBatch(_crowdRoot, "CrowdBillboard", BuildCrowdBillboardMesh(), billboardMaterial, capacity);
     }
 
@@ -186,15 +205,15 @@ public partial class StationHubView
         parent.AddChild(node);
         multimesh.InstanceCount = Math.Max(1, capacity);
         multimesh.VisibleInstanceCount = 0;
-        var lastPalette = new int[Math.Max(1, capacity)];
-        Array.Fill(lastPalette, -1);
-        return new CrowdBuffer { Mesh = multimesh, Node = node, LastPalette = lastPalette };
+        var lastColor = new Color[Math.Max(1, capacity)];
+        Array.Fill(lastColor, new Color(0.0f, 0.0f, 0.0f, 0.0f));
+        return new CrowdBuffer { Mesh = multimesh, Node = node, LastColor = lastColor };
     }
 
-    private static ArrayMesh BuildCrowdBodyMesh()
+    private static ArrayMesh BuildCrowdBodyMesh(StationCrowdBody body)
     {
         var builder = new CrowdMeshBuilder();
-        AddCrowdBody(builder);
+        AddCrowdBody(builder, body);
         return builder.Build();
     }
 
@@ -212,14 +231,18 @@ public partial class StationHubView
         return builder.Build();
     }
 
-    private static ArrayMesh BuildCrowdSimplifiedMesh()
+    private static ArrayMesh BuildCrowdSimplifiedMesh(StationCrowdBody body)
     {
         var builder = new CrowdMeshBuilder();
-        AddCrowdBody(builder);
-        AddCrowdArm(builder, CrowdArmLeftPivot);
-        AddCrowdArm(builder, CrowdArmRightPivot);
-        AddCrowdLeg(builder, CrowdLegLeftPivot);
-        AddCrowdLeg(builder, CrowdLegRightPivot);
+        AddCrowdBody(builder, body);
+        if (body != StationCrowdBody.Energy)
+        {
+            AddCrowdArm(builder, CrowdArmLeftPivot);
+            AddCrowdArm(builder, CrowdArmRightPivot);
+            AddCrowdLeg(builder, CrowdLegLeftPivot);
+            AddCrowdLeg(builder, CrowdLegRightPivot);
+        }
+
         return builder.Build();
     }
 
@@ -243,10 +266,72 @@ public partial class StationHubView
         return builder.Build();
     }
 
-    private static void AddCrowdBody(CrowdMeshBuilder builder)
+    private static void AddCrowdBody(CrowdMeshBuilder builder, StationCrowdBody body)
     {
+        switch (body)
+        {
+            case StationCrowdBody.Alien:
+                AddCrowdBodyAlien(builder);
+                break;
+            case StationCrowdBody.Machine:
+                AddCrowdBodyMachine(builder);
+                break;
+            case StationCrowdBody.Energy:
+                AddCrowdBodyEnergy(builder);
+                break;
+            default:
+                AddCrowdBodyOrganic(builder);
+                break;
+        }
+    }
+
+    private static void AddCrowdBodyOrganic(CrowdMeshBuilder builder)
+    {
+        // Гуманоид без обязательного визора/антенны: лицо, волосы и воротник.
         Color suit = Colors.White;
-        Color shade = new(0.66f, 0.70f, 0.76f);
+        Color shade = new(0.72f, 0.74f, 0.78f);
+        Color skin = new(0.94f, 0.86f, 0.76f);
+        Color hair = new(0.30f, 0.24f, 0.20f);
+        Color eye = new(0.12f, 0.14f, 0.20f);
+        builder.AddBox(new Vector3(0.0f, 1.02f, 0.0f), new Vector3(0.40f, 0.58f, 0.26f), suit);
+        builder.AddBox(new Vector3(0.0f, 1.28f, 0.0f), new Vector3(0.50f, 0.10f, 0.30f), shade);
+        builder.AddBox(new Vector3(0.0f, 1.38f, 0.0f), new Vector3(0.14f, 0.08f, 0.14f), skin);
+        builder.AddBox(new Vector3(0.0f, 1.50f, 0.0f), new Vector3(0.26f, 0.25f, 0.26f), skin);
+        builder.AddBox(new Vector3(0.0f, 1.61f, -0.02f), new Vector3(0.27f, 0.09f, 0.26f), hair);
+        builder.AddBox(new Vector3(-0.06f, 1.51f, 0.132f), new Vector3(0.045f, 0.035f, 0.015f), eye);
+        builder.AddBox(new Vector3(0.06f, 1.51f, 0.132f), new Vector3(0.045f, 0.035f, 0.015f), eye);
+        builder.AddBox(new Vector3(0.0f, 1.44f, 0.136f), new Vector3(0.10f, 0.025f, 0.012f), shade);
+        builder.AddBox(new Vector3(0.0f, 1.12f, 0.14f), new Vector3(0.09f, 0.05f, 0.02f), shade);
+        builder.AddBox(new Vector3(0.0f, 1.06f, -0.17f), new Vector3(0.22f, 0.28f, 0.10f), shade);
+    }
+
+    private static void AddCrowdBodyAlien(CrowdMeshBuilder builder)
+    {
+        // Ксенос: вытянутая голова, гребень, боковые плавники и три глаза.
+        Color suit = Colors.White;
+        Color shade = new(0.62f, 0.68f, 0.62f);
+        Color skin = new(0.86f, 0.92f, 0.80f);
+        Color crest = new(0.92f, 0.76f, 0.42f);
+        Color eye = new(0.08f, 0.12f, 0.10f);
+        builder.AddBox(new Vector3(0.0f, 1.02f, 0.0f), new Vector3(0.42f, 0.58f, 0.26f), suit);
+        builder.AddBox(new Vector3(0.0f, 1.29f, 0.0f), new Vector3(0.52f, 0.10f, 0.30f), shade);
+        builder.AddBox(new Vector3(0.0f, 1.39f, 0.0f), new Vector3(0.12f, 0.08f, 0.14f), skin);
+        builder.AddBox(new Vector3(0.0f, 1.54f, 0.0f), new Vector3(0.22f, 0.29f, 0.25f), skin);
+        builder.AddBox(new Vector3(0.0f, 1.71f, -0.02f), new Vector3(0.06f, 0.16f, 0.22f), crest);
+        builder.AddBox(new Vector3(-0.15f, 1.50f, 0.0f), new Vector3(0.06f, 0.16f, 0.18f), skin);
+        builder.AddBox(new Vector3(0.15f, 1.50f, 0.0f), new Vector3(0.06f, 0.16f, 0.18f), skin);
+        builder.AddBox(new Vector3(-0.07f, 1.55f, 0.128f), new Vector3(0.04f, 0.03f, 0.015f), eye);
+        builder.AddBox(new Vector3(0.07f, 1.55f, 0.128f), new Vector3(0.04f, 0.03f, 0.015f), eye);
+        builder.AddBox(new Vector3(0.0f, 1.61f, 0.128f), new Vector3(0.035f, 0.028f, 0.015f), eye);
+        builder.AddBox(new Vector3(0.0f, 1.12f, 0.14f), new Vector3(0.09f, 0.05f, 0.02f), shade);
+        builder.AddBox(new Vector3(0.0f, 1.06f, -0.17f), new Vector3(0.22f, 0.28f, 0.10f), shade);
+    }
+
+    private static void AddCrowdBodyMachine(CrowdMeshBuilder builder)
+    {
+        // Синтетик: визор, корпус-плиты и антенна — роботы остаются в меньшинстве.
+        Color suit = Colors.White;
+        Color shade = new(0.62f, 0.68f, 0.74f);
         Color visor = new(0.10f, 0.13f, 0.20f);
         builder.AddBox(new Vector3(0.0f, 1.02f, 0.0f), new Vector3(0.40f, 0.58f, 0.26f), suit);
         builder.AddBox(new Vector3(0.0f, 1.28f, 0.0f), new Vector3(0.50f, 0.10f, 0.30f), shade);
@@ -257,6 +342,24 @@ public partial class StationHubView
         builder.AddBox(new Vector3(0.0f, 1.06f, -0.17f), new Vector3(0.22f, 0.28f, 0.10f), shade);
         builder.AddBox(new Vector3(0.10f, 1.66f, 0.0f), new Vector3(0.018f, 0.16f, 0.018f), shade);
         builder.AddBox(new Vector3(0.10f, 1.75f, 0.0f), new Vector3(0.045f, 0.045f, 0.045f), suit);
+    }
+
+    private static void AddCrowdBodyEnergy(CrowdMeshBuilder builder)
+    {
+        // Энергосущность: светящийся столб и ореол; ноги не рисуются (парит).
+        Color glow = Colors.White;
+        Color core = new(0.86f, 0.96f, 1.0f);
+        Color halo = new(0.72f, 0.92f, 1.0f);
+        builder.AddBox(new Vector3(0.0f, 0.34f, 0.0f), new Vector3(0.24f, 0.52f, 0.24f), glow);
+        builder.AddBox(new Vector3(0.0f, 0.80f, 0.0f), new Vector3(0.32f, 0.44f, 0.32f), core);
+        builder.AddBox(new Vector3(0.0f, 1.18f, 0.0f), new Vector3(0.26f, 0.34f, 0.26f), glow);
+        builder.AddBox(new Vector3(0.0f, 1.48f, 0.0f), new Vector3(0.22f, 0.26f, 0.22f), core);
+        builder.AddBox(new Vector3(-0.20f, 1.76f, 0.0f), new Vector3(0.10f, 0.04f, 0.06f), halo);
+        builder.AddBox(new Vector3(0.20f, 1.76f, 0.0f), new Vector3(0.10f, 0.04f, 0.06f), halo);
+        builder.AddBox(new Vector3(0.0f, 1.82f, 0.0f), new Vector3(0.08f, 0.04f, 0.08f), halo);
+        builder.AddBox(new Vector3(0.0f, 1.76f, -0.20f), new Vector3(0.06f, 0.04f, 0.12f), halo);
+        builder.AddBox(new Vector3(0.0f, 1.76f, 0.20f), new Vector3(0.06f, 0.04f, 0.12f), halo);
+        builder.AddBox(new Vector3(0.0f, 1.34f, 0.14f), new Vector3(0.10f, 0.05f, 0.02f), core);
     }
 
     private static void AddCrowdArm(CrowdMeshBuilder builder, Vector3 pivot)
@@ -349,32 +452,143 @@ public partial class StationHubView
         UpdateCrowdBillboards(frame.Billboard, time);
     }
 
+    /// <summary>
+    /// Мягкое сопротивление толпы: 1.0 без контакта, до 0.55 вплотную. Игрок никогда не
+    /// останавливается полностью — толпа расступается, а не блокирует проход.
+    /// </summary>
+    private float CrowdContactSpeedScale(float x, float z)
+    {
+        float nearestSquared = NearestCrowdDistanceSquared(x, z);
+        if (nearestSquared >= StationCrowdAvoidance.SoftContactDistance * StationCrowdAvoidance.SoftContactDistance)
+        {
+            return 1.0f;
+        }
+
+        return StationCrowdAvoidance.PlayerSpeedScale(MathF.Sqrt(nearestSquared));
+    }
+
+    /// <summary>Крошечный мягкий толчок игрока от ближайшего перекрывающегося жителя.</summary>
+    private (float X, float Z) CrowdPlayerPushback(float x, float z)
+    {
+        StationCrowdFrame? frame = _crowdFrame;
+        if (frame == null)
+        {
+            return (0.0f, 0.0f);
+        }
+
+        float best = float.MaxValue;
+        float bestX = 0.0f;
+        float bestZ = 0.0f;
+        AccumulateNearest(frame.Full, x, z, ref best, ref bestX, ref bestZ);
+        AccumulateNearest(frame.Simplified, x, z, ref best, ref bestX, ref bestZ);
+        AccumulateNearest(frame.Billboard, x, z, ref best, ref bestX, ref bestZ);
+        if (best >= StationCrowdAvoidance.PlayerSeparation * StationCrowdAvoidance.PlayerSeparation)
+        {
+            return (0.0f, 0.0f);
+        }
+
+        return StationCrowdAvoidance.PlayerPushback(x, z, bestX, bestZ);
+    }
+
+    private float NearestCrowdDistanceSquared(float x, float z)
+    {
+        StationCrowdFrame? frame = _crowdFrame;
+        if (frame == null)
+        {
+            return float.MaxValue;
+        }
+
+        float best = float.MaxValue;
+        float ignoredX = 0.0f;
+        float ignoredZ = 0.0f;
+        AccumulateNearest(frame.Full, x, z, ref best, ref ignoredX, ref ignoredZ);
+        AccumulateNearest(frame.Simplified, x, z, ref best, ref ignoredX, ref ignoredZ);
+        AccumulateNearest(frame.Billboard, x, z, ref best, ref ignoredX, ref ignoredZ);
+        return best;
+    }
+
+    private static void AccumulateNearest(
+        IReadOnlyList<StationCrowdInstance> instances,
+        float x,
+        float z,
+        ref float best,
+        ref float bestX,
+        ref float bestZ)
+    {
+        for (int i = 0; i < instances.Count; i++)
+        {
+            StationCrowdInstance instance = instances[i];
+            float dx = instance.X - x;
+            float dz = instance.Z - z;
+            float distanceSquared = (dx * dx) + (dz * dz);
+            if (distanceSquared < best)
+            {
+                best = distanceSquared;
+                bestX = instance.X;
+                bestZ = instance.Z;
+            }
+        }
+    }
+
     private void UpdateCrowdFull(IReadOnlyList<StationCrowdInstance> instances, float time)
     {
-        if (_crowdBody == null || _crowdArmLeft == null || _crowdArmRight == null
+        if (_crowdArmLeft == null || _crowdArmRight == null
             || _crowdLegLeft == null || _crowdLegRight == null)
         {
             return;
         }
 
+        Array.Clear(_crowdBodyVisible);
         int count = instances.Count;
         for (int i = 0; i < count; i++)
         {
             StationCrowdInstance instance = instances[i];
             float bob = CrowdBob(instance, time);
             Transform3D root = CrowdRootTransform(instance, bob);
+            Color color = CrowdColor(instance);
+            int family = (int)instance.Body;
+            if (family < 0 || family >= CrowdBodyFamilyCount)
+            {
+                family = 0;
+            }
+
+            CrowdBuffer? body = _crowdBodies[family];
+            if (body == null)
+            {
+                continue;
+            }
+
+            int bodyIndex = _crowdBodyVisible[family]++;
+            WriteCrowdInstance(body, bodyIndex, root, Vector3.Zero, 0.0f, color);
+
+            if (instance.Body == StationCrowdBody.Energy)
+            {
+                // Энергосущность парит: общие конечности скрываем нулевым масштабом.
+                WriteCrowdHidden(_crowdArmLeft, i);
+                WriteCrowdHidden(_crowdArmRight, i);
+                WriteCrowdHidden(_crowdLegLeft, i);
+                WriteCrowdHidden(_crowdLegRight, i);
+                continue;
+            }
+
             float legSwing = Mathf.Sin(instance.StepPhase) * 0.55f * instance.WalkBlend;
             float armSwing = Mathf.Sin(instance.StepPhase + Mathf.Pi) * 0.40f * instance.WalkBlend;
             float idleArm = instance.WalkBlend < 0.01f ? 0.05f * Mathf.Sin((time * 1.4f) + instance.StepPhase) : 0.0f;
 
-            WriteCrowdInstance(_crowdBody, i, root, Vector3.Zero, 0.0f, instance.PaletteIndex);
-            WriteCrowdInstance(_crowdArmLeft, i, root, CrowdArmLeftPivot, armSwing + idleArm, instance.PaletteIndex);
-            WriteCrowdInstance(_crowdArmRight, i, root, CrowdArmRightPivot, -armSwing - idleArm, instance.PaletteIndex);
-            WriteCrowdInstance(_crowdLegLeft, i, root, CrowdLegLeftPivot, legSwing, instance.PaletteIndex);
-            WriteCrowdInstance(_crowdLegRight, i, root, CrowdLegRightPivot, -legSwing, instance.PaletteIndex);
+            WriteCrowdInstance(_crowdArmLeft, i, root, CrowdArmLeftPivot, armSwing + idleArm, color);
+            WriteCrowdInstance(_crowdArmRight, i, root, CrowdArmRightPivot, -armSwing - idleArm, color);
+            WriteCrowdInstance(_crowdLegLeft, i, root, CrowdLegLeftPivot, legSwing, color);
+            WriteCrowdInstance(_crowdLegRight, i, root, CrowdLegRightPivot, -legSwing, color);
         }
 
-        SetCrowdVisibleCount(_crowdBody, count);
+        for (int family = 0; family < CrowdBodyFamilyCount; family++)
+        {
+            if (_crowdBodies[family] is { } buffer)
+            {
+                SetCrowdVisibleCount(buffer, _crowdBodyVisible[family]);
+            }
+        }
+
         SetCrowdVisibleCount(_crowdArmLeft, count);
         SetCrowdVisibleCount(_crowdArmRight, count);
         SetCrowdVisibleCount(_crowdLegLeft, count);
@@ -383,21 +597,37 @@ public partial class StationHubView
 
     private void UpdateCrowdSimplified(IReadOnlyList<StationCrowdInstance> instances, float time)
     {
-        if (_crowdSimplified == null)
-        {
-            return;
-        }
-
+        Array.Clear(_crowdSimplifiedVisible);
         int count = instances.Count;
         for (int i = 0; i < count; i++)
         {
             StationCrowdInstance instance = instances[i];
             float bob = CrowdBob(instance, time);
             Transform3D root = CrowdRootTransform(instance, bob);
-            WriteCrowdInstance(_crowdSimplified, i, root, Vector3.Zero, 0.0f, instance.PaletteIndex);
+            Color color = CrowdColor(instance);
+            int family = (int)instance.Body;
+            if (family < 0 || family >= CrowdBodyFamilyCount)
+            {
+                family = 0;
+            }
+
+            CrowdBuffer? body = _crowdSimplifiedBodies[family];
+            if (body == null)
+            {
+                continue;
+            }
+
+            int bodyIndex = _crowdSimplifiedVisible[family]++;
+            WriteCrowdInstance(body, bodyIndex, root, Vector3.Zero, 0.0f, color);
         }
 
-        SetCrowdVisibleCount(_crowdSimplified, count);
+        for (int family = 0; family < CrowdBodyFamilyCount; family++)
+        {
+            if (_crowdSimplifiedBodies[family] is { } buffer)
+            {
+                SetCrowdVisibleCount(buffer, _crowdSimplifiedVisible[family]);
+            }
+        }
     }
 
     private void UpdateCrowdBillboards(IReadOnlyList<StationCrowdInstance> instances, float time)
@@ -412,11 +642,12 @@ public partial class StationHubView
         {
             StationCrowdInstance instance = instances[i];
             float bob = CrowdBob(instance, time);
-            float scale = instance.Scale;
-            var basis = Basis.Identity.Scaled(new Vector3(scale, scale, scale));
+            float scale = instance.Scale * instance.HeightScale;
+            float width = scale * instance.WidthScale;
+            var basis = Basis.Identity.Scaled(new Vector3(width, scale, width));
             var transform = new Transform3D(basis, new Vector3(instance.X, instance.Y + bob, instance.Z));
             _crowdBillboard.Mesh.SetInstanceTransform(i, transform);
-            SetCrowdInstanceColor(_crowdBillboard, i, instance.PaletteIndex);
+            SetCrowdInstanceColor(_crowdBillboard, i, CrowdColor(instance));
         }
 
         SetCrowdVisibleCount(_crowdBillboard, count);
@@ -424,10 +655,37 @@ public partial class StationHubView
 
     private static Transform3D CrowdRootTransform(in StationCrowdInstance instance, float bob)
     {
+        float height = instance.Scale * instance.HeightScale;
+        float width = height * instance.WidthScale;
         Basis basis = new Basis(Vector3.Up, instance.YawRadians)
-            .Scaled(new Vector3(instance.Scale, instance.Scale, instance.Scale));
+            .Scaled(new Vector3(width, height, width));
         return new Transform3D(basis, new Vector3(instance.X, instance.Y + bob, instance.Z));
     }
+
+    private Color CrowdColor(in StationCrowdInstance instance)
+    {
+        StationCrowdRaceProfile profile = StationCrowdRaceCatalog.Profile(instance.Race);
+        uint baseRgb = instance.Body == StationCrowdBody.Energy ? profile.SkinRgb : profile.OutfitRgb;
+        Color baseColor = RgbColor(baseRgb);
+        if (_crowdColors.Length == 0)
+        {
+            return baseColor;
+        }
+
+        int palette = instance.PaletteIndex % _crowdColors.Length;
+        if (palette < 0)
+        {
+            palette += _crowdColors.Length;
+        }
+
+        // Палитра слота даёт лёгкую вариацию внутри расы, но не перекрашивает её целиком.
+        return baseColor.Lerp(_crowdColors[palette], 0.18f);
+    }
+
+    private static Color RgbColor(uint rgb) => new(
+        ((rgb >> 16) & 0xFF) / 255.0f,
+        ((rgb >> 8) & 0xFF) / 255.0f,
+        (rgb & 0xFF) / 255.0f);
 
     private static float CrowdBob(in StationCrowdInstance instance, float time)
     {
@@ -445,34 +703,28 @@ public partial class StationHubView
         Transform3D root,
         Vector3 pivot,
         float swingRadians,
-        int paletteIndex)
+        Color color)
     {
         var local = new Transform3D(new Basis(Vector3.Right, swingRadians), pivot);
         buffer.Mesh.SetInstanceTransform(index, root * local);
-        SetCrowdInstanceColor(buffer, index, paletteIndex);
+        SetCrowdInstanceColor(buffer, index, color);
     }
 
-    private void SetCrowdInstanceColor(CrowdBuffer buffer, int index, int paletteIndex)
+    private static void WriteCrowdHidden(CrowdBuffer buffer, int index)
     {
-        if (_crowdColors.Length == 0)
+        buffer.Mesh.SetInstanceTransform(index, new Transform3D(Basis.Identity.Scaled(Vector3.Zero), Vector3.Zero));
+    }
+
+    private void SetCrowdInstanceColor(CrowdBuffer buffer, int index, Color color)
+    {
+        // Цвет — самый дорогой вызов в кадре; меняем его только при смене цвета/жителя.
+        if (buffer.LastColor[index] == color)
         {
             return;
         }
 
-        int normalized = paletteIndex % _crowdColors.Length;
-        if (normalized < 0)
-        {
-            normalized += _crowdColors.Length;
-        }
-
-        // Цвет — самый дорогой вызов в кадре; меняем его только при смене палитры/жителя.
-        if (buffer.LastPalette[index] == normalized)
-        {
-            return;
-        }
-
-        buffer.Mesh.SetInstanceColor(index, _crowdColors[normalized]);
-        buffer.LastPalette[index] = normalized;
+        buffer.Mesh.SetInstanceColor(index, color);
+        buffer.LastColor[index] = color;
     }
 
     private static void SetCrowdVisibleCount(CrowdBuffer buffer, int count)
