@@ -105,6 +105,9 @@ public partial class SystemFlightView
 
         _surfaceWorld = new SurfaceWorldView { Name = "SurfaceWorld", Visible = false };
         AddChild(_surfaceWorld);
+
+        // Phase 1B: HUD и флаг ручного полёта в атмосфере (по умолчанию выключен).
+        SetupAtmosphericFlight();
     }
 
     /// <summary>Запоминает исходное космическое окружение полёта, чтобы возвращать его после поверхности.</summary>
@@ -202,7 +205,12 @@ public partial class SystemFlightView
         _surfaceWorld.Advance(snapshot.SimTime, delta);
         // Единый кадр перехода: высота посадочной камеры, видимость корабля, атмосферная дымка
         // 3D-площадки и доля «космоса» в небе на всём пути снижение → касание → поверхность → ранний взлёт.
-        _surfaceWorld.ApplyTransition(LandingTransitionPolicy.Evaluate(snapshot.Landing));
+        // Phase 1B: в ручном заходе кадр приходит из модели полёта (высота/дымка/небо по состоянию),
+        // иначе — из таймлайна посадки, как раньше.
+        _surfaceWorld.ApplyTransition(
+            AtmosphericFlightVisible
+                ? _atmoFrame.Transition
+                : LandingTransitionPolicy.Evaluate(snapshot.Landing));
         if (_flightEnvironment is not null
             && _surfaceWorld.Environment is not null
             && !ReferenceEquals(_flightEnvironment.Environment, _surfaceWorld.Environment))
@@ -295,6 +303,8 @@ public partial class SystemFlightView
         SyncLandingFlightLight(present, delta);
         _lastSeenLandingPhase = phase;
         UpdateSkyEvents(present);
+        // Phase 1B: ручной полёт в атмосфере ведётся чистым ядром (если включён флагом).
+        UpdateAtmosphericFlight(present, delta);
     }
 
     /// <summary>

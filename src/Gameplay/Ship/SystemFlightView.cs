@@ -1722,12 +1722,13 @@ ConfigureDiary(worldSeed);
         _runHud.Snapshot = currentSnapshot;
         _runHud.Present = present;
         _runHud.Model = _model;
-        _runHud.HudVisible = !inputBlocked && !_leaving;
+        _runHud.HudVisible = !inputBlocked && !_leaving && !AtmosphericFlightVisible;
         _systemsHud.Snapshot = currentSnapshot;
         _systemsHud.Present = present;
         _systemsHud.Model = _model;
         // Минимальный HUD («ИНТЕРФЕЙС / HUD») оставляет только верхнюю строку и приборную панель.
-        _systemsHud.Visible = !inputBlocked && !_leaving
+        // В ручном полёте в атмосфере приборная панель уступает место HUD полёта в атмосфере (Phase 1B).
+        _systemsHud.Visible = !inputBlocked && !_leaving && !AtmosphericFlightVisible
             && HudVisibilityPolicy.ShowSystemsPanel(HudSettingsAccess.Current);
 
         UpdateWantedHud(delta);
@@ -4726,7 +4727,16 @@ onBoardShip: CloseDockedHubAfterBoarding,
         // смотрит вдоль носа на горизонт посадочной площадки.
         if (!_surfaceWalking && LandingOverlay.ShowsSurfaceWorld(s.Landing.Phase, s.Landing.Progress))
         {
-            _surfaceWorld?.ApplyCockpitCamera(_camera);
+            if (AtmosphericFlightVisible)
+            {
+                // Phase 1B: камера и крен из модели реального полёта в атмосфере.
+                ApplyAtmosphericFlightCamera(_camera);
+            }
+            else
+            {
+                _surfaceWorld?.ApplyCockpitCamera(_camera);
+            }
+
             // На поверхности рама кокпита полётного вида не рисуется: там своя камера/оверлей.
             _hud.CockpitFrameOpacity = 0f;
             HideFlightChaseShip();
