@@ -113,6 +113,9 @@ public enum HudOverlayKind
     /// <summary>Дневник пилота (U): записи рейса, заметки, поиск и сводка смены.</summary>
     Diary = 123,
 
+    /// <summary>Модальная панель диалога NPC в хабе станции (перекрывает ambient HUD хаба).</summary>
+    Dialogue = 124,
+
     /// <summary>Модалка потери связи/закрытия комнаты — выше остальных панелей.</summary>
     DisconnectModal = 130,
 }
@@ -168,6 +171,7 @@ public static class HudOverlayPolicy
             or HudOverlayKind.PhotoMode
             or HudOverlayKind.Diagnostics
             or HudOverlayKind.Diary
+            or HudOverlayKind.Dialogue
             or HudOverlayKind.DisconnectModal => true,
         _ => false,
     };

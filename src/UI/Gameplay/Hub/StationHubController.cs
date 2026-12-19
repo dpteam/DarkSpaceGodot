@@ -1100,6 +1100,7 @@ TearDownCurrencyExchange();
         // Освобождённый хаб (закрытие дока) считаем модалкой: карточки не должны лезть на экран.
         => !GodotObject.IsInstanceValid(_hub)
             || _hub.IsInputBlocked
+            || _hub.IsDialogueOpen
             || _hub.IsGuideOpen
             || _hub.EmoteWheelOpen
             || _hub.IsLaunching;
@@ -1449,6 +1450,7 @@ TearDownCurrencyExchange();
         personalized = ApplyQuestDialogue(personalized);
 
         _hub.SetInputBlocked(true);
+        _hub.SetDialogueOpen(true);
         Controls.Push(InputContext.StationModal);
         _lifeOverlay.HideOverlay();
         _info.Visible = false;
@@ -1608,6 +1610,7 @@ TearDownCurrencyExchange();
         _populationDialogueMember = member;
         _populationDialogueTree = tree;
         _hub.SetInputBlocked(true);
+        _hub.SetDialogueOpen(true);
         if (!Controls.In(InputContext.StationModal))
         {
             Controls.Push(InputContext.StationModal);
@@ -1743,6 +1746,7 @@ TearDownCurrencyExchange();
         SimulationSnapshot? snapshot = _dockedMode ? _dockedSnapshot?.Invoke() : null;
         StationNpc npc = BuildRefuelTerminal(snapshot);
         _hub.SetInputBlocked(true);
+        _hub.SetDialogueOpen(true);
         Controls.Push(InputContext.StationModal);
         _lifeOverlay.HideOverlay();
         _info.Visible = false;
@@ -1958,6 +1962,10 @@ TearDownCurrencyExchange();
         {
             return;
         }
+
+        // Диалог закрыт: даже если сразу открывается доска/бар/поручение, слой диалога снимаем,
+        // иначе амбиентный HUD хаба остался бы скрытым под следующей панелью.
+        _hub.SetDialogueOpen(false);
 
         if (_populationDialogueMember is not null)
         {
