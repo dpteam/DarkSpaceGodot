@@ -42,6 +42,9 @@ public sealed class MediaState
     /// <summary>Генератор статей.</summary>
     public MediaArticleGenerator ArticleGenerator { get; }
 
+    /// <summary>Генератор уточнений и опровержений.</summary>
+    public MediaCorrectionGenerator CorrectionGenerator { get; }
+
     /// <summary>Текущая игровая секунда.</summary>
     public long ClockSecond => Feed.ClockSecond;
 
@@ -58,6 +61,7 @@ public sealed class MediaState
         Feed = new MediaFeed(startSecond);
         OutletGenerator = new MediaOutletGenerator(worldSeed);
         ArticleGenerator = new MediaArticleGenerator(worldSeed);
+        CorrectionGenerator = new MediaCorrectionGenerator(worldSeed);
     }
 
     /// <summary>Добавляет издание; дубликат по идентификатору игнорируется.</summary>
@@ -155,6 +159,59 @@ public sealed class MediaState
     /// <summary>Продвигает часы состояния и ленты.</summary>
     /// <param name="targetSecond">Целевая игровая секунда.</param>
     public void AdvanceTo(long targetSecond) => Feed.AdvanceTo(targetSecond);
+
+    /// <summary>Добавляет в состояние готовую медиасеть фракций.</summary>
+    /// <param name="network">Медиасеть.</param>
+    /// <returns>Число добавленных изданий.</returns>
+    /// <exception cref="ArgumentNullException">Если сеть равна <see langword="null"/>.</exception>
+    public int AddNetwork(MediaNetwork network)
+    {
+        ArgumentNullException.ThrowIfNull(network);
+        return AddOutlets(network.Outlets);
+    }
+
+    /// <summary>
+    /// Пытается опубликовать уточнение или опровержение по статье. Если издание решает
+    /// промолчать, лента не меняется и возвращается <see langword="null"/>.
+    /// </summary>
+    /// <param name="original">Исходная статья.</param>
+    /// <param name="outlet">Издание, выпускающее уточнение.</param>
+    /// <param name="nowSecond">Текущая игровая секунда.</param>
+    /// <param name="rival">Версия другого издания или <see langword="null"/>.</param>
+    /// <returns>Уточнение или <see langword="null"/>.</returns>
+    /// <exception cref="ArgumentNullException">Если статья или издание равны <see langword="null"/>.</exception>
+    public MediaCorrection? PublishCorrection(
+        MediaArticle original,
+        MediaOutlet outlet,
+        long nowSecond,
+        MediaArticle? rival = null)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(outlet);
+        MediaCorrection? correction = CorrectionGenerator.TryGenerate(original, outlet, nowSecond, rival);
+        if (correction == null)
+        {
+            return null;
+        }
+
+        MediaArticle article = CorrectionGenerator.ToArticle(correction, original, outlet);
+        Feed.Add(article);
+        return correction;
+    }
+
+    /// <summary>Публикует розыскной бюллетень в ленту.</summary>
+    /// <param name="bulletin">Бюллетень.</param>
+    /// <param name="outlets">Издания или <see langword="null"/> для всех.</param>
+    /// <param name="observer">Наблюдатель для координат.</param>
+    /// <exception cref="ArgumentNullException">Если бюллетень равен <see langword="null"/>.</exception>
+    public MediaEdition PublishWanted(
+        MediaWantedBulletin bulletin,
+        IReadOnlyList<MediaOutlet>? outlets = null,
+        CosmicEventAddress? observer = null)
+    {
+        ArgumentNullException.ThrowIfNull(bulletin);
+        return Publish(bulletin.ToSignal(), outlets, observer);
+    }
 
     /// <summary>Создаёт сохраняемое состояние.</summary>
     public MediaSaveState CaptureSave() => MediaSaveState.Create(WorldSeed, _outlets, Feed);

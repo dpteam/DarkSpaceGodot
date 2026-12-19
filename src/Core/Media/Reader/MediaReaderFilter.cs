@@ -1,4 +1,5 @@
 using System;
+using DarkSpace.Core.Factions;
 
 namespace DarkSpace.Core.Media.Reader;
 
@@ -47,6 +48,15 @@ public sealed record MediaReaderFilter
     /// <summary>Индекс системы для фильтра региона.</summary>
     public int? SystemIndex { get; init; }
 
+    /// <summary>Язык изданий или <see langword="null"/> для всех языков.</summary>
+    public MediaLanguage? Language { get; init; }
+
+    /// <summary>Фракция-владелец изданий или <see langword="null"/>.</summary>
+    public FactionId? OwnerFaction { get; init; }
+
+    /// <summary>Предвзятость изданий или <see langword="null"/>.</summary>
+    public MediaBias? Bias { get; init; }
+
     /// <summary>Текст поиска по заголовку, лиду, телу, теме и изданию.</summary>
     public string SearchText { get; init; } = string.Empty;
 
@@ -73,6 +83,9 @@ public sealed record MediaReaderFilter
 
     /// <summary>Есть ли активный поиск.</summary>
     public bool HasSearch => !string.IsNullOrWhiteSpace(SearchText);
+
+    /// <summary>Есть ли фильтр по языку, владельцу или предвзятости издания.</summary>
+    public bool HasOutletProfileFilter => Language.HasValue || OwnerFaction.HasValue || Bias.HasValue;
 
     /// <summary>Переводит фильтр читателя в фильтр ленты (без закладок).</summary>
     public MediaFeedFilter ToFeedFilter() => new()

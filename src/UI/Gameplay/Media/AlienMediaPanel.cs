@@ -491,6 +491,15 @@ public partial class AlienMediaPanel : Control
             case Key.V:
                 ChangeModel(model => model.CycleVerification(1));
                 return;
+            case Key.L:
+                ChangeModel(model => model.CycleLanguage(1));
+                return;
+            case Key.N:
+                ChangeModel(model => model.CycleOwnerFaction(1));
+                return;
+            case Key.C:
+                ChangeModel(model => model.CycleBias(1));
+                return;
         }
     }
 
@@ -1077,6 +1086,20 @@ public partial class AlienMediaPanel : Control
         }
 
         string filterLine = "ТЕМА: " + topic + " · СТАТУС: " + verification + " · ИСТОЧНИК: " + outlet;
+        if (model.Filter.Language.HasValue)
+        {
+            filterLine += " · ЯЗЫК: " + MediaText.LanguageLabel(model.Filter.Language.Value);
+        }
+
+        if (model.Filter.OwnerFaction.HasValue)
+        {
+            filterLine += " · ВЛАДЕЛЕЦ: " + MediaText.FactionLabel(model.Filter.OwnerFaction.Value);
+        }
+
+        if (model.Filter.Bias.HasValue)
+        {
+            filterLine += " · ЛИНИЯ: " + MediaText.BiasLabel(model.Filter.Bias.Value);
+        }
         DrawString(
             font,
             new Vector2(filterRect.Position.X + 6f, filterRect.Position.Y + 13f),
@@ -1383,6 +1406,24 @@ public partial class AlienMediaPanel : Control
 
         AppendWrapped(font, "«" + detail.Quote + "»", width, BodyFontSize);
         AppendWrapped(font, "Мнение: " + detail.Opinion, width, BodyFontSize);
+        AppendWrapped(font, detail.EditorialLine, width, BodyFontSize);
+        AppendWrapped(font, detail.StandingLine, width, BodyFontSize);
+        AppendWrapped(font, detail.AccessLine, width, BodyFontSize);
+        if (!string.IsNullOrEmpty(detail.CorrectionLine))
+        {
+            AppendWrapped(font, detail.CorrectionLine, width, BodyFontSize);
+        }
+
+        if (!string.IsNullOrEmpty(detail.MissionLine))
+        {
+            AppendWrapped(font, detail.MissionLine, width, BodyFontSize);
+        }
+
+        if (!string.IsNullOrEmpty(detail.Translation.LiteralLine))
+        {
+            AppendWrapped(font, "Словарь: " + detail.Translation.LiteralLine, width, BodyFontSize);
+        }
+
         _bodyDimFrom = _bodyLines.Count;
         AppendWrapped(font, "Источник: " + detail.SourceLine, width, BodyFontSize);
     }
@@ -1487,7 +1528,7 @@ public partial class AlienMediaPanel : Control
             FooterFont,
             RunUiFormat.Cyan);
         string line2 =
-            "←/→ тема · T оригинал · O сортировка · U/F/G фильтры · M архив · B закладка · R подписка · / поиск";
+            "←/→ тема · T оригинал · O сорт · U/F/G/M фильтры · L/N/C среда · R подписка · / поиск";
         DrawString(
             font,
             new Vector2(PanelX + 14f, FooterLine2Baseline),

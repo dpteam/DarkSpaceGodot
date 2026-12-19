@@ -82,6 +82,24 @@ public sealed record MediaReaderDetail
     /// <summary>Сценарий чтения вслух для TTS read-along.</summary>
     public required MediaReadAlongScript ReadAlong { get; init; }
 
+    /// <summary>Перевод и словарь инопланетного заголовка.</summary>
+    public required MediaTranslationResult Translation { get; init; }
+
+    /// <summary>Редакционная линия издания.</summary>
+    public required string EditorialLine { get; init; }
+
+    /// <summary>Строка репутации издания по ленте.</summary>
+    public required string StandingLine { get; init; }
+
+    /// <summary>Строка доступа: свободный, подписка или допуск.</summary>
+    public required string AccessLine { get; init; }
+
+    /// <summary>Строка версий: слухи и опровержения по тому же событию.</summary>
+    public required string CorrectionLine { get; init; }
+
+    /// <summary>Строка наводки на миссию или пустая строка.</summary>
+    public required string MissionLine { get; init; }
+
     /// <summary>Есть ли несколько версий события.</summary>
     public bool HasVersions => VersionCount > 1;
 }

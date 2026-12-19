@@ -134,11 +134,6 @@ public sealed class MediaStationDesk
 
         long second = Math.Max(0L, createdSecond);
         ulong eventId = BuildEventId(code, second);
-        if (!_publishedEvents.Add(eventId))
-        {
-            return false;
-        }
-
         MediaEventSignal signal = MediaEventSignal.Create(
             KindOf(category),
             Truncate(text, MediaEventSignal.MaxSubjectLength),
@@ -149,10 +144,32 @@ public sealed class MediaStationDesk
             DangerOf(category),
             Truncate("Табло станции «" + _stationName + "»: " + text, MediaEventSignal.MaxDetailLength),
             Truncate(_stationName, MaxActorNameLength));
-        MediaEdition edition = State.Publish(signal, null, Observer);
+        return PublishSignal(signal);
+    }
+
+    /// <summary>
+    /// Публикует готовое событие СМИ (война, розыск, контракт, космическое явление) от изданий
+    /// станции. Повторное событие с тем же идентификатором игнорируется.
+    /// </summary>
+    /// <param name="signal">Событие.</param>
+    /// <returns><see langword="true"/>, если событие опубликовано впервые.</returns>
+    /// <exception cref="ArgumentNullException">Если сигнал равен <see langword="null"/>.</exception>
+    public bool PublishSignal(MediaEventSignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        signal.Validate();
+        MediaEventSignal effective = signal.EventId == 0UL
+            ? signal with { EventId = DeriveEventId(signal) }
+            : signal;
+        if (!_publishedEvents.Add(effective.EventId))
+        {
+            return false;
+        }
+
+        MediaEdition edition = State.Publish(effective, null, Observer);
         PublishedEditions++;
         PublishedArticles += edition.Articles.Count;
-        AdvanceTo(second);
+        AdvanceTo(effective.EventSecond);
         AlignToLatestPublished();
         return true;
     }
@@ -204,6 +221,25 @@ public sealed class MediaStationDesk
         return lines;
     }
 
+    /// <summary>Утренняя сводка Галнета по текущей ленте станции.</summary>
+    public MediaGalnetDigest CaptureDigest() => MediaIntegration.BuildDigest(State, State.ClockSecond);
+
+    /// <summary>Метки карты по свежим новостям станции.</summary>
+    /// <param name="count">Желаемое число меток (1..64).</param>
+    public MediaMapMarker[] CaptureMapMarkers(int count = MediaIntegration.DefaultMarkerLimit)
+    {
+        int limit = Math.Clamp(count, 1, 64);
+        return MediaIntegration.BuildMapMarkers(State, State.ClockSecond, null, limit);
+    }
+
+    /// <summary>Наводки на миссии по новостям станции.</summary>
+    /// <param name="count">Желаемое число наводок (1..16).</param>
+    public MediaMissionLead[] CaptureMissionLeads(int count = MediaIntegration.DefaultMissionLimit)
+    {
+        int limit = Math.Clamp(count, 1, 16);
+        return MediaIntegration.BuildMissionLeads(State, State.ClockSecond, limit);
+    }
+
     private void AlignToLatestPublished()
     {
         MediaArticle[] articles = State.Feed.CaptureArticles();
@@ -227,6 +263,16 @@ public sealed class MediaStationDesk
         string normalized = string.IsNullOrWhiteSpace(code) ? "station-news" : code.Trim();
         ulong key = SeedHelper.Combine(_stationKey, SeedHelper.FromString(normalized));
         ulong id = MediaSeeds.For(_root, MediaSeedPurpose.ArticleId, key, second, 0);
+        return id == 0UL ? 1UL : id;
+    }
+
+    private ulong DeriveEventId(MediaEventSignal signal)
+    {
+        ulong key = SeedHelper.Combine(
+            _stationKey,
+            SeedHelper.FromString(signal.Subject),
+            (ulong)(uint)signal.Kind);
+        ulong id = MediaSeeds.For(_root, MediaSeedPurpose.ArticleId, key, signal.EventSecond, 1);
         return id == 0UL ? 1UL : id;
     }
 
