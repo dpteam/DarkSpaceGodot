@@ -26,55 +26,74 @@ public partial class StationHubView
     /// <summary>Префикс идентификатора кнопки вызова лифта на площадке (<c>elevator_call:&lt;code&gt;</c>).</summary>
     public const string ElevatorCallInteractablePrefix = "elevator_call:";
 
-    // Габариты шахты и кабины (метры). Шахта примыкает к лифтовому холлу района с запада,
-    // поэтому площадки и проём кабины лежат на плоскости x = ElevatorLobbyMinX.
-    private const float ElevatorShaftMinX = 15.8f;
-    private const float ElevatorShaftMaxX = MegaHubDistrictBuilder.ElevatorLobbyMinX;
-    private const float ElevatorShaftMinZ = MegaHubDistrictBuilder.ElevatorLobbyMinZ;
-    private const float ElevatorShaftMaxZ = MegaHubDistrictBuilder.ElevatorLobbyMaxZ;
-    private const float ElevatorDoorCenterZ = MegaHubDistrictBuilder.ElevatorLobbyDoorCenterZ;
-    private const float ElevatorShaftWallThickness = 0.30f;
-    private const float ElevatorLandingHeight = 3.0f;
-    private const float ElevatorFloorThickness = 0.30f;
-    private const float ElevatorDoorTravel = 0.80f;
-    private const float ElevatorDoorPanelWidth = MegaHubDistrictBuilder.ElevatorShaftDoorWidthMeters * 0.5f;
+    // Габариты шахты и кабины (метры) — единый источник истины в чистой геометрии ядра
+    // (StationElevatorGeometry): тесты проверяют те же числа, что строит сцена.
+    private const float ElevatorShaftMinX = StationElevatorGeometry.ShaftMinX;
+    private const float ElevatorShaftMaxX = StationElevatorGeometry.ShaftMaxX;
+    private const float ElevatorShaftMinZ = StationElevatorGeometry.ShaftMinZ;
+    private const float ElevatorShaftMaxZ = StationElevatorGeometry.ShaftMaxZ;
+    private const float ElevatorDoorCenterZ = StationElevatorGeometry.DoorCenterZ;
+    private const float ElevatorShaftWallThickness = StationElevatorGeometry.WallThickness;
+    private const float ElevatorLandingHeight = StationElevatorGeometry.LandingHeight;
+    private const float ElevatorFloorThickness = StationElevatorGeometry.LandingFloorThickness;
+    private const float ElevatorDoorTravel = StationElevatorGeometry.DoorPanelTravel;
+    private const float ElevatorDoorWidth = StationElevatorGeometry.DoorWidth;
+    private const float ElevatorDoorHeight = StationElevatorGeometry.DoorHeight;
+    private const float ElevatorDoorPanelThickness = StationElevatorGeometry.DoorPanelThickness;
 
-    // Кабина: внутренняя ширина 2.1 м, глубина 2.3 м, высота 2.6 м.
-    private const float ElevatorCabinCenterX = 17.0f;
-    private const float ElevatorCabinCenterZ = ElevatorDoorCenterZ;
-    private const float ElevatorCabinHalfWidth = 1.05f;
-    private const float ElevatorCabinHalfDepth = 1.15f;
-    private const float ElevatorCabinHeight = 2.6f;
+    // Кабина: габариты внутреннего объёма заданы геометрией ядра (пол/потолок/стены/проём).
+    private const float ElevatorCabinCenterX = StationElevatorGeometry.CarCenterX;
+    private const float ElevatorCabinCenterZ = StationElevatorGeometry.CarCenterZ;
+    private const float ElevatorCabinHalfWidth = StationElevatorGeometry.CabinHalfWidth;
+    private const float ElevatorCabinHalfDepth = StationElevatorGeometry.CabinHalfDepth;
+    private const float ElevatorCabinHeight = StationElevatorGeometry.CabinHeight;
+    private const float ElevatorCabinShell = StationElevatorGeometry.CabinShell;
 
     private StationElevatorPlan? _elevatorPlan;
+    private StationElevatorGeometry? _elevatorGeometry;
     private StationElevatorModel? _elevatorModel;
     private Node3D? _elevatorRoot;
-    private Node3D? _elevatorCabin;
+    private AnimatableBody3D? _elevatorCar;
     private HubInteractable? _elevatorPanelInteractable;
     private StationElevatorPanel? _elevatorPanel;
     private bool _elevatorPanelOpen;
 
-    // Двери площадок: две створки на каждую палубу (двигаются только у текущей остановки).
+    // Двери площадок: две створки на каждую палубу (двигаются только у текущей остановки)
+    // и коллайдер-заглушка, который держит проём закрытым, пока кабина не на палубе.
     private readonly List<Node3D> _elevatorDoorLeft = new();
     private readonly List<Node3D> _elevatorDoorRight = new();
     private readonly List<Vector3> _elevatorDoorLeftBase = new();
     private readonly List<Vector3> _elevatorDoorRightBase = new();
+    private readonly List<StaticBody3D> _elevatorDoorGates = new();
     private readonly List<OmniLight3D> _elevatorDeckLights = new();
 
-    // Поездка: игрок стоит в кабине, управление движением заморожено до открытия дверей.
-    private bool _elevatorRiding;
-    private int _elevatorRideDeck = -1;
-    private Vector3 _elevatorRideOffset = Vector3.Zero;
+    // Створки самой кабины и коллайдер проёма: пока кабина едет, проём перекрыт.
+    private Node3D? _elevatorCabinDoorLeft;
+    private Node3D? _elevatorCabinDoorRight;
+    private Vector3 _elevatorCabinDoorLeftBase;
+    private Vector3 _elevatorCabinDoorRightBase;
+    private CollisionShape3D? _elevatorCabinDoorSeal;
+    private bool _elevatorCabinDoorSealDisabled;
+    private string _elevatorShaftZoneId = string.Empty;
+
+    // Аудио/баннер: последнее состояние модели и высота кабины на прошлом шаге.
     private ElevatorMotionState _elevatorLastState = ElevatorMotionState.Idle;
+    private float _elevatorLastCarY;
 
     /// <summary>План лифта текущей станции (или <see langword="null"/> до постройки).</summary>
     public StationElevatorPlan? ElevatorPlan => _elevatorPlan;
 
+    /// <summary>Чистая геометрия лифта текущей станции (или <see langword="null"/>).</summary>
+    public StationElevatorGeometry? ElevatorGeometry => _elevatorGeometry;
+
     /// <summary>Детерминированная модель лифта текущей станции (или <see langword="null"/>).</summary>
     public StationElevatorModel? ElevatorModel => _elevatorModel;
 
-    /// <summary>Идёт ли поездка в кабине (управление движением заморожено до остановки).</summary>
-    public bool IsElevatorRiding => _elevatorRiding;
+    /// <summary>
+    /// Игрок находится в кабине лифта. Управление движением не блокируется: кабина —
+    /// <see cref="AnimatableBody3D"/>, и ходить внутри можно на ходу.
+    /// </summary>
+    public bool IsElevatorRiding => _elevatorModel is not null && IsInsideElevatorCabin(PlayerPosition);
 
     /// <summary>Число палуб-остановок лифта (0, если лифт не построен).</summary>
     public int ElevatorDeckCount => _elevatorPlan?.DeckCount ?? 0;
@@ -122,8 +141,10 @@ public partial class StationHubView
                 LowSpec = PlatformProfile.LowSpec,
             });
         var model = new StationElevatorModel(elevator);
+        StationElevatorGeometry geometry = StationElevatorGeometry.Build(elevator);
 
         _elevatorPlan = elevator;
+        _elevatorGeometry = geometry;
         _elevatorModel = model;
         _elevatorRoot = new Node3D { Name = "StationElevator" };
         _world.AddChild(_elevatorRoot);
@@ -134,6 +155,18 @@ public partial class StationHubView
         {
             BuildElevatorLanding(elevator.Decks[i], isGroundLobby: i == 0);
         }
+
+        // Зона HUD шахты: пока кабина едет между палубами, заголовок комнаты не пустой.
+        _elevatorShaftZoneId = "elevator:shaft";
+        _megaAnnexZones.Insert(0, new RoomZone(
+            _elevatorShaftZoneId,
+            "ЛИФТ · КАБИНА",
+            ElevatorShaftMinX,
+            ElevatorShaftMaxX,
+            ElevatorShaftMinZ,
+            ElevatorShaftMaxZ,
+            geometry.BottomY,
+            geometry.TopY));
 
         // Указатель из восточного кольцевого коридора к лифтовому холлу (над проёмом).
         AddDoorwaySign(
@@ -187,37 +220,50 @@ public partial class StationHubView
         _elevatorDoorRight.Clear();
         _elevatorDoorLeftBase.Clear();
         _elevatorDoorRightBase.Clear();
+        _elevatorDoorGates.Clear();
         _elevatorDeckLights.Clear();
         _elevatorRoot = null;
-        _elevatorCabin = null;
+        _elevatorCar = null;
         _elevatorPlan = null;
+        _elevatorGeometry = null;
         _elevatorModel = null;
         _elevatorPanelInteractable = null;
-        _elevatorRiding = false;
-        _elevatorRideDeck = -1;
+        _elevatorCabinDoorLeft = null;
+        _elevatorCabinDoorRight = null;
+        _elevatorCabinDoorSeal = null;
+        _elevatorCabinDoorSealDisabled = false;
+        _elevatorLastCarY = 0.0f;
         _elevatorLastState = ElevatorMotionState.Idle;
         _elevatorPanelOpen = false;
         _elevatorPanel?.Close();
+
+        if (_elevatorShaftZoneId.Length > 0)
+        {
+            _megaAnnexZones.RemoveAll(zone => string.Equals(zone.Id, _elevatorShaftZoneId, StringComparison.Ordinal));
+            _elevatorShaftZoneId = string.Empty;
+        }
     }
 
     private readonly List<HubInteractable> _elevatorInteractables = new();
 
     private void BuildElevatorShaft()
     {
-        if (_elevatorRoot is null || _elevatorPlan is null)
+        if (_elevatorRoot is null || _elevatorPlan is null || _elevatorGeometry is null)
         {
             return;
         }
 
-        float top = (float)(_elevatorPlan.TopFloorY + ElevatorLandingHeight) + 0.4f;
-        Color wall = new(0.055f, 0.08f, 0.15f);
-        Color trim = ColSteel;
-        float midY = (top - 0.4f) * 0.5f;
-        float height = top + 0.4f;
+        StationElevatorGeometry geometry = _elevatorGeometry;
+        float top = geometry.TopY;
+        float bottom = geometry.BottomY;
+        float height = top - bottom;
+        float midY = (top + bottom) * 0.5f;
         float width = ElevatorShaftMaxX - ElevatorShaftMinX;
         float depth = ElevatorShaftMaxZ - ElevatorShaftMinZ;
+        Color wall = new(0.055f, 0.08f, 0.15f);
+        Color trim = ColSteel;
 
-        // Стенки шахты: север/юг/запад. Восточная сторона собрана из стен площадок с проёмами дверей.
+        // Северная/южная/западная стенки и дно: шахта — глухой ствол без просветов в космос.
         AddSolidBox(
             _elevatorRoot,
             "ShaftNorth",
@@ -238,18 +284,42 @@ public partial class StationHubView
             Lit(wall));
         AddSolidBox(
             _elevatorRoot,
+            "ShaftBottom",
+            new Vector3((ElevatorShaftMinX + ElevatorShaftMaxX) * 0.5f, bottom + 0.20f, ElevatorCabinCenterZ),
+            new Vector3(width, 0.40f, depth),
+            Lit(new Color(0.03f, 0.045f, 0.10f)));
+        AddSolidBox(
+            _elevatorRoot,
             "ShaftCap",
-            new Vector3((ElevatorShaftMinX + ElevatorShaftMaxX) * 0.5f, top, ElevatorCabinCenterZ),
+            new Vector3((ElevatorShaftMinX + ElevatorShaftMaxX) * 0.5f, top + 0.12f, ElevatorCabinCenterZ),
             new Vector3(width + 0.3f, 0.25f, depth + 0.3f),
             Lit(wall.Lerp(ColSteelDark, 0.4f)));
 
-        // Направляющие и служебные полосы внутри шахты: читается вертикаль без лишних источников света.
+        // Восточная плоскость шахты: площадки палуб строят свои стены с проёмом дверей,
+        // а пояса между палубами (и над верхней) закрывают то, что раньше зияло просветом.
+        for (int i = 0; i < geometry.SealSpans.Count; i++)
+        {
+            ElevatorSealSpan span = geometry.SealSpans[i];
+            if (span.Height <= StationElevatorGeometry.SealEpsilon)
+            {
+                continue;
+            }
+
+            AddSolidBox(
+                _elevatorRoot,
+                $"ShaftSealBand{i}",
+                new Vector3(ElevatorShaftMaxX, (span.MinY + span.MaxY) * 0.5f, ElevatorCabinCenterZ),
+                new Vector3(ElevatorShaftWallThickness, span.Height, depth),
+                Lit(wall));
+        }
+
+        // Направляющие внутри шахты вдоль северной/южной стенок: читается вертикаль без лишнего света.
         for (int side = -1; side <= 1; side += 2)
         {
             AddBox(
                 _elevatorRoot,
                 "ShaftRail",
-                new Vector3(ElevatorCabinCenterX + (side * (ElevatorCabinHalfWidth + 0.12f)), midY, ElevatorCabinCenterZ),
+                new Vector3(ElevatorCabinCenterX, midY, ElevatorCabinCenterZ + (side * (ElevatorCabinHalfDepth + 0.18f))),
                 new Vector3(0.07f, height - 0.6f, 0.07f),
                 Lit(trim));
         }
@@ -257,7 +327,7 @@ public partial class StationHubView
         AddBox(
             _elevatorRoot,
             "ShaftBottomGlow",
-            new Vector3((ElevatorShaftMinX + ElevatorShaftMaxX) * 0.5f, -0.02f, ElevatorCabinCenterZ),
+            new Vector3((ElevatorShaftMinX + ElevatorShaftMaxX) * 0.5f, bottom + 0.42f, ElevatorCabinCenterZ),
             new Vector3(width - 0.4f, 0.02f, 0.10f),
             Unshaded(ColAmber));
     }
@@ -269,43 +339,83 @@ public partial class StationHubView
             return;
         }
 
-        var cabin = new Node3D
+        float startY = (float)(_elevatorModel?.CarY ?? 0.0);
+
+        // Кабина — AnimatableBody3D (SyncToPhysics): платформа везёт CharacterBody3D игрока
+        // физикой, поэтому внутри кабины можно ходить и во время движения.
+        var car = new AnimatableBody3D
         {
-            Name = "ElevatorCabin",
-            Position = new Vector3(ElevatorCabinCenterX, 0.0f, ElevatorCabinCenterZ),
+            Name = "ElevatorCar",
+            Position = new Vector3(ElevatorCabinCenterX, startY, ElevatorCabinCenterZ),
+            SyncToPhysics = true,
+            CollisionLayer = 1u,
+            CollisionMask = 0u,
         };
-        _elevatorRoot.AddChild(cabin);
-        _elevatorCabin = cabin;
+        _elevatorRoot.AddChild(car);
+        _elevatorCar = car;
 
         Color shell = new(0.10f, 0.16f, 0.28f);
-        Color trim = ColSteel;
         Color floor = new(0.09f, 0.13f, 0.22f);
         float halfW = ElevatorCabinHalfWidth;
         float halfD = ElevatorCabinHalfDepth;
+        float outerX = StationElevatorGeometry.CabinOuterHalfWidth;
+        float outerZ = StationElevatorGeometry.CabinOuterHalfDepth;
+        float floorHalf = StationElevatorGeometry.CabinFloorHalfWidth;
+        float doorHalf = ElevatorDoorWidth * 0.5f;
+        float postLength = (outerZ * 2.0f) - ElevatorDoorWidth;
+        float postCenterZ = (doorHalf + outerZ) * 0.5f;
+        float lintelHeight = ElevatorCabinHeight - ElevatorDoorHeight;
 
-        AddBox(cabin, "CabinFloor", new Vector3(0.05f, -0.10f, 0.0f), new Vector3((halfW * 2.0f) + 0.20f, 0.20f, halfD * 2.0f), Lit(floor));
-        AddColliderBox(cabin, "CabinFloorCollider", new Vector3(0.05f, -0.20f, 0.0f), new Vector3((halfW * 2.0f) + 0.20f, 0.40f, halfD * 2.0f));
-        AddBox(cabin, "CabinCeiling", new Vector3(0.0f, ElevatorCabinHeight + 0.08f, 0.0f), new Vector3(halfW * 2.0f, 0.16f, halfD * 2.0f), Lit(shell));
-        AddColliderBox(cabin, "CabinCeilingCollider", new Vector3(0.0f, ElevatorCabinHeight + 0.16f, 0.0f), new Vector3(halfW * 2.0f, 0.16f, halfD * 2.0f));
+        // Пол и потолок: видимая плита + коллайдер той же платформы (игрок стоит на полу кабины).
+        AddBox(car, "CabinFloor", new Vector3(0.0f, -StationElevatorGeometry.CabinFloorThickness * 0.5f, 0.0f), new Vector3(floorHalf * 2.0f, StationElevatorGeometry.CabinFloorThickness, outerZ * 2.0f), Lit(floor));
+        AddCarCollider(car, "CabinFloorCollider", new Vector3(0.0f, -StationElevatorGeometry.CabinFloorThickness * 0.5f, 0.0f), new Vector3(floorHalf * 2.0f, StationElevatorGeometry.CabinFloorThickness, outerZ * 2.0f));
+        AddBox(car, "CabinCeiling", new Vector3(0.0f, ElevatorCabinHeight + (StationElevatorGeometry.CabinCeilingThickness * 0.5f), 0.0f), new Vector3(floorHalf * 2.0f, StationElevatorGeometry.CabinCeilingThickness, outerZ * 2.0f), Lit(shell));
+        AddCarCollider(car, "CabinCeilingCollider", new Vector3(0.0f, ElevatorCabinHeight + (StationElevatorGeometry.CabinCeilingThickness * 0.5f), 0.0f), new Vector3(floorHalf * 2.0f, StationElevatorGeometry.CabinCeilingThickness, outerZ * 2.0f));
 
-        // Стены: север/юг/запад; восток — проём дверей (перемычка сверху и стойки).
-        AddSolidBox(cabin, "CabinWallNorth", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, -halfD), new Vector3(halfW * 2.0f, ElevatorCabinHeight, 0.12f), Lit(shell));
-        AddSolidBox(cabin, "CabinWallSouth", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, halfD), new Vector3(halfW * 2.0f, ElevatorCabinHeight, 0.12f), Lit(shell));
-        AddSolidBox(cabin, "CabinWallWest", new Vector3(-halfW, ElevatorCabinHeight * 0.5f, 0.0f), new Vector3(0.12f, ElevatorCabinHeight, halfD * 2.0f), Lit(shell));
-        AddSolidBox(
-            cabin,
-            "CabinDoorLintel",
-            new Vector3(halfW, (MegaHubDistrictBuilder.ElevatorShaftDoorHeightMeters + ElevatorCabinHeight) * 0.5f, 0.0f),
-            new Vector3(0.12f, ElevatorCabinHeight - MegaHubDistrictBuilder.ElevatorShaftDoorHeightMeters, halfD * 2.0f),
-            Lit(shell));
+        // Стены: север/юг/запад — глухие; восток — проём дверей (стойки + перемычка).
+        AddBox(car, "CabinWallNorth", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, -halfD), new Vector3(outerX * 2.0f, ElevatorCabinHeight, ElevatorCabinShell), Lit(shell));
+        AddCarCollider(car, "CabinWallNorthCollider", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, -halfD), new Vector3(outerX * 2.0f, ElevatorCabinHeight, ElevatorCabinShell));
+        AddBox(car, "CabinWallSouth", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, halfD), new Vector3(outerX * 2.0f, ElevatorCabinHeight, ElevatorCabinShell), Lit(shell));
+        AddCarCollider(car, "CabinWallSouthCollider", new Vector3(0.0f, ElevatorCabinHeight * 0.5f, halfD), new Vector3(outerX * 2.0f, ElevatorCabinHeight, ElevatorCabinShell));
+        AddBox(car, "CabinWallWest", new Vector3(-halfW, ElevatorCabinHeight * 0.5f, 0.0f), new Vector3(ElevatorCabinShell, ElevatorCabinHeight, outerZ * 2.0f), Lit(shell));
+        AddCarCollider(car, "CabinWallWestCollider", new Vector3(-halfW, ElevatorCabinHeight * 0.5f, 0.0f), new Vector3(ElevatorCabinShell, ElevatorCabinHeight, outerZ * 2.0f));
+        for (int side = -1; side <= 1; side += 2)
+        {
+            AddBox(car, side < 0 ? "CabinDoorPostNorth" : "CabinDoorPostSouth", new Vector3(halfW, ElevatorCabinHeight * 0.5f, side * postCenterZ), new Vector3(ElevatorCabinShell, ElevatorCabinHeight, postLength), Lit(shell));
+            AddCarCollider(car, side < 0 ? "CabinDoorPostNorthCollider" : "CabinDoorPostSouthCollider", new Vector3(halfW, ElevatorCabinHeight * 0.5f, side * postCenterZ), new Vector3(ElevatorCabinShell, ElevatorCabinHeight, postLength));
+        }
 
-        AddBox(cabin, "CabinTrimBase", new Vector3(0.0f, 0.08f, 0.0f), new Vector3(halfW * 2.0f - 0.08f, 0.05f, halfD * 2.0f - 0.08f), Unshaded(ColCyanBright));
-        AddBox(cabin, "CabinCeilingGlow", new Vector3(0.0f, ElevatorCabinHeight - 0.02f, 0.0f), new Vector3(halfW * 1.2f, 0.03f, halfD * 1.0f), Unshaded(ColWhite));
-        AddOmni(cabin, "CabinLight", new Vector3(0.0f, ElevatorCabinHeight - 0.35f, 0.0f), ColCyanBright.Lerp(ColWhite, 0.6f), 0.95f, 4.6f);
+        AddBox(car, "CabinDoorLintel", new Vector3(halfW, ElevatorDoorHeight + (lintelHeight * 0.5f), 0.0f), new Vector3(ElevatorCabinShell, lintelHeight, ElevatorDoorWidth), Lit(shell));
+        AddCarCollider(car, "CabinDoorLintelCollider", new Vector3(halfW, ElevatorDoorHeight + (lintelHeight * 0.5f), 0.0f), new Vector3(ElevatorCabinShell, lintelHeight, ElevatorDoorWidth));
+
+        // Коллайдер проёма кабины: пока двери закрыты/кабина едет, выйти в шахту нельзя.
+        _elevatorCabinDoorSeal = new CollisionShape3D
+        {
+            Name = "CabinDoorwaySeal",
+            Position = new Vector3(halfW, ElevatorDoorHeight * 0.5f, 0.0f),
+            Shape = new BoxShape3D { Size = new Vector3(ElevatorCabinShell, ElevatorDoorHeight, ElevatorDoorWidth) },
+        };
+        car.AddChild(_elevatorCabinDoorSeal);
+
+        // Створки кабины: две панели уходят в карманы за стойками (створки площадок — отдельно).
+        _elevatorCabinDoorLeft = new Node3D { Name = "CabinDoorLeft", Position = new Vector3(halfW, 0.0f, -doorHalf * 0.5f) };
+        _elevatorCabinDoorRight = new Node3D { Name = "CabinDoorRight", Position = new Vector3(halfW, 0.0f, doorHalf * 0.5f) };
+        car.AddChild(_elevatorCabinDoorLeft);
+        car.AddChild(_elevatorCabinDoorRight);
+        AddBox(_elevatorCabinDoorLeft, "Panel", new Vector3(-0.02f, ElevatorDoorHeight * 0.5f, 0.0f), new Vector3(ElevatorDoorPanelThickness, ElevatorDoorHeight, doorHalf), Lit(new Color(0.10f, 0.15f, 0.26f)));
+        AddBox(_elevatorCabinDoorRight, "Panel", new Vector3(-0.02f, ElevatorDoorHeight * 0.5f, 0.0f), new Vector3(ElevatorDoorPanelThickness, ElevatorDoorHeight, doorHalf), Lit(new Color(0.10f, 0.15f, 0.26f)));
+        AddBox(_elevatorCabinDoorLeft, "Seam", new Vector3(0.01f, ElevatorDoorHeight * 0.5f, doorHalf * 0.5f - 0.01f), new Vector3(0.02f, ElevatorDoorHeight - 0.12f, 0.02f), Unshaded(ColCyanBright));
+        AddBox(_elevatorCabinDoorRight, "Seam", new Vector3(0.01f, ElevatorDoorHeight * 0.5f, -doorHalf * 0.5f + 0.01f), new Vector3(0.02f, ElevatorDoorHeight - 0.12f, 0.02f), Unshaded(ColCyanBright));
+        _elevatorCabinDoorLeftBase = _elevatorCabinDoorLeft.Position;
+        _elevatorCabinDoorRightBase = _elevatorCabinDoorRight.Position;
+
+        AddBox(car, "CabinTrimBase", new Vector3(0.0f, 0.08f, 0.0f), new Vector3((halfW * 2.0f) - 0.08f, 0.05f, (halfD * 2.0f) - 0.08f), Unshaded(ColCyanBright));
+        AddBox(car, "CabinCeilingGlow", new Vector3(0.0f, ElevatorCabinHeight - 0.02f, 0.0f), new Vector3(halfW * 1.2f, 0.03f, halfD * 1.0f), Unshaded(ColWhite));
+        AddOmni(car, "CabinLight", new Vector3(0.0f, ElevatorCabinHeight - 0.35f, 0.0f), ColCyanBright.Lerp(ColWhite, 0.6f), 0.95f, 4.6f);
 
         // Панель выбора палубы на северной стене: корпус, экран, кнопки-индикаторы.
         var console = new Node3D { Name = "CabinPanel", Position = new Vector3(0.0f, 0.0f, -halfD + 0.02f) };
-        cabin.AddChild(console);
+        car.AddChild(console);
         AddBox(console, "Body", new Vector3(0.0f, 1.28f, 0.0f), new Vector3(0.72f, 0.56f, 0.10f), Lit(ColSteelDark));
         AddBox(console, "Screen", new Vector3(0.0f, 1.36f, 0.07f), new Vector3(0.58f, 0.28f, 0.03f), Unshaded(new Color(0.03f, 0.22f, 0.24f)));
         AddBox(console, "ScreenLineA", new Vector3(0.0f, 1.42f, 0.09f), new Vector3(0.46f, 0.02f, 0.01f), Unshaded(ColCyanBright));
@@ -317,10 +427,12 @@ public partial class StationHubView
         }
 
         AddLabel(console, "PanelLabel", new Vector3(0.0f, 1.72f, 0.06f), "ПАНЕЛЬ ЛИФТА", 26, 0.0030f, ColCyanBright);
-        AddColliderBox(console, "Collider", new Vector3(0.0f, 1.3f, -0.02f), new Vector3(0.76f, 1.0f, 0.12f));
+        AddCarCollider(car, "CabinPanelCollider", new Vector3(0.0f, 1.3f, -halfD + 0.02f), new Vector3(0.76f, 1.0f, 0.12f));
 
         // Внутренняя вывеска шахты на западной стене.
-        AddDoorwaySign(cabin, "CabinShaftSign", new Vector3(-halfW + 0.10f, 2.30f, 0.0f), 90.0f, "ЛИФТ", ColCyanBright, 1.7f);
+        AddDoorwaySign(car, "CabinShaftSign", new Vector3(-halfW + 0.10f, 2.30f, 0.0f), 90.0f, "ЛИФТ", ColCyanBright, 1.7f);
+
+        _elevatorLastCarY = startY;
     }
 
     private void BuildElevatorLanding(ElevatorDeckStop stop, bool isGroundLobby)
@@ -381,6 +493,18 @@ public partial class StationHubView
         BuildElevatorLandingSigns(root, stop, accent);
         BuildElevatorCallPanel(root, stop, accent);
 
+        // Порог проёма: закрывает зазор между полом кабины и полом площадки, чтобы
+        // из кабины не просматривалась шахта и игрок не «проваливался» на стыке.
+        float thresholdMinX = ElevatorCabinCenterX + StationElevatorGeometry.CabinFloorHalfWidth;
+        float thresholdWidth = ElevatorShaftMaxX - thresholdMinX;
+        if (thresholdWidth > 0.01f)
+        {
+            var threshold = new Vector3((thresholdMinX + ElevatorShaftMaxX) * 0.5f, -0.03f, ElevatorDoorCenterZ);
+            var thresholdSize = new Vector3(thresholdWidth, 0.06f, ElevatorDoorWidth + 0.10f);
+            AddBox(root, "DoorThreshold", threshold, thresholdSize, Lit(new Color(0.07f, 0.10f, 0.19f)));
+            AddColliderBox(root, "DoorThresholdCollider", threshold, thresholdSize);
+        }
+
         // Полосы на полу: направление к кабине и «вы здесь».
         AddFloorStrip(root, rect.MinX + 0.35f, rect.MinX + 0.75f, ElevatorDoorCenterZ - 0.75f, ElevatorDoorCenterZ + 0.75f, accent, 0.014f);
         AddFloorStrip(root, rect.MaxX - 0.55f, rect.MaxX - 0.30f, rect.MinZ + 0.35f, rect.MaxZ - 0.35f, accent.Darkened(0.25f), 0.014f);
@@ -416,9 +540,9 @@ public partial class StationHubView
 
     private void BuildElevatorDoors(Node3D root, float floorY, ElevatorDeckStop stop)
     {
-        float half = MegaHubDistrictBuilder.ElevatorShaftDoorWidthMeters * 0.5f;
-        float doorTop = MegaHubDistrictBuilder.ElevatorShaftDoorHeightMeters;
-        float x = MegaHubDistrictBuilder.ElevatorLobbyMinX - 0.02f;
+        float half = ElevatorDoorWidth * 0.5f;
+        float doorTop = ElevatorDoorHeight;
+        float x = ElevatorShaftMaxX - 0.02f;
         Color panel = ColDoor.Lerp(ColSteel, 0.35f);
         Color seam = stop.IsSecret ? ColRed : ColCyanBright;
 
@@ -435,15 +559,31 @@ public partial class StationHubView
         root.AddChild(left);
         root.AddChild(right);
 
-        AddSolidBox(left, "Panel", new Vector3(0.0f, doorTop * 0.5f, 0.0f), new Vector3(0.09f, doorTop, half), Lit(panel));
-        AddSolidBox(right, "Panel", new Vector3(0.0f, doorTop * 0.5f, 0.0f), new Vector3(0.09f, doorTop, half), Lit(panel));
+        // Створки — визуал; проём держит коллайдер-заглушка ниже (не «плывущий» StaticBody).
+        AddBox(left, "Panel", new Vector3(0.0f, doorTop * 0.5f, 0.0f), new Vector3(0.09f, doorTop, half), Lit(panel));
+        AddBox(right, "Panel", new Vector3(0.0f, doorTop * 0.5f, 0.0f), new Vector3(0.09f, doorTop, half), Lit(panel));
         AddBox(left, "Seam", new Vector3(0.06f, doorTop * 0.5f, half * 0.5f - 0.01f), new Vector3(0.02f, doorTop - 0.12f, 0.02f), Unshaded(seam));
         AddBox(right, "Seam", new Vector3(0.06f, doorTop * 0.5f, -half * 0.5f + 0.01f), new Vector3(0.02f, doorTop - 0.12f, 0.02f), Unshaded(seam));
+
+        var gate = new StaticBody3D
+        {
+            Name = "DoorGate",
+            Position = new Vector3(ElevatorShaftMaxX, floorY + (doorTop * 0.5f), ElevatorDoorCenterZ),
+            CollisionLayer = 1u,
+            CollisionMask = 0u,
+        };
+        gate.AddChild(new CollisionShape3D
+        {
+            Name = "Shape",
+            Shape = new BoxShape3D { Size = new Vector3(ElevatorShaftWallThickness, doorTop, ElevatorDoorWidth) },
+        });
+        root.AddChild(gate);
 
         _elevatorDoorLeft.Add(left);
         _elevatorDoorRight.Add(right);
         _elevatorDoorLeftBase.Add(left.Position);
         _elevatorDoorRightBase.Add(right.Position);
+        _elevatorDoorGates.Add(gate);
     }
 
     private void BuildElevatorLandingSigns(Node3D root, ElevatorDeckStop stop, Color accent)
@@ -543,8 +683,9 @@ public partial class StationHubView
     }
 
     /// <summary>
-    /// Покадровое обновление лифта: тик модели, двери, кабина и «перенос» игрока во время поездки.
-    /// Вызывается из <c>_PhysicsProcess</c> до движения игрока.
+    /// Покадровое обновление лифта: тик модели, створки, кабина на <see cref="AnimatableBody3D"/>
+    /// и аудио/баннер прибытия. Игрок не замораживается: платформа везёт его физикой,
+    /// поэтому внутри кабины можно ходить во время движения.
     /// </summary>
     /// <param name="dt">Шаг физики, секунды.</param>
     private void TickElevator(float dt)
@@ -554,7 +695,16 @@ public partial class StationHubView
             return;
         }
 
+        float previousY = (float)_elevatorModel.CarY;
         _elevatorModel.Tick(dt);
+
+        // Створки не должны зажимать игрока: пока он в проёме, они снова открываются,
+        // а выбранная палуба сохраняется — поездка продолжится, как только проём освободится.
+        if (_elevatorModel.State == ElevatorMotionState.Closing && IsPlayerBlockingElevatorDoor())
+        {
+            _elevatorModel.ReopenDoors();
+        }
+
         ElevatorMotionState state = _elevatorModel.State;
         if (state != _elevatorLastState)
         {
@@ -566,92 +716,129 @@ public partial class StationHubView
             {
                 AudioDirector.PlayHubCue(HubCue.DoorClose, -5f, 0.95f);
             }
+            else if (state == ElevatorMotionState.Open && _elevatorLastState == ElevatorMotionState.Opening)
+            {
+                OnElevatorArrived();
+            }
 
             _elevatorLastState = state;
         }
 
         ApplyElevatorVisuals();
 
-        if (_elevatorRiding)
+        float deltaY = (float)(_elevatorModel.CarY - previousY);
+        if (Mathf.Abs(deltaY) > 0.0001f)
         {
-            FollowElevatorCar();
-            if (_elevatorModel.State == ElevatorMotionState.Open)
-            {
-                CompleteElevatorRide();
-            }
+            CarryCompanionsWithCar(deltaY);
+        }
+    }
 
+    /// <summary>Баннер и заголовок комнаты при остановке кабины на палубе.</summary>
+    private void OnElevatorArrived()
+    {
+        ElevatorDeckStop? stop = _elevatorPlan?.FindDeck(_elevatorModel?.CurrentDeckIndex ?? -1);
+        if (stop is null)
+        {
             return;
         }
 
-        // Игрок вошёл в кабину, и кабина уже едет (например, после выбора палубы).
-        if (_elevatorModel.IsMoving && _player is not null && IsInsideElevatorCabin(_player.Position))
-        {
-            BeginElevatorRide(_elevatorModel.TargetDeckIndex >= 0 ? _elevatorModel.TargetDeckIndex : _elevatorModel.CurrentDeckIndex);
-        }
+        ShowBanner($"ПАЛУБА {stop.Code} · {stop.ThemeLabel} · ДВЕРИ ОТКРЫТЫ");
+        _currentRoomTitle = $"ЛИФТ · ПАЛУБА {stop.Code} · {stop.ThemeLabel}";
     }
 
     private void ApplyElevatorVisuals()
     {
-        if (_elevatorModel is null || _elevatorCabin is null)
+        if (_elevatorModel is null || _elevatorCar is null)
         {
             return;
         }
 
-        _elevatorCabin.Position = new Vector3(ElevatorCabinCenterX, (float)_elevatorModel.CarY, ElevatorCabinCenterZ);
+        float carY = (float)_elevatorModel.CarY;
+        _elevatorCar.Position = new Vector3(ElevatorCabinCenterX, carY, ElevatorCabinCenterZ);
+        _elevatorLastCarY = carY;
 
         float open = (float)_elevatorModel.DoorOpenFraction;
         int currentDeck = _elevatorModel.CurrentDeckIndex;
+        bool moving = _elevatorModel.State == ElevatorMotionState.Moving;
+        bool blocked = IsPlayerBlockingElevatorDoor();
+
+        // Створки кабины закрыты на ходу: видно не шахту, а дверь.
+        float cabinSlide = open * ElevatorDoorTravel;
+        if (_elevatorCabinDoorLeft is not null)
+        {
+            _elevatorCabinDoorLeft.Position = new Vector3(
+                _elevatorCabinDoorLeftBase.X,
+                _elevatorCabinDoorLeftBase.Y,
+                _elevatorCabinDoorLeftBase.Z - cabinSlide);
+        }
+
+        if (_elevatorCabinDoorRight is not null)
+        {
+            _elevatorCabinDoorRight.Position = new Vector3(
+                _elevatorCabinDoorRightBase.X,
+                _elevatorCabinDoorRightBase.Y,
+                _elevatorCabinDoorRightBase.Z + cabinSlide);
+        }
+
+        if (_elevatorCabinDoorSeal is not null)
+        {
+            // Проём перекрыт, пока кабина не стоит на палубе с открытыми дверями; если игрок
+            // стоит в проёме, коллайдер не включаем — иначе его вытолкнет из кабины.
+            bool sealDisabled = blocked || open >= StationElevatorGeometry.DoorwaySealOpenFraction;
+            if (sealDisabled != _elevatorCabinDoorSealDisabled)
+            {
+                _elevatorCabinDoorSealDisabled = sealDisabled;
+                _elevatorCabinDoorSeal.Disabled = sealDisabled;
+            }
+        }
+
         for (int i = 0; i < _elevatorDoorLeft.Count; i++)
         {
-            bool here = i == currentDeck && _elevatorModel.State != ElevatorMotionState.Moving;
+            bool here = i == currentDeck && !moving;
             float fraction = here ? open : 0.0f;
             Vector3 leftBase = _elevatorDoorLeftBase[i];
             Vector3 rightBase = _elevatorDoorRightBase[i];
             _elevatorDoorLeft[i].Position = new Vector3(leftBase.X, leftBase.Y, leftBase.Z - (fraction * ElevatorDoorTravel));
             _elevatorDoorRight[i].Position = new Vector3(rightBase.X, rightBase.Y, rightBase.Z + (fraction * ElevatorDoorTravel));
+
+            // Проём площадки открыт только когда кабина стоит здесь и створки реально разъехались.
+            if (i < _elevatorDoorGates.Count)
+            {
+                bool passable = here && (fraction > 0.45f || blocked);
+                _elevatorDoorGates[i].CollisionLayer = passable ? 0u : 1u;
+            }
         }
 
         for (int i = 0; i < _elevatorDeckLights.Count; i++)
         {
-            _elevatorDeckLights[i].Visible = Math.Abs(i - currentDeck) <= 0;
+            _elevatorDeckLights[i].Visible = i == currentDeck;
         }
     }
 
-    private void BeginElevatorRide(int targetDeck)
+    /// <summary>
+    /// Игрок стоит в проёме дверей кабины (между кабиной и площадкой) — створки не закрываем.
+    /// </summary>
+    private bool IsPlayerBlockingElevatorDoor()
     {
         if (_player is null || _elevatorModel is null)
         {
-            return;
+            return false;
         }
 
-        _elevatorRiding = true;
-        _elevatorRideDeck = targetDeck;
-        _elevatorRideOffset = new Vector3(
-            Mathf.Clamp(_player.Position.X - ElevatorCabinCenterX, -ElevatorCabinHalfWidth + 0.25f, ElevatorCabinHalfWidth - 0.25f),
-            0.0f,
-            Mathf.Clamp(_player.Position.Z - ElevatorCabinCenterZ, -ElevatorCabinHalfDepth + 0.25f, ElevatorCabinHalfDepth - 0.25f));
-        _player.Velocity = Vector3.Zero;
-        _currentInteractable = null;
-        _currentPrompt = string.Empty;
-        _promptBlend = 0.0f;
-        _currentRoomId = "elevator:car";
-        _currentRoomTitle = $"ЛИФТ · {_elevatorModel.CurrentStop.Code} → {(_elevatorModel.TargetStop?.Code ?? "?")}";
-        Log.Info("StationHub", $"Лифт: поездка на палубу {targetDeck} ({_elevatorPlan?.FindDeck(targetDeck)?.Code}).");
+        Vector3 position = _player.Position;
+        float doorPlaneX = ElevatorShaftMaxX;
+        float halfDoor = (ElevatorDoorWidth * 0.5f) + PlayerRadius;
+        float carY = (float)_elevatorModel.CarY;
+        return Mathf.Abs(position.Y - carY) <= ElevatorCabinHeight
+            && Mathf.Abs(position.Z - ElevatorDoorCenterZ) <= halfDoor
+            && position.X >= doorPlaneX - (ElevatorShaftWallThickness + PlayerRadius)
+            && position.X <= doorPlaneX + PlayerRadius;
     }
 
-    private void FollowElevatorCar()
+    /// <summary>Спутники, стоящие в кабине, едут вместе с ней (не проваливаются в шахту).</summary>
+    /// <param name="deltaY">Смещение пола кабины за шаг, метры.</param>
+    private void CarryCompanionsWithCar(float deltaY)
     {
-        if (_player is null || _elevatorModel is null)
-        {
-            return;
-        }
-
-        _player.Position = new Vector3(
-            ElevatorCabinCenterX + _elevatorRideOffset.X,
-            (float)_elevatorModel.CarY + 0.03f,
-            ElevatorCabinCenterZ + _elevatorRideOffset.Z);
-        _player.Velocity = Vector3.Zero;
-        // Компаньоны не проваливаются в шахту: держим их на полу кабины.
         for (int k = 1; k < MaxCrewCount; k++)
         {
             if (_companions[k] is null)
@@ -659,23 +846,16 @@ public partial class StationHubView
                 continue;
             }
 
-            _companionPositions[k] = new Vector3(
-                ElevatorCabinCenterX + _elevatorRideOffset.X + ((k - 2) * 0.35f),
-                (float)_elevatorModel.CarY,
-                ElevatorCabinCenterZ + _elevatorRideOffset.Z + 0.45f);
+            Vector3 position = _companionPositions[k];
+            bool inCabin = Mathf.Abs(position.X - ElevatorCabinCenterX) <= ElevatorCabinHalfWidth
+                && Mathf.Abs(position.Z - ElevatorCabinCenterZ) <= ElevatorCabinHalfDepth
+                && Mathf.Abs(position.Y - _elevatorLastCarY) <= ElevatorCabinHeight;
+            if (inCabin)
+            {
+                position.Y += deltaY;
+                _companionPositions[k] = position;
+            }
         }
-    }
-
-    private void CompleteElevatorRide()
-    {
-        _elevatorRiding = false;
-        ElevatorDeckStop? stop = _elevatorPlan?.FindDeck(_elevatorModel?.CurrentDeckIndex ?? -1);
-        _elevatorRideDeck = -1;
-        PlaceCompanionsAtStart(_player?.Position ?? Vector3.Zero, _playerFacingYaw);
-        _currentRoomId = string.Empty;
-        _currentRoomTitle = stop is null ? string.Empty : $"ЛИФТ · ПАЛУБА {stop.Code} · {stop.ThemeLabel}";
-        ShowBanner(stop is null ? "ЛИФТ: ОСТАНОВКА" : $"ПАЛУБА {stop.Code} · {stop.ThemeLabel} · ДВЕРИ ОТКРЫТЫ");
-        Log.Info("StationHub", $"Лифт: прибытие на палубу {stop?.Code ?? "?"}, двери открыты.");
     }
 
     /// <summary>Русская подсказка HUD для лифта (панель/вызов/поездка) или пустая строка.</summary>
@@ -686,11 +866,6 @@ public partial class StationHubView
             if (_elevatorModel is null)
             {
                 return string.Empty;
-            }
-
-            if (_elevatorRiding)
-            {
-                return _elevatorModel.StatusLine;
             }
 
             if (_player is not null && IsInsideElevatorCabin(_player.Position))
@@ -706,7 +881,7 @@ public partial class StationHubView
     {
         item = _elevatorPanelInteractable;
         distance = float.MaxValue;
-        if (item is null || _elevatorModel is null || _player is null || _elevatorRiding || _elevatorPanelOpen)
+        if (item is null || _elevatorModel is null || _player is null || _elevatorPanelOpen)
         {
             return false;
         }
@@ -790,12 +965,13 @@ public partial class StationHubView
             return;
         }
 
-        ElevatorDeckStop? stop = _elevatorPlan.FindDeck(deckIndex);
-        if (inside && _elevatorModel.TargetDeckIndex >= 0)
+        if (inside)
         {
-            BeginElevatorRide(deckIndex);
+            // Панель работает и на ходу: кабина — платформа, игрок остаётся в ней.
+            Log.Info("StationHub", $"Лифт: выбран маршрут на палубу {deckIndex} ({_elevatorPlan.FindDeck(deckIndex)?.Code}).");
         }
 
+        ElevatorDeckStop? stop = _elevatorPlan.FindDeck(deckIndex);
         ShowBanner(stop is null
             ? "ЛИФТ: ПАЛУБА ВЫБРАНА"
             : $"ЛИФТ · ПАЛУБА {stop.Code} · {stop.ThemeLabel}");
@@ -833,8 +1009,6 @@ public partial class StationHubView
 
     private void ResetElevatorSession()
     {
-        _elevatorRiding = false;
-        _elevatorRideDeck = -1;
         _elevatorLastState = ElevatorMotionState.Idle;
         if (_elevatorPanelOpen)
         {

@@ -410,6 +410,22 @@ public sealed class StationElevatorModel
     }
 
     /// <summary>
+    /// Створки встретили препятствие (например, игрок в проёме): снова открываются,
+    /// сохраняя выбранную палубу. Кнопка/вызов не теряется, поездка продолжится после освобождения проёма.
+    /// </summary>
+    /// <returns><see langword="true"/>, если двери были в движении и пошли на открытие.</returns>
+    public bool ReopenDoors()
+    {
+        if (State is ElevatorMotionState.Closing)
+        {
+            BeginOpening();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Продвигает модель на шаг <paramref name="dt"/>. Один вызов — один игровой кадр/тик.
     /// </summary>
     /// <param name="dt">Шаг времени, секунды (&gt; 0). Некорректные значения игнорируются.</param>
