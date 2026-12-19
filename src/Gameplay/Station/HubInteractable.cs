@@ -58,7 +58,13 @@ public enum HubInteractableKind
     MegaTerminal,
 
     /// <summary>
-/// Научный пост в зале ожидания (id <c>science_terminal</c>): открывает панель научных
+    /// Кнопка вызова лифта многоярусного хаба (<c>mega_lift:call:&lt;ярус&gt;</c>): кабина едет к
+    /// площадке игрока. Событие <c>MegaLiftActivated</c>, модальных панелей не открывает.
+    /// </summary>
+    LiftCall,
+
+    /// <summary>
+    /// Научный пост в зале ожидания (id <c>science_terminal</c>): открывает панель научных
     /// лабораторий (событие <c>InteractableActivated</c>, затем модалка хаба).
     /// </summary>
     ScienceTerminal,

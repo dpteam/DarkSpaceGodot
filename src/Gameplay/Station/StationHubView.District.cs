@@ -65,8 +65,10 @@ public partial class StationHubView
         {
             LowSpec = PlatformProfile.LowSpec,
             EnableUpperDeck = true,
-            // Лифтовой холл: площадка у восточного кольца, к ней пристраивается шахта лифта.
+// Лифтовой холл: площадка у восточного кольца, к ней пристраивается шахта лифта.
             EnableElevator = true,
+            // Три реальные палубы в одной сцене: лифт 0↔1, лестница 1→2, комнаты третьего яруса.
+            EnableThirdDeck = true,
         };
         MegaHubDistrictPlan district = MegaHubDistrictBuilder.Build(plan, hubPlan, binding, pockets, options);
         if (district.Sections.Count == 0)
@@ -90,7 +92,7 @@ public partial class StationHubView
                 section.Rect.MinZ,
                 section.Rect.MaxZ,
                 section.Level > 0 ? section.FloorY - 0.4f : -50.0f,
-                section.Level > 0 ? section.FloorY + section.Height : 50.0f));
+                section.Level > 0 ? Mathf.Max(section.FloorY, section.EndFloorY) + section.Height : 50.0f));
         }
 
         for (int i = 0; i < district.Rooms.Count; i++)
@@ -101,14 +103,28 @@ public partial class StationHubView
         BuildDistrictRouteSigns(district);
         BuildDistrictDirectoryBoards(district);
 
+        // Вертикальная связь: шахта лифта с кабиной, створки и кнопки вызова, LOD декора.
+        try
+        {
+            BuildMegaHubTransit(district);
+        }
+        catch (Exception transitEx)
+        {
+            ClearMegaHubTransit();
+            Log.Warning("StationHub", $"Не удалось построить лифт хаба: {transitEx.Message}");
+        }
+
         Log.Info(
             "StationHub",
-            $"Район мега-хаба: секций {district.Sections.Count} (пандусов {district.RampCount}), комнат {district.RoomCount}, дверей {district.DoorCount}, ярусов {district.LevelCount}.");
+            $"Район мега-хаба: секций {district.Sections.Count} (пандусов {district.RampCount}, "
+            + $"лестниц {district.StairCount}, лифтов {district.LiftCount}), комнат {district.RoomCount}, "
+            + $"дверей {district.DoorCount}, ярусов {district.LevelCount}.");
     }
 
     /// <summary>Удаляет узлы района прошлого запуска (терминалы и зоны чистит <see cref="ClearMegaHubAnnexes"/>).</summary>
     private void ClearMegaHubDistrict()
     {
+        ClearMegaHubTransit();
         if (_megaDistrictRoot != null && _world != null)
         {
             _world.RemoveChild(_megaDistrictRoot);
@@ -135,6 +151,12 @@ public partial class StationHubView
         if (section.IsRamp)
         {
             BuildDistrictRamp(root, section);
+            return;
+        }
+
+        if (section.IsStairs)
+        {
+            BuildDistrictStairs(root, section);
             return;
         }
 
@@ -290,6 +312,103 @@ public partial class StationHubView
 
         AddDoorwaySign(root, "RampFootSign", new Vector3(rect.MinX + MegaDoorSignInset, ramp.FloorY + DistrictSignHeight, rect.CenterZ), 90.0f, $"ПАЛУБА {ramp.DeckCode} ↑", accent, 2.2f);
         AddDoorwaySign(root, "RampTopSign", new Vector3(rect.MaxX - MegaDoorSignInset, ramp.EndFloorY + DistrictSignHeight, rect.CenterZ), -90.0f, $"↑ ПАЛУБА {ramp.DeckCode}", accent, 2.2f);
+    }
+
+    /// <summary>
+    /// Строит лестницу между ярусами: видимые ступени и гладкий наклонный коллайдер, чтобы игрок
+    /// поднимался пешком одним непрерывным движением (ступеньки не ловят капсулу).
+    /// </summary>
+    private void BuildDistrictStairs(Node3D root, MegaHubSectionSpec stairs)
+    {
+        MegaHubPocketRect rect = stairs.Rect;
+        float rise = stairs.EndFloorY - stairs.FloorY;
+        float run = rect.Depth;
+        float length = Mathf.Sqrt((run * run) + (rise * rise));
+        float angle = Mathf.Atan2(rise, run);
+        float angleDegrees = -Mathf.RadToDeg(angle);
+        float topHeight = rise + stairs.Height;
+        Color accent = ColCyanBright;
+        Color deck = new(0.10f, 0.14f, 0.23f);
+        Color wall = new(0.06f, 0.095f, 0.17f);
+        Color ceiling = new(0.03f, 0.045f, 0.10f);
+        const float slabThickness = 0.24f;
+
+        // Гладкий коллайдер по линии «низ → верх»: верхняя грань проходит через средину подъёма,
+        // поэтому капсула игрока идёт по наклону без ступенек и не застревает на кромках.
+        float centerY = (rise * 0.5f) - (Mathf.Cos(angle) * slabThickness * 0.5f);
+        AddInclinedCollider(
+            root,
+            "StairsSlopeCollider",
+            new Vector3(rect.CenterX, centerY, rect.CenterZ),
+            new Vector3(rect.Width, slabThickness, length),
+            new Vector3(angleDegrees, 0.0f, 0.0f));
+        AddBox(
+            root,
+            "StairsSlopeDeck",
+            new Vector3(rect.CenterX, centerY - 0.14f, rect.CenterZ),
+            new Vector3(rect.Width, 0.04f, length - 0.30f),
+            Lit(deck, 0.03f),
+            new Vector3(angleDegrees, 0.0f, 0.0f));
+
+        // Видимые ступени: 18 подъёмов по 0.2 м, кромки подсвечены — читается направление наверх.
+        const int stepCount = 18;
+        float stepDepth = run / stepCount;
+        float stepRise = rise / stepCount;
+        for (int i = 0; i < stepCount; i++)
+        {
+            float z = rect.MinZ + (stepDepth * (i + 0.5f));
+            float y = stepRise * (i + 1) - 0.04f;
+            AddBox(root, "StairStep", new Vector3(rect.CenterX, y, z), new Vector3(rect.Width - 0.12f, 0.05f, stepDepth + 0.02f), Lit(deck.Lerp(ColSteelDark, 0.35f)));
+            AddBox(root, "StairStepGlow", new Vector3(rect.CenterX, y + 0.03f, z - (stepDepth * 0.5f) + 0.02f), new Vector3(rect.Width - 0.5f, 0.012f, 0.04f), Unshaded(accent));
+        }
+
+        // Стропила и поручни вдоль пролёта.
+        foreach (float sideX in new[] { rect.MinX + 0.12f, rect.MaxX - 0.12f })
+        {
+            AddBox(root, "StairStringer", new Vector3(sideX, rise * 0.5f, rect.CenterZ), new Vector3(0.10f, 0.28f, length), Lit(ColSteelDark), new Vector3(angleDegrees, 0.0f, 0.0f));
+            AddBox(root, "StairRail", new Vector3(sideX, rise * 0.5f + 1.02f, rect.CenterZ), new Vector3(0.06f, 0.06f, length), Unshaded(accent), new Vector3(angleDegrees, 0.0f, 0.0f));
+        }
+
+        // Стены шахты: бока — на всю высоту; север — только выше потолка площадки лифта (ниже стену
+        // уже построила сама площадка), юг — только выше потолка площадки третьего яруса.
+        AddSolidBox(root, "StairsWallWest", new Vector3(rect.MinX, topHeight * 0.5f, rect.CenterZ), new Vector3(MegaCorridorWallThickness, topHeight, rect.Depth), Lit(wall));
+        AddSolidBox(root, "StairsWallEast", new Vector3(rect.MaxX, topHeight * 0.5f, rect.CenterZ), new Vector3(MegaCorridorWallThickness, topHeight, rect.Depth), Lit(wall));
+        float lowerWallTop = MegaHubDistrictBuilder.CorridorHeightMeters;
+        AddSolidBox(root, "StairsWallNorth", new Vector3(rect.CenterX, lowerWallTop + ((topHeight - lowerWallTop) * 0.5f), rect.MinZ), new Vector3(rect.Width, topHeight - lowerWallTop, MegaCorridorWallThickness), Lit(wall));
+        float upperOpeningTop = rise + stairs.Height;
+        if (topHeight > upperOpeningTop + 0.05f)
+        {
+            AddSolidBox(root, "StairsWallSouth", new Vector3(rect.CenterX, upperOpeningTop + ((topHeight - upperOpeningTop) * 0.5f), rect.MaxZ), new Vector3(rect.Width, topHeight - upperOpeningTop, MegaCorridorWallThickness), Lit(wall));
+        }
+
+        AddBox(root, "StairsCeiling", new Vector3(rect.CenterX, topHeight + 0.12f, rect.CenterZ), new Vector3(rect.Width + 0.5f, 0.24f, rect.Depth + 0.5f), Lit(ceiling));
+
+        for (int i = 0; i < 3; i++)
+        {
+            float t = (i + 0.5f) / 3.0f;
+            float z = rect.MinZ + (run * t);
+            float y = (rise * t) + 2.45f;
+            AddOmni(root, "StairsLight", new Vector3(rect.CenterX, y, z), accent.Lerp(ColWhite, 0.45f), 1.15f, 6.5f);
+            AddBox(root, "StairsLamp", new Vector3(rect.CenterX, y + 0.16f, z), new Vector3(0.34f, 0.05f, 0.34f), Unshaded(accent), new Vector3(angleDegrees, 0.0f, 0.0f));
+        }
+
+        AddDoorwaySign(root, "StairsFootSign", new Vector3(rect.CenterX, DistrictSignHeight, rect.MinZ + MegaDoorSignInset), 180.0f, $"ПАЛУБА {stairs.DeckCode} ↑", accent, 2.4f);
+        AddDoorwaySign(root, "StairsTopSign", new Vector3(rect.CenterX, rise + DistrictSignHeight, rect.MaxZ - MegaDoorSignInset), 0.0f, $"↑ ПАЛУБА {stairs.DeckCode}", accent, 2.4f);
+    }
+
+    /// <summary>Наклонный коллайдер без меша: гладкая поверхность под визуальными ступенями.</summary>
+    private static void AddInclinedCollider(Node3D parent, string name, Vector3 position, Vector3 size, Vector3 rotationDegrees)
+    {
+        var body = new StaticBody3D
+        {
+            Name = name,
+            Position = position,
+            RotationDegrees = rotationDegrees,
+            CollisionLayer = 1u,
+            CollisionMask = 0u,
+        };
+        parent.AddChild(body);
+        body.AddChild(new CollisionShape3D { Name = "Shape", Shape = new BoxShape3D { Size = size } });
     }
 
     private void BuildDistrictRoom(MegaHubDistrictRoom room)

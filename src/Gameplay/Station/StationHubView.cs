@@ -1469,11 +1469,14 @@ public partial class StationHubView : Node3D
             case HubInteractableKind.MegaTerminal:
                 OnMegaTerminalActivated(item);
                 break;
-            case HubInteractableKind.ElevatorPanel:
+case HubInteractableKind.ElevatorPanel:
                 OpenElevatorPanel();
                 break;
             case HubInteractableKind.ElevatorCall:
                 HandleElevatorCall(item.Id);
+                break;
+            case HubInteractableKind.LiftCall:
+                OnLiftCallActivated(item);
                 break;
         }
     }

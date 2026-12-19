@@ -144,6 +144,66 @@ public class MegaHubAnnexIntegrationTests
     }
 
     [Fact]
+    public void StartingStation_ThirdDeckIsReachedByLiftAndStairsInCreatedHub()
+    {
+        // Тот же набор опций, что строит сам хаб (StationHubView.District.cs): три реальные палубы.
+        var options = new MegaHubDistrictOptions
+        {
+            LowSpec = true,
+            EnableUpperDeck = true,
+            EnableThirdDeck = true,
+        };
+        MegaStationPlan plan = StationMegaIntegration.ResolveStartingPlan(
+            WorldSeed,
+            7,
+            StationMegaIntegration.StartingStationIndex,
+            StationMegaIntegration.ConfigFor(lowSpec: true));
+        MegaStationHubPlan hub = MegaStationHubAdapter.Build(plan);
+        MegaStationSeamlessBinding binding = MegaStationSeamlessBinding.Create(plan);
+        MegaHubLayout pockets = MegaHubLayoutBuilder.Build(plan, hub, binding);
+        MegaHubDistrictPlan district = MegaHubDistrictBuilder.Build(plan, hub, binding, pockets, options);
+        HubAsBuiltScheme scheme = HubAsBuiltSchemeBuilder.Build(plan, pockets, district);
+
+        Assert.Equal(3, district.LevelCount);
+        Assert.Equal(MegaHubDistrictBuilder.MaxRoomCountWithThirdDeck, district.RoomCount);
+        Assert.Equal(1, district.LiftCount);
+        Assert.Equal(1, district.StairCount);
+        Assert.True(district.IsWithinLowSpecBudget);
+        Assert.Equal(3, scheme.LevelCount);
+        Assert.True(scheme.IsConnectedFrom(scheme.EntryAreaId));
+        Assert.True(scheme.IsWithinLowSpecBudget);
+        Assert.Empty(scheme.FindInvalidPassages());
+        Assert.Empty(scheme.FindOverlappingAreas());
+        Assert.Empty(scheme.FindDuplicatePassages());
+        Assert.Empty(scheme.FindIsolatedAreas());
+        Assert.Empty(scheme.FindCorridorDeadEnds());
+
+        // Пешком (капсулой) из зала достижима каждая комната, включая комнаты третьей палубы.
+        foreach (HubAreaSpec area in scheme.Areas.Where(area => area.Kind is HubAreaKind.Room or HubAreaKind.Stairs))
+        {
+            HubCapsuleWalkResult walk = HubCapsuleWalk.Simulate(scheme, scheme.EntryAreaId, area.AreaId);
+            Assert.True(walk.Success, area.AreaId + ": " + walk.FailureReason);
+            Assert.Equal(area.AreaId, walk.Steps[^1].AreaId);
+        }
+
+        HubAreaSpec upperRoom = scheme.Areas.First(area => area.Kind == HubAreaKind.Room && area.Level == 2);
+        List<string> route = scheme.Route(scheme.EntryAreaId, upperRoom.AreaId);
+        Assert.Contains("mega:route:" + MegaHubDistrictBuilder.StairsSectionId, route);
+        Assert.Contains("mega:route:" + MegaHubDistrictBuilder.UpperGallerySectionId, route);
+        HubPassageSpec lift = Assert.Single(scheme.Passages, passage => passage.Kind == HubPassageKind.Lift);
+        Assert.Equal(0.0f, lift.FloorY);
+        Assert.Contains(scheme.Passages, passage => passage.Kind == HubPassageKind.Stair);
+
+        // Якоря комнат третьей палубы — из той же бесшовной привязки станции.
+        foreach (MegaHubDistrictRoom room in district.RoomsAtLevel(2))
+        {
+            Assert.Equal(binding.RoomAnchorId(room.MegaRoomId).Value, room.RoomAnchorValue);
+            Assert.Equal(binding.ChunkAnchorId(room.ChunkIndex).Value, room.ChunkAnchorValue);
+            Assert.False(string.IsNullOrWhiteSpace(room.AnchorStableKey));
+        }
+    }
+
+    [Fact]
     public void StartingStation_DistrictAssignmentsVaryAcrossStationSeeds()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);

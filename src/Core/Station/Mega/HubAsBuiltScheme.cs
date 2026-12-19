@@ -20,6 +20,9 @@ public enum HubAreaKind
 
     /// <summary>Галерея верхнего яруса района.</summary>
     Gallery = 4,
+
+    /// <summary>Лестница между ярусами (видимые ступени, гладкий наклонный коллайдер).</summary>
+    Stairs = 5,
 }
 
 /// <summary>Вид проёма между двумя зонами хаба.</summary>
@@ -36,6 +39,12 @@ public enum HubPassageKind
 
     /// <summary>Кромка пандуса (подошва или верх).</summary>
     Ramp = 3,
+
+    /// <summary>Кромка лестницы (низ или верх пролёта).</summary>
+    Stair = 4,
+
+    /// <summary>Вертикальная связь кабиной лифта между площадками разных ярусов.</summary>
+    Lift = 5,
 }
 
 /// <summary>
@@ -71,7 +80,7 @@ public sealed record HubAreaSpec
     /// <summary>Прямоугольник зоны на полу, метры (та же система координат, что у сцены хаба).</summary>
     public MegaHubPocketRect Rect { get; init; }
 
-    /// <summary>Ярус: 0 — нижний, 1 — верхняя галерея района.</summary>
+    /// <summary>Ярус: 0 — нижний, 1 — верхняя галерея района, 2 — третья палуба.</summary>
     public int Level { get; init; }
 
     /// <summary>Мировая высота пола зоны, метры.</summary>
@@ -143,6 +152,9 @@ public sealed record HubPassageSpec(
 {
     /// <summary>Истина для горизонтального проёма (плоскость стены перпендикулярна X).</summary>
     public bool IsAcrossX => FromSide is MegaHubPocketSide.East or MegaHubPocketSide.West;
+
+    /// <summary>Истина для вертикальной связи кабиной лифта (площадки совпадают в плане).</summary>
+    public bool IsLift => Kind == HubPassageKind.Lift;
 }
 
 /// <summary>Legacy-зона исходного 3D-хаба: идентификатор, код, название, вид, габарит и высота.</summary>
@@ -308,8 +320,11 @@ public sealed class HubAsBuiltScheme
     /// <summary>Габарит всех зон на полу, метры.</summary>
     public MegaHubPocketRect Bounds { get; init; }
 
-    /// <summary>Число ярусов (1 или 2).</summary>
+    /// <summary>Число ярусов (1–3).</summary>
     public int LevelCount { get; init; } = 1;
+
+    /// <summary>Истина, если схема построена в LowSpec-профиле района (влияет на бюджет геометрии).</summary>
+    public bool IsLowSpec { get; init; } = true;
 
     /// <summary>Число legacy-зон.</summary>
     public int LegacyAreaCount
@@ -391,6 +406,9 @@ public sealed class HubAsBuiltScheme
     {
         get
         {
+            int roomLimit = IsLowSpec
+                ? MegaHubDistrictBuilder.LowSpecMaxMeshUnitsPerRoom
+                : MegaHubDistrictBuilder.HighDetailMaxMeshUnitsPerRoom;
             for (int i = 0; i < Areas.Count; i++)
             {
                 HubAreaSpec area = Areas[i];
@@ -399,16 +417,17 @@ public sealed class HubAsBuiltScheme
                     continue;
                 }
 
-                int limit = area.Kind == HubAreaKind.Room
-                    ? MegaHubDistrictBuilder.LowSpecMaxMeshUnitsPerRoom
-                    : MaxSectionMeshUnits;
+                int limit = area.Kind == HubAreaKind.Room ? roomLimit : MaxSectionMeshUnits;
                 if (area.MeshUnits > limit)
                 {
                     return false;
                 }
             }
 
-            int budget = MegaHubDistrictBuilder.LowSpecMaxDistrictMeshUnits
+            int districtBudget = IsLowSpec
+                ? MegaHubDistrictBuilder.LowSpecMaxDistrictMeshUnits
+                : MegaHubDistrictBuilder.HighDetailMaxDistrictMeshUnits;
+            int budget = districtBudget
                 + (MegaHubLayoutBuilder.LowSpecMaxMeshUnitsPerPocket * MegaHubLayoutBuilder.MaxPocketCount);
             return TotalMeshUnits <= budget;
         }
@@ -661,9 +680,20 @@ public sealed class HubAsBuiltScheme
                 continue;
             }
 
-            if (from.Level != to.Level && passage.Kind != HubPassageKind.Ramp)
+            if (from.Level != to.Level
+                && passage.Kind is not (HubPassageKind.Ramp or HubPassageKind.Stair or HubPassageKind.Lift))
             {
                 issues.Add(new HubSchemeIssue(from.AreaId, to.AreaId, "ярусы не совпадают: " + passage.PassageId));
+                continue;
+            }
+
+            if (passage.IsLift)
+            {
+                if (!IsLiftFootprintValid(from, to, passage, out string liftReason))
+                {
+                    issues.Add(new HubSchemeIssue(from.AreaId, to.AreaId, liftReason + ": " + passage.PassageId));
+                }
+
                 continue;
             }
 
@@ -733,7 +763,7 @@ public sealed class HubAsBuiltScheme
         for (int i = 0; i < Areas.Count; i++)
         {
             HubAreaSpec area = Areas[i];
-            if (area.Kind is not (HubAreaKind.Corridor or HubAreaKind.Gallery or HubAreaKind.Ramp))
+            if (area.Kind is not (HubAreaKind.Corridor or HubAreaKind.Gallery or HubAreaKind.Ramp or HubAreaKind.Stairs))
             {
                 continue;
             }
@@ -816,6 +846,32 @@ public sealed class HubAsBuiltScheme
 
     /// <summary>Полу-толщина стены legacy-коридора, к которой пристроен отсек, метры.</summary>
     private const float PocketWallHalfThicknessMeters = 0.15f;
+
+    /// <summary>
+    /// Проверяет вертикальную связь лифта: площадки разных ярусов обязаны стоять друг над другом
+    /// (общий след в плане), иначе кабина «летала» бы сквозь стену.
+    /// </summary>
+    private static bool IsLiftFootprintValid(
+        HubAreaSpec from,
+        HubAreaSpec to,
+        HubPassageSpec passage,
+        out string reason)
+    {
+        reason = "площадки лифта не совпадают в плане";
+        if (from.Level == to.Level)
+        {
+            reason = "площадки лифта на одном ярусе";
+            return false;
+        }
+
+        if (!from.Rect.Overlaps(to.Rect, -0.02f))
+        {
+            return false;
+        }
+
+        return passage.Width >= HubCapsuleWalk.CapsuleRadiusMeters * 2.0f
+            && passage.Height >= HubCapsuleWalk.CapsuleHeightMeters;
+    }
 
     private static bool IsPassageGeometryValid(
         HubAreaSpec from,
@@ -1183,11 +1239,13 @@ public static class HubAsBuiltSchemeBuilder
                     ZoneId = section.ZoneId,
                     Code = section.DeckCode + "·" + (section.Level + 1),
                     Title = section.Title,
-                    Kind = section.IsRamp
-                        ? HubAreaKind.Ramp
-                        : section.IsLobby
-                            ? HubAreaKind.Room
-                            : section.Level > 0 ? HubAreaKind.Gallery : HubAreaKind.Corridor,
+Kind = section.IsStairs
+                        ? HubAreaKind.Stairs
+                        : section.IsRamp
+                            ? HubAreaKind.Ramp
+                            : section.IsLobby
+                                ? HubAreaKind.Room
+                                : section.Level > 0 ? HubAreaKind.Gallery : HubAreaKind.Corridor,
                     Rect = section.Rect,
                     Level = section.Level,
                     FloorY = section.FloorY,
@@ -1262,6 +1320,7 @@ public static class HubAsBuiltSchemeBuilder
             Passages = passages,
             Bounds = ComputeBounds(areas),
             LevelCount = ResolveLevelCount(areas),
+            IsLowSpec = district?.IsLowSpec ?? true,
         };
     }
 
@@ -1269,6 +1328,8 @@ public static class HubAsBuiltSchemeBuilder
     {
         MegaHubDistrictLinkKind.Opening => HubPassageKind.Opening,
         MegaHubDistrictLinkKind.Gate => HubPassageKind.Gate,
+        MegaHubDistrictLinkKind.Lift => HubPassageKind.Lift,
+        MegaHubDistrictLinkKind.StairFoot or MegaHubDistrictLinkKind.StairTop => HubPassageKind.Stair,
         MegaHubDistrictLinkKind.RampFoot or MegaHubDistrictLinkKind.RampTop => HubPassageKind.Ramp,
         _ => HubPassageKind.Door,
     };
@@ -1327,14 +1388,15 @@ public static class HubAsBuiltSchemeBuilder
 
     private static int ResolveLevelCount(List<HubAreaSpec> areas)
     {
+        int maxLevel = 0;
         for (int i = 0; i < areas.Count; i++)
         {
-            if (areas[i].Level > 0)
+            if (areas[i].Level > maxLevel)
             {
-                return 2;
+                maxLevel = areas[i].Level;
             }
         }
 
-        return 1;
+        return maxLevel + 1;
     }
 }

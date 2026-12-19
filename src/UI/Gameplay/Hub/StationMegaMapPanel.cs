@@ -2546,6 +2546,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         HubAreaKind.Corridor => new Color(0.28f, 0.62f, 0.9f),
         HubAreaKind.Ramp => new Color(0.72f, 0.55f, 1.0f),
         HubAreaKind.Gallery => new Color(0.42f, 0.92f, 0.92f),
+        HubAreaKind.Stairs => new Color(0.95f, 0.55f, 1.0f),
         _ => area.IsSecret ? Violet : new Color(1.0f, 0.72f, 0.36f),
     };
 
@@ -2554,6 +2555,8 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
         HubPassageKind.Opening => new Color(0.35f, 0.85f, 1.0f),
         HubPassageKind.Gate => new Color(1.0f, 0.58f, 0.22f),
         HubPassageKind.Ramp => Violet,
+        HubPassageKind.Stair => new Color(0.95f, 0.55f, 1.0f),
+        HubPassageKind.Lift => new Color(0.55f, 1.0f, 0.65f),
         _ => new Color(1.0f, 0.78f, 0.4f),
     };
 
@@ -2673,7 +2676,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
                     DrawString(
                         font,
                         new Vector2(rect.Position.X + 2f, rect.Position.Y + rect.Size.Y - 2f),
-                        "ЯРУС 2",
+                        $"ЯРУС {level + 1}",
                         HorizontalAlignment.Left,
                         rect.Size.X - 3f,
                         7,
@@ -2761,6 +2764,7 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
             HubAreaKind.Corridor => "КОРИДОР",
             HubAreaKind.Ramp => "ПАНДУС",
             HubAreaKind.Gallery => "ГАЛЕРЕЯ",
+            HubAreaKind.Stairs => "ЛЕСТНИЦА",
             _ => "КОМНАТА",
         };
         string service = area.ServiceLabel.Length > 0 ? " · " + area.ServiceLabel.ToUpperInvariant() : string.Empty;
@@ -2788,6 +2792,8 @@ public partial class StationMegaMapPanel : Control, IUiHandTarget
                 HubPassageKind.Opening => "проход",
                 HubPassageKind.Gate => "ворота",
                 HubPassageKind.Ramp => "пандус",
+                HubPassageKind.Stair => "лестница",
+                HubPassageKind.Lift => "лифт",
                 _ => "дверь",
             };
             string line = $"→ {kindText} {passage.Width:0.0} м · {label}";

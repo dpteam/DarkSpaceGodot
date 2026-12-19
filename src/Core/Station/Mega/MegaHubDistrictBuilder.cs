@@ -12,8 +12,14 @@ public enum MegaHubSectionKind
     /// <summary>Пандус между ярусами района (пол наклонён вдоль X).</summary>
     Ramp = 1,
 
-    /// <summary>Лифтовой холл: площадка у шахты лифта, одна дверь в районе и проём к кабине.</summary>
+/// <summary>Лифтовой холл: площадка у шахты лифта, одна дверь в районе и проём к кабине.</summary>
     Lobby = 2,
+
+    /// <summary>
+    /// Лестница между ярусами (пол наклонён вдоль Z): видимые ступени и гладкий наклонный коллайдер,
+    /// чтобы игрок поднимался пешком без ступенек-телепортов.
+    /// </summary>
+    Stairs = 3,
 }
 
 /// <summary>Стороны секции района, стены которых не строятся (проём/примыкание к другой геометрии).</summary>
@@ -53,6 +59,18 @@ public enum MegaHubDistrictLinkKind
 
     /// <summary>Верх пандуса: открытая кромка на верхнем ярусе.</summary>
     RampTop = 4,
+
+    /// <summary>Подошва лестницы: открытая кромка на нижнем ярусе пролёта.</summary>
+    StairFoot = 5,
+
+    /// <summary>Верх лестницы: открытая кромка на верхнем ярусе пролёта.</summary>
+    StairTop = 6,
+
+    /// <summary>
+    /// Кабина лифта между одноимёнными площадками разных ярусов: вертикальная связь в шахте без
+    /// наклонного пола (в плане площадки совпадают, различается только высота пола).
+    /// </summary>
+    Lift = 7,
 }
 
 /// <summary>Проём в стене секции района (координаты вдоль стены, метры).</summary>
@@ -96,13 +114,13 @@ public sealed record MegaHubSectionSpec
     /// <summary>Габарит секции на полу, метры.</summary>
     public MegaHubPocketRect Rect { get; init; }
 
-    /// <summary>Ярус района: 0 — нижний, 1 — верхний.</summary>
+    /// <summary>Ярус района: 0 — нижний, 1 — верхний, 2 — третья палуба.</summary>
     public int Level { get; init; }
 
     /// <summary>Мировая высота пола в начале секции, метры.</summary>
     public float FloorY { get; init; }
 
-    /// <summary>Мировая высота пола в конце пандуса (для коридора равно <see cref="FloorY"/>).</summary>
+    /// <summary>Мировая высота пола в конце пандуса/лестницы (для коридора равно <see cref="FloorY"/>).</summary>
     public float EndFloorY { get; init; }
 
     /// <summary>Высота потолка над полом секции, метры.</summary>
@@ -126,8 +144,14 @@ public sealed record MegaHubSectionSpec
     /// <summary>Истина для пандуса между ярусами.</summary>
     public bool IsRamp => Kind == MegaHubSectionKind.Ramp;
 
-    /// <summary>Истина для лифтового холла (площадка у шахты).</summary>
+/// <summary>Истина для лифтового холла (площадка у шахты).</summary>
     public bool IsLobby => Kind == MegaHubSectionKind.Lobby;
+
+    /// <summary>Истина для лестницы между ярусами.</summary>
+    public bool IsStairs => Kind == MegaHubSectionKind.Stairs;
+
+    /// <summary>Истина для наклонной связи между ярусами (пандус или лестница).</summary>
+    public bool IsInclined => Kind is MegaHubSectionKind.Ramp or MegaHubSectionKind.Stairs;
 }
 
 /// <summary>
@@ -337,8 +361,11 @@ public sealed class MegaHubDistrictPlan
     /// <summary>Габарит всего района на полу, метры.</summary>
     public MegaHubPocketRect Bounds { get; init; }
 
-    /// <summary>Число ярусов района (1 или 2).</summary>
+    /// <summary>Число ярусов района (1–3).</summary>
     public int LevelCount { get; init; } = 1;
+
+    /// <summary>Истина, если район собран в LowSpec-профиле (влияет на бюджеты геометрии).</summary>
+    public bool IsLowSpec { get; init; } = true;
 
     /// <summary>Высота верхнего яруса над нижним, метры.</summary>
     public float LevelHeightMeters { get; init; }
@@ -346,7 +373,7 @@ public sealed class MegaHubDistrictPlan
     /// <summary>Число комнат района.</summary>
     public int RoomCount => Rooms.Count;
 
-    /// <summary>Число коридоров (без пандусов).</summary>
+    /// <summary>Число коридоров (без пандусов и лестниц).</summary>
     public int CorridorCount
     {
         get
@@ -354,7 +381,7 @@ public sealed class MegaHubDistrictPlan
             int count = 0;
             for (int i = 0; i < Sections.Count; i++)
             {
-                if (!Sections[i].IsRamp)
+                if (!Sections[i].IsInclined)
                 {
                     count++;
                 }
@@ -365,7 +392,58 @@ public sealed class MegaHubDistrictPlan
     }
 
     /// <summary>Число пандусов между ярусами.</summary>
-    public int RampCount => Sections.Count - CorridorCount;
+    public int RampCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < Sections.Count; i++)
+            {
+                if (Sections[i].IsRamp)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>Число лестниц между ярусами.</summary>
+    public int StairCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < Sections.Count; i++)
+            {
+                if (Sections[i].IsStairs)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>Число кабин лифта между ярусами.</summary>
+    public int LiftCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < Links.Count; i++)
+            {
+                if (Links[i].Kind == MegaHubDistrictLinkKind.Lift)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
 
     /// <summary>Число дверей: двери комнат и проёмы из legacy-комнат.</summary>
     public int DoorCount
@@ -461,21 +539,102 @@ public sealed class MegaHubDistrictPlan
         }
     }
 
-    /// <summary>Истина, если каждая комната уложилась в LowSpec-бюджет геометрии.</summary>
+    /// <summary>Истина, если каждая комната и палуба уложились в бюджет геометрии своего профиля.</summary>
     public bool IsWithinLowSpecBudget
     {
         get
         {
+            int roomLimit = IsLowSpec
+                ? MegaHubDistrictBuilder.LowSpecMaxMeshUnitsPerRoom
+                : MegaHubDistrictBuilder.HighDetailMaxMeshUnitsPerRoom;
+            int deckLimit = IsLowSpec
+                ? MegaHubDistrictBuilder.LowSpecMaxDistrictMeshUnits
+                : MegaHubDistrictBuilder.HighDetailMaxDistrictMeshUnits;
             for (int i = 0; i < Rooms.Count; i++)
             {
-                if (Rooms[i].MeshUnits > MegaHubDistrictBuilder.LowSpecMaxMeshUnitsPerRoom)
+                if (Rooms[i].MeshUnits > roomLimit)
                 {
                     return false;
                 }
             }
 
-            return TotalMeshUnits <= MegaHubDistrictBuilder.LowSpecMaxDistrictMeshUnits;
+            for (int i = 0; i < Sections.Count; i++)
+            {
+                if (Sections[i].MeshUnits > MegaHubDistrictBuilder.LowSpecMaxSectionMeshUnits)
+                {
+                    return false;
+                }
+            }
+
+            // Бюджет считается на палубу, а не на весь район: третья палуба не «съедает» запас
+            // нижних ярусов, а каждая палуба остаётся в том же лимите своего профиля.
+            for (int level = 0; level < LevelCount; level++)
+            {
+                if (LevelMeshUnits(level) > deckLimit)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
+    }
+
+    /// <summary>Суммарная оценка геометрии одной палубы района (секции и комнаты этого яруса).</summary>
+    /// <param name="level">Ярус района (0 — нижний).</param>
+    /// <returns>Условные единицы LowSpec-бюджета.</returns>
+    public int LevelMeshUnits(int level)
+    {
+        int total = 0;
+        for (int i = 0; i < Sections.Count; i++)
+        {
+            if (Sections[i].Level == level)
+            {
+                total += Sections[i].MeshUnits;
+            }
+        }
+
+        for (int i = 0; i < Rooms.Count; i++)
+        {
+            if (Rooms[i].Level == level)
+            {
+                total += Rooms[i].MeshUnits;
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>Все секции указанного яруса.</summary>
+    /// <param name="level">Ярус района.</param>
+    public List<MegaHubSectionSpec> SectionsAtLevel(int level)
+    {
+        var result = new List<MegaHubSectionSpec>(8);
+        for (int i = 0; i < Sections.Count; i++)
+        {
+            if (Sections[i].Level == level)
+            {
+                result.Add(Sections[i]);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Все комнаты указанного яруса.</summary>
+    /// <param name="level">Ярус района.</param>
+    public List<MegaHubDistrictRoom> RoomsAtLevel(int level)
+    {
+        var result = new List<MegaHubDistrictRoom>(8);
+        for (int i = 0; i < Rooms.Count; i++)
+        {
+            if (Rooms[i].Level == level)
+            {
+                result.Add(Rooms[i]);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Находит секцию по идентификатору.</summary>
@@ -561,6 +720,13 @@ public sealed class MegaHubDistrictPlan
         for (int i = 0; i < Links.Count; i++)
         {
             MegaHubDistrictLink link = Links[i];
+            if (link.Kind == MegaHubDistrictLinkKind.Lift)
+            {
+                // Кабина лифта — вертикальная связь через шахту: в стенах площадок проёма нет,
+                // створки и проём кабины строит отдельная геометрия шахты.
+                continue;
+            }
+
             if (string.Equals(link.FromId, sectionId, StringComparison.Ordinal))
             {
                 result.Add(BuildOpening(link.FromSide, link));
@@ -727,11 +893,18 @@ public sealed record MegaHubDistrictOptions
     public bool EnableUpperDeck { get; init; } = true;
 
     /// <summary>
-    /// Истина, если строится лифтовой холл у кольцевого коридора (площадка шахты лифта).
+/// Истина, если строится лифтовой холл у кольцевого коридора (площадка шахты лифта).
     /// По умолчанию выключено: старые планы района и их тесты остаются без изменений,
     /// а хаб включает холл явно вместе с адаптером лифта.
     /// </summary>
     public bool EnableElevator { get; init; }
+
+    /// <summary>
+    /// Истина, если строится третья палуба: шахта лифта на два яруса, лестница на верхнюю галерею
+    /// и комнаты третьего яруса. Требует <see cref="EnableUpperDeck"/>; по умолчанию выключено,
+    /// чтобы район оставался двухъярусным для старых сцен и тестов.
+    /// </summary>
+    public bool EnableThirdDeck { get; init; }
 }
 
 /// <summary>
@@ -778,8 +951,14 @@ public static class MegaHubDistrictBuilder
     /// <summary>Высота второго яруса над первым (пол верхней галереи), метры.</summary>
     public const float LevelHeightMeters = 3.6f;
 
+    /// <summary>Мировая высота пола третьей палубы (второй верхний ярус), метры.</summary>
+    public const float ThirdDeckFloorY = LevelHeightMeters * 2.0f;
+
     /// <summary>LowSpec-бюджет геометрии на одну комнату района (условные единицы).</summary>
     public const int LowSpecMaxMeshUnitsPerRoom = 40;
+
+    /// <summary>LowSpec-бюджет геометрии одной секции района (коридор, пандус, лестница), условные единицы.</summary>
+    public const int LowSpecMaxSectionMeshUnits = 64;
 
     /// <summary>Бюджет геометрии на комнату района для профилей выше LowSpec.</summary>
     public const int HighDetailMaxMeshUnitsPerRoom = 64;
@@ -796,8 +975,40 @@ public static class MegaHubDistrictBuilder
     /// <summary>Число слотов комнат на верхнем ярусе.</summary>
     public const int UpperRoomSlotCount = 5;
 
+    /// <summary>Число слотов комнат на третьей палубе.</summary>
+    public const int ThirdDeckRoomSlotCount = 4;
+
     /// <summary>Максимальное число комнат района (нижний + верхний ярусы).</summary>
     public const int MaxRoomCount = GroundRoomSlotCount + UpperRoomSlotCount;
+
+    /// <summary>Максимальное число комнат района при включённой третьей палубе.</summary>
+    public const int MaxRoomCountWithThirdDeck = MaxRoomCount + ThirdDeckRoomSlotCount;
+
+    /// <summary>Идентификатор секции площадки лифта нижнего яруса.</summary>
+    public const string LiftLobbyGroundSectionId = "lift_lobby_0";
+
+    /// <summary>Идентификатор секции площадки лифта верхнего яруса.</summary>
+    public const string LiftLobbyUpperSectionId = "lift_lobby_1";
+
+    /// <summary>Идентификатор секции лестницы между верхним ярусом и третьей палубой.</summary>
+    public const string StairsSectionId = "stair_up";
+
+    /// <summary>Идентификатор секции площадки лестницы на третьей палубе.</summary>
+    public const string UpperLandingSectionId = "upper_landing";
+
+    /// <summary>Идентификатор секции галереи третьей палубы.</summary>
+    public const string UpperGallerySectionId = "gallery_upper";
+
+    /// <summary>Габарит шахты лифта (X min, X max, Z min, Z max), метры.</summary>
+    /// <remarks>
+    /// Шахта стоит восточнее площадок лифта: кабина поднимается в собственном стволе, поэтому пол
+    /// верхних площадок не нужно резать отверстием, а створки на каждом ярусе открываются только
+    /// когда кабина стоит на месте. Это та же сцена хаба — без телепортов и смены сцен.
+    /// </remarks>
+    public static MegaHubPocketRect LiftShaftRect { get; } = new(23.4f, 25.8f, 19.2f, 21.8f);
+
+    /// <summary>Габарит площадки лифта на каждом ярусе (X min, X max, Z min, Z max), метры.</summary>
+    public static MegaHubPocketRect LiftLobbyRect { get; } = new(20.8f, 23.4f, 19.2f, 21.8f);
 
     /// <summary>Идентификатор legacy-зоны хаба, через которую район соединяется с залом (западный вход).</summary>
     public const string WestGateLegacyZoneId = "mission_office";
@@ -874,6 +1085,15 @@ public static class MegaHubDistrictBuilder
         new("gallery_5", MegaHubPocketSide.North, "gallery", 14.4f, 19.0f, 21.8f, 26.4f),
     };
 
+    // Третья палуба: комнаты южнее верхней галереи, двери — на север, в галерею третьего яруса.
+    private static readonly RoomSlot[] ThirdDeckSlots =
+    {
+        new("sky_1", MegaHubPocketSide.North, UpperGallerySectionId, -8.6f, -3.4f, 29.0f, 32.6f),
+        new("sky_2", MegaHubPocketSide.North, UpperGallerySectionId, -2.6f, 2.6f, 29.0f, 32.6f),
+        new("sky_3", MegaHubPocketSide.North, UpperGallerySectionId, 3.4f, 8.6f, 29.0f, 32.6f),
+        new("sky_4", MegaHubPocketSide.North, UpperGallerySectionId, 9.4f, 14.6f, 29.0f, 32.6f),
+    };
+
     /// <summary>Строит район вокруг хаба по готовому мега-плану, адаптеру, привязке и плану отсеков.</summary>
     /// <param name="plan">Мега-план станции.</param>
     /// <param name="hubPlan">План привязки комнат к зонам хаба.</param>
@@ -908,6 +1128,8 @@ public static class MegaHubDistrictBuilder
 
         int groundDeck = ResolveDeckIndex(plan, 0);
         int upperDeck = options.EnableUpperDeck ? ResolveDeckIndex(plan, 1) : -1;
+        bool thirdDeckEnabled = options.EnableThirdDeck && options.EnableUpperDeck && plan.Decks.Count >= 3;
+        int thirdDeck = thirdDeckEnabled ? ResolveDeckIndex(plan, 2) : -1;
         List<int> groundRooms = SelectRooms(plan, groundDeck, GroundSlots.Length, used, plan.StationSeed, 0x47524F554E44UL);
         for (int i = 0; i < groundRooms.Count; i++)
         {
@@ -917,10 +1139,23 @@ public static class MegaHubDistrictBuilder
         List<int> upperRooms = upperDeck >= 0
             ? SelectRooms(plan, upperDeck, UpperSlots.Length, used, plan.StationSeed, 0x55505045525550UL)
             : new List<int>();
+        for (int i = 0; i < upperRooms.Count; i++)
+        {
+            used.Add(upperRooms[i]);
+        }
 
-        var sections = new List<MegaHubSectionSpec>(9);
-        BuildSections(plan, options, upperDeck, sections);
-        MegaHubSectionSpec gallery = sections[sections.Count - 1];
+        List<int> thirdRooms = thirdDeck >= 0
+            ? SelectRooms(plan, thirdDeck, ThirdDeckSlots.Length, used, plan.StationSeed, 0x5448495244UL)
+            : new List<int>();
+
+        var sections = new List<MegaHubSectionSpec>(16);
+        BuildSections(plan, options, thirdDeck, upperDeck, sections);
+        MegaHubSectionSpec? gallery = sections.Find(section => section.SectionId == "gallery");
+        if (gallery is null)
+        {
+            // Район без верхнего яруса: третьей палубы быть не может, секции уже построены.
+            thirdRooms.Clear();
+        }
 
         var rooms = new List<MegaHubDistrictRoom>(groundRooms.Count + upperRooms.Count);
         var links = new List<MegaHubDistrictLink>(sections.Count * 2 + rooms.Count);
@@ -936,6 +1171,14 @@ public static class MegaHubDistrictBuilder
             for (int i = 0; i < upperRooms.Count && i < UpperSlots.Length; i++)
             {
                 AddRoom(plan, hubPlan, binding, UpperSlots[i], upperRooms[i], 1, LevelHeightMeters, rooms.Count, options.LowSpec, maxRoomUnits, rooms);
+            }
+        }
+
+        if (thirdRooms.Count > 0)
+        {
+            for (int i = 0; i < thirdRooms.Count && i < ThirdDeckSlots.Length; i++)
+            {
+                AddRoom(plan, hubPlan, binding, ThirdDeckSlots[i], thirdRooms[i], 2, ThirdDeckFloorY, rooms.Count, options.LowSpec, maxRoomUnits, rooms);
             }
         }
 
@@ -980,7 +1223,8 @@ public static class MegaHubDistrictBuilder
             Directory = directory,
             Signs = BuildSigns(sections, rooms),
             Bounds = ComputeBounds(sections, rooms),
-            LevelCount = rooms.Exists(room => room.Level > 0) || sections.Exists(section => section.Level > 0) ? 2 : 1,
+            LevelCount = ResolveLevelCount(sections, rooms),
+            IsLowSpec = options.LowSpec,
             LevelHeightMeters = options.EnableUpperDeck ? LevelHeightMeters : 0.0f,
         };
     }
@@ -1022,11 +1266,13 @@ public static class MegaHubDistrictBuilder
     private static void BuildSections(
         MegaStationPlan plan,
         MegaHubDistrictOptions options,
+        int thirdDeck,
         int upperDeck,
         List<MegaHubSectionSpec> sections)
     {
         string groundDeckCode = DeckCode(plan, ResolveDeckIndex(plan, 0));
         string upperDeckCode = upperDeck >= 0 ? DeckCode(plan, upperDeck) : groundDeckCode;
+        string thirdDeckCode = thirdDeck >= 0 ? DeckCode(plan, thirdDeck) : upperDeckCode;
         float height = CorridorHeightMeters;
 
         sections.Add(new MegaHubSectionSpec
@@ -1172,12 +1418,91 @@ public static class MegaHubDistrictBuilder
             DeckCode = upperDeckCode,
             MeshUnits = CorridorMeshUnits(31.8f),
         });
+
+        if (!options.EnableThirdDeck || thirdDeck < 0)
+        {
+            return;
+        }
+
+        // Третья палуба — реальный этаж той же сцены: шахта лифта на два яруса (площадки друг над
+        // другом), лестница с верхней галереи на третий ярус, площадка лестницы и галерея третьего
+        // яруса с комнатами. Все проёмы — обычная геометрия с коллизиями, без загрузок и телепортов.
+        sections.Add(new MegaHubSectionSpec
+        {
+            Index = sections.Count,
+            SectionId = LiftLobbyGroundSectionId,
+            Kind = MegaHubSectionKind.Corridor,
+            Rect = LiftLobbyRect,
+            Level = 0,
+            FloorY = 0.0f,
+            EndFloorY = 0.0f,
+            Height = height,
+            Title = $"ЛИФТ · ПАЛУБА {groundDeckCode}",
+            DeckCode = groundDeckCode,
+            MeshUnits = CorridorMeshUnits(LiftLobbyRect.Depth),
+        });
+        sections.Add(new MegaHubSectionSpec
+        {
+            Index = sections.Count,
+            SectionId = LiftLobbyUpperSectionId,
+            Kind = MegaHubSectionKind.Corridor,
+            Rect = LiftLobbyRect,
+            Level = 1,
+            FloorY = LevelHeightMeters,
+            EndFloorY = LevelHeightMeters,
+            Height = height,
+            Title = $"ЛИФТ · ПАЛУБА {upperDeckCode}",
+            DeckCode = upperDeckCode,
+            MeshUnits = CorridorMeshUnits(LiftLobbyRect.Depth),
+        });
+        sections.Add(new MegaHubSectionSpec
+        {
+            Index = sections.Count,
+            SectionId = StairsSectionId,
+            Kind = MegaHubSectionKind.Stairs,
+            Rect = new MegaHubPocketRect(20.8f, 23.4f, 21.8f, 26.4f),
+            Level = 1,
+            FloorY = LevelHeightMeters,
+            EndFloorY = ThirdDeckFloorY,
+            Height = height,
+            Title = $"ЛЕСТНИЦА НА ПАЛУБУ {thirdDeckCode}",
+            DeckCode = thirdDeckCode,
+            MeshUnits = 20,
+        });
+        sections.Add(new MegaHubSectionSpec
+        {
+            Index = sections.Count,
+            SectionId = UpperLandingSectionId,
+            Kind = MegaHubSectionKind.Corridor,
+            Rect = new MegaHubPocketRect(20.8f, 23.4f, 26.4f, 29.0f),
+            Level = 2,
+            FloorY = ThirdDeckFloorY,
+            EndFloorY = ThirdDeckFloorY,
+            Height = height,
+            Title = $"ПЛОЩАДКА ЛЕСТНИЦЫ · ПАЛУБА {thirdDeckCode}",
+            DeckCode = thirdDeckCode,
+            MeshUnits = CorridorMeshUnits(2.6f),
+        });
+        sections.Add(new MegaHubSectionSpec
+        {
+            Index = sections.Count,
+            SectionId = UpperGallerySectionId,
+            Kind = MegaHubSectionKind.Corridor,
+            Rect = new MegaHubPocketRect(-11.0f, 20.8f, 26.4f, 29.0f),
+            Level = 2,
+            FloorY = ThirdDeckFloorY,
+            EndFloorY = ThirdDeckFloorY,
+            Height = height,
+            Title = $"ГАЛЕРЕЯ · ПАЛУБА {thirdDeckCode}",
+            DeckCode = thirdDeckCode,
+            MeshUnits = CorridorMeshUnits(31.8f),
+        });
     }
 
     private static void AddSectionLinks(
         MegaHubDistrictOptions options,
         List<MegaHubSectionSpec> sections,
-        MegaHubSectionSpec gallery,
+        MegaHubSectionSpec? gallery,
         List<MegaHubDistrictLink> links)
     {
         float width = CorridorWidthMeters;
@@ -1194,7 +1519,7 @@ public static class MegaHubDistrictBuilder
         links.Add(new MegaHubDistrictLink(links.Count, "gate_east", "legacy:" + EastGateLegacyZoneId, MegaHubDistrictLinkKind.Gate,
             MegaHubPocketSide.West, MegaHubPocketSide.East, 18.2f, 8.9f, DoorWidthMeters, DoorHeightMeters, 0.0f));
 
-        if (options.EnableElevator)
+if (options.EnableElevator)
         {
             // Проём из восточного кольца в лифтовой холл (обычный открытый проход).
             links.Add(new MegaHubDistrictLink(
@@ -1211,7 +1536,7 @@ public static class MegaHubDistrictBuilder
                 0.0f));
         }
 
-        if (!options.EnableUpperDeck)
+        if (!options.EnableUpperDeck || gallery is null)
         {
             return;
         }
@@ -1222,6 +1547,28 @@ public static class MegaHubDistrictBuilder
             MegaHubPocketSide.East, MegaHubPocketSide.West, -18.8f, 20.5f, width, CorridorHeightMeters, 0.0f));
         links.Add(new MegaHubDistrictLink(links.Count, "ramp_up", gallery.SectionId, MegaHubDistrictLinkKind.RampTop,
             MegaHubPocketSide.East, MegaHubPocketSide.West, gallery.Rect.MinX, 20.5f, width, CorridorHeightMeters, LevelHeightMeters));
+
+        MegaHubSectionSpec? stairs = sections.Find(section => section.SectionId == StairsSectionId);
+        MegaHubSectionSpec? landing = sections.Find(section => section.SectionId == UpperLandingSectionId);
+        MegaHubSectionSpec? upperGallery = sections.Find(section => section.SectionId == UpperGallerySectionId);
+        if (stairs is null || landing is null || upperGallery is null)
+        {
+            return;
+        }
+
+        MegaHubPocketRect lobby = MegaHubDistrictBuilder.LiftLobbyRect;
+        links.Add(new MegaHubDistrictLink(links.Count, "ring_south", LiftLobbyGroundSectionId, MegaHubDistrictLinkKind.Opening,
+            MegaHubPocketSide.South, MegaHubPocketSide.North, lobby.CenterX, lobby.MinZ, lobby.Width, CorridorHeightMeters, 0.0f));
+        links.Add(new MegaHubDistrictLink(links.Count, LiftLobbyGroundSectionId, LiftLobbyUpperSectionId, MegaHubDistrictLinkKind.Lift,
+            MegaHubPocketSide.North, MegaHubPocketSide.North, lobby.CenterX, lobby.CenterZ, 2.0f, 2.4f, 0.0f));
+        links.Add(new MegaHubDistrictLink(links.Count, "gallery", LiftLobbyUpperSectionId, MegaHubDistrictLinkKind.Opening,
+            MegaHubPocketSide.East, MegaHubPocketSide.West, lobby.MinX, lobby.CenterZ, lobby.Depth, CorridorHeightMeters, LevelHeightMeters));
+        links.Add(new MegaHubDistrictLink(links.Count, LiftLobbyUpperSectionId, stairs.SectionId, MegaHubDistrictLinkKind.StairFoot,
+            MegaHubPocketSide.South, MegaHubPocketSide.North, stairs.Rect.CenterX, stairs.Rect.MinZ, stairs.Rect.Width, CorridorHeightMeters, LevelHeightMeters));
+        links.Add(new MegaHubDistrictLink(links.Count, stairs.SectionId, landing.SectionId, MegaHubDistrictLinkKind.StairTop,
+            MegaHubPocketSide.South, MegaHubPocketSide.North, stairs.Rect.CenterX, stairs.Rect.MaxZ, stairs.Rect.Width, CorridorHeightMeters, ThirdDeckFloorY));
+        links.Add(new MegaHubDistrictLink(links.Count, upperGallery.SectionId, landing.SectionId, MegaHubDistrictLinkKind.Opening,
+            MegaHubPocketSide.East, MegaHubPocketSide.West, upperGallery.Rect.MaxX, upperGallery.Rect.CenterZ, upperGallery.Rect.Depth, CorridorHeightMeters, ThirdDeckFloorY));
     }
 
     private static void AddRoom(
@@ -1373,6 +1720,12 @@ public static class MegaHubDistrictBuilder
                 yaw = -90.0f;
                 y = section.FloorY + 4.4f;
             }
+            else if (section.Kind == MegaHubSectionKind.Stairs)
+            {
+                // Лестница поднимается вдоль Z: вывеска висит поперёк хода, в проёме шахты.
+                yaw = 0.0f;
+                y = section.FloorY + 3.1f;
+            }
             else if (section.Rect.Width >= section.Rect.Depth)
             {
                 yaw = 0.0f;
@@ -1461,6 +1814,30 @@ public static class MegaHubDistrictBuilder
         }
 
         return minX > maxX ? default : new MegaHubPocketRect(minX, maxX, minZ, maxZ);
+    }
+
+    private static int ResolveLevelCount(
+        List<MegaHubSectionSpec> sections,
+        List<MegaHubDistrictRoom> rooms)
+    {
+        int maxLevel = 0;
+        for (int i = 0; i < sections.Count; i++)
+        {
+            if (sections[i].Level > maxLevel)
+            {
+                maxLevel = sections[i].Level;
+            }
+        }
+
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            if (rooms[i].Level > maxLevel)
+            {
+                maxLevel = rooms[i].Level;
+            }
+        }
+
+        return maxLevel + 1;
     }
 
     private static int ResolveDeckIndex(MegaStationPlan plan, int preferred)
