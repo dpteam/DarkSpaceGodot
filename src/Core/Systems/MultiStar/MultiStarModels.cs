@@ -426,6 +426,16 @@ public sealed class MultiStarConfig
     /// <summary>Принудительная конфигурация иерархии (null — выбор генератором).</summary>
     public MultiStarHierarchyKind? ForcedHierarchy { get; set; }
 
+    /// <summary>
+    /// Принудительный спектральный тип главной звезды A (null — детерминированный выбор генератором).
+    /// </summary>
+    /// <remarks>
+    /// Нужен интеграции с уже сгенерированной вселенной: видимая главная звезда должна совпадать
+    /// с golden-классом <c>StarSystemData.Star</c>, поэтому интеграция задаёт её тип явно, а не
+    /// перекатывает кубик заново. На системы без принуждения не влияет (тесты golden не меняются).
+    /// </remarks>
+    public MultiStarSpectralType? ForcedPrimarySpectralType { get; set; }
+
     /// <summary>Создаёт конфигурацию с проверенными значениями по умолчанию.</summary>
     /// <param name="worldSeed">Мировой сид.</param>
     /// <param name="systemIndex">Индекс системы.</param>
@@ -471,6 +481,13 @@ public sealed class MultiStarConfig
                     $"Конфигурация {hierarchy} требует {required} звёзд, а задано {forced}.",
                     nameof(ForcedStarCount));
             }
+        }
+
+        if (ForcedPrimarySpectralType is { } spectral && !Enum.IsDefined(typeof(MultiStarSpectralType), spectral))
+        {
+            throw new ArgumentException(
+                $"Неизвестный спектральный тип главной звезды: {spectral}.",
+                nameof(ForcedPrimarySpectralType));
         }
     }
 }

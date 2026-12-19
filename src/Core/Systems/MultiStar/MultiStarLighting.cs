@@ -192,6 +192,66 @@ public static class MultiStarLighting
         return ComputeEclipseFactor(starIndex, distance, direction, angularRadius);
     }
 
+    /// <summary>
+    /// Множитель видимости звезды по уже вычисленной геометрии (расстояния, единичные направления
+    /// «наблюдатель → звезда» и угловые радиусы дисков), без повторного решения уравнения Кеплера.
+    /// </summary>
+    /// <remarks>
+    /// Нужен рендеру/карте, которые уже посчитали позиции звёзд на кадр: повторный вызов
+    /// <see cref="EclipseFactorForStar"/> на каждую звезду решал бы иерархию заново.
+    /// </remarks>
+    /// <param name="starIndex">Индекс затмеваемой звезды.</param>
+    /// <param name="distance">Расстояния до звёзд, AU (индекс — звезда).</param>
+    /// <param name="direction">Единичные направления на звёзды (индекс — звезда).</param>
+    /// <param name="angularRadius">Угловые радиусы дисков, рад (индекс — звезда).</param>
+    /// <returns>1 — диск не затмен, 0 — полностью скрыт.</returns>
+    /// <exception cref="ArgumentNullException">Если любой из массивов равен <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Если индекс звезды вне диапазона.</exception>
+    public static double EclipseFactorFromGeometry(
+        int starIndex,
+        IReadOnlyList<double> distance,
+        IReadOnlyList<MultiStarVec3> direction,
+        IReadOnlyList<double> angularRadius)
+    {
+        ArgumentNullException.ThrowIfNull(distance);
+        ArgumentNullException.ThrowIfNull(direction);
+        ArgumentNullException.ThrowIfNull(angularRadius);
+        if (starIndex < 0 || starIndex >= distance.Count
+            || starIndex >= direction.Count
+            || starIndex >= angularRadius.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(starIndex), starIndex, "Индекс звезды вне диапазона геометрии.");
+        }
+
+        return ComputeEclipseFactor(
+            starIndex,
+            distance as double[] ?? ToArray(distance),
+            direction as MultiStarVec3[] ?? ToArray(direction),
+            angularRadius as double[] ?? ToArray(angularRadius));
+    }
+
+    private static double[] ToArray(IReadOnlyList<double> values)
+    {
+        var copy = new double[values.Count];
+        for (int i = 0; i < copy.Length; i++)
+        {
+            copy[i] = values[i];
+        }
+
+        return copy;
+    }
+
+    private static MultiStarVec3[] ToArray(IReadOnlyList<MultiStarVec3> values)
+    {
+        var copy = new MultiStarVec3[values.Count];
+        for (int i = 0; i < copy.Length; i++)
+        {
+            copy[i] = values[i];
+        }
+
+        return copy;
+    }
+
     private static double ComputeEclipseFactor(
         int starIndex,
         double[] distance,

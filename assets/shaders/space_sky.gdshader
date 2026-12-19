@@ -44,6 +44,26 @@ uniform vec3 star_parallax = vec3(0.0);
 uniform float star_pixel_angle : hint_range(0.00005, 0.02) = 0.00110;
 uniform float star_min_pixels : hint_range(0.5, 4.0) = 1.35;
 
+// --- Кратные системы: диски компаньонов (второе/третье солнце) --------------------------------
+// Главную звезду рисует 3D-меш сцены, поэтому здесь только компаньоны B/C/D. Направление —
+// мировой единичный вектор от наблюдателя к звезде, radius — угловой радиус (рад) после
+// презентационного зажима, energy — относительная яркость 0..1 (уже с учётом затмений).
+// LowSpec получает один диск (multi_sun_count = 1), обычное устройство — до трёх. TIME и текстуры
+// не используются: диск зависит только от EYEDIR и юниформ кадра.
+uniform int multi_sun_count : hint_range(0, 3) = 0;
+uniform vec3 multi_sun_direction_0 = vec3(0.0, 0.0, -1.0);
+uniform vec3 multi_sun_direction_1 = vec3(0.0, 0.0, -1.0);
+uniform vec3 multi_sun_direction_2 = vec3(0.0, 0.0, -1.0);
+uniform vec3 multi_sun_color_0 : source_color = vec3(1.0, 1.0, 1.0);
+uniform vec3 multi_sun_color_1 : source_color = vec3(1.0, 1.0, 1.0);
+uniform vec3 multi_sun_color_2 : source_color = vec3(1.0, 1.0, 1.0);
+uniform float multi_sun_radius_0 = 0.0035;
+uniform float multi_sun_radius_1 = 0.0035;
+uniform float multi_sun_radius_2 = 0.0035;
+uniform float multi_sun_energy_0 = 0.0;
+uniform float multi_sun_energy_1 = 0.0;
+uniform float multi_sun_energy_2 = 0.0;
+
 const vec3 HII_AMBER = vec3(0.82, 0.44, 0.17);
 const vec3 HII_CORE = vec3(0.95, 0.52, 0.38);
 const vec3 MW_COOL = vec3(0.52, 0.64, 0.94);
@@ -152,6 +172,29 @@ vec3 star_temperature_color(float kelvin)
     }
 
     return pow(clamp(vec3(red, green, blue) / 255.0, 0.0, 1.0), vec3(2.2));
+}
+
+// Диск компаньона кратной системы. Углы малые, поэтому вместо acos берём длину хорды между
+// EYEDIR и направлением на звезду: chord ≈ угол, а acos на H700 дороже. За пределами r·6
+// пиксель не платит ни exp, ни smoothstep.
+vec3 multi_sun_disc(vec3 dir, vec3 sun_dir, vec3 tint, float radius, float energy)
+{
+    if (energy <= 0.0 || radius <= 0.0)
+    {
+        return vec3(0.0);
+    }
+
+    vec3 center = normalize(sun_dir);
+    float chord = length(dir - center);
+    float r = max(radius, 0.0008);
+    if (chord > r * 6.0)
+    {
+        return vec3(0.0);
+    }
+
+    float disc = 1.0 - smoothstep(r * 0.86, r * 1.12, chord);
+    float glow = exp(-(chord * chord) / (r * r * 26.0)) * 0.55;
+    return tint * (disc * 2.2 + glow) * energy;
 }
 
 // Одна звёздная оболочка: решётка направлений со звездой, смещённой внутри ячейки (иначе на небе
@@ -346,6 +389,24 @@ void sky()
         color += star_layer(dir, star_layer_cells.z, star_layer_density.z * star_scale, star_layer_size.z,
             star_layer_brightness.z, star_layer_temperature.z, star_layer_parallax.z,
             star_footprint * star_layer_cells.z, star_seed, 2.0) * star_brightness;
+    }
+
+    // ------------------------------------------------------------------
+    // Кратные системы: диски компаньонов поверх звёздного поля. Главная звезда — 3D-меш сцены,
+    // поэтому здесь только B/C/D; на LowSpec multi_sun_count не больше единицы.
+    // ------------------------------------------------------------------
+    if (multi_sun_count > 0)
+    {
+        color += multi_sun_disc(dir, multi_sun_direction_0, multi_sun_color_0, multi_sun_radius_0, multi_sun_energy_0);
+        if (multi_sun_count > 1)
+        {
+            color += multi_sun_disc(dir, multi_sun_direction_1, multi_sun_color_1, multi_sun_radius_1, multi_sun_energy_1);
+        }
+
+        if (multi_sun_count > 2)
+        {
+            color += multi_sun_disc(dir, multi_sun_direction_2, multi_sun_color_2, multi_sun_radius_2, multi_sun_energy_2);
+        }
     }
 
     // ------------------------------------------------------------------

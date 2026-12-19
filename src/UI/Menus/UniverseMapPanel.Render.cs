@@ -1294,6 +1294,7 @@ public partial class UniverseMapPanel
             System = system,
             Galaxy = galaxy,
             Route = route,
+            MultiStar = known && system is not null ? GetMultiStarCard(selected, system) : null,
         };
     }
 

@@ -7,6 +7,7 @@ using DarkSpace.Core.Generation;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
+using DarkSpace.Core.Systems.MultiStar;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.Core.Utils.Logging;
@@ -306,6 +307,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
     // ---------------------------------------------------------------------
 
     private readonly Dictionary<int, GalaxyCache> _galaxies = new();
+
+    // Кэш производного слоя кратных систем: сводка строится один раз на узел, а не каждый кадр.
+    private readonly Dictionary<string, MultiStarMapInfo> _multiStarCards = new();
     private readonly MapUxHistory _history = new();
     private readonly List<string> _waypoints = new();
     private MapUxPreferences _preferences = new();
@@ -2852,6 +2856,27 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         StarSystemData data = StarSystemGenerator.GenerateSystem(galaxy, node.SystemIndex);
         cache.Systems[node.SystemIndex] = data;
         return data;
+    }
+
+    /// <summary>
+    /// Производная сводка кратной системы для карточки карты. Кэшируется по идентификатору узла:
+    /// golden-данные <paramref name="system"/> не меняются, кратность — отдельный слой от своего сида.
+    /// </summary>
+    private MultiStarMapInfo? GetMultiStarCard(UniverseNode node, StarSystemData system)
+    {
+        if (_multiStarCards.TryGetValue(node.Id, out MultiStarMapInfo? cached))
+        {
+            return cached;
+        }
+
+        MultiStarSystem? multiStar = MultiStarComposition.TryCreate(system);
+        MultiStarMapInfo? info = multiStar is null ? null : MultiStarMapInfo.Describe(multiStar);
+        if (info is not null)
+        {
+            _multiStarCards[node.Id] = info;
+        }
+
+        return info;
     }
 
     private UniverseDestinationStatus? FindTargetStatus(string nodeId)
