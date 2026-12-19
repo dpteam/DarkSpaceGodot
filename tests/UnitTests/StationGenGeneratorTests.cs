@@ -340,7 +340,7 @@ public sealed class StationGenGeneratorTests
             foreach (RoomNode room in layout.Rooms)
             {
                 Assert.True(roomCodes.Add(room.Code));
-                Assert.Matches("^[A-D]-[0-9]{2}$", room.Code);
+                Assert.Matches("^[A-H]-[0-9]{2}$", room.Code);
                 Assert.False(string.IsNullOrWhiteSpace(room.Name));
                 Assert.False(string.IsNullOrWhiteSpace(room.SignText));
                 Assert.Equal(room.Name, room.SignText);

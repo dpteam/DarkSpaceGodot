@@ -10,8 +10,13 @@ namespace DarkSpace.Core.Station.Mega;
 /// </summary>
 public static class MegaStationValidator
 {
-    private const int MaxGridDimension = 400;
+    private const int MaxGridDimension = 520;
     private const int MaxSecretRewardCredits = 100000;
+    private const double MinRoomCeilingMeters = 2.6;
+    private const double MaxCellSizeMeters = 4.0;
+    private const double MinCellSizeMeters = 1.5;
+    private const double MaxDeckHeightMeters = 16.0;
+    private const double MinDeckHeightMeters = 3.0;
 
     private static readonly string[] HubZoneIds =
     {
@@ -38,6 +43,7 @@ public static class MegaStationValidator
             return new MegaStationValidationResult(errors);
         }
 
+        ValidateScale(plan, errors);
         ValidateDecks(plan, errors);
         ValidateRooms(plan, errors);
         if (errors.Count > 0 && (plan.Rooms.Count == 0 || plan.Decks.Count == 0))
@@ -128,6 +134,21 @@ public static class MegaStationValidator
         }
     }
 
+    private static void ValidateScale(MegaStationPlan plan, List<string> errors)
+    {
+        if (!double.IsFinite(plan.CellSizeMeters)
+            || plan.CellSizeMeters < MinCellSizeMeters || plan.CellSizeMeters > MaxCellSizeMeters)
+        {
+            errors.Add($"Размер ячейки плана вне диапазона {MinCellSizeMeters}..{MaxCellSizeMeters} м: {plan.CellSizeMeters}.");
+        }
+
+        if (!double.IsFinite(plan.DeckHeightMeters)
+            || plan.DeckHeightMeters < MinDeckHeightMeters || plan.DeckHeightMeters > MaxDeckHeightMeters)
+        {
+            errors.Add($"Высота палубы вне диапазона {MinDeckHeightMeters}..{MaxDeckHeightMeters} м: {plan.DeckHeightMeters}.");
+        }
+    }
+
     private static void ValidateDecks(MegaStationPlan plan, List<string> errors)
     {
         if (plan.Decks.Count < MegaStationConfig.MinDecksSupported || plan.Decks.Count > MegaStationConfig.MaxDecksSupported)
@@ -163,6 +184,12 @@ public static class MegaStationValidator
             if (deck.GridWidth < 12 || deck.GridWidth > MaxGridDimension || deck.GridDepth < 12 || deck.GridDepth > MaxGridDimension)
             {
                 errors.Add($"Палуба {d}: размер сетки вне диапазона 12..{MaxGridDimension} ({deck.GridWidth}x{deck.GridDepth}).");
+            }
+
+            if (!double.IsFinite(deck.CeilingMeters) || deck.CeilingMeters < MinRoomCeilingMeters
+                || deck.CeilingMeters > plan.DeckHeightMeters)
+            {
+                errors.Add($"Палуба {d}: потолок {deck.CeilingMeters} вне диапазона 2.6..{plan.DeckHeightMeters} м.");
             }
 
             if (deck.RoomIds is null || deck.RoomIds.Count == 0)
@@ -276,9 +303,15 @@ public static class MegaStationValidator
                 errors.Add($"Комната {i}: TransitHub не может быть тайной.");
             }
 
-            if (room.Width < 4 || room.Depth < 4 || room.AreaCells < 20)
+            if (room.Width < 6 || room.Depth < 6 || room.AreaCells < 36)
             {
                 errors.Add($"Комната {i}: слишком мала ({room.Width}x{room.Depth}).");
+            }
+
+            if (!double.IsFinite(room.CeilingMeters) || room.CeilingMeters < MinRoomCeilingMeters
+                || room.CeilingMeters > plan.Decks[room.DeckIndex].CeilingMeters + 0.0001)
+            {
+                errors.Add($"Комната {i}: потолок {room.CeilingMeters} м не согласован с палубой {room.DeckIndex}.");
             }
 
             StationDeck deck = plan.Decks[room.DeckIndex];
@@ -532,6 +565,10 @@ public static class MegaStationValidator
             }
         }
 
+        // Службы и залы, гарантированные тиром (больше служб на крупных станциях).
+        ValidateGuaranteedRooms(plan, MegaStationCatalog.ExtraServiceRooms(plan.Tier, plan.StationTypeId ?? string.Empty), reachable, errors);
+        ValidateGuaranteedRooms(plan, MegaStationCatalog.HallRooms(plan.Tier, plan.StationTypeId ?? string.Empty), reachable, errors);
+
         // Вертикальные границы между обычными палубами.
         for (int d = 0; d < plan.Decks.Count - 1; d++)
         {
@@ -603,6 +640,41 @@ public static class MegaStationValidator
             if (!hasLoop)
             {
                 errors.Add($"Палуба {d}: нет кольцевой петли среди обычных связей.");
+            }
+        }
+    }
+
+    private static void ValidateGuaranteedRooms(
+        MegaStationPlan plan,
+        IReadOnlyList<MegaRequiredRoom> required,
+        bool[] reachable,
+        List<string> errors)
+    {
+        for (int r = 0; r < required.Count; r++)
+        {
+            MegaRequiredRoom requirement = required[r];
+            int count = 0;
+            bool reachableFound = false;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                StationRoom room = plan.Rooms[i];
+                if (room.IsSecret || room.Kind != requirement.Kind)
+                {
+                    continue;
+                }
+
+                count++;
+                reachableFound |= reachable[i];
+            }
+
+            if (count < requirement.Count)
+            {
+                errors.Add($"Для тира {plan.Tier} не хватает комнат {requirement.Kind}: {count} < {requirement.Count}.");
+            }
+
+            if (count > 0 && !reachableFound)
+            {
+                errors.Add($"Комнаты {requirement.Kind} недостижимы от дока.");
             }
         }
     }
@@ -906,9 +978,23 @@ public static class MegaStationValidator
         if (!Enum.IsDefined(typeof(StationQualityProfile), streaming.Quality)
             || streaming.ActiveRoomBudget < 1 || streaming.ActiveDeckBudget < 1
             || streaming.MaxLoadedChunks < 1 || streaming.ChunkSize < 1
-            || streaming.ChunkSize > streaming.ActiveRoomBudget || streaming.Lod0RoomLimit < 1)
+            || streaming.ChunkSize > streaming.ActiveRoomBudget || streaming.Lod0RoomLimit < 1
+            || streaming.MeshUnitBudget < 1 || streaming.MemoryBudgetKb < 1
+            || streaming.EstimatedPeakChunkMeshUnits < 0 || streaming.EstimatedLoadedMemoryKb < 0)
         {
             errors.Add("Некорректные бюджеты плана стриминга.");
+        }
+
+        if (streaming.EstimatedPeakChunkMeshUnits > streaming.MeshUnitBudget)
+        {
+            errors.Add(
+                $"Пиковый чанк {streaming.EstimatedPeakChunkMeshUnits} > бюджета геометрии {streaming.MeshUnitBudget}.");
+        }
+
+        if (streaming.EstimatedLoadedMemoryKb > streaming.MemoryBudgetKb)
+        {
+            errors.Add(
+                $"Память активного набора {streaming.EstimatedLoadedMemoryKb} КБ > бюджета {streaming.MemoryBudgetKb} КБ.");
         }
 
         if (streaming.Chunks.Count == 0)
@@ -936,6 +1022,11 @@ public static class MegaStationValidator
             {
                 errors.Add($"Чанк {i}: некорректное число комнат.");
                 continue;
+            }
+
+            if (chunk.EstimatedMeshUnits < 1 || chunk.EstimatedMeshUnits > streaming.MeshUnitBudget)
+            {
+                errors.Add($"Чанк {i}: геометрия {chunk.EstimatedMeshUnits} вне бюджета 1..{streaming.MeshUnitBudget}.");
             }
 
             if (chunk.EstimatedMeshUnits <= 0 || chunk.LodLevel < 0 || chunk.LodLevel > 3)

@@ -25,6 +25,7 @@ internal static class MegaStationText
     public static readonly string[] DeckCodes =
     {
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L",
+        "M", "N", "O", "P", "Q", "R", "S", "T",
     };
 
     public static readonly string[] RegistryLetters =
@@ -58,6 +59,12 @@ internal static class MegaStationText
         StationDeckTheme.Cargo,
         StationDeckTheme.Hydroponics,
         StationDeckTheme.Security,
+        StationDeckTheme.Residential,
+        StationDeckTheme.Commercial,
+        StationDeckTheme.Engineering,
+        StationDeckTheme.Science,
+        StationDeckTheme.Cargo,
+        StationDeckTheme.Command,
     };
 
     public static readonly string[][] DeckNames =

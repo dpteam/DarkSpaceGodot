@@ -5,7 +5,7 @@ using DarkSpace.Core.StationGen;
 namespace DarkSpace.Core.Station.Mega;
 
 /// <summary>
-/// Детерминированный каталог мега-станций: 55 типов комнат, профили 9 типов станций,
+/// Детерминированный каталог мега-станций: 59 типов комнат, профили 9 типов станций,
 /// обязательные службы, темы палуб, допустимые якоря текущего хаба и шаблоны текстов.
 /// </summary>
 /// <remarks>
@@ -67,6 +67,165 @@ public static class MegaStationCatalog
         MegaRoomKind.VentChamber,
     };
 
+    /// <summary>Служба → тип комнаты, который её предоставляет (для проверки покрытия служб по тиру).</summary>
+    public static IReadOnlyDictionary<StationServiceKind, MegaRoomKind> ServiceRoomKinds { get; } =
+        new Dictionary<StationServiceKind, MegaRoomKind>
+        {
+            [StationServiceKind.Dock] = MegaRoomKind.Dock,
+            [StationServiceKind.Market] = MegaRoomKind.MarketHall,
+            [StationServiceKind.Contracts] = MegaRoomKind.ContractOffice,
+            [StationServiceKind.Food] = MegaRoomKind.Bar,
+            [StationServiceKind.Shipyard] = MegaRoomKind.Shipyard,
+            [StationServiceKind.Refuel] = MegaRoomKind.FuelDepot,
+            [StationServiceKind.Medical] = MegaRoomKind.Medbay,
+            [StationServiceKind.SaveNetwork] = MegaRoomKind.CommsHub,
+            [StationServiceKind.InfoNpc] = MegaRoomKind.Concourse,
+            [StationServiceKind.Evacuation] = MegaRoomKind.EscapeBay,
+            [StationServiceKind.Chapel] = MegaRoomKind.Chapel,
+            [StationServiceKind.Lodging] = MegaRoomKind.CrewQuarters,
+            [StationServiceKind.Arcade] = MegaRoomKind.Arcade,
+            [StationServiceKind.Karaoke] = MegaRoomKind.KaraokeLounge,
+            [StationServiceKind.Hydroponics] = MegaRoomKind.HydroponicsGarden,
+            [StationServiceKind.Observatory] = MegaRoomKind.Observatory,
+            [StationServiceKind.Engineering] = MegaRoomKind.EngineeringBay,
+            [StationServiceKind.Reactor] = MegaRoomKind.ReactorCore,
+            [StationServiceKind.Cargo] = MegaRoomKind.CargoHold,
+            [StationServiceKind.Security] = MegaRoomKind.SecurityPost,
+            [StationServiceKind.Armory] = MegaRoomKind.Armory,
+            [StationServiceKind.Administration] = MegaRoomKind.AdministrationOffice,
+            [StationServiceKind.Garage] = MegaRoomKind.Garage,
+            [StationServiceKind.Smuggling] = MegaRoomKind.SmugglerDen,
+            [StationServiceKind.Quarantine] = MegaRoomKind.QuarantineBay,
+            [StationServiceKind.Research] = MegaRoomKind.ResearchLab,
+            [StationServiceKind.BountyBoard] = MegaRoomKind.BountyOffice,
+            [StationServiceKind.Storage] = MegaRoomKind.StorageVault,
+            [StationServiceKind.ShipMarket] = MegaRoomKind.ShipDealer,
+        };
+
+    // Дополнительные службы по тиру: крупная станция обязана иметь инженерию, склады, охрану,
+    // реактор, науку, сады и развлечения — «больше служб» без поломки базового контракта.
+    private static readonly (StationServiceKind Service, int MinCount)[][] TierExtraServices =
+    {
+        new[] { (StationServiceKind.Lodging, 2), (StationServiceKind.Engineering, 1) },
+        new[]
+        {
+            (StationServiceKind.Lodging, 2), (StationServiceKind.Engineering, 1), (StationServiceKind.Cargo, 2),
+            (StationServiceKind.Administration, 1), (StationServiceKind.Security, 1), (StationServiceKind.Storage, 1),
+        },
+        new[]
+        {
+            (StationServiceKind.Lodging, 3), (StationServiceKind.Engineering, 2), (StationServiceKind.Cargo, 2),
+            (StationServiceKind.Administration, 1), (StationServiceKind.Security, 2), (StationServiceKind.Storage, 2),
+            (StationServiceKind.Reactor, 1), (StationServiceKind.Research, 2), (StationServiceKind.Hydroponics, 2),
+            (StationServiceKind.Chapel, 1), (StationServiceKind.Garage, 1), (StationServiceKind.Arcade, 2),
+        },
+        new[]
+        {
+            (StationServiceKind.Lodging, 4), (StationServiceKind.Engineering, 3), (StationServiceKind.Cargo, 3),
+            (StationServiceKind.Administration, 2), (StationServiceKind.Security, 3), (StationServiceKind.Storage, 3),
+            (StationServiceKind.Reactor, 2), (StationServiceKind.Research, 3), (StationServiceKind.Hydroponics, 3),
+            (StationServiceKind.Chapel, 1), (StationServiceKind.Garage, 2), (StationServiceKind.Arcade, 2),
+            (StationServiceKind.Karaoke, 2), (StationServiceKind.Medical, 2), (StationServiceKind.Food, 2),
+            (StationServiceKind.Market, 2), (StationServiceKind.Armory, 1), (StationServiceKind.BountyBoard, 1),
+            (StationServiceKind.ShipMarket, 1), (StationServiceKind.Quarantine, 1), (StationServiceKind.Observatory, 1),
+        },
+    };
+
+    // Крупные залы/галереи по тиру: «шире, выше, вместительнее» на уровне данных плана.
+    private static readonly (MegaRoomKind Kind, int MinCount)[][] TierHallRooms =
+    {
+        new[] { (MegaRoomKind.GrandAtrium, 1) },
+        new[] { (MegaRoomKind.GrandAtrium, 1), (MegaRoomKind.Promenade, 1) },
+        new[] { (MegaRoomKind.GrandAtrium, 2), (MegaRoomKind.Promenade, 2), (MegaRoomKind.BanquetHall, 1) },
+        new[]
+        {
+            (MegaRoomKind.GrandAtrium, 3), (MegaRoomKind.Promenade, 4),
+            (MegaRoomKind.BanquetHall, 2), (MegaRoomKind.CargoTerminal, 2),
+        },
+    };
+
+    /// <summary>
+    /// Дополнительные комнаты служб, гарантированные тиром (сверх <see cref="MandatoryServices"/>),
+    /// с учётом допустимости типа комнаты на данном типе станции.
+    /// </summary>
+    /// <param name="tier">Тир масштаба станции.</param>
+    /// <param name="stationTypeId">Идентификатор типа станции из <see cref="StationCatalog"/>.</param>
+    public static IReadOnlyList<MegaRequiredRoom> ExtraServiceRooms(MegaStationTier tier, string stationTypeId)
+    {
+        ArgumentNullException.ThrowIfNull(stationTypeId);
+        int index = Math.Clamp((int)tier, 0, TierExtraServices.Length - 1);
+        (StationServiceKind Service, int MinCount)[] table = TierExtraServices[index];
+        var result = new List<MegaRequiredRoom>(table.Length);
+        for (int i = 0; i < table.Length; i++)
+        {
+            if (!ServiceRoomKinds.TryGetValue(table[i].Service, out MegaRoomKind kind))
+            {
+                continue;
+            }
+
+            MegaRoomDefinition definition = GetRoom(kind);
+            if (definition.HiddenOnly || !IsRoomAllowedOnStation(definition, stationTypeId))
+            {
+                continue;
+            }
+
+            result.Add(new MegaRequiredRoom(kind, table[i].MinCount));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Гарантированные крупные залы/галереи по тиру (с учётом допустимости типа комнаты на станции).
+    /// </summary>
+    /// <param name="tier">Тир масштаба станции.</param>
+    /// <param name="stationTypeId">Идентификатор типа станции из <see cref="StationCatalog"/>.</param>
+    public static IReadOnlyList<MegaRequiredRoom> HallRooms(MegaStationTier tier, string stationTypeId)
+    {
+        ArgumentNullException.ThrowIfNull(stationTypeId);
+        int index = Math.Clamp((int)tier, 0, TierHallRooms.Length - 1);
+        (MegaRoomKind Kind, int MinCount)[] table = TierHallRooms[index];
+        var result = new List<MegaRequiredRoom>(table.Length);
+        for (int i = 0; i < table.Length; i++)
+        {
+            MegaRoomDefinition definition = GetRoom(table[i].Kind);
+            if (definition.HiddenOnly || !IsRoomAllowedOnStation(definition, stationTypeId))
+            {
+                continue;
+            }
+
+            result.Add(new MegaRequiredRoom(table[i].Kind, table[i].MinCount));
+        }
+
+        return result;
+    }
+
+    /// <summary>Высота потолка комнаты в метрах: залы выше, технические ниши ниже.</summary>
+    /// <param name="definition">Описание комнаты.</param>
+    public static double CeilingMetersFor(MegaRoomDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition.Kind switch
+        {
+            MegaRoomKind.GrandAtrium => 7.2,
+            MegaRoomKind.BanquetHall => 6.8,
+            MegaRoomKind.CargoTerminal => 6.8,
+            MegaRoomKind.Promenade => 6.2,
+            _ => definition.SizeWeight switch
+            {
+                1 => 3.6,
+                2 => 5.0,
+                _ => 6.4,
+            },
+        };
+    }
+
+    /// <summary>Истина для крупных залов/галерей с увеличенной площадью и высоким потолком.</summary>
+    /// <param name="kind">Тип комнаты.</param>
+    public static bool IsGrandHall(MegaRoomKind kind)
+        => kind is MegaRoomKind.GrandAtrium or MegaRoomKind.Promenade or MegaRoomKind.BanquetHall
+            or MegaRoomKind.CargoTerminal;
+
     /// <summary>Идентификаторы интерактивов текущего 3D-хаба, на которые можно ссылаться через слоты.</summary>
     public static IReadOnlyList<string> KnownHubInteractableIds { get; } = new[]
     {
@@ -88,7 +247,7 @@ public static class MegaStationCatalog
         "npc:station_ai",
     };
 
-    /// <summary>Все типы комнат каталога (55).</summary>
+    /// <summary>Все типы комнат каталога (59).</summary>
     public static IReadOnlyList<MegaRoomDefinition> Rooms => RoomsValue;
 
     /// <summary>Все профили типов станций (9, по одному на тип <see cref="StationCatalog"/>).</summary>
@@ -986,6 +1145,59 @@ public static class MegaStationCatalog
                 new[] { "Лаунж «{0}»", "Убежище «{0}»", "Клуб «{0}»" },
                 "Комната, которой нет на планах: кресла, старые афиши и тихие разговоры.",
                 "lounge_piano", "#C0A0FF", 30, "secret"),
+            R(MegaRoomKind.GrandAtrium, "grand_atrium", "Большой атриум", StationRoomCategory.Concourse,
+                null, 3, RoomFloorRule.Any, 6, 3, false, None,
+                new[]
+                {
+                    Req(SlotKind.Sign, "Схема ярусов"),
+                    Req(SlotKind.ObservationWindow, "Световой купол"),
+                    Opt(SlotKind.Npc, "Смотритель зала", 6000),
+                    Opt(SlotKind.VendingMachine, "Кофейный автомат", 5000),
+                    Opt(SlotKind.GameTable, "Скамья ожидания", 5000),
+                    Deco(SlotKind.Sign, "Гирлянда указателей", 4000),
+                },
+                new[] { "Атриум «{0}»", "Центральный зал «{0}»", "Купол «{0}»" },
+                "Многосветный зал под куполом: ярусы балконов, эхо шагов и вечная очередь к лифтам.",
+                "atrium_echo", "#CFE4FF", 70, "concourse"),
+            R(MegaRoomKind.Promenade, "promenade", "Торговая галерея", StationRoomCategory.Commercial,
+                StationServiceKind.Market, 2, RoomFloorRule.Any, 8, 2, false, None,
+                new[]
+                {
+                    Req(SlotKind.MarketStall, "Лавка у витрины"),
+                    Req(SlotKind.Sign, "Указатель галереи"),
+                    Opt(SlotKind.MarketStall, "Лоток у перил", 7000),
+                    Opt(SlotKind.Npc, "Зазывала", 6000),
+                    Opt(SlotKind.VendingMachine, "Автомат с расходниками", 4000),
+                },
+                new[] { "Галерея «{0}»", "Променад «{0}»", "Пассаж «{0}»" },
+                "Широкая галерея с витринами в два яруса: здесь торгуют, спорят и назначают встречи.",
+                "market_crowd", "#FF9AD9", 75, "market"),
+            R(MegaRoomKind.BanquetHall, "banquet_hall", "Банкетный зал", StationRoomCategory.Food,
+                StationServiceKind.Food, 3, RoomFloorRule.Any, 4, 2, false, None,
+                new[]
+                {
+                    Req(SlotKind.GameTable, "Длинный стол"),
+                    Req(SlotKind.Terminal, "Меню банкета"),
+                    Req(SlotKind.Npc, "Распорядитель"),
+                    Opt(SlotKind.VendingMachine, "Буфет с напитками", 6000),
+                    Deco(SlotKind.Sign, "Гирлянда ламп", 5000),
+                },
+                new[] { "Банкетный зал «{0}»", "Общий зал «{0}»", "Трапезная «{0}»" },
+                "Огромный общий зал: длинные столы, гул голосов и смена, которая здесь отмечает всё подряд.",
+                "bar_chatter", "#FFD08A", 70, "food"),
+            R(MegaRoomKind.CargoTerminal, "cargo_terminal", "Грузовой терминал", StationRoomCategory.Cargo,
+                StationServiceKind.Cargo, 3, RoomFloorRule.GroundOnly, 6, 2, false, None,
+                new[]
+                {
+                    Req(SlotKind.CargoRack, "Стеллаж терминала"),
+                    Req(SlotKind.VehicleBay, "Погрузочный пролёт"),
+                    Req(SlotKind.Terminal, "Терминал накладных"),
+                    Opt(SlotKind.Crate, "Штабель контейнеров", 8000),
+                    Opt(SlotKind.Npc, "Диспетчер грузов", 6000),
+                },
+                new[] { "Терминал «{0}»", "Грузовой двор «{0}»", "Пакгауз «{0}»" },
+                "Погрузочные пролёты, краны и контейнеры, которые «точно никуда не денутся».",
+                "cargo_hum", "#D9B070", 50, "cargo"),
         };
     }
 

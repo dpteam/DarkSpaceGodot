@@ -7,7 +7,7 @@ namespace DarkSpace.Core.StationGen;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Значения по умолчанию (<see cref="Default"/>) дают 8–30 комнат на станцию и 1–4 этажа.
+/// Значения по умолчанию (<see cref="Default"/>) дают 12–48 комнат на станцию и 1–6 этажей.
 /// <see cref="Validate"/> бросает <see cref="ArgumentOutOfRangeException"/> на заведомо некорректные
 /// значения (например, <c>MaxRooms &lt; MinRooms</c>); <see cref="Clamped"/> возвращает копию,
 /// прижатую к поддерживаемым пределам, — используется генератором для безопасного сужения диапазонов
@@ -20,45 +20,45 @@ public sealed class StationGenConfig
     public const int MinRoomsSupported = 8;
 
     /// <summary>Максимально поддерживаемое число комнат на станцию.</summary>
-    public const int MaxRoomsSupported = 30;
+    public const int MaxRoomsSupported = 64;
 
     /// <summary>Минимально поддерживаемое число этажей.</summary>
     public const int MinFloorsSupported = 1;
 
     /// <summary>Максимально поддерживаемое число этажей.</summary>
-    public const int MaxFloorsSupported = 4;
+    public const int MaxFloorsSupported = 8;
 
     /// <summary>Максимум комнат на одной палубе (ограничение BSP-разбиения).</summary>
-    public const int MaxRoomsPerFloor = 8;
+    public const int MaxRoomsPerFloor = 12;
 
     /// <summary>Максимум дополнительных петель сверх остовного дерева.</summary>
-    public const int MaxExtraLoopsSupported = 16;
+    public const int MaxExtraLoopsSupported = 32;
 
     /// <summary>Максимум населения станции (используется и как кламп при загрузке сейва).</summary>
-    public const int MaxPopulationSupported = 200000;
+    public const int MaxPopulationSupported = 500000;
 
     private static readonly StationGenConfig DefaultValue = new();
 
-    /// <summary>Настройки по умолчанию: 8–30 комнат, 1–4 этажа, шанс петель 45 %, до 6 петель.</summary>
+    /// <summary>Настройки по умолчанию: 12–48 комнат, 1–6 этажей, шанс петель 45 %, до 10 петель.</summary>
     public static StationGenConfig Default => DefaultValue;
 
     /// <summary>Минимальное число комнат (включая док и конкорс).</summary>
-    public int MinRooms { get; init; } = MinRoomsSupported;
+    public int MinRooms { get; init; } = 12;
 
     /// <summary>Максимальное число комнат (включая док и конкорс).</summary>
-    public int MaxRooms { get; init; } = MaxRoomsSupported;
+    public int MaxRooms { get; init; } = 48;
 
     /// <summary>Минимальное число этажей.</summary>
     public int MinFloors { get; init; } = MinFloorsSupported;
 
     /// <summary>Максимальное число этажей.</summary>
-    public int MaxFloors { get; init; } = MaxFloorsSupported;
+    public int MaxFloors { get; init; } = 6;
 
     /// <summary>Шанс дополнительной петли между соседними комнатами (базисные пункты 0..10000).</summary>
     public int LoopChanceBasisPoints { get; init; } = 4500;
 
-    /// <summary>Максимум дополнительных петель на станцию (0..16).</summary>
-    public int MaxExtraLoops { get; init; } = 6;
+    /// <summary>Максимум дополнительных петель на станцию (0..32).</summary>
+    public int MaxExtraLoops { get; init; } = 10;
 
     /// <summary>Проверяет корректность настроек.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Если любое поле вне допустимого диапазона.</exception>
@@ -92,8 +92,8 @@ public sealed class StationGenConfig
     /// Возвращает копию настроек с полями, прижатыми к поддерживаемым пределам.
     /// </summary>
     /// <remarks>
-    /// Клампы: комнаты — в [8; 30] с сохранением <c>MaxRooms &gt;= MinRooms</c>, этажи — в [1; 4],
-    /// шанс петель — в [0; 10000], число петель — в [0; 16]. Метод идемпотентен.
+    /// Клампы: комнаты — в [8; 64] с сохранением <c>MaxRooms &gt;= MinRooms</c>, этажи — в [1; 8],
+    /// шанс петель — в [0; 10000], число петель — в [0; 32]. Метод идемпотентен.
     /// </remarks>
     public StationGenConfig Clamped()
     {

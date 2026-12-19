@@ -394,8 +394,8 @@ public class MegaStationTests
             MegaStationPlan plan = Generate(i);
             MegaStationValidationResult result = MegaStationValidator.Validate(plan);
             Assert.True(result.IsValid, $"Сид {i}: {string.Join("; ", result.Errors)}");
-            Assert.InRange(plan.Decks.Count, 3, 12);
-            Assert.InRange(plan.Rooms.Count, 30, 260);
+            Assert.InRange(plan.Decks.Count, 3, MegaStationConfig.MaxDecksSupported);
+            Assert.InRange(plan.Rooms.Count, MegaStationConfig.MinRoomsSupported, MegaStationConfig.MaxRoomsSupported);
             Assert.InRange(plan.Population, 1, MegaStationConfig.MaxPopulationSupported);
             Assert.All(plan.Decks, d => Assert.InRange(d.RoomIds.Count, 1, MegaStationConfig.MaxRoomsPerDeck));
             Assert.InRange(plan.Secrets.Count, 1, MegaStationConfig.MaxSecretsSupported);
@@ -409,10 +409,10 @@ public class MegaStationTests
     {
         var deckBounds = new Dictionary<MegaStationTier, (int MinDeck, int MaxDeck, int MinRooms)>
         {
-            [MegaStationTier.Outpost] = (3, 5, 30),
-            [MegaStationTier.Standard] = (5, 7, 46),
-            [MegaStationTier.Grand] = (7, 10, 78),
-            [MegaStationTier.Megastructure] = (9, 12, 132),
+            [MegaStationTier.Outpost] = (4, 6, 44),
+            [MegaStationTier.Standard] = (7, 10, 76),
+            [MegaStationTier.Grand] = (11, 15, 140),
+            [MegaStationTier.Megastructure] = (16, 20, 250),
         };
         foreach (MegaStationTier tier in deckBounds.Keys)
         {
@@ -422,9 +422,9 @@ public class MegaStationTests
                 MegaStationPlan plan = Generate(i, tier: tier);
                 Assert.Equal(tier, plan.Tier);
                 int allowedExtraDeck = plan.Decks.Any(d => d.IsSecret) ? 1 : 0;
-                Assert.InRange(plan.Decks.Count, minDeck, Math.Min(12, maxDeck + allowedExtraDeck));
+                Assert.InRange(plan.Decks.Count, minDeck, Math.Min(MegaStationConfig.MaxDecksSupported, maxDeck + allowedExtraDeck));
                 Assert.True(plan.PublicRoomCount >= minRooms, $"{tier}: {plan.PublicRoomCount} < {minRooms}");
-                Assert.True(plan.Rooms.Count <= 260);
+                Assert.True(plan.Rooms.Count <= MegaStationConfig.MaxRoomsSupported);
             }
         }
     }
@@ -489,11 +489,11 @@ public class MegaStationTests
     [Fact]
     public void Config_NarrowLimitsAreRespected()
     {
-        var config = new MegaStationConfig { MinRooms = 30, MaxRooms = 42, MinDecks = 3, MaxDecks = 4 };
+        var config = new MegaStationConfig { MinRooms = 30, MaxRooms = 64, MinDecks = 3, MaxDecks = 4 };
         for (int i = 0; i < 10; i++)
         {
             MegaStationPlan plan = Generate(i, stationType: "naval_police", tier: MegaStationTier.Grand, config: config);
-            Assert.InRange(plan.Rooms.Count, 30, 42);
+            Assert.InRange(plan.Rooms.Count, 30, 64);
             Assert.InRange(plan.Decks.Count, 3, 4);
             Assert.True(MegaStationValidator.Validate(plan).IsValid);
             Assert.True(plan.Secrets.Count <= 16);
@@ -1380,10 +1380,10 @@ public class MegaStationTests
         MegaStationPlan balancedPlan = Generate(19, config: balanced);
         MegaStationPlan highPlan = Generate(19, config: high);
         Assert.Equal(StationQualityProfile.LowSpec, lowPlan.Streaming.Quality);
-        Assert.True(lowPlan.Streaming.ActiveRoomBudget <= 8);
+        Assert.True(lowPlan.Streaming.ActiveRoomBudget <= 12);
         Assert.Equal(1, lowPlan.Streaming.ActiveDeckBudget);
-        Assert.True(lowPlan.Streaming.MaxLoadedChunks <= 2);
-        Assert.True(lowPlan.Streaming.ChunkSize <= 4);
+        Assert.True(lowPlan.Streaming.MaxLoadedChunks <= 3);
+        Assert.True(lowPlan.Streaming.ChunkSize <= 6);
         Assert.True(lowPlan.Streaming.Lod0RoomLimit <= 4);
         Assert.True(balancedPlan.Streaming.ActiveRoomBudget > lowPlan.Streaming.ActiveRoomBudget);
         Assert.True(highPlan.Streaming.ActiveRoomBudget > balancedPlan.Streaming.ActiveRoomBudget);
@@ -1473,7 +1473,7 @@ public class MegaStationTests
             Assert.Equal(plan.Rooms.Count, plan.Rooms.Select(r => r.Code).Distinct(StringComparer.Ordinal).Count());
             foreach (StationRoom room in plan.Rooms)
             {
-                Assert.Matches("^[A-L]-[0-9]{2}$", room.Code);
+                Assert.Matches("^[A-T]-[0-9]{2}$", room.Code);
                 Assert.False(string.IsNullOrWhiteSpace(room.Name));
                 Assert.False(string.IsNullOrWhiteSpace(room.SignText));
                 Assert.False(string.IsNullOrWhiteSpace(room.Description));
@@ -1954,17 +1954,20 @@ public class MegaStationTests
             Assert.True(plan.Tier >= MegaStationTier.Grand, $"Сид {i}: тир {plan.Tier} меньше Grand.");
             Assert.Contains(plan.Tier, new[] { MegaStationTier.Grand, MegaStationTier.Megastructure });
             Assert.Equal(StationMegaIntegration.SelectTier(world, 0, system), plan.Tier);
-            Assert.True(plan.PublicRoomCount >= 78, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 78");
-            Assert.True(plan.Decks.Count >= 7, $"{plan.Tier}: палуб {plan.Decks.Count} < 7");
+            Assert.True(plan.PublicRoomCount >= 140, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 140");
+            Assert.True(plan.Decks.Count >= 11, $"{plan.Tier}: палуб {plan.Decks.Count} < 11");
             if (plan.Tier == MegaStationTier.Megastructure)
             {
-                Assert.True(plan.PublicRoomCount >= 132, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 132");
-                Assert.True(plan.Decks.Count >= 9, $"{plan.Tier}: палуб {plan.Decks.Count} < 9");
+                Assert.True(plan.PublicRoomCount >= 250, $"{plan.Tier}: обычных комнат {plan.PublicRoomCount} < 250");
+                Assert.True(plan.Decks.Count >= 16, $"{plan.Tier}: палуб {plan.Decks.Count} < 16");
             }
 
             int allowedSecretDeck = plan.Decks.Any(d => d.IsSecret) ? 1 : 0;
-            int maxDecks = plan.Tier == MegaStationTier.Megastructure ? 12 : 10;
-            Assert.InRange(plan.Decks.Count, plan.Tier == MegaStationTier.Megastructure ? 9 : 7, Math.Min(12, maxDecks + allowedSecretDeck));
+            int maxDecks = plan.Tier == MegaStationTier.Megastructure ? 20 : 15;
+            Assert.InRange(
+                plan.Decks.Count,
+                plan.Tier == MegaStationTier.Megastructure ? 16 : 11,
+                Math.Min(MegaStationConfig.MaxDecksSupported, maxDecks + allowedSecretDeck));
             Assert.True(plan.Rooms.Count <= MegaStationConfig.MaxRoomsSupported);
             Assert.True(plan.Population > 0);
             Assert.False(string.IsNullOrWhiteSpace(plan.Name));
@@ -2122,10 +2125,10 @@ public class MegaStationTests
         Assert.True(plan.Tier >= MegaStationTier.Grand);
         Assert.True(MegaStationValidator.Validate(plan).IsValid);
         Assert.Equal(StationQualityProfile.LowSpec, plan.Streaming.Quality);
-        Assert.True(plan.Streaming.ActiveRoomBudget <= 8);
+        Assert.True(plan.Streaming.ActiveRoomBudget <= 12);
         Assert.Equal(1, plan.Streaming.ActiveDeckBudget);
-        Assert.True(plan.Streaming.MaxLoadedChunks <= 2);
-        Assert.True(plan.Streaming.ChunkSize <= 4);
+        Assert.True(plan.Streaming.MaxLoadedChunks <= 3);
+        Assert.True(plan.Streaming.ChunkSize <= 6);
         Assert.True(plan.Streaming.Lod0RoomLimit <= 4);
 
         var seen = new HashSet<int>();

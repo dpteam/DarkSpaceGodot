@@ -82,8 +82,10 @@ public sealed record MegaStationSeamlessLink(
 /// тайные проходы) и непрерывными локальными трансформами.
 /// </para>
 /// <para>
-/// Масштаб: 1 ячейка плана = <see cref="CellSizeMeters"/> (2 м), высота палубы <see cref="DeckHeightMeters"/>
-/// (4 м); локальный ноль станции — центр описанного прямоугольника всех палуб на уровне пола главной палубы.
+/// Масштаб: 1 ячейка плана = <see cref="CellSizeMeters"/> (2 м) и высота палубы
+/// <see cref="DeckHeightMeters"/> (8 м) по умолчанию; если план задаёт
+/// <see cref="MegaStationPlan.CellSizeMeters"/> / <see cref="MegaStationPlan.DeckHeightMeters"/>, используется его
+/// масштаб. Локальный ноль станции — центр описанного прямоугольника всех палуб на уровне пола главной палубы.
 /// Оси: X — восток, Y — вверх, Z — юг. Метры хранятся в double и переводятся в а.е. через
 /// <see cref="SeamlessUnits.MetersToAu"/>; для прогулки по станции совместимо с
 /// <see cref="SeamlessFloatingOrigin.InteriorCellSizeAu"/>.
@@ -98,16 +100,18 @@ public sealed record MegaStationSeamlessLink(
 /// </remarks>
 public sealed class MegaStationSeamlessBinding
 {
-    /// <summary>Размер одной ячейки плана в метрах.</summary>
-    public const double CellSizeMeters = 2.0;
+    /// <summary>Размер одной ячейки плана в метрах (значение по умолчанию; план может задать своё).</summary>
+    public const double CellSizeMeters = MegaStationScale.DefaultCellSizeMeters;
 
-    /// <summary>Высота одной палубы в метрах.</summary>
-    public const double DeckHeightMeters = 4.0;
+    /// <summary>Высота одной палубы в метрах по умолчанию (план может задать своё значение).</summary>
+    public const double DeckHeightMeters = MegaStationScale.DefaultDeckHeightMeters;
 
     /// <summary>Минимальный радиус чанка в метрах.</summary>
     public const double MinChunkRadiusMeters = 4.0;
 
     private readonly MegaStationPlan _plan;
+    private readonly double _cellSizeMeters;
+    private readonly double _deckHeightMeters;
     private readonly double _halfFootprintX;
     private readonly double _halfFootprintZ;
     private readonly WorldAnchorId[] _deckAnchorIds;
@@ -124,6 +128,8 @@ public sealed class MegaStationSeamlessBinding
     {
         _plan = plan;
         _streaming = plan.Streaming;
+        _cellSizeMeters = NormalizeScale(plan.CellSizeMeters, CellSizeMeters);
+        _deckHeightMeters = NormalizeScale(plan.DeckHeightMeters, DeckHeightMeters);
         double maxGridWidth = 0.0;
         double maxGridDepth = 0.0;
         for (int d = 0; d < plan.Decks.Count; d++)
@@ -132,8 +138,8 @@ public sealed class MegaStationSeamlessBinding
             maxGridDepth = Math.Max(maxGridDepth, plan.Decks[d].GridDepth);
         }
 
-        _halfFootprintX = maxGridWidth * CellSizeMeters * 0.5;
-        _halfFootprintZ = maxGridDepth * CellSizeMeters * 0.5;
+        _halfFootprintX = maxGridWidth * _cellSizeMeters * 0.5;
+        _halfFootprintZ = maxGridDepth * _cellSizeMeters * 0.5;
 
         StationAnchorId = MakeAnchorId("station");
         InteriorRootAnchorId = MakeAnchorId("interior");
@@ -146,7 +152,7 @@ public sealed class MegaStationSeamlessBinding
             StationDeck deck = plan.Decks[d];
             WorldAnchorId id = MakeAnchorId($"deck:{deck.Code}");
             _deckAnchorIds[d] = id;
-            WorldTransform local = WorldTransform.FromMeters(new Vector3D(0.0, deck.Index * DeckHeightMeters, 0.0));
+            WorldTransform local = WorldTransform.FromMeters(new Vector3D(0.0, deck.Index * _deckHeightMeters, 0.0));
             deckAnchors.Add(new MegaStationSeamlessAnchor(
                 id,
                 StableKey($"deck:{deck.Code}"),
@@ -156,7 +162,7 @@ public sealed class MegaStationSeamlessBinding
                 -1,
                 local,
                 SeamlessLodClass.Interior,
-                Math.Max(SeamlessUnits.MetersToAu(DeckHeightMeters * 0.5), 1.0e-12)));
+                Math.Max(SeamlessUnits.MetersToAu(_deckHeightMeters * 0.5), 1.0e-12)));
         }
 
         _roomAnchorIds = new WorldAnchorId[plan.Rooms.Count];
@@ -182,15 +188,15 @@ public sealed class MegaStationSeamlessBinding
                 SeamlessLodClass.Interior,
                 SeamlessUnits.MetersToAu(radiusMeters)));
 
-            double minX = (room.X * CellSizeMeters) - _halfFootprintX;
-            double maxX = ((room.X + room.Width) * CellSizeMeters) - _halfFootprintX;
-            double minZ = (room.Y * CellSizeMeters) - _halfFootprintZ;
-            double maxZ = ((room.Y + room.Depth) * CellSizeMeters) - _halfFootprintZ;
-            double y = room.DeckIndex * DeckHeightMeters;
+            double minX = (room.X * _cellSizeMeters) - _halfFootprintX;
+            double maxX = ((room.X + room.Width) * _cellSizeMeters) - _halfFootprintX;
+            double minZ = (room.Y * _cellSizeMeters) - _halfFootprintZ;
+            double maxZ = ((room.Y + room.Depth) * _cellSizeMeters) - _halfFootprintZ;
+            double y = room.DeckIndex * _deckHeightMeters;
             double extent = Math.Sqrt(
                 (Math.Max(Math.Abs(minX), Math.Abs(maxX)) * Math.Max(Math.Abs(minX), Math.Abs(maxX)))
                 + (Math.Max(Math.Abs(minZ), Math.Abs(maxZ)) * Math.Max(Math.Abs(minZ), Math.Abs(maxZ)))
-                + ((y + (DeckHeightMeters * 0.5)) * (y + (DeckHeightMeters * 0.5))));
+                + ((y + (_deckHeightMeters * 0.5)) * (y + (_deckHeightMeters * 0.5))));
             maxExtentMeters = Math.Max(maxExtentMeters, extent);
         }
 
@@ -432,7 +438,7 @@ public sealed class MegaStationSeamlessBinding
     public WorldTransform DeckLocalTransform(StationDeck deck)
     {
         ArgumentNullException.ThrowIfNull(deck);
-        return WorldTransform.FromMeters(new Vector3D(0.0, deck.Index * DeckHeightMeters, 0.0));
+        return WorldTransform.FromMeters(new Vector3D(0.0, deck.Index * _deckHeightMeters, 0.0));
     }
 
     /// <summary>Локальный трансформ чанка (центр группы комнат) относительно якоря станции.</summary>
@@ -637,17 +643,20 @@ public sealed class MegaStationSeamlessBinding
 
     private Vector3D RoomCenterMeters(StationRoom room)
         => new(
-            (room.CenterX * CellSizeMeters) - _halfFootprintX,
-            room.DeckIndex * DeckHeightMeters,
-            (room.CenterY * CellSizeMeters) - _halfFootprintZ);
+            (room.CenterX * _cellSizeMeters) - _halfFootprintX,
+            room.DeckIndex * _deckHeightMeters,
+            (room.CenterY * _cellSizeMeters) - _halfFootprintZ);
 
-    private static double RoomRadiusMeters(StationRoom room)
+    private double RoomRadiusMeters(StationRoom room)
     {
-        double halfWidth = room.Width * CellSizeMeters * 0.5;
-        double halfDepth = room.Depth * CellSizeMeters * 0.5;
-        double halfHeight = DeckHeightMeters * 0.5;
+        double halfWidth = room.Width * _cellSizeMeters * 0.5;
+        double halfDepth = room.Depth * _cellSizeMeters * 0.5;
+        double halfHeight = _deckHeightMeters * 0.5;
         return Math.Sqrt((halfWidth * halfWidth) + (halfDepth * halfDepth) + (halfHeight * halfHeight));
     }
+
+    private static double NormalizeScale(double value, double fallback)
+        => double.IsFinite(value) && value > 0.0 ? value : fallback;
 
     private void ComputeChunkGeometry(MegaStationStreamChunk chunk, out WorldTransform local, out double radiusMeters)
     {
@@ -660,7 +669,7 @@ public sealed class MegaStationSeamlessBinding
 
         double sumX = 0.0;
         double sumZ = 0.0;
-        double deckY = chunk.DeckIndex * DeckHeightMeters;
+        double deckY = chunk.DeckIndex * _deckHeightMeters;
         for (int i = 0; i < chunk.RoomIds.Count; i++)
         {
             StationRoom room = _plan.Rooms[chunk.RoomIds[i]];
@@ -675,13 +684,13 @@ public sealed class MegaStationSeamlessBinding
         for (int i = 0; i < chunk.RoomIds.Count; i++)
         {
             StationRoom room = _plan.Rooms[chunk.RoomIds[i]];
-            double minX = (room.X * CellSizeMeters) - _halfFootprintX;
-            double maxX = ((room.X + room.Width) * CellSizeMeters) - _halfFootprintX;
-            double minZ = (room.Y * CellSizeMeters) - _halfFootprintZ;
-            double maxZ = ((room.Y + room.Depth) * CellSizeMeters) - _halfFootprintZ;
+            double minX = (room.X * _cellSizeMeters) - _halfFootprintX;
+            double maxX = ((room.X + room.Width) * _cellSizeMeters) - _halfFootprintX;
+            double minZ = (room.Y * _cellSizeMeters) - _halfFootprintZ;
+            double maxZ = ((room.Y + room.Depth) * _cellSizeMeters) - _halfFootprintZ;
             double farX = Math.Max(Math.Abs(maxX - centroidX), Math.Abs(minX - centroidX));
             double farZ = Math.Max(Math.Abs(maxZ - centroidZ), Math.Abs(minZ - centroidZ));
-            double distance = Math.Sqrt((farX * farX) + (farZ * farZ) + (DeckHeightMeters * 0.5 * DeckHeightMeters * 0.5));
+            double distance = Math.Sqrt((farX * farX) + (farZ * farZ) + (_deckHeightMeters * 0.5 * _deckHeightMeters * 0.5));
             maxDistance = Math.Max(maxDistance, distance);
         }
 
