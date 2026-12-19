@@ -22,7 +22,8 @@ namespace DarkSpace.UI.Menus;
 
 /// <summary>
 /// Модальная PS1-панель «Карта мироздания»: шесть уровней масштаба от вселенной до звёздных
-/// систем, плавный зум/панорама, слои и фильтры, LOD-подписи, поиск с прыжком по типу/имени,
+/// систем, объёмный 3D-режим (поворот, наклон, перспектива, высота узлов) с переключением в
+/// плоский 2D, плавный зум/панорама, слои и фильтры, LOD-подписи, поиск с прыжком по типу/имени,
 /// закладки, маршрут с промежуточными точками, карточка объекта, мини-обзор, справка и история.
 /// </summary>
 /// <remarks>
@@ -36,9 +37,11 @@ namespace DarkSpace.UI.Menus;
 /// <para>
 /// Мышь: drag — панорама, колесо — зум с якорем под курсором, ЛКМ — выбор, двойной клик — фокус,
 /// ПКМ — назад по истории, кнопки на карте. Клавиатура: WASD/стрелки, +/−, 1–6 — уровни, Tab — слои,
+/// Q/E — поворот, Home/End — наклон, Z — режим 2D/3D, [ и ] — перебор видимых узлов,
 /// Enter — маршрут, R — точка маршрута, F — фокус, Space — центр, B — закладка, / — поиск, X — прогноз
 /// технологии, Esc — закрыть верхний слой (поиск/слои/справка), затем карту. Геймпад: D-pad/стик —
-/// панорама, LT/RT — зум, LB/RB — уровни, A — маршрут, X — закладка, Y — слои, B — назад,
+/// панорама, LT/RT — зум, LB/RB — уровни, правый стик — поворот/наклон, Share — 2D/3D,
+/// D-pad ←/→ — перебор узлов, A — маршрут, X — закладка, Y — слои, B — назад,
 /// R3 — фокус, L3 — центр, Back/View — справка. Тач: drag/тап.
 /// </para>
 /// </remarks>
@@ -653,6 +656,8 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         _filters = _preferences.Filters;
         _nav = new UniverseMapNavigator(_map, _homeNodeId, UniverseMapConfig.LocalStarsZoomLy);
         _nav.SetLayers(MapUxFilters.ToLayers(_filters));
+        _nav.SetOrientation(_preferences.YawDegrees, _preferences.PitchDegrees);
+        _nav.SetViewMode(_preferences.ViewMode);
         _nav.Select(_homeNodeId);
         _preparedTargetId = null;
         _waypoints.Clear();
@@ -891,6 +896,25 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             CenterView();
         }
 
+        // Геймпад: Share — 2D/3D, D-pad ←/→ — перебор видимых узлов. Левая/правая
+        // панорама остаётся на стике, поэтому D-pad влево/вправо больше не дублирует её
+        // и отдан выбору — на карте это удобнее, чем «пустой» повтор панорамы.
+        if (!keyboard && Controls.PressedOnce(InputAction.FlightView))
+        {
+            ToggleViewMode();
+            return false;
+        }
+
+        if (!keyboard && Controls.PressedOnce(InputAction.FlightAutonav))
+        {
+            CycleSelectionOnScreen(-1);
+        }
+
+        if (!keyboard && Controls.PressedOnce(InputAction.MapToggle))
+        {
+            CycleSelectionOnScreen(1);
+        }
+
         if (Controls.PressedOnce(InputAction.UiConfirm))
         {
             TryFlySelected(false);
@@ -1114,6 +1138,28 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
             case Key.E:
                 _nav.RotateBy(RotateStepDegrees, 0.0);
                 QueueRedraw();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Home:
+                _nav.RotateBy(0.0, RotateStepDegrees);
+                QueueRedraw();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.End:
+                _nav.RotateBy(0.0, -RotateStepDegrees);
+                QueueRedraw();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Z:
+                ToggleViewMode();
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Bracketleft:
+                CycleSelectionOnScreen(-1);
+                GetViewport().SetInputAsHandled();
+                break;
+            case Key.Bracketright:
+                CycleSelectionOnScreen(1);
                 GetViewport().SetInputAsHandled();
                 break;
             case Key.R:
@@ -1764,6 +1810,51 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         bool changed = _nav.PanXPixels != 0.0 || _nav.PanYPixels != 0.0;
         _nav.ResetPan();
         ShowStatus(changed ? "ЦЕНТР: «" + _nav.ViewFocus.Name + "»" : "КАРТА УЖЕ В ЦЕНТРЕ", changed ? Accent : TextDim);
+        QueueRedraw();
+    }
+
+    private void ToggleViewMode()
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        if (!_nav.ToggleViewMode())
+        {
+            ShowStatus("РЕЖИМ КАРТЫ НЕ ИЗМЕНЁН", TextDim);
+            return;
+        }
+
+        // Наведение сбрасывается: маркеры под указателем в другом режиме стоят иначе.
+        _hoverNodeId = null;
+        bool flat = _nav.ViewMode == UniverseMapViewMode.Planar2D;
+        ShowStatus(
+            flat
+                ? "КАРТА: 2D · плоский вид сверху (Z — вернуть 3D)"
+                : "КАРТА: 3D · поворот Q/E, наклон Home/End, зум колесом (Z — 2D)",
+            flat ? Accent : Green);
+        QueueRedraw();
+    }
+
+    private void CycleSelectionOnScreen(int delta)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        UniverseMapFrame frame = _nav.CreateFrame(MapCenter.X, MapCenter.Y, MapSize);
+        if (!_nav.SelectNextOnScreen(delta, frame))
+        {
+            ShowStatus("ВЫБОР: видимых узлов нет", TextDim);
+            return;
+        }
+
+        RecordHistoryNow();
+        ShowStatus(
+            "ВЫБРАНО: " + (IsKnownNode(_nav.Selected) ? _nav.Selected?.Name ?? "???" : "???"),
+            SelectionColor);
         QueueRedraw();
     }
 
@@ -2780,15 +2871,23 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         }
     }
 
-    private UniverseMapFrame CreateDisplayFrame() => new(
-        MapCenter.X,
-        MapCenter.Y,
-        MapSize,
-        Math.Max(_viewRadius, UniverseMapFrame.MinVisibleRadiusLy),
-        _nav?.YawDegrees ?? 0.0,
-        _nav?.PitchDegrees ?? 0.0,
-        _viewPanX,
-        _viewPanY);
+    private UniverseMapFrame CreateDisplayFrame()
+    {
+        double radius = Math.Max(_viewRadius, UniverseMapFrame.MinVisibleRadiusLy);
+        double perspective = _nav?.IsPerspective3D == true
+            ? radius * UniverseMapViewModes.DefaultPerspectiveDepthFactor
+            : 0.0;
+        return new UniverseMapFrame(
+            MapCenter.X,
+            MapCenter.Y,
+            MapSize,
+            radius,
+            _nav?.ProjectionYawDegrees ?? 0.0,
+            _nav?.ProjectionPitchDegrees ?? 0.0,
+            _viewPanX,
+            _viewPanY,
+            perspective);
+    }
 
     private void LoadPreferences(ulong worldSeed)
     {
@@ -2822,6 +2921,9 @@ public partial class UniverseMapPanel : Control, IUiHandTarget
         if (_nav is not null)
         {
             _preferences.VisibleRadiusLy = _nav.VisibleRadiusLy;
+            _preferences.ViewMode = _nav.ViewMode;
+            _preferences.YawDegrees = _nav.YawDegrees;
+            _preferences.PitchDegrees = _nav.PitchDegrees;
         }
 
         _preferences.Filters = _filters;

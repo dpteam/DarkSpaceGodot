@@ -150,6 +150,7 @@ public partial class UniverseMapPanel
 
         return "ур. " + MapUxLevels.ProgressLabel(_nav.Level)
             + " · " + UniverseMapText.Distance(_nav.VisibleRadiusLy)
+            + " · " + UniverseMapViewModes.Label(_nav.ViewMode)
             + " · " + ShortTechLabel(_tech);
     }
 
@@ -173,9 +174,17 @@ public partial class UniverseMapPanel
 
         DrawRect(MapRect, MapBackground);
         DrawSpaceBackdrop();
-        DrawGrid();
 
         UniverseMapFrame frame = CreateDisplayFrame();
+        if (frame.IsPerspective)
+        {
+            DrawDepthGrid(frame);
+        }
+        else
+        {
+            DrawGrid();
+        }
+
         UniverseNode viewFocus = _nav.ViewFocus;
         Vector3D origin = viewFocus.PositionLy;
         IReadOnlyList<UniverseNode> visible = _nav.VisibleNodes();
@@ -189,13 +198,18 @@ public partial class UniverseMapPanel
                 x,
                 y,
                 depth,
-                UniverseMapMarkers.RadiusPixels(node, frame.PixelsPerLightYear),
+                UniverseMapMarkers.RadiusPixels(node, frame, depth),
                 IsKnownNode(node));
         }
 
-        DrawEdges(points);
+        if (frame.IsPerspective)
+        {
+            DrawDepthStems(frame, origin, points);
+        }
+
+        DrawEdges(points, frame);
         DrawRouteLines(font, points, frame);
-        DrawNodes(points);
+        DrawNodes(points, frame);
         DrawLabels(font, points);
         if (IsFilterEnabled(MapUxFilter.Attractors))
         {
@@ -285,17 +299,130 @@ public partial class UniverseMapPanel
         DrawArc(MapCenter, MapSize * 0.5f - 1f, 0f, Mathf.Tau, 48, RingColor, 1f);
     }
 
-    private void DrawEdges(MapPoint[] points)
+    /// <summary>
+    /// Сетка объёмного режима: линии плоскости карты в мировых координатах проецируются
+    /// вместе с узлами, поэтому наклон и перспектива читаются как «пол» объёмной сцены.
+    /// </summary>
+    private void DrawDepthGrid(in UniverseMapFrame frame)
+    {
+        if (_nav is null)
+        {
+            return;
+        }
+
+        const int divisions = 4;
+        const int samples = 14;
+        Vector3D origin = _nav.ViewFocusPosition;
+        double radius = Math.Max(frame.VisibleRadiusLy, UniverseMapFrame.MinVisibleRadiusLy);
+        double step = radius / divisions;
+        double minX = origin.X - radius;
+        double maxX = origin.X + radius;
+        double minY = origin.Y - radius;
+        double maxY = origin.Y + radius;
+        double planeZ = origin.Z;
+
+        for (int i = -divisions; i <= divisions; i++)
+        {
+            double offset = i * step;
+            Color color = i == 0 ? CrosshairColor : GridColor;
+            DrawProjectedLine(
+                frame,
+                origin,
+                new Vector3D(minX, origin.Y + offset, planeZ),
+                new Vector3D(maxX, origin.Y + offset, planeZ),
+                color,
+                i == 0 ? 1.1f : 0.8f,
+                samples);
+            DrawProjectedLine(
+                frame,
+                origin,
+                new Vector3D(origin.X + offset, minY, planeZ),
+                new Vector3D(origin.X + offset, maxY, planeZ),
+                color,
+                i == 0 ? 1.1f : 0.8f,
+                samples);
+        }
+    }
+
+    /// <summary>Рисует мировой отрезок только теми участками, что попадают в область карты.</summary>
+    private void DrawProjectedLine(
+        in UniverseMapFrame frame,
+        Vector3D origin,
+        Vector3D from,
+        Vector3D to,
+        Color color,
+        float width,
+        int samples)
+    {
+        Rect2 bounds = MapRect.Grow(-MapInnerInset);
+        (double fx, double fy, double fz) = frame.Project(from, origin);
+        var previous = new Vector2((float)fx, (float)fy);
+        bool previousInside = bounds.HasPoint(previous);
+        float alpha = (float)frame.DepthFactor(fz);
+        Color faded = WithAlpha(color, color.A * Mathf.Clamp(alpha, 0.45f, 1.1f));
+        for (int i = 1; i <= samples; i++)
+        {
+            double t = (double)i / samples;
+            var point = new Vector3D(
+                from.X + ((to.X - from.X) * t),
+                from.Y + ((to.Y - from.Y) * t),
+                from.Z + ((to.Z - from.Z) * t));
+            (double x, double y, _) = frame.Project(point, origin);
+            var current = new Vector2((float)x, (float)y);
+            bool inside = bounds.HasPoint(current);
+            if (previousInside && inside)
+            {
+                DrawLine(previous, current, faded, width);
+            }
+
+            previous = current;
+            previousInside = inside;
+        }
+    }
+
+    /// <summary>
+    /// Вертикальные «ножки» от узлов к плоскости карты: главный признак объёма — видно,
+    /// насколько звезда/галактика выше или ниже плоскости.
+    /// </summary>
+    private void DrawDepthStems(in UniverseMapFrame frame, Vector3D origin, MapPoint[] points)
+    {
+        Rect2 bounds = MapRect.Grow(-MapInnerInset);
+        for (int i = 0; i < points.Length; i++)
+        {
+            MapPoint point = points[i];
+            Vector3D position = point.Node.PositionLy;
+            double dz = position.Z - origin.Z;
+            if (Math.Abs(dz) <= frame.VisibleRadiusLy * 0.02)
+            {
+                continue;
+            }
+
+            var nodePoint = new Vector2((float)point.X, (float)point.Y);
+            (double bx, double by, _) = frame.Project(new Vector3D(position.X, position.Y, origin.Z), origin);
+            var basePoint = new Vector2((float)bx, (float)by);
+            if (!bounds.HasPoint(nodePoint) || !bounds.HasPoint(basePoint))
+            {
+                continue;
+            }
+
+            Color color = NodeColor(point.Node);
+            float alpha = (float)UniverseMapDepthCue.AlphaScale(point.Depth, frame.VisibleRadiusLy) * 0.35f;
+            DrawLine(basePoint, nodePoint, WithAlpha(color, alpha), 1f);
+            DrawCircle(basePoint, 0.9f, WithAlpha(color, alpha * 0.8f));
+        }
+    }
+
+    private void DrawEdges(MapPoint[] points, in UniverseMapFrame frame)
     {
         if (points.Length < 2)
         {
             return;
         }
 
-        var index = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
+        var index = new Dictionary<string, (double X, double Y, double Depth)>(StringComparer.Ordinal);
         for (int i = 0; i < points.Length; i++)
         {
-            index[points[i].Node.Id] = (points[i].X, points[i].Y);
+            index[points[i].Node.Id] = (points[i].X, points[i].Y, points[i].Depth);
         }
 
         Rect2 bounds = MapRect.Grow(-MapInnerInset);
@@ -304,7 +431,7 @@ public partial class UniverseMapPanel
         for (int i = 0; i < points.Length; i++)
         {
             MapPoint point = points[i];
-            if (point.Node.ParentId is not { } parentId || !index.TryGetValue(parentId, out (double X, double Y) parent))
+            if (point.Node.ParentId is not { } parentId || !index.TryGetValue(parentId, out (double X, double Y, double Depth) parent))
             {
                 continue;
             }
@@ -324,6 +451,14 @@ public partial class UniverseMapPanel
             if (!point.Known)
             {
                 color = WithAlpha(color, color.A * 0.55f);
+            }
+
+            if (frame.IsPerspective)
+            {
+                // Ребро иерархии тоже живёт в объёме: у дальних оно бледнее.
+                double midDepth = (point.Depth + parent.Depth) * 0.5;
+                float cue = (float)UniverseMapDepthCue.AlphaScale(midDepth, frame.VisibleRadiusLy);
+                color = WithAlpha(color, color.A * cue);
             }
 
             DrawLine(from, to, color, highlight ? 1.2f : 1f);
@@ -473,7 +608,7 @@ public partial class UniverseMapPanel
         }
     }
 
-    private void DrawNodes(MapPoint[] points)
+    private void DrawNodes(MapPoint[] points, in UniverseMapFrame frame)
     {
         if (_nav is null)
         {
@@ -505,6 +640,9 @@ public partial class UniverseMapPanel
             }
 
             float radius = (float)Math.Max(1.5, point.Radius);
+            float depthAlpha = frame.IsPerspective
+                ? (float)UniverseMapDepthCue.AlphaScale(point.Depth, frame.VisibleRadiusLy)
+                : 1f;
             bool isSelected = string.Equals(node.Id, _nav.SelectedId, StringComparison.Ordinal);
             bool isFocus = string.Equals(node.Id, _nav.FocusId, StringComparison.Ordinal);
             bool isHover = string.Equals(node.Id, _hoverNodeId, StringComparison.Ordinal);
@@ -514,20 +652,21 @@ public partial class UniverseMapPanel
 
             if (!point.Known)
             {
+                Color fog = WithAlpha(FogColor, FogColor.A * depthAlpha);
                 if (IsFilterEnabled(MapUxFilter.UnknownFog))
                 {
-                    DrawGlow(center, radius + 8f, FogColor, 3, 0.16f);
-                    DrawCircle(center, radius + 1.2f, WithAlpha(FogColor, 0.55f));
-                    DrawArc(center, radius + 3.5f, 0f, Mathf.Tau, 14, WithAlpha(FogColor, 0.55f), 1f);
+                    DrawGlow(center, radius + 8f, fog, 3, 0.16f * depthAlpha);
+                    DrawCircle(center, radius + 1.2f, WithAlpha(fog, 0.55f));
+                    DrawArc(center, radius + 3.5f, 0f, Mathf.Tau, 14, WithAlpha(fog, 0.55f), 1f);
                 }
                 else
                 {
-                    DrawCircle(center, Mathf.Max(1.4f, radius * 0.7f), WithAlpha(FogColor, 0.5f));
+                    DrawCircle(center, Mathf.Max(1.4f, radius * 0.7f), WithAlpha(fog, 0.5f));
                 }
             }
             else
             {
-                Color color = NodeColor(node);
+                Color color = WithAlpha(NodeColor(node), depthAlpha);
                 if (isSelected || isFocus || isHover)
                 {
                     DrawGlow(center, radius + (isSelected ? 7f : 4f), color, 3, 0.18f);
@@ -1635,6 +1774,7 @@ public partial class UniverseMapPanel
             "· звезда · ◉ чёрная дыра · ✳ пульсар",
             "▣ станция · ◆ закладка · ⊘ аттрактор",
             "─ ребро иерархии · ┄ маршрут (анимация)",
+            "│ высота над плоскостью карты (3D)",
             "кольцо — выбор · крест — фокус · зелёный — цель",
         };
         for (int i = 0; i < legendLines.Length; i++)
@@ -1657,6 +1797,8 @@ public partial class UniverseMapPanel
             "I — посещённые места · M — метки мест",
             "/ — поиск: имя, id или «звезда:имя»",
             "F — фокус · Space — центр · X — тех",
+            "Q/E — поворот · Home/End — наклон",
+            "Z — 2D/3D · [ / ] — перебор видимых узлов",
             "мышь: drag, колесо, 2×клик = лететь",
             "G — аттракторы −1…−256 · V — креатив-хаос",
             "Аттракторы: только уровень Архитектора",
