@@ -41,12 +41,9 @@ public partial class SystemFlightView
     {
         SettingsStore.EnsureLoaded();
         _subtitleOverlay = new SubtitleOverlay { Name = "Subtitles", Visible = false };
-        _hudLayer.AddChild(_subtitleOverlay);
+        _hudFrame.AddChild(_subtitleOverlay);
         _subtitleOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        if (_pauseMenu is not null)
-        {
-            _hudLayer.MoveChild(_subtitleOverlay, _pauseMenu.GetIndex());
-        }
+        _hudFrame.MoveChild(_subtitleOverlay, _hudFrame.GetChildCount() - 1);
 
         _tts = new TtsService { Name = "TtsService" };
         AddChild(_tts);

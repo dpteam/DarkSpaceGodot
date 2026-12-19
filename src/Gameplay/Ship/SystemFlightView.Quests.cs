@@ -49,7 +49,7 @@ public partial class SystemFlightView
         _questJournal.Closed += OnFlightQuestJournalClosed;
 
         _questHud = new QuestHudPrompt { Name = "QuestHudPrompt", Placement = QuestHudPlacement.Flight };
-        _hudLayer.AddChild(_questHud);
+        _hudFrame.AddChild(_questHud);
         _questHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _questHud.Attach(_questRuntime);
         _questHud.CanShow = CanShowFlightQuestHud;

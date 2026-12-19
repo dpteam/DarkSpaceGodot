@@ -90,17 +90,17 @@ public partial class SystemFlightView
     private void SetupSurfaceUi()
     {
         _landingHud = new LandingHudOverlay { Name = "LandingHud" };
-        _hudLayer.AddChild(_landingHud);
+        _hudFrame.AddChild(_landingHud);
         _landingHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _surfaceHud = new SurfaceHudOverlay { Name = "SurfaceHud" };
-        _hudLayer.AddChild(_surfaceHud);
+        _hudFrame.AddChild(_surfaceHud);
         _surfaceHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         // Последствия событий неба (удар/находка/помехи) — отдельный самодостаточный оверлей в
         // собственной безопасной зоне; сцен не создаёт и мир не меняет.
         _skyConsequenceHud = new SkyConsequenceOverlay { Name = "SkyConsequenceHud" };
-        _hudLayer.AddChild(_skyConsequenceHud);
+        _hudFrame.AddChild(_skyConsequenceHud);
         _skyConsequenceHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _surfaceWorld = new SurfaceWorldView { Name = "SurfaceWorld", Visible = false };

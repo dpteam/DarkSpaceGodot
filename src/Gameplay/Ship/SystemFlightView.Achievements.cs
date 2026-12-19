@@ -44,12 +44,10 @@ public partial class SystemFlightView
     {
         Achievements.EnsureLoaded();
         _achievementToast = new AchievementToastOverlay { Name = "AchievementToast" };
-        _hudLayer.AddChild(_achievementToast);
+        _hudFrame.AddChild(_achievementToast);
         _achievementToast.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        if (_pauseMenu is not null)
-        {
-            _hudLayer.MoveChild(_achievementToast, _pauseMenu.GetIndex());
-        }
+        // Тост живёт в кадре HUD: модалки слоя (пауза и т. п.) рисуются выше всего кадра.
+        _hudFrame.MoveChild(_achievementToast, _hudFrame.GetChildCount() - 1);
     }
 
     /// <summary>Учитывает открытую диковинку (и планету-аномалию как открытый мир).</summary>

@@ -51,9 +51,10 @@ public partial class SystemFlightView
             PanelX = OnboardingFlightPanelX,
             PanelY = OnboardingFlightPanelY,
         };
-        _hudLayer.AddChild(_onboardingOverlay);
+        _hudFrame.AddChild(_onboardingOverlay);
         _onboardingOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.MoveChild(_onboardingOverlay, 0);
+        // Карточка/вкладка «? F2» рисуется поверх рамы кокпита: иначе левый пилон обрезает её.
+        _hudFrame.MoveChild(_onboardingOverlay, _hudFrame.GetChildCount() - 1);
         _onboardingOverlay.ToggleExpandedRequested += OnOnboardingToggleExpandedRequested;
         _onboardingOverlay.ProfileSelected += OnOnboardingProfileSelected;
         _onboardingOverlay.HintsEnabledToggled += OnOnboardingHintsToggled;

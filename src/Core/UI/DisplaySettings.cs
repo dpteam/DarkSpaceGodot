@@ -373,6 +373,19 @@ public sealed class DisplaySettings
         || (ScaleMode == DisplayScaleMode.Stretch
             && StretchAxis is DisplayStretchAxis.Auto or DisplayStretchAxis.Free);
 
+    /// <summary>
+    /// true, если HUD должен занимать весь логический viewport, а не центрированный кадр 640×480.
+    /// </summary>
+    /// <remarks>
+    /// Это режимы, где Godot расширяет логический viewport по длинной оси (<c>Expand</c>,
+    /// <c>KeepWidth</c>, <c>KeepHeight</c>) или растягивает кадр (<c>Ignore</c>). «Вписать»,
+    /// «Пиксели» и «1:1» оставляют HUD в кадре: там полосы — осознанный выбор игрока.
+    /// </remarks>
+    [JsonIgnore]
+    public bool HudFillsViewport
+        => StretchMode != DisplayStretchMode.Disabled
+            && ResolveAspect(BaseWidth, BaseHeight) != DisplayStretchAspect.Keep;
+
     /// <summary>Множитель масштаба интерфейса (0.75..2.0) для <c>content_scale_factor</c>.</summary>
     [JsonIgnore]
     public float ContentScaleFactor => Math.Clamp(UiScale, MinUiScale, MaxUiScale) / 100f;

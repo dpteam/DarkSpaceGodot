@@ -49,7 +49,7 @@ public partial class SystemFlightView
     {
         _atmoEnabled = ReadAtmosphericFlightFlag();
         _atmoHud = new AtmosphericFlightHud { Name = "AtmosphericFlightHud" };
-        _hudLayer.AddChild(_atmoHud);
+        _hudFrame.AddChild(_atmoHud);
         _atmoHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         if (_atmoEnabled)
         {

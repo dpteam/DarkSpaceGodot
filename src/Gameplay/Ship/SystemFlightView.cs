@@ -154,6 +154,9 @@ public partial class SystemFlightView : Node3D
     private PalettePanel _palettePanel = null!;
     private PauseMenuPanel _pauseMenu = null!;
     private CanvasLayer _hudLayer = null!;
+    // Единый контейнер полётного HUD в координатах кадра 640×480: в «Растянуть» растягивается на
+    // всё окно (рама кокпита и safe zones по фактическому кадру), в «Вписать»/«Пикселях» — центр.
+    private Control _hudFrame = null!;
     private readonly OverlayStackModel _overlayStack = new();
     private readonly List<HudOverlayKind> _overlayOpenBuffer = new(16);
     private WorldEnvironment _flightEnvironment = null!;
@@ -420,7 +423,7 @@ ConfigureDiary(worldSeed);
     {
         _crewOverlay = new CrewOverlay { Name = "CrewOverlay" };
         _crewOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.AddChild(_crewOverlay);
+        _hudFrame.AddChild(_crewOverlay);
         _crewOverlay.DisconnectConfirmed += OnNetDisconnectConfirmed;
         SetupFlightChatContext();
     }
@@ -508,7 +511,7 @@ ConfigureDiary(worldSeed);
     {
         _pingOverlay = new PingMarkersOverlay { Name = "PingMarkers" };
         _pingOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.AddChild(_pingOverlay);
+        _hudFrame.AddChild(_pingOverlay);
 
         var wheel = new PingWheelPanel { Name = "PingWheel" };
         _hudLayer.AddChild(wheel);
@@ -609,13 +612,7 @@ ConfigureDiary(worldSeed);
             return;
         }
 
-        Vector2 viewport = GetViewport().GetVisibleRect().Size;
-        if (viewport.X < 1.0f || viewport.Y < 1.0f)
-        {
-            viewport = new Vector2(640.0f, 480.0f);
-        }
-
-        _pingOverlay.Present(present, _model, _camera, _currentBand, viewport);
+        _pingOverlay.Present(present, _model, _camera, _currentBand, UiDesignFrame.ResolveHudFrame(_pingOverlay));
     }
 
     private void OnNetSnapshot(SimulationSnapshot snapshot)
@@ -702,6 +699,25 @@ ConfigureDiary(worldSeed);
     /// </summary>
     private void SetupM0Ui()
     {
+        // Полётный HUD живёт в одном контейнере кадра 640×480: базовые узлы сцены (ShipHud и
+        // подписи статуса/цели/помощи) переезжают внутрь, а сам кадр растягивается на всё окно
+        // или центрируется по выбранному режиму экрана (UiDesignFrame.ApplyHud). Так рама
+        // кокпита, safe zones и подписи используют один и тот же фактический кадр.
+        _hudLayer = GetNode<CanvasLayer>("Hud");
+        _hudFrame = new Control
+        {
+            Name = "HudFrame",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _hudFrame.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+        _hudFrame.Size = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
+        _hudLayer.AddChild(_hudFrame);
+        _hudLayer.MoveChild(_hudFrame, 0);
+        _hud.Reparent(_hudFrame, keepGlobalTransform: false);
+        _status.Reparent(_hudFrame, keepGlobalTransform: false);
+        _targetInfo.Reparent(_hudFrame, keepGlobalTransform: false);
+        _help.Reparent(_hudFrame, keepGlobalTransform: false);
+
         // Сдвигаем штатные подписи ниже верхней строки смены (y 0..26), чтобы не пересекались с ней.
         // Читаемость на 640×480: чуть крупнее шрифт, ярче цвет и тёмная обводка — HUD не тонет
         // в звёздной пыли. Постоянных строк помощи нет: полный список клавиш — в путеводителе (H/F1),
@@ -739,7 +755,6 @@ ConfigureDiary(worldSeed);
         _help.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.95f));
         _help.AddThemeConstantOverride("outline_size", 2);
 
-        _hudLayer = GetNode<CanvasLayer>("Hud");
         SetupEmoteWheel();
 
         // Эффекты «Каскадёра» — первым ребёнком слоя HUD: поверх 3D, но под прицелом и панелями.
@@ -753,11 +768,11 @@ ConfigureDiary(worldSeed);
 
         _systemsHud = new FlightSystemsOverlay { Name = "SystemsHud" };
         _systemsHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.AddChild(_systemsHud);
+        _hudFrame.AddChild(_systemsHud);
 
         _runHud = new RunHudOverlay { Name = "RunHud" };
         _runHud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.AddChild(_runHud);
+        _hudFrame.AddChild(_runHud);
 
         SetupPingUi();
 
@@ -1387,6 +1402,12 @@ ConfigureDiary(worldSeed);
     {
         _netClock += delta;
         _qualityFrame++;
+        // Фактический кадр полётного HUD: в «Растянуть»/Expand доходит до краёв окна, в
+        // «Вписать»/«Пикселях» остаётся центрированным 640×480. Применяется до раскладки HUD.
+        if (_hudFrame is not null)
+        {
+            UiDesignFrame.ApplyHud(_hudFrame);
+        }
         // Визуальные часы материалов (рябь лавы, «дыхание» маяков): только презентация,
         // в снимки/детерминизм не попадает. Один тик на кадр для всех вложенных видов.
         FlightMaterialTheme.Advance(delta);
@@ -4998,17 +5019,15 @@ onBoardShip: CloseDockedHubAfterBoarding,
         }
 
         _hud.MarkersVisible = true;
-        Vector2 viewport = GetViewport().GetVisibleRect().Size;
-        if (viewport.X < 1.0f || viewport.Y < 1.0f)
-        {
-            viewport = new Vector2(640.0f, 480.0f);
-        }
-
+        // Маркеры рисует ShipHud в координатах кадра 640×480, а камера проецирует в пиксели
+        // логического viewport (в широком окне он шире кадра). Переводим всё в кадр, чтобы
+        // подписи цели не уезжали к краю и не дублировались «центр/справа».
+        HudFrameTransform frame = UiDesignFrame.ResolveHudFrame(_hud);
         var clampRect = new Rect2(
             MarkerMargin,
             MarkerMargin,
-            Mathf.Max(1.0f, viewport.X - (2.0f * MarkerMargin)),
-            Mathf.Max(1.0f, viewport.Y - (2.0f * MarkerMargin)));
+            Mathf.Max(1.0f, HudLayoutZones.DesignWidth - (2.0f * MarkerMargin)),
+            Mathf.Max(1.0f, HudLayoutZones.DesignHeight - (2.0f * MarkerMargin)));
         double unitsPerAu = SeamlessUnitsPerAu(_currentBand);
 
         for (int i = 0; i < _model.BodyCount; i++)
@@ -5022,7 +5041,7 @@ onBoardShip: CloseDockedHubAfterBoarding,
                 false,
                 (float)relAu.Length,
                 clampRect,
-                viewport);
+                frame);
         }
 
         if (_model.HasStation)
@@ -5036,7 +5055,7 @@ onBoardShip: CloseDockedHubAfterBoarding,
                 true,
                 (float)relAu.Length,
                 clampRect,
-                viewport);
+                frame);
         }
     }
 
@@ -5046,7 +5065,7 @@ onBoardShip: CloseDockedHubAfterBoarding,
         bool isStation,
         float distanceAu,
         Rect2 clampRect,
-        Vector2 viewport)
+        HudFrameTransform frame)
     {
         Vector2 screen;
         bool onScreen;
@@ -5066,10 +5085,10 @@ onBoardShip: CloseDockedHubAfterBoarding,
             }
 
             dir = dir.Normalized();
-            Vector2 center = new Vector2(viewport.X * 0.5f, viewport.Y * 0.5f);
+            Vector2 center = new Vector2(HudLayoutZones.DesignWidth * 0.5f, HudLayoutZones.DesignHeight * 0.5f);
             Vector2 half = new Vector2(
-                Mathf.Max(1.0f, (viewport.X * 0.5f) - MarkerMargin),
-                Mathf.Max(1.0f, (viewport.Y * 0.5f) - MarkerMargin));
+                Mathf.Max(1.0f, (HudLayoutZones.DesignWidth * 0.5f) - MarkerMargin),
+                Mathf.Max(1.0f, (HudLayoutZones.DesignHeight * 0.5f) - MarkerMargin));
             float scaleX = Mathf.Abs(dir.X) > 1e-5f ? half.X / Mathf.Abs(dir.X) : float.MaxValue;
             float scaleY = Mathf.Abs(dir.Y) > 1e-5f ? half.Y / Mathf.Abs(dir.Y) : float.MaxValue;
             screen = center + (dir * Mathf.Min(scaleX, scaleY));
@@ -5077,8 +5096,11 @@ onBoardShip: CloseDockedHubAfterBoarding,
         }
         else
         {
-            screen = _camera.UnprojectPosition(world);
-            onScreen = screen.X >= 0.0f && screen.X <= viewport.X && screen.Y >= 0.0f && screen.Y <= viewport.Y;
+            Vector2 raw = _camera.UnprojectPosition(world);
+            (float designX, float designY) = frame.ToDesign(raw.X, raw.Y);
+            screen = new Vector2(designX, designY);
+            onScreen = screen.X >= 0.0f && screen.X <= HudLayoutZones.DesignWidth
+                && screen.Y >= 0.0f && screen.Y <= HudLayoutZones.DesignHeight;
             if (!onScreen)
             {
                 if (!isTarget && !isStation)

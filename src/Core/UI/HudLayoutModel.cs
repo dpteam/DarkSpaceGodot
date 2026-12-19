@@ -423,6 +423,106 @@ public static class HudLayoutModel
             zone);
 }
 
+/// <summary>Как кадр HUD 640×480 отображается в логический viewport.</summary>
+public enum HudFrameFit
+{
+    /// <summary>
+    /// Вписать кадр целиком и по центру (Keep, пиксель-перфект, «1:1»): масштаб не больше 1,
+    /// лишнее место расширенного viewport остаётся миру.
+    /// </summary>
+    Letterbox = 0,
+
+    /// <summary>
+    /// Растянуть кадр на весь viewport без полей (Stretch/Expand/KeepHeight/KeepWidth):
+    /// рама кокпита и безопасные зоны доходят до фактических краёв окна.
+    /// </summary>
+    Fill = 1,
+}
+
+/// <summary>
+/// Преобразование логической сетки HUD 640×480 в логический viewport для полноэкранной рамы.
+/// </summary>
+/// <param name="ScaleX">Масштаб по X (положительный).</param>
+/// <param name="ScaleY">Масштаб по Y (положительный).</param>
+/// <param name="OffsetX">Смещение левого края кадра, px viewport.</param>
+/// <param name="OffsetY">Смещение верхнего края кадра, px viewport.</param>
+/// <remarks>
+/// В режиме <see cref="HudFrameFit.Letterbox"/> масштабы равны, а кадр центрирован — это
+/// прежнее поведение <see cref="HudLayoutModel.ComputeTransform"/>. В режиме
+/// <see cref="HudFrameFit.Fill"/> масштабы могут различаться (растянутое окно 16:9/21:9):
+/// кадр отображается на весь viewport, боковых полос без HUD не остаётся.
+/// </remarks>
+public readonly record struct HudFrameTransform(
+    float ScaleX,
+    float ScaleY,
+    float OffsetX,
+    float OffsetY)
+{
+    /// <summary>true, если преобразование не меняет координаты (кадр 1:1 в левом верхнем углу).</summary>
+    public bool IsIdentity => ScaleX == 1f && ScaleY == 1f && OffsetX == 0f && OffsetY == 0f;
+
+    /// <summary>Равны ли масштабы по осям (пропорции кадра сохранены).</summary>
+    public bool IsUniform => Math.Abs(ScaleX - ScaleY) < 1e-6f;
+
+    /// <summary>Точка кадра 640×480 → точка логического viewport.</summary>
+    /// <param name="x">X в координатах кадра.</param>
+    /// <param name="y">Y в координатах кадра.</param>
+    /// <returns>Пара (X, Y) в пикселях viewport.</returns>
+    public (float X, float Y) ToViewport(float x, float y)
+        => (OffsetX + (x * ScaleX), OffsetY + (y * ScaleY));
+
+    /// <summary>Точка логического viewport → точка кадра 640×480 (обратное преобразование).</summary>
+    /// <param name="x">X в пикселях viewport.</param>
+    /// <param name="y">Y в пикселях viewport.</param>
+    /// <returns>Пара (X, Y) в координатах кадра.</returns>
+    public (float X, float Y) ToDesign(float x, float y)
+        => ((x - OffsetX) / ScaleX, (y - OffsetY) / ScaleY);
+
+    /// <summary>Прямоугольник кадра → прямоугольник viewport.</summary>
+    /// <param name="rect">Прямоугольник в сетке 640×480.</param>
+    /// <returns>Прямоугольник в пикселях viewport.</returns>
+    public HudRect ToViewportRect(HudRect rect)
+        => new(OffsetX + (rect.X * ScaleX), OffsetY + (rect.Y * ScaleY), rect.Width * ScaleX, rect.Height * ScaleY);
+}
+
+/// <summary>
+/// Чистый расчёт фактического кадра HUD: «вписать» (полосы/центр) или «растянуть» (весь viewport).
+/// </summary>
+/// <remarks>
+/// <see cref="HudLayoutModel.ComputeTransform"/> остаётся преобразованием центрированного кадра
+/// для полноэкранных панелей (меню, карты, модалки). Полётный HUD использует
+/// <see cref="Compute"/> с <see cref="HudFrameFit.Fill"/>: рама кокпита и безопасные зоны должны
+/// доходить до краёв растянутого окна, иначе по бокам остаются полосы мира без HUD.
+/// </remarks>
+public static class HudFrameLayout
+{
+    /// <summary>Строит преобразование кадра 640×480 в логический viewport.</summary>
+    /// <param name="viewportWidth">Логическая ширина viewport (как её видит Control).</param>
+    /// <param name="viewportHeight">Логическая высота viewport.</param>
+    /// <param name="fit">Режим: вписать по центру или растянуть на весь viewport.</param>
+    /// <returns>Преобразование; для неположительного размера возвращает единичное (640×480).</returns>
+    public static HudFrameTransform Compute(float viewportWidth, float viewportHeight, HudFrameFit fit)
+    {
+        if (!(viewportWidth > 0f) || !(viewportHeight > 0f))
+        {
+            return new HudFrameTransform(1f, 1f, 0f, 0f);
+        }
+
+        if (fit == HudFrameFit.Fill)
+        {
+            // Кадр отображается на весь viewport: боковых/верхних полос без HUD не остаётся.
+            return new HudFrameTransform(
+                viewportWidth / HudLayoutZones.DesignWidth,
+                viewportHeight / HudLayoutZones.DesignHeight,
+                0f,
+                0f);
+        }
+
+        HudViewportTransform letterbox = HudLayoutModel.ComputeTransform(viewportWidth, viewportHeight);
+        return new HudFrameTransform(letterbox.Scale, letterbox.Scale, letterbox.OffsetX, letterbox.OffsetY);
+    }
+}
+
 /// <summary>Кто владеет главным контекстным промптом/подсказкой «что делать дальше».</summary>
 public enum HudPromptOwner
 {

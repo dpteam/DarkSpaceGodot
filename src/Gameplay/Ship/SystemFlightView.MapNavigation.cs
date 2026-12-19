@@ -17,6 +17,7 @@ using DarkSpace.Core.Utils.Logging;
 using DarkSpace.UI.Gameplay;
 using DarkSpace.UI.Input;
 using DarkSpace.UI.Menus;
+using DarkSpace.UI.Widgets;
 using Godot;
 using GodotFileAccess = Godot.FileAccess;
 using NavigationTargetKind = DarkSpace.Core.Navigation.NavigationTargetKind;
@@ -55,9 +56,8 @@ public partial class SystemFlightView
             Name = "NavigationOverlay",
             Visible = false,
         };
-        _hudLayer.AddChild(_navigationOverlay);
+        _hudFrame.AddChild(_navigationOverlay);
         _navigationOverlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _hudLayer.MoveChild(_navigationOverlay, 0);
 
         _visitedPlacesPanel = new VisitedPlacesPanel
         {
@@ -604,13 +604,37 @@ public partial class SystemFlightView
                 if (world is { } point)
                 {
                     Vector3 local = _camera.GlobalTransform.AffineInverse() * point;
+                    // Камера проецирует в пиксели логического viewport; оверлей рисует в кадре
+                    // 640×480, поэтому маркер переводится в координаты кадра.
+                    Vector2 viewport = GetViewport().GetVisibleRect().Size;
+                    if (viewport.X < 1.0f || viewport.Y < 1.0f)
+                    {
+                        viewport = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
+                    }
+
+                    HudFrameTransform frame = UiDesignFrame.ResolveHudFrame(_navigationOverlay!);
+                    HudRect field = frame.ToViewportRect(HudLayoutZones.FlightMarkerField);
                     GuidanceMarker projected = GuidanceProjection.Project(
                         new GuidanceVec3(local.X, local.Y, -local.Z),
                         _camera.Fov,
-                        GuidanceLogicalWidth,
-                        GuidanceLogicalHeight,
-                        FlightGuidanceRect);
-                    marker = new NavMarkerPoint((float)projected.X, (float)projected.Y, projected.OnScreen);
+                        viewport.X,
+                        viewport.Y,
+                        new GuidanceRect(field.X, field.Y, field.Width, field.Height));
+                    (float markerX, float markerY) = frame.ToDesign((float)projected.X, (float)projected.Y);
+                    marker = new NavMarkerPoint(markerX, markerY, projected.OnScreen);
+
+                    // Цель навигации совпала с выбранной — маркер и дистанцию уже рисует ShipHud;
+                    // вторая подпись в центре только дублировала бы текст.
+                    NavigationTarget navTarget = _navigationSession!.Intent.Target;
+                    bool navStation = navTarget.Kind == NavigationTargetKind.Station;
+                    if (HudOverlayPolicy.IsSameSelectedTarget(
+                        present.TargetBodyIndex,
+                        navStation,
+                        navTarget.BodyIndex,
+                        WorldSimulation.StationTargetIndex))
+                    {
+                        marker = null;
+                    }
                 }
             }
         }
