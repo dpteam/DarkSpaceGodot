@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using DarkSpace.Core.UI;
 using Godot;
 
@@ -70,7 +71,11 @@ public static class DisplaySettingsApplier
             default:
                 DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, false);
                 DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
-                DisplayServer.WindowSetSize(ResolveWindowedSize(settings));
+                Vector2I windowedSize = ResolveWindowedSize(settings);
+                DisplayServer.WindowSetSize(windowedSize);
+                // Позицию ставим после размера: иначе ОС может «поправить» окно при ресайзе
+                // (именно из-за этого выход в меню уводил окно с места игрока).
+                ApplyWindowedPosition(settings, windowedSize);
                 break;
         }
     }
@@ -178,6 +183,68 @@ public static class DisplaySettingsApplier
             ? new Vector2I(DisplaySettings.DefaultWindowWidth, DisplaySettings.DefaultWindowHeight)
             : ResolveWindowSize(window);
         return DisplayLayout.ComputeForSettings(settings, size.X, size.Y);
+    }
+
+    /// <summary>
+    /// Восстанавливает сохранённую позицию оконного режима: возвращает окно на место игрока и
+    /// «спасает» его на видимом мониторе, если прежний монитор отключён или раскладка изменилась.
+    /// </summary>
+    /// <param name="settings">Настройки экрана (позиция не изменяется; кламп — в <see cref="DisplayWindowPlacement"/>).</param>
+    /// <param name="windowSize">Итоговый размер окна, px (по нему проверяется видимость).</param>
+    /// <returns><see langword="true"/>, если позиция была применена.</returns>
+    /// <remarks>
+    /// Позиция применяется только в оконном режиме: полноэкранные режимы занимают монитор целиком,
+    /// а borderless сам выставляет окно в его начало. Сохранённое место при этом не теряется.
+    /// </remarks>
+    public static bool ApplyWindowedPosition(DisplaySettings settings, Vector2I windowSize)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (IsHeadless || !settings.TryGetWindowPosition(out int savedX, out int savedY))
+        {
+            return false;
+        }
+
+        if (DisplayWindowPlacement.TryResolve(
+                savedX,
+                savedY,
+                windowSize.X,
+                windowSize.Y,
+                CollectScreenRects(),
+                out int x,
+                out int y))
+        {
+            DisplayServer.WindowSetPosition(new Vector2I(x, y));
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Текущая раскладка мониторов в экранных координатах. Используются полные экраны (не
+    /// <c>ScreenGetUsableRect</c>): позиция рабочей области на разных платформах трактуется
+    /// по-разному, а для проверки «окно видно» достаточно границ монитора.
+    /// </summary>
+    public static IReadOnlyList<DisplayScreenRect> CollectScreenRects()
+    {
+        if (IsHeadless)
+        {
+            return Array.Empty<DisplayScreenRect>();
+        }
+
+        int count = Math.Max(1, DisplayServer.GetScreenCount());
+        var screens = new List<DisplayScreenRect>(count);
+        for (int i = 0; i < count; i++)
+        {
+            Vector2I position = DisplayServer.ScreenGetPosition(i);
+            Vector2I size = DisplayServer.ScreenGetSize(i);
+            if (size.X > 0 && size.Y > 0)
+            {
+                screens.Add(new DisplayScreenRect(position.X, position.Y, size.X, size.Y));
+            }
+        }
+
+        return screens;
     }
 
     private static void ApplyBorderless(DisplaySettings settings)
