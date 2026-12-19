@@ -37,6 +37,12 @@ public enum ALifeDomain : ulong
 
     /// <summary>Жизнь станционного хаба Phase 1: настроение, табло, слухи, «Пока вас не было».</summary>
     StationLife = 11,
+
+    /// <summary>Звёздные войны Phase 3a: объявления, сражения, фронты, блокады, союзы.</summary>
+    War = 12,
+
+    /// <summary>Потоки беженцев Phase 3a.</summary>
+    Refugee = 13,
 }
 
 /// <summary>
@@ -80,6 +86,36 @@ public static class ALifeSeeds
 
     /// <summary>Назначение: выбор цели фракции.</summary>
     public const ulong PurposeFactionGoal = 15;
+
+    /// <summary>Назначение: идентификатор объявленной войны.</summary>
+    public const ulong PurposeWarId = 30;
+
+    /// <summary>Назначение: бросок объявления войны.</summary>
+    public const ulong PurposeWarDeclareRoll = 31;
+
+    /// <summary>Назначение: шум сражения.</summary>
+    public const ulong PurposeWarBattleNoise = 32;
+
+    /// <summary>Назначение: шум силы стороны в сражении.</summary>
+    public const ulong PurposeWarPower = 33;
+
+    /// <summary>Назначение: выбор фронтовой системы.</summary>
+    public const ulong PurposeWarFront = 34;
+
+    /// <summary>Назначение: бросок заключения союза.</summary>
+    public const ulong PurposeWarAllianceRoll = 35;
+
+    /// <summary>Назначение: идентификатор новости войны/дипломатии.</summary>
+    public const ulong PurposeWarNews = 36;
+
+    /// <summary>Назначение: идентификатор потока беженцев.</summary>
+    public const ulong PurposeRefugeeFlowId = 37;
+
+    /// <summary>Назначение: выбор системы-убежища для беженцев.</summary>
+    public const ulong PurposeRefugeeTarget = 38;
+
+    /// <summary>Назначение: идентификатор военного заказа.</summary>
+    public const ulong PurposeMilitaryOrderId = 39;
 
     /// <summary>Корневой сид A-Life из мирового сида, версии контента и версии правил.</summary>
     public static ulong Root(ulong worldSeed, int contentVersion, int rulesetVersion)

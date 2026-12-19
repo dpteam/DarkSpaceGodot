@@ -33,6 +33,24 @@ public sealed class ALifeMetrics
     /// <summary>Число клетко-шагов в последнем вызове Advance.</summary>
     public long LastAdvanceCellSteps { get; internal set; }
 
+    /// <summary>Суммарное число шагов слоя войн.</summary>
+    public long WarSteps { get; internal set; }
+
+    /// <summary>Сколько войн объявлено.</summary>
+    public long WarsDeclared { get; internal set; }
+
+    /// <summary>Сколько войн завершено.</summary>
+    public long WarsEnded { get; internal set; }
+
+    /// <summary>Сколько сражений просчитано.</summary>
+    public long Battles { get; internal set; }
+
+    /// <summary>Сколько условных беженцев перемещено.</summary>
+    public long RefugeesMoved { get; internal set; }
+
+    /// <summary>Сколько блокад включено.</summary>
+    public long BlockadesStarted { get; internal set; }
+
     /// <summary>Сбрасывает счётчики (для повторных замеров в тестах/бенчмарке).</summary>
     public void Reset()
     {
@@ -46,6 +64,12 @@ public sealed class ALifeMetrics
         TradeApplications = 0;
         WakeCalls = 0;
         LastAdvanceCellSteps = 0;
+        WarSteps = 0;
+        WarsDeclared = 0;
+        WarsEnded = 0;
+        Battles = 0;
+        RefugeesMoved = 0;
+        BlockadesStarted = 0;
     }
 }
 

@@ -109,11 +109,24 @@ public sealed class ALifeConfig
     /// <summary>Верхняя граница населения клетки, условные единицы.</summary>
     public int MaxPopulation { get; init; } = 100_000_000;
 
+    /// <summary>
+    /// Опциональный слой звёздных войн Phase 3a. По умолчанию <see langword="null"/>:
+    /// войны выключены, поведение и ALife-golden-digest не меняются.
+    /// </summary>
+    public ALifeWarsConfig? Wars { get; init; }
+
     /// <summary>Legacy-конфигурация: A-Life выключен (no-op).</summary>
     public static ALifeConfig Legacy { get; } = new();
 
     /// <summary>Готовая включённая конфигурация Phase 0 для тестов и отладочного harness.</summary>
     public static ALifeConfig Phase0Enabled { get; } = new() { Enabled = true };
+
+    /// <summary>Готовая конфигурация Phase 3a: A-Life и звёздные войны включены.</summary>
+    public static ALifeConfig Phase3WarsEnabled { get; } = new()
+    {
+        Enabled = true,
+        Wars = ALifeWarsConfig.Phase3Enabled,
+    };
 
     /// <summary>Проверяет корректность значений конфигурации.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Если какой-либо период, лимит или граница некорректны.</exception>
@@ -179,6 +192,8 @@ public sealed class ALifeConfig
         {
             throw new ArgumentOutOfRangeException(nameof(MinPopulation), "Некорректный диапазон населения.");
         }
+
+        Wars?.Validate();
     }
 
     private static void RequirePositive(long value, string name)

@@ -65,6 +65,9 @@ public sealed class ALifeSaveState
     /// <summary>Кольцо новостей.</summary>
     public List<NewsSaveData> News { get; set; } = new();
 
+    /// <summary>Опциональное состояние слоя войн Phase 3a; <see langword="null"/> при выключенном слое.</summary>
+    public WarsSaveData? Wars { get; set; }
+
     /// <summary>Сериализует состояние в детерминированную JSON-строку (инвариантная культура).</summary>
     /// <param name="state">Состояние A-Life.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="state"/> равен <see langword="null"/>.</exception>
@@ -229,6 +232,164 @@ public sealed class ALifeSaveState
 
         /// <summary>Событийный модификатор цены permille.</summary>
         public int[] EventBiasPermille { get; set; } = Array.Empty<int>();
+    }
+
+    /// <summary>DTO слоя войн Phase 3a.</summary>
+    public sealed class WarsSaveData
+    {
+        /// <summary>Счётчик идентификаторов новостей войн.</summary>
+        public int NewsSequence { get; set; }
+
+        /// <summary>История войн (включая завершённые).</summary>
+        public List<WarSaveData> Wars { get; set; } = new();
+
+        /// <summary>Активные союзы.</summary>
+        public List<AllianceSaveData> Alliances { get; set; } = new();
+
+        /// <summary>Потоки беженцев (включая завершённые).</summary>
+        public List<RefugeeFlowSaveData> RefugeeFlows { get; set; } = new();
+
+        /// <summary>Смены контроля систем по итогам войн.</summary>
+        public List<WarCaptureSaveData> Captures { get; set; } = new();
+    }
+
+    /// <summary>DTO войны.</summary>
+    public sealed class WarSaveData
+    {
+        /// <summary>Идентификатор войны.</summary>
+        public ulong WarId { get; set; }
+
+        /// <summary>Атакующая фракция.</summary>
+        public FactionType Attacker { get; set; }
+
+        /// <summary>Обороняющаяся фракция.</summary>
+        public FactionType Defender { get; set; }
+
+        /// <summary>Секунда начала.</summary>
+        public long StartSecond { get; set; }
+
+        /// <summary>Секунда последнего шага.</summary>
+        public long LastStepSecond { get; set; }
+
+        /// <summary>Исход.</summary>
+        public WarOutcome Outcome { get; set; }
+
+        /// <summary>Секунда завершения.</summary>
+        public long EndedSecond { get; set; }
+
+        /// <summary>Очки атакующего.</summary>
+        public int AttackerScore { get; set; }
+
+        /// <summary>Очки защитника.</summary>
+        public int DefenderScore { get; set; }
+
+        /// <summary>Интенсивность permille.</summary>
+        public int IntensityPermille { get; set; }
+
+        /// <summary>Число сражений.</summary>
+        public int Battles { get; set; }
+
+        /// <summary>Есть ли фронтовая система.</summary>
+        public bool HasFront { get; set; }
+
+        /// <summary>Индекс галактики фронта.</summary>
+        public int FrontGalaxyIndex { get; set; }
+
+        /// <summary>Индекс системы фронта.</summary>
+        public int FrontSystemIndex { get; set; }
+
+        /// <summary>Захвачен ли текущий фронт.</summary>
+        public bool FrontCaptured { get; set; }
+
+        /// <summary>Активна ли блокада.</summary>
+        public bool BlockadeActive { get; set; }
+
+        /// <summary>Секунда начала блокады.</summary>
+        public long BlockadeSinceSecond { get; set; }
+
+        /// <summary>Захваты атакующего.</summary>
+        public int CapturesAttacker { get; set; }
+
+        /// <summary>Захваты защитника.</summary>
+        public int CapturesDefender { get; set; }
+
+        /// <summary>Перемещено беженцев.</summary>
+        public int RefugeesMoved { get; set; }
+
+        /// <summary>Счётчик новостей войны.</summary>
+        public int NewsCount { get; set; }
+    }
+
+    /// <summary>DTO союза.</summary>
+    public sealed class AllianceSaveData
+    {
+        /// <summary>Первая фракция.</summary>
+        public FactionType First { get; set; }
+
+        /// <summary>Вторая фракция.</summary>
+        public FactionType Second { get; set; }
+
+        /// <summary>Секунда заключения.</summary>
+        public long SinceSecond { get; set; }
+
+        /// <summary>Сплочённость permille.</summary>
+        public int CohesionPermille { get; set; }
+    }
+
+    /// <summary>DTO потока беженцев.</summary>
+    public sealed class RefugeeFlowSaveData
+    {
+        /// <summary>Идентификатор потока.</summary>
+        public ulong FlowId { get; set; }
+
+        /// <summary>Галактика-источник.</summary>
+        public int FromGalaxyIndex { get; set; }
+
+        /// <summary>Система-источник.</summary>
+        public int FromSystemIndex { get; set; }
+
+        /// <summary>Галактика-убежище.</summary>
+        public int ToGalaxyIndex { get; set; }
+
+        /// <summary>Система-убежище.</summary>
+        public int ToSystemIndex { get; set; }
+
+        /// <summary>Фракция-источник.</summary>
+        public FactionType Origin { get; set; }
+
+        /// <summary>Война-причина.</summary>
+        public ulong WarId { get; set; }
+
+        /// <summary>Секунда создания.</summary>
+        public long StartSecond { get; set; }
+
+        /// <summary>Секунда завершения (0 — поток ещё не завершён).</summary>
+        public long EndSecond { get; set; }
+
+        /// <summary>Перемещено беженцев.</summary>
+        public int MovedPopulation { get; set; }
+
+        /// <summary>Активен ли поток.</summary>
+        public bool Active { get; set; }
+    }
+
+    /// <summary>DTO смены контроля системы.</summary>
+    public sealed class WarCaptureSaveData
+    {
+        /// <summary>Галактика.</summary>
+        public int GalaxyIndex { get; set; }
+
+        /// <summary>Система.</summary>
+        public int SystemIndex { get; set; }
+
+        /// <summary>Новый контролёр.</summary>
+        public FactionType Controller { get; set; }
+
+        /// <summary>Война-причина.</summary>
+        public ulong WarId { get; set; }
+
+        /// <summary>Секунда захвата.</summary>
+        public long Second { get; set; }
     }
 
     /// <summary>DTO новости.</summary>

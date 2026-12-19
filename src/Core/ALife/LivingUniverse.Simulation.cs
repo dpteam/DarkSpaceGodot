@@ -180,6 +180,13 @@ public sealed partial class LivingUniverse
             Flags = StationFlags.None,
             Station = info.HasStation ? CreateBaselineStation(info) : null,
         };
+
+        // Захват системы войной переживает выгрузку/повторную материализацию клетки.
+        if (WarsEnabled && _warCaptures.TryGetValue(packed, out WarCaptureState? capture))
+        {
+            cell.ControllingFaction = capture.Controller;
+        }
+
         return cell;
     }
 
@@ -411,6 +418,13 @@ public sealed partial class LivingUniverse
         }
 
         cell.Population = (int)nextPopulation;
+        if (WarsEnabled)
+        {
+            long socialSpan = (long)Config.SocialStepEverySteps * Config.EconomyStepSeconds;
+            long previousSocialSecond = newSecond > socialSpan ? newSecond - socialSpan : 0;
+            ApplyRefugeeImpact(cell, previousSocialSecond, newSecond);
+        }
+
         Metrics.SocialUpdates++;
     }
 
@@ -531,6 +545,11 @@ public sealed partial class LivingUniverse
             return latest.Text;
         }
 
+        if (WarsEnabled && TryBuildWarHeadline(cell.Key, out string warHeadline))
+        {
+            return warHeadline;
+        }
+
         if (!cell.HasStation || cell.Station == null)
         {
             return string.Create(
@@ -639,6 +658,10 @@ public sealed partial class LivingUniverse
         {
             _lastFactionStepSecond += step;
             StepFactions(_lastFactionStepSecond);
+            if (WarsEnabled)
+            {
+                StepWars(_lastFactionStepSecond);
+            }
         }
     }
 
@@ -670,8 +693,12 @@ public sealed partial class LivingUniverse
                         ALifeSeeds.PurposeFactionRelationDrift,
                         0),
                     8);
+                int warPressure = WarsEnabled
+                    ? GetWarRelationPressure((FactionType)i, (FactionType)j)
+                    : 0;
                 long proposed = oldRelation
                     + drift
+                    + warPressure
                     + EconomyModel.DivRoundAwayFromZero((long)(baseline - oldRelation), 16);
                 int clamped = EconomyModel.Clamp(
                     (int)proposed, FactionState.MinRelation, FactionState.MaxRelation);
@@ -822,9 +849,10 @@ public sealed partial class LivingUniverse
                 commodity, station.EconomyLevel, station.BaseFluctuation[id]);
             int target = EconomyModel.ComputeTarget(station.BaseTarget[id], station.DemandPermille[id]);
             int deviation = EconomyModel.ComputeDeviation(target, station.Stock[id]);
+            int warPriceBias = WarsEnabled ? GetWarPriceBiasPermille(cell.Key, id) : 0;
             int modifier = EconomyModel.ComputePriceModifier(
                 deviation,
-                station.EventBiasPermille[id],
+                station.EventBiasPermille[id] + warPriceBias,
                 station.TradeBiasPermille[id],
                 Config.MinPriceModifierPermille,
                 Config.MaxPriceModifierPermille);

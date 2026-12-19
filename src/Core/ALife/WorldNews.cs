@@ -14,6 +14,15 @@ public enum NewsCategory
 
     /// <summary>Дефицит товара.</summary>
     Shortage = 3,
+
+    /// <summary>Война, фронт, блокада, военный заказ.</summary>
+    War = 4,
+
+    /// <summary>Дипломатия: союзы, перемирия, разрыв соглашений.</summary>
+    Diplomacy = 5,
+
+    /// <summary>Потоки беженцев и гуманитарные последствия войны.</summary>
+    Refugee = 6,
 }
 
 /// <summary>
