@@ -112,6 +112,11 @@ public static class SurfaceHudFormatter
         {
             builder.Append(" · ДОЗИМЕТР ").Append(DoseRate(hazard.DoseRateMicroSvPerHour))
                 .Append(" · ДОЗА ").Append(Dose(hazard.DoseMilliSv));
+            string stage = SurfaceHazardModel.RadiationStageLabel(hazard.DoseMilliSv);
+            if (!string.Equals(stage, "норма", StringComparison.Ordinal))
+            {
+                builder.Append(" (").Append(stage).Append(')');
+            }
         }
         else
         {

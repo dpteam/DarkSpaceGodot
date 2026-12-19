@@ -146,6 +146,7 @@ internal sealed class Expedition
     {
         Items.Survival.Health = SurvivalState.MaxHealthValue;
         Items.Survival.RadiationDose = 0;
+        Items.Survival.ContaminationBq = 0;
         Changed();
     }
 
@@ -174,16 +175,19 @@ internal sealed class Expedition
         EnvironmentProfile ambient = EnvironmentTable.Resolve(
             site.PlanetType, _planetTemperature, site.GravityG, site.SiteSeed, time);
         SurfaceWalker pilot = _presence.Walker;
+        SuitHazardGear gear = SurfaceHazardModel.DetectGear(Items.Personal.Container);
         SurfaceHazardState hazard = SurfaceHazardModel.Evaluate(
             ambient,
             site,
             pilot.X,
             pilot.Z,
             Items.Survival,
-            SurfaceHazardModel.DetectGear(Items.Personal.Container));
+            gear);
         // В снимок и в тик идёт локальный профиль: у лавы жарче, у кислоты токсичнее, у разлива радиация выше.
         _environment = hazard.Environment;
-        SurvivalTickResult result = Items.TickSurvival(_environment, dt, site.SiteSeed, hazard);
+        SurvivalChemistryState chemistry = SurvivalChemistry.Evaluate(
+            _environment, Items.Survival, gear, Items.Personal.Slots);
+        SurvivalTickResult result = Items.TickSurvival(_environment, dt, site.SiteSeed, hazard, chemistry);
         if (result.Evacuated)
         {
             EndWalk();

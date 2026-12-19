@@ -166,6 +166,7 @@ public sealed partial class InventorySystem
         SuitEnergy = Survival.SuitEnergy,
         MaxSuitEnergy = Survival.MaxSuitEnergy,
         RadiationDose = Survival.RadiationDose,
+        ContaminationBq = Survival.ContaminationBq,
         BodyTemperatureC = Survival.BodyTemperatureC,
         AirConverterActive = Survival.AirConverterActive,
         SuitSealed = Survival.SuitSealed,
@@ -339,6 +340,7 @@ public sealed partial class InventorySystem
             state.SuitEnergy = dto.SuitEnergy;
             state.MaxSuitEnergy = dto.MaxSuitEnergy;
             state.RadiationDose = dto.RadiationDose;
+            state.ContaminationBq = dto.ContaminationBq;
             state.BodyTemperatureC = dto.BodyTemperatureC;
             state.AirConverterActive = dto.AirConverterActive;
             state.SuitSealed = dto.SuitSealed;

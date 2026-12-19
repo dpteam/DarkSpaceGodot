@@ -464,6 +464,16 @@ public partial class SurfaceHudOverlay : Control
         HudRect zone = HudLayoutZones.SurfaceHazard;
         string status = SurfaceHudFormatter.HazardStatusLine(hazard);
         string detail = SurfaceHudFormatter.HazardDetailLine(hazard);
+        if (Expedition is { } expedition)
+        {
+            string cargo = SurvivalChemistry.CargoScanLine(
+                expedition.Personal.Slots, expedition.Environment?.RadiationLevel ?? hazard.RadiationLevel);
+            if (cargo.Length > 0)
+            {
+                detail += " · " + cargo;
+            }
+        }
+
         bool alarm = hazard.IsAlarm;
         float pulse = alarm
             ? 0.55f + (0.45f * Mathf.Abs(Mathf.Sin(PulseTime * 6.0f)))

@@ -468,12 +468,14 @@ public sealed partial class InventorySystem
     /// <param name="dt">Шаг времени, секунды.</param>
     /// <param name="seed">Сид эвакуации.</param>
     /// <param name="hazard">Локальная опасность поверхности или <see langword="null"/>.</param>
+    /// <param name="chemistry">Химико-радиационная обстановка из ядра или <see langword="null"/>.</param>
     public SurvivalTickResult TickSurvival(
         EnvironmentProfile profile,
         double dt,
         ulong seed,
-        SurfaceHazardState? hazard = null)
-        => SurvivalSystem.Tick(Survival, Personal, profile, dt, seed, hazard);
+        SurfaceHazardState? hazard = null,
+        SurvivalChemistryState? chemistry = null)
+        => SurvivalSystem.Tick(Survival, Personal, profile, dt, seed, hazard, chemistry);
 
     private int[] CopyQuickSlots()
     {
