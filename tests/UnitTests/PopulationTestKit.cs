@@ -27,7 +27,8 @@ internal static class PopulationTestKit
         int migration = 60,
         int techLevel = 8,
         bool isClosed = false,
-        ulong siteSeed = 0UL)
+        ulong siteSeed = 0UL,
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -47,6 +48,7 @@ internal static class PopulationTestKit
             Trade = trade,
             Migration = migration,
             IsClosed = isClosed,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 
@@ -58,7 +60,8 @@ internal static class PopulationTestKit
         int wealth = 90,
         int trade = 80,
         int migration = 70,
-        int techLevel = 9)
+        int techLevel = 9,
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -76,13 +79,15 @@ internal static class PopulationTestKit
             Wealth = wealth,
             Trade = trade,
             Migration = migration,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 
     public static PopulationSiteRequest Settlement(
         ulong worldSeed = DefaultWorld,
         string siteId = "settlement:test",
-        bool isClosed = true)
+        bool isClosed = true,
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -100,13 +105,15 @@ internal static class PopulationTestKit
             Trade = 10,
             Migration = 5,
             IsClosed = isClosed,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 
     public static PopulationSiteRequest Capital(
         ulong worldSeed = DefaultWorld,
         string siteId = "capital:test",
-        FactionId faction = FactionId.EmpireOfDawn)
+        FactionId faction = FactionId.EmpireOfDawn,
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -123,13 +130,15 @@ internal static class PopulationTestKit
             Wealth = 85,
             Trade = 80,
             Migration = 70,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 
     public static PopulationSiteRequest Outpost(
         ulong worldSeed = DefaultWorld,
         string siteId = "outpost:test",
-        FactionId faction = FactionId.RustRaiders)
+        FactionId faction = FactionId.RustRaiders,
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -147,10 +156,14 @@ internal static class PopulationTestKit
             Wealth = 30,
             Trade = 35,
             Migration = 20,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 
-    public static PopulationSiteRequest Caravan(ulong worldSeed = DefaultWorld, string siteId = "caravan:test")
+    public static PopulationSiteRequest Caravan(
+        ulong worldSeed = DefaultWorld,
+        string siteId = "caravan:test",
+        int residentMultiplier = PopulationDensity.LegacyMultiplier)
     {
         return new PopulationSiteRequest
         {
@@ -167,6 +180,7 @@ internal static class PopulationTestKit
             Wealth = 55,
             Trade = 80,
             Migration = 60,
+            ResidentMultiplier = residentMultiplier,
         };
     }
 

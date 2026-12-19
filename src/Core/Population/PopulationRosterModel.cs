@@ -57,6 +57,8 @@ public sealed class PopulationRosterFilterOption
 /// </remarks>
 public sealed class PopulationRosterModel
 {
+    private static readonly IReadOnlyList<PopulationCellAggregate> EmptyAggregates = Array.Empty<PopulationCellAggregate>();
+
     private readonly List<NpcPopulationMember> _selectedView = new();
     private int _filterKey = -1;
     private int _selectedIndex;
@@ -64,12 +66,17 @@ public sealed class PopulationRosterModel
     /// <summary>Создаёт модель по готовому списку участников.</summary>
     /// <param name="plan">План населения.</param>
     /// <param name="members">Участники (будут отсортированы по слоту).</param>
+    /// <param name="aggregates">LOD-агрегаты всех ячеек (необязательно; для честных итогов по жителям).</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="plan"/> или <paramref name="members"/> равны <see langword="null"/>.</exception>
-    public PopulationRosterModel(PopulationPlan plan, IReadOnlyList<NpcPopulationMember> members)
+    public PopulationRosterModel(
+        PopulationPlan plan,
+        IReadOnlyList<NpcPopulationMember> members,
+        IReadOnlyList<PopulationCellAggregate>? aggregates = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(members);
         Plan = plan;
+        Aggregates = aggregates ?? EmptyAggregates;
         var all = new List<NpcPopulationMember>(members.Count);
         for (int i = 0; i < members.Count; i++)
         {
@@ -98,11 +105,49 @@ public sealed class PopulationRosterModel
             members.Add(PopulationMemberGenerator.Generate(plan, slot));
         }
 
-        return new PopulationRosterModel(plan, members);
+        IReadOnlyList<PopulationCellAggregate> aggregates = new PopulationPlanner(plan).BuildAggregates();
+        return new PopulationRosterModel(plan, members, aggregates);
     }
 
     /// <summary>План населения.</summary>
     public PopulationPlan Plan { get; }
+
+    /// <summary>LOD-агрегаты ячеек: полный состав места (тысячи жителей) без объектов NPC.</summary>
+    public IReadOnlyList<PopulationCellAggregate> Aggregates { get; }
+
+    /// <summary>Сколько жителей всего в месте (план), а не только в списке.</summary>
+    public int ResidentCount => Plan.ResidentCount;
+
+    /// <summary>Сколько участников реально сгенерировано для списка.</summary>
+    public int ListedCount => AllMembers.Count;
+
+    /// <summary>Подпись охвата для UI: «96 из 18 374 жителей · остальное — LOD-агрегаты».</summary>
+    public string CoverageText
+    {
+        get
+        {
+            string listed = ListedCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string residents = ResidentCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return ListedCount >= ResidentCount
+                ? listed + " жителей (полный состав)"
+                : listed + " из " + residents + " жителей · остальное — LOD-агрегаты";
+        }
+    }
+
+    /// <summary>Агрегат квартала по id (LOD-состав вдали) или <see langword="null"/>.</summary>
+    /// <param name="districtId">Идентификатор квартала.</param>
+    public PopulationCellAggregate? AggregateForDistrict(int districtId)
+    {
+        for (int i = 0; i < Aggregates.Count; i++)
+        {
+            if (Aggregates[i].DistrictId == districtId)
+            {
+                return Aggregates[i];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Все участники модели (отсортированы по слоту).</summary>
     public IReadOnlyList<NpcPopulationMember> AllMembers { get; }

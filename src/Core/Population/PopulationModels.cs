@@ -65,6 +65,12 @@ public sealed class PopulationSiteRequest
 
     /// <summary>Признак закрытого/карантинного места (снижает число рас и визитёров).</summary>
     public bool IsClosed { get; init; }
+
+    /// <summary>
+    /// Множитель плотности населения: 0 — <see cref="PopulationDensity.DefaultMultiplier"/> (~200×),
+    /// 1 — legacy-состав (24/48/96 слотов) без тирового множителя.
+    /// </summary>
+    public int ResidentMultiplier { get; init; }
 }
 
 /// <summary>Доля расы в населении места и связанные с ней языковые/общинные данные.</summary>
@@ -287,6 +293,9 @@ public sealed class PopulationDistrict
 
     /// <summary>Число слотов населения в квартале.</summary>
     public int SlotCount { get; }
+
+    /// <summary>Число жителей квартала (то же, что <see cref="SlotCount"/>, в терминах плотности).</summary>
+    public int ResidentCount => SlotCount;
 }
 
 /// <summary>Общинный анклав: диаспора, посольство, храм, рынок или торговый квартал.</summary>
@@ -415,6 +424,8 @@ public sealed class PopulationPlan
         string siteName,
         PopulationSizeClass sizeClass,
         int slotCount,
+        int densityMultiplier,
+        int densityTierPermille,
         int floorCount,
         IReadOnlyList<PopulationRaceShare> races,
         IReadOnlyList<PopulationCultureShare> cultures,
@@ -432,6 +443,8 @@ public sealed class PopulationPlan
         SiteName = siteName;
         SizeClass = sizeClass;
         SlotCount = slotCount;
+        DensityMultiplier = densityMultiplier;
+        DensityTierPermille = densityTierPermille;
         FloorCount = floorCount;
         Races = races;
         Cultures = cultures;
@@ -463,6 +476,21 @@ public sealed class PopulationPlan
 
     /// <summary>Число слотов населения (полный набор не хранится в памяти — генерируется по слоту).</summary>
     public int SlotCount { get; }
+
+    /// <summary>
+    /// Число жителей места (адресуемых слотов): сотни/тысячи при плотности по умолчанию.
+    /// Полный состав не хранится — LOD/стриминг материализует только ближних NPC.
+    /// </summary>
+    public int ResidentCount => SlotCount;
+
+    /// <summary>Эффективный множитель плотности населения (200 — по умолчанию, 1 — legacy).</summary>
+    public int DensityMultiplier { get; }
+
+    /// <summary>Тировый множитель плотности в промилле (1000 в legacy-режиме).</summary>
+    public int DensityTierPermille { get; }
+
+    /// <summary>True, если план собран в legacy-плотности (24/48/96 слотов).</summary>
+    public bool IsLegacyDensity => DensityMultiplier == PopulationDensity.LegacyMultiplier;
 
     /// <summary>Число этажей/палуб/уровней.</summary>
     public int FloorCount { get; }
