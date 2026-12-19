@@ -27,6 +27,12 @@ public enum MapUxAction
     /// <summary>Поворот/наклон карты.</summary>
     Rotate,
 
+    /// <summary>Переключить объёмную (3D) и плоскую (2D) карту.</summary>
+    ToggleViewMode,
+
+    /// <summary>Перебрать видимые узлы с клавиатуры/геймпада.</summary>
+    CycleSelection,
+
     /// <summary>Выбрать узел под указателем.</summary>
     Select,
 
@@ -108,7 +114,9 @@ public static class MapUxHotkeys
         new(MapUxAction.Select, GroupNavigation, "ЛКМ по маркеру", "—", "выбрать узел"),
         new(MapUxAction.FocusSelected, GroupNavigation, "F / двойной клик", "R3", "сфокусироваться на выбранном"),
         new(MapUxAction.Center, GroupNavigation, "Space / кнопка ◎", "L3", "центрировать карту"),
-        new(MapUxAction.Rotate, GroupNavigation, "Q / E", "RS", "поворот и наклон карты"),
+        new(MapUxAction.Rotate, GroupNavigation, "Q / E / Home / End", "RS", "поворот и наклон карты"),
+        new(MapUxAction.ToggleViewMode, GroupNavigation, "Z", "{ship_view}", "режим карты: объёмный 3D ↔ плоский 2D"),
+        new(MapUxAction.CycleSelection, GroupNavigation, "[ / ]", "{autonav}/{map_toggle}", "следующий / предыдущий видимый узел"),
         new(MapUxAction.ConfirmRoute, GroupRoute, "T", "{map_target}", "подготовить маршрут к выбранному (план)"),
         new(MapUxAction.FlyToTarget, GroupRoute, "Enter / 2×клик", "{confirm}/{abandon}", "ЛЕТЕТЬ СЮДА: заказ на полёт и возврат в полёт"),
         new(MapUxAction.VisitedPlaces, GroupRoute, "I", "—", "посещённые места и возврат"),
@@ -195,8 +203,8 @@ public static class MapUxHints
                     "{back}/{confirm} закрыть справку",
                     "все действия работают и на клавиатуре, и на геймпаде"),
                 _ => (
-                    "{pad_v}/LS панорама · {page_up}/{page_down} зум · {tab_prev}/{tab_next} уровень",
-                    "{confirm}/{abandon} лететь · {map_target} план · {guide} слои · {palette} помощь · {back} слой/карта"),
+                    "{pad_v}/LS панорама · {page_up}/{page_down} зум · {tab_prev}/{tab_next} уровень · RS поворот",
+                    "{autonav}/{map_toggle} выбор · {ship_view} 2D/3D · {confirm} лететь · {guide} слои · {back} слой/карта"),
             };
         }
 
@@ -212,8 +220,8 @@ public static class MapUxHints
                 "Esc/Enter/H закрыть справку · ? помощь · Tab слои · / поиск",
                 "легенда слева, управление справа; глифы геймпада подставлены по устройству"),
             _ => (
-                "WASD/стрелки панорама · +/−/колесо зум · 1–6 уровень · ЛКМ выбор · F/2×клик фокус · Space центр",
-                "Tab слои · Enter лететь · T план · I места · R +точка · B закладка · / поиск · X тех · Esc слой/карта"),
+                "WASD панорама · +/−/колесо зум · 1–6 уровень · ЛКМ выбор · [ ] выбор с клавиатуры · Space центр",
+                "Q/E поворот · Home/End наклон · Z 2D/3D · F фокус · Tab слои · Enter лететь · T план · / поиск"),
         };
     }
 

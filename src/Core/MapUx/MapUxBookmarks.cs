@@ -80,6 +80,15 @@ public sealed class MapUxPreferences
     /// <summary>Видимый радиус карты, св. лет.</summary>
     public double VisibleRadiusLy { get; set; } = UniverseMapLod.RadiusForLevel(UniverseMapLevel.Galaxy);
 
+    /// <summary>Режим карты: объёмный 3D или плоский 2D (сохраняется как опция).</summary>
+    public UniverseMapViewMode ViewMode { get; set; } = UniverseMapViewMode.Volumetric3D;
+
+    /// <summary>Поворот объёмного вида, градусы (в 2D-режиме не применяется, но сохраняется).</summary>
+    public double YawDegrees { get; set; } = UniverseMapNavigator.DefaultYawDegrees;
+
+    /// <summary>Наклон объёмного вида, градусы (в 2D-режиме не применяется, но сохраняется).</summary>
+    public double PitchDegrees { get; set; } = UniverseMapNavigator.DefaultPitchDegrees;
+
     /// <summary>Закладки узлов.</summary>
     public List<MapUxBookmarkEntry> Bookmarks { get; set; } = new();
 
@@ -200,6 +209,9 @@ public sealed class MapUxPreferences
             WorldSeed = WorldSeed,
             Filters = sanitizedFilters,
             VisibleRadiusLy = radius,
+            ViewMode = UniverseMapViewModes.Sanitize(ViewMode),
+            YawDegrees = UniverseMapViewModes.NormalizeYaw(YawDegrees, UniverseMapNavigator.DefaultYawDegrees),
+            PitchDegrees = UniverseMapViewModes.ClampPitch(PitchDegrees, UniverseMapNavigator.DefaultPitchDegrees),
             Bookmarks = bookmarks,
         };
     }

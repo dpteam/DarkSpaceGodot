@@ -42,6 +42,11 @@ public readonly record struct UniverseMapScreenPoint(
 /// <param name="PitchDegrees">Наклон камеры, градусы (0 — вид сбоку, ±90 — сверху/снизу).</param>
 /// <param name="PanXPixels">Панорама по X, пиксели.</param>
 /// <param name="PanYPixels">Панорама по Y, пиксели.</param>
+/// <param name="PerspectiveDepthLy">
+/// Глубина камеры в св. годах: 0 — ортографическая проекция (2D и прежнее поведение),
+/// больше 0 — перспектива 3D. Обычно равна видимому радиусу, умноженному на
+/// <see cref="UniverseMapViewModes.DefaultPerspectiveDepthFactor"/>.
+/// </param>
 public readonly record struct UniverseMapFrame(
     double CenterX,
     double CenterY,
@@ -50,7 +55,8 @@ public readonly record struct UniverseMapFrame(
     double YawDegrees,
     double PitchDegrees,
     double PanXPixels,
-    double PanYPixels)
+    double PanYPixels,
+    double PerspectiveDepthLy = 0.0)
 {
     /// <summary>Минимальный видимый радиус, св. лет (защита от деления на ноль).</summary>
     public const double MinVisibleRadiusLy = 0.001;
@@ -58,6 +64,39 @@ public readonly record struct UniverseMapFrame(
     /// <summary>Масштаб проекции: пикселей на световой год.</summary>
     public double PixelsPerLightYear
         => (Math.Max(SizePixels, 1.0) * 0.5) / Math.Max(VisibleRadiusLy, MinVisibleRadiusLy);
+
+    /// <summary>Включена ли перспектива (3D-режим).</summary>
+    public bool IsPerspective
+        => PerspectiveDepthLy > 0.0 && !double.IsNaN(PerspectiveDepthLy) && !double.IsInfinity(PerspectiveDepthLy);
+
+    /// <summary>
+    /// Множитель перспективы для глубины <paramref name="depth"/>: 1 в центре карты,
+    /// больше 1 для ближних узлов, меньше 1 для дальних. В ортографическом режиме всегда 1.
+    /// </summary>
+    /// <param name="depth">Глубина по оси взгляда (результат <see cref="Project"/>), св. лет.</param>
+    /// <returns>Детерминированный множитель в [<see cref="UniverseMapViewModes.MinPerspectiveScale"/>; <see cref="UniverseMapViewModes.MaxPerspectiveScale"/>].</returns>
+    public double DepthFactor(double depth)
+    {
+        if (!IsPerspective || double.IsNaN(depth) || double.IsInfinity(depth))
+        {
+            return 1.0;
+        }
+
+        // Камера стоит на −PerspectiveDepthLy перед плоскостью фокуса. Знаменатель прижат,
+        // чтобы узел «за камерой» не давал деление на ноль или отрицательный масштаб.
+        double floor = PerspectiveDepthLy * 0.1;
+        double denominator = PerspectiveDepthLy + depth;
+        if (denominator < floor)
+        {
+            denominator = floor;
+        }
+
+        double factor = PerspectiveDepthLy / denominator;
+        return Math.Clamp(
+            factor,
+            UniverseMapViewModes.MinPerspectiveScale,
+            UniverseMapViewModes.MaxPerspectiveScale);
+    }
 
     /// <summary>Проекция точки мира в экранные координаты относительно центра фокуса.</summary>
     /// <param name="point">Точка в абсолютных координатах карты, св. лет.</param>
@@ -80,7 +119,9 @@ public readonly record struct UniverseMapFrame(
         double up = (-sinPitch * cosYaw * dx) - (sinPitch * sinYaw * dy) + (cosPitch * dz);
         double forward = (cosPitch * cosYaw * dx) + (cosPitch * sinYaw * dy) + (sinPitch * dz);
 
-        double scale = PixelsPerLightYear;
+        // Перспектива масштабирует только поперечные оси; глубина остаётся знаковой
+        // координатой вдоль взгляда и потому пригодна для сортировки и пикинга.
+        double scale = PixelsPerLightYear * DepthFactor(forward);
         return (CenterX + PanXPixels + (right * scale), CenterY + PanYPixels - (up * scale), forward);
     }
 
@@ -143,8 +184,91 @@ public static class UniverseMapMarkers
         };
     }
 
+    /// <summary>
+    /// Радиус маркера с учётом перспективы и подсказки глубины: дальние маркеры меньше,
+    /// ближние больше. Именно этот радиус использует и отрисовка, и пикинг.
+    /// </summary>
+    /// <param name="node">Узел карты.</param>
+    /// <param name="frame">Текущая проекция (масштаб, перспектива).</param>
+    /// <param name="depth">Глубина узла из <see cref="UniverseMapFrame.Project"/>.</param>
+    /// <returns>Положительный радиус в логических пикселях.</returns>
+    /// <exception cref="ArgumentNullException">Если <paramref name="node"/> равен <see langword="null"/>.</exception>
+    public static double RadiusPixels(UniverseNode node, in UniverseMapFrame frame, double depth)
+    {
+        double baseRadius = RadiusPixels(node, frame.PixelsPerLightYear);
+        if (!frame.IsPerspective)
+        {
+            return baseRadius;
+        }
+
+        double scaled = baseRadius
+            * frame.DepthFactor(depth)
+            * UniverseMapDepthCue.SizeScale(depth, frame.VisibleRadiusLy);
+        return Clamp(scaled, 1.2, 24.0);
+    }
+
     private static double Clamp(double value, double min, double max)
         => double.IsNaN(value) ? min : value < min ? min : value > max ? max : value;
+}
+
+/// <summary>
+/// Подсказки глубины для объёмной карты: дальние узлы тусклее и чуть меньше, ближние — ярче.
+/// </summary>
+/// <remarks>
+/// Чистые функции без движка и времени: зависят только от глубины узла и видимого радиуса,
+/// поэтому одинаковый кадр всегда даёт одинаковую яркость/размер. В 2D-режиме вызывающий
+/// просто не применяет подсказки (или передаёт глубину 0).
+/// </remarks>
+public static class UniverseMapDepthCue
+{
+    /// <summary>Минимальная доля яркости для самого дальнего узла.</summary>
+    public const double MinAlphaScale = 0.45;
+
+    /// <summary>Минимальная доля размера маркера для самого дальнего узла.</summary>
+    public const double MinSizeScale = 0.72;
+
+    /// <summary>Максимальная доля размера маркера для самого ближнего узла.</summary>
+    public const double MaxSizeScale = 1.12;
+
+    /// <summary>Доля яркости маркера по глубине относительно видимого радиуса.</summary>
+    /// <param name="depth">Глубина узла, св. лет (больше — дальше).</param>
+    /// <param name="visibleRadiusLy">Видимый радиус карты, св. лет.</param>
+    /// <returns>Множитель альфы в [<see cref="MinAlphaScale"/>; 1].</returns>
+    public static double AlphaScale(double depth, double visibleRadiusLy)
+    {
+        double t = Normalized(depth, visibleRadiusLy);
+        return t > 0.0 ? 1.0 - ((1.0 - MinAlphaScale) * t) : 1.0;
+    }
+
+    /// <summary>Доля размера маркера по глубине относительно видимого радиуса.</summary>
+    /// <param name="depth">Глубина узла, св. лет (больше — дальше).</param>
+    /// <param name="visibleRadiusLy">Видимый радиус карты, св. лет.</param>
+    /// <returns>Множитель размера в [<see cref="MinSizeScale"/>; <see cref="MaxSizeScale"/>].</returns>
+    public static double SizeScale(double depth, double visibleRadiusLy)
+    {
+        double t = Normalized(depth, visibleRadiusLy);
+        if (t >= 0.0)
+        {
+            return 1.0 - ((1.0 - MinSizeScale) * t);
+        }
+
+        return 1.0 + ((MaxSizeScale - 1.0) * -t);
+    }
+
+    /// <summary>Нормирует глубину в [−1; 1]: 0 — центр, 1 — дальний край, −1 — ближний.</summary>
+    /// <param name="depth">Глубина узла, св. лет.</param>
+    /// <param name="visibleRadiusLy">Видимый радиус карты, св. лет.</param>
+    /// <returns>Нормированная глубина; при некорректном радиусе — 0.</returns>
+    public static double Normalized(double depth, double visibleRadiusLy)
+    {
+        if (double.IsNaN(depth) || double.IsNaN(visibleRadiusLy) || visibleRadiusLy <= 0.0)
+        {
+            return 0.0;
+        }
+
+        double t = depth / visibleRadiusLy;
+        return t < -1.0 ? -1.0 : t > 1.0 ? 1.0 : t;
+    }
 }
 
 /// <summary>Детерминированный выбор узла под указателем на карте мироздания.</summary>

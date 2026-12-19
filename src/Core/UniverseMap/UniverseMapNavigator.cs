@@ -72,6 +72,7 @@ public sealed class UniverseMapNavigator
             visibleRadiusLy ?? UniverseMapLod.RadiusForLevel(UniverseMapLevel.Galaxy));
         YawDegrees = DefaultYawDegrees;
         PitchDegrees = DefaultPitchDegrees;
+        ViewMode = UniverseMapViewMode.Volumetric3D;
         Layers = UniverseMapLayers.Default;
         Query = string.Empty;
     }
@@ -148,6 +149,26 @@ public sealed class UniverseMapNavigator
 
     /// <summary>Наклон карты, градусы; ограничен ±<see cref="PitchLimitDegrees"/>.</summary>
     public double PitchDegrees { get; private set; }
+
+    /// <summary>Режим карты: объёмный 3D (по умолчанию) или плоский 2D.</summary>
+    public UniverseMapViewMode ViewMode { get; private set; }
+
+    /// <summary>Поворот, реально применяемый проекцией (в 2D — плоский вид сверху).</summary>
+    public double ProjectionYawDegrees
+        => ViewMode == UniverseMapViewMode.Planar2D ? UniverseMapViewModes.PlanarYawDegrees : YawDegrees;
+
+    /// <summary>Наклон, реально применяемый проекцией (в 2D — 90°, вид строго сверху).</summary>
+    public double ProjectionPitchDegrees
+        => ViewMode == UniverseMapViewMode.Planar2D ? UniverseMapViewModes.PlanarPitchDegrees : PitchDegrees;
+
+    /// <summary>Глубина камеры для перспективы, св. лет; 0 в 2D-режиме.</summary>
+    public double PerspectiveDepthLy
+        => ViewMode == UniverseMapViewMode.Planar2D
+            ? 0.0
+            : VisibleRadiusLy * UniverseMapViewModes.DefaultPerspectiveDepthFactor;
+
+    /// <summary>Включена ли объёмная перспектива.</summary>
+    public bool IsPerspective3D => ViewMode == UniverseMapViewMode.Volumetric3D;
 
     /// <summary>Панорама по X, логические пиксели (сбрасывается при смене фокуса).</summary>
     public double PanXPixels { get; private set; }
@@ -357,9 +378,50 @@ public sealed class UniverseMapNavigator
             return;
         }
 
+        // Вращение из плоского вида означает «хочу объём»: возвращаемся в 3D и
+        // применяем приращение к сохранённым углам, а не к 90° плоской проекции.
+        ViewMode = UniverseMapViewMode.Volumetric3D;
         double yaw = (YawDegrees + deltaYawDegrees) % 360.0;
         YawDegrees = yaw < 0.0 ? yaw + 360.0 : yaw;
         PitchDegrees = Math.Clamp(PitchDegrees + deltaPitchDegrees, -PitchLimitDegrees, PitchLimitDegrees);
+    }
+
+    /// <summary>Переключает режим карты 3D ↔ 2D, сохраняя углы объёмного вида.</summary>
+    /// <returns><see langword="true"/>, если режим изменился.</returns>
+    public bool ToggleViewMode()
+    {
+        UniverseMapViewMode next = UniverseMapViewModes.Toggle(ViewMode);
+        if (next == ViewMode)
+        {
+            return false;
+        }
+
+        ViewMode = next;
+        return true;
+    }
+
+    /// <summary>Задаёт режим карты; неизвестное значение трактуется как 3D.</summary>
+    /// <param name="mode">Целевой режим.</param>
+    /// <returns><see langword="true"/>, если режим изменился.</returns>
+    public bool SetViewMode(UniverseMapViewMode mode)
+    {
+        UniverseMapViewMode next = UniverseMapViewModes.Sanitize(mode);
+        if (next == ViewMode)
+        {
+            return false;
+        }
+
+        ViewMode = next;
+        return true;
+    }
+
+    /// <summary>Задаёт углы объёмного вида (для загрузки сохранённых настроек).</summary>
+    /// <param name="yawDegrees">Поворот, градусы; нормализуется в [0; 360).</param>
+    /// <param name="pitchDegrees">Наклон, градусы; прижимается к ±<see cref="PitchLimitDegrees"/>.</param>
+    public void SetOrientation(double yawDegrees, double pitchDegrees)
+    {
+        YawDegrees = UniverseMapViewModes.NormalizeYaw(yawDegrees, DefaultYawDegrees);
+        PitchDegrees = UniverseMapViewModes.ClampPitch(pitchDegrees, DefaultPitchDegrees);
     }
 
     /// <summary>
@@ -531,6 +593,73 @@ public sealed class UniverseMapNavigator
         return true;
     }
 
+    /// <summary>
+    /// Сдвигает выбор по экранному порядку видимых узлов (сверху вниз, слева направо).
+    /// </summary>
+    /// <param name="delta">Шаг: +1 — следующий, −1 — предыдущий.</param>
+    /// <param name="frame">Текущая проекция карты (учитывает поворот, наклон и перспективу).</param>
+    /// <returns><see langword="true"/>, если выбор изменился.</returns>
+    /// <remarks>
+    /// Порядок не зависит от порядка обхода карты: сортировка идёт по экранной Y, затем X,
+    /// затем ordinal-идентификатору. Поэтому клавиатурный обход одинаков на 3D и 2D и не
+    /// «прыгает» между кадрами.
+    /// </remarks>
+    public bool SelectNextOnScreen(int delta, in UniverseMapFrame frame)
+    {
+        if (delta == 0)
+        {
+            return false;
+        }
+
+        IReadOnlyList<UniverseNode> visible = VisibleNodes();
+        if (visible.Count == 0)
+        {
+            return false;
+        }
+
+        UniverseNode viewFocus = ViewFocus;
+        var ordered = new List<(string Id, double X, double Y, double Depth)>(visible.Count);
+        for (int i = 0; i < visible.Count; i++)
+        {
+            UniverseNode node = visible[i];
+            (double x, double y, double depth) = frame.Project(node.PositionLy, viewFocus.PositionLy);
+            ordered.Add((node.Id, x, y, depth));
+        }
+
+        ordered.Sort((a, b) =>
+        {
+            int byY = a.Y.CompareTo(b.Y);
+            if (byY != 0)
+            {
+                return byY;
+            }
+
+            int byX = a.X.CompareTo(b.X);
+            if (byX != 0)
+            {
+                return byX;
+            }
+
+            int byDepth = a.Depth.CompareTo(b.Depth);
+            return byDepth != 0 ? byDepth : string.CompareOrdinal(a.Id, b.Id);
+        });
+
+        int current = -1;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            if (string.Equals(ordered[i].Id, SelectedId, StringComparison.Ordinal))
+            {
+                current = i;
+                break;
+            }
+        }
+
+        int next = current < 0
+            ? (delta > 0 ? 0 : ordered.Count - 1)
+            : ((current + delta) % ordered.Count + ordered.Count) % ordered.Count;
+        return Select(ordered[next].Id);
+    }
+
     /// <summary>Выбирает узел по идентификатору, если он существует на карте.</summary>
     /// <param name="nodeId">Идентификатор узла или <see langword="null"/> (снять выбор).</param>
     /// <returns><see langword="true"/>, если выбор изменился.</returns>
@@ -584,7 +713,7 @@ public sealed class UniverseMapNavigator
                 node.Id,
                 sx,
                 sy,
-                UniverseMapMarkers.RadiusPixels(node, frame.PixelsPerLightYear),
+                UniverseMapMarkers.RadiusPixels(node, frame, depth),
                 depth));
         }
 
@@ -731,10 +860,11 @@ public sealed class UniverseMapNavigator
         centerY,
         sizePixels,
         VisibleRadiusLy,
-        YawDegrees,
-        PitchDegrees,
+        ProjectionYawDegrees,
+        ProjectionPitchDegrees,
         PanXPixels,
-        PanYPixels);
+        PanYPixels,
+        PerspectiveDepthLy);
 
     /// <summary>Типовой бюджет узлов для уровня (ограничение отрисовки и выборки).</summary>
     /// <param name="level">Уровень детализации.</param>

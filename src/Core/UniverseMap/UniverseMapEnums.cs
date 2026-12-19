@@ -1,3 +1,5 @@
+using System;
+
 namespace DarkSpace.Core.UniverseMap;
 
 /// <summary>
@@ -28,6 +30,88 @@ public enum UniverseMapLevel
 
     /// <summary>Одна звёздная система (лист карты уровней мироздания).</summary>
     System = 5,
+}
+
+/// <summary>
+/// Режим отображения карты мироздания: объёмный 3D или плоский 2D.
+/// </summary>
+/// <remarks>
+/// 3D — основной режим: поворот/наклон и перспектива подчёркивают реальное расположение
+/// галактик, скоплений и звёзд по трём осям. 2D остаётся опцией для тех, кому нужна
+/// привычная плоская карта: проекция сверху без перспективы.
+/// </remarks>
+public enum UniverseMapViewMode
+{
+    /// <summary>Плоская карта сверху (ось X вправо, ось Y вверх), без перспективы.</summary>
+    Planar2D = 0,
+
+    /// <summary>Объёмная карта: поворот, наклон и перспективное уменьшение дальних узлов.</summary>
+    Volumetric3D = 1,
+}
+
+/// <summary>
+/// Детерминированные правила режимов карты: углы плоского вида, сила перспективы и подписи.
+/// </summary>
+public static class UniverseMapViewModes
+{
+    /// <summary>Поворот плоского вида: ось X смотрит вправо, ось Y — вверх.</summary>
+    public const double PlanarYawDegrees = 270.0;
+
+    /// <summary>Наклон плоского вида: камера сверху, плоскость карты параллельна экрану.</summary>
+    public const double PlanarPitchDegrees = 90.0;
+
+    /// <summary>
+    /// Глубина камеры в единицах видимого радиуса для перспективы 3D. Дистанция 5 радиусов
+    /// даёт мягкое уменьшение дальних узлов (≈0.83) и увеличение ближних (≈1.25) без «рыбьего глаза».
+    /// </summary>
+    public const double DefaultPerspectiveDepthFactor = 5.0;
+
+    /// <summary>Допустимый диапазон множителя перспективы (защита от сингулярности у камеры).</summary>
+    public const double MinPerspectiveScale = 0.4;
+
+    /// <summary>Верхняя граница множителя перспективы (ближние узлы).</summary>
+    public const double MaxPerspectiveScale = 2.5;
+
+    /// <summary>Проверяет значение режима и возвращает безопасный вариант.</summary>
+    /// <param name="mode">Режим из сохранения/UI.</param>
+    /// <returns><paramref name="mode"/>, если он определён, иначе <see cref="UniverseMapViewMode.Volumetric3D"/>.</returns>
+    public static UniverseMapViewMode Sanitize(UniverseMapViewMode mode)
+        => Enum.IsDefined(typeof(UniverseMapViewMode), mode) ? mode : UniverseMapViewMode.Volumetric3D;
+
+    /// <summary>Переключает режим 3D ↔ 2D (неизвестное значение трактуется как 3D).</summary>
+    /// <param name="mode">Текущий режим.</param>
+    /// <returns>Противоположный режим.</returns>
+    public static UniverseMapViewMode Toggle(UniverseMapViewMode mode)
+        => Sanitize(mode) == UniverseMapViewMode.Planar2D
+            ? UniverseMapViewMode.Volumetric3D
+            : UniverseMapViewMode.Planar2D;
+
+    /// <summary>Короткая подпись режима для заголовка/статуса.</summary>
+    /// <param name="mode">Режим карты.</param>
+    /// <returns>«2D» или «3D».</returns>
+    public static string Label(UniverseMapViewMode mode)
+        => Sanitize(mode) == UniverseMapViewMode.Planar2D ? "2D" : "3D";
+
+    /// <summary>Нормализует поворот в [0; 360), NaN заменяет запасным значением.</summary>
+    /// <param name="yawDegrees">Поворот, градусы.</param>
+    /// <param name="fallback">Значение при NaN/бесконечности.</param>
+    /// <returns>Поворот в допустимом диапазоне.</returns>
+    public static double NormalizeYaw(double yawDegrees, double fallback)
+    {
+        double value = double.IsNaN(yawDegrees) || double.IsInfinity(yawDegrees) ? fallback : yawDegrees;
+        double yaw = value % 360.0;
+        return yaw < 0.0 ? yaw + 360.0 : yaw;
+    }
+
+    /// <summary>Прижимает наклон к ±<see cref="UniverseMapNavigator.PitchLimitDegrees"/>.</summary>
+    /// <param name="pitchDegrees">Наклон, градусы.</param>
+    /// <param name="fallback">Значение при NaN/бесконечности.</param>
+    /// <returns>Наклон в допустимом диапазоне.</returns>
+    public static double ClampPitch(double pitchDegrees, double fallback)
+    {
+        double value = double.IsNaN(pitchDegrees) || double.IsInfinity(pitchDegrees) ? fallback : pitchDegrees;
+        return Math.Clamp(value, -UniverseMapNavigator.PitchLimitDegrees, UniverseMapNavigator.PitchLimitDegrees);
+    }
 }
 
 /// <summary>Тип узла карты мироздания.</summary>
