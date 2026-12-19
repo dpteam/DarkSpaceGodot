@@ -11,26 +11,26 @@ public sealed class MegaStationConfig
     public const int MinRoomsSupported = 30;
 
     /// <summary>Максимально поддерживаемое число комнат (включая скрытые).</summary>
-    public const int MaxRoomsSupported = 260;
+    public const int MaxRoomsSupported = 420;
 
     /// <summary>Минимально поддерживаемое число палуб.</summary>
     public const int MinDecksSupported = 3;
 
-    /// <summary>Максимально поддерживаемое число палуб.</summary>
-    public const int MaxDecksSupported = 12;
+    /// <summary>Максимально поддерживаемое число палуб (мегаструктуры — до 20).</summary>
+    public const int MaxDecksSupported = 20;
 
     /// <summary>Максимум тайн на станцию.</summary>
     public const int MaxSecretsSupported = 16;
 
-    /// <summary>Максимум комнат на одной палубе.</summary>
-    public const int MaxRoomsPerDeck = 32;
+    /// <summary>Максимум комнат на одной палубе (широкие палубы крупных станций).</summary>
+    public const int MaxRoomsPerDeck = 36;
 
     /// <summary>Максимум населения станции (кламп при генерации и загрузке).</summary>
-    public const int MaxPopulationSupported = 500000;
+    public const int MaxPopulationSupported = 2000000;
 
     private static readonly MegaStationConfig DefaultValue = new();
 
-    /// <summary>Настройки по умолчанию: 30–260 комнат, 3–12 палуб, до 16 тайн, профиль Balanced.</summary>
+    /// <summary>Настройки по умолчанию: 30–420 комнат, 3–20 палуб, до 16 тайн, профиль Balanced.</summary>
     public static MegaStationConfig Default => DefaultValue;
 
     /// <summary>Минимальное число комнат (включая скрытые).</summary>

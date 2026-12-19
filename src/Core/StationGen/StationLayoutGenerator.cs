@@ -66,11 +66,12 @@ public static class StationLayoutGenerator
         "Треснувший колокол", "Поздний гость", "Сухой паёк", "Вечный ремонт",
     };
 
-    private static readonly string[] FloorCodes = { "A", "B", "C", "D" };
+    private static readonly string[] FloorCodes = { "A", "B", "C", "D", "E", "F", "G", "H" };
 
     private static readonly string[] FloorNames =
     {
         "Главная палуба", "Верхняя палуба I", "Верхняя палуба II", "Верхняя палуба III",
+        "Верхняя палуба IV", "Верхняя палуба V", "Верхняя палуба VI", "Верхняя палуба VII",
     };
 
     /// <summary>

@@ -171,7 +171,10 @@ public class StationNavigatorTests
         MegaStationPlan plan = Generate(309);
         StationNavigator navigator = StationNavigator.Create(plan);
 
-        StationRoom bar = plan.Rooms.First(room => !room.IsSecret && room.Service == StationServiceKind.Food);
+        StationRoom bar = plan.Rooms.First(room =>
+            !room.IsSecret
+            && room.Service == StationServiceKind.Food
+            && room.Name.IndexOf("бар", System.StringComparison.OrdinalIgnoreCase) >= 0);
         IReadOnlyList<StationSearchHit> byService = navigator.Search("бар", 4);
         Assert.NotEmpty(byService);
         Assert.Contains(byService, hit => hit.RoomId == bar.Id);

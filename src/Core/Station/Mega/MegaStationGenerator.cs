@@ -55,6 +55,11 @@ public sealed class MegaStationRequest
 /// </summary>
 /// <remarks>
 /// <para>
+/// Масштаб задаётся тиром: от 4 палуб / 44 комнат до 20 палуб / 400 комнат. Крупные станции получают
+/// дополнительные службы (инженерия, реактор, наука, сады, охрана, склады), атриумы/галереи/банкетные залы,
+/// широкие улицы между рядами (авеню) и высокие потолки из каталога комнат.
+/// </para>
+/// <para>
 /// Генерация полностью stateless и зависит только от <see cref="MegaStationRequest"/> (мировой сид,
 /// индексы, необязательные переопределения типа/тира/фракции/культуры/теха/богатства/конфигурации).
 /// Запрещённые API (системный ГПСЧ, часы реального времени, генерация идентификаторов, строковые хеши .NET)
@@ -76,10 +81,12 @@ public static class MegaStationGenerator
     public const int MaxSystemIndexExclusive = 4096;
 
     private const int KindCount = 64;
-    private const int MaxDeckSlots = 16;
-    private const int Margin = 3;
-    private const int Street = 2;
-    private const int MaxSignsPerDeck = 14;
+    private const int MaxDeckSlots = MegaStationConfig.MaxDecksSupported + 1;
+    private const int Margin = 4;
+    private const int MinStreet = MegaStationScale.MinCorridorWidthCells;
+    private const int AvenueExtra = MegaStationScale.AvenueWidthCells - MegaStationScale.MinCorridorWidthCells;
+    private const int AvenueEveryRows = 3;
+    private const int MaxSignsPerDeck = 20;
 
     private static readonly MegaRoomKind[] AllKinds = BuildAllKinds();
 
@@ -318,6 +325,24 @@ public static class MegaStationGenerator
             }
         }
 
+        // Дополнительные службы и крупные залы по тиру: «больше служб, шире и вместительнее».
+        AddGuaranteedRooms(
+            drafts,
+            kindCounts,
+            deckCounts,
+            MegaStationCatalog.ExtraServiceRooms(tier, typeDef.Id),
+            normalDeckCount,
+            deckThemes,
+            roomRandom);
+        AddGuaranteedRooms(
+            drafts,
+            kindCounts,
+            deckCounts,
+            MegaStationCatalog.HallRooms(tier, typeDef.Id),
+            normalDeckCount,
+            deckThemes,
+            roomRandom);
+
         while (kindCounts[(int)MegaRoomKind.CrewQuarters] < 1)
         {
             int deck = AssignDeckFor(MegaRoomKind.CrewQuarters, normalDeckCount, deckThemes, roomRandom);
@@ -349,6 +374,11 @@ public static class MegaStationGenerator
             for (int offset = 1; offset < normalDeckCount && !added; offset++)
             {
                 int alternativeDeck = (deck + offset) % normalDeckCount;
+                if (deckCounts[alternativeDeck] >= MegaStationConfig.MaxRoomsPerDeck)
+                {
+                    continue;
+                }
+
                 int alternativeKind = PickFillKind(typeDef.Id, alternativeDeck, deckThemes[alternativeDeck], kindCounts, roomRandom);
                 if (alternativeKind >= 0)
                 {
@@ -414,6 +444,7 @@ public static class MegaStationGenerator
                             };
                             drafts.Add(draft);
                             hiddenRoomCount++;
+                            deckCounts[hiddenDeckIndex]++;
                             secretDeckDrafts.Add(draft);
                         }
 
@@ -478,6 +509,7 @@ public static class MegaStationGenerator
                     };
                     drafts.Add(hiddenDraft);
                     hiddenRoomCount++;
+                    deckCounts[hostDraft.Deck]++;
                 }
             }
 
@@ -512,6 +544,11 @@ public static class MegaStationGenerator
             for (int offset = 1; offset < normalDeckCount && !added; offset++)
             {
                 int alternativeDeck = (deck + offset) % normalDeckCount;
+                if (deckCounts[alternativeDeck] >= MegaStationConfig.MaxRoomsPerDeck)
+                {
+                    continue;
+                }
+
                 int alternativeKind = PickFillKind(typeDef.Id, alternativeDeck, deckThemes[alternativeDeck], kindCounts, roomRandom);
                 if (alternativeKind >= 0)
                 {
@@ -642,6 +679,7 @@ public static class MegaStationGenerator
                     AmbientSoundId = def.AmbientSoundId,
                     LightColorHex = def.LightColorHex,
                     LightLevelPercent = def.LightLevelPercent,
+                    CeilingMeters = MegaStationCatalog.CeilingMetersFor(def),
                 };
                 rooms[room.Id] = room;
                 draft.Built = room;
@@ -672,6 +710,7 @@ public static class MegaStationGenerator
                 GridWidth = deckGridWidth[d],
                 GridDepth = deckGridDepth[d],
                 IsSecret = secretDeck,
+                CeilingMeters = DeckCeiling(deckRoomIds[d], rooms),
                 RoomIds = deckRoomIds[d],
             });
         }
@@ -893,7 +932,7 @@ public static class MegaStationGenerator
         var traitRandom = new DeterministicRandom(MegaStationSeeds.For(
             root, MegaStationDomain.Layout, stationSeed, MegaStationSeeds.PurposeIdentity, 1));
         int basePopulation = typeDef.PopulationMin + traitRandom.NextInt(typeDef.PopulationMax - typeDef.PopulationMin + 1);
-        long scaledPopulation = (long)basePopulation * (100 + ((int)tier * 35) + (wealth * 3)) / 100;
+        long scaledPopulation = (long)basePopulation * (100 + ((int)tier * 45) + (wealth * 4)) / 100;
         int population = (int)Math.Clamp(scaledPopulation, 1L, MegaStationConfig.MaxPopulationSupported);
 
         var streaming = MegaStationStreamingBuilder.Build(
@@ -924,6 +963,8 @@ public static class MegaStationGenerator
             RegistryCode = registryCode,
             Description = description,
             Population = population,
+            CellSizeMeters = MegaStationScale.DefaultCellSizeMeters,
+            DeckHeightMeters = MegaStationScale.DefaultDeckHeightMeters,
             Decks = decks,
             Rooms = rooms,
             Connections = connections,
@@ -1158,18 +1199,18 @@ public static class MegaStationGenerator
         MegaStationTier tier)
         => tier switch
         {
-            MegaStationTier.Outpost => (3, 5, 30, 46, 3, 5),
-            MegaStationTier.Standard => (5, 7, 46, 78, 4, 7),
-            MegaStationTier.Grand => (7, 10, 78, 132, 6, 10),
-            _ => (9, 12, 132, 200, 8, 14),
+            MegaStationTier.Outpost => (4, 6, 44, 68, 3, 5),
+            MegaStationTier.Standard => (7, 10, 76, 120, 4, 8),
+            MegaStationTier.Grand => (11, 15, 140, 230, 6, 12),
+            _ => (16, 20, 250, 400, 8, 16),
         };
 
     private static string TierDescription(MegaStationTier tier) => tier switch
     {
-        MegaStationTier.Outpost => "Небольшой, но уже многоярусный аванпост с обязательными службами и парой тёмных углов.",
-        MegaStationTier.Standard => "Полноценная станция с жилыми и техническими ярусами, где легко заблудиться.",
-        MegaStationTier.Grand => "Крупный многоярусный узел: рынки, доки, мастерские и служебные тоннели, которых нет на схеме.",
-        _ => "Мегаструктура на десяток палуб: сотни отсеков, кольцевые коридоры и целые этажи, о которых молчат схемы.",
+        MegaStationTier.Outpost => "Компактный, но уже многоярусный аванпост: широкие переходы, общий зал и пара тёмных углов.",
+        MegaStationTier.Standard => "Полноценная станция с жилыми, торговыми и техническими ярусами, где легко заблудиться.",
+        MegaStationTier.Grand => "Крупный многоярусный узел: атриумы, галереи, доки, мастерские и служебные тоннели, которых нет на схеме.",
+        _ => "Мегаструктура на два десятка палуб: сотни отсеков, широкие авеню, купольные залы и целые этажи, о которых молчат схемы.",
     };
 
     private static StationDeckTheme TopThemeFor(string stationTypeId) => stationTypeId switch
@@ -1260,6 +1301,77 @@ public static class MegaStationGenerator
         deckCounts[deck]++;
     }
 
+    /// <summary>Добивает гарантированные тиром комнаты до минимального количества на палубах.</summary>
+    private static void AddGuaranteedRooms(
+        List<RoomDraft> drafts,
+        int[] kindCounts,
+        int[] deckCounts,
+        IReadOnlyList<MegaRequiredRoom> required,
+        int normalDeckCount,
+        List<StationDeckTheme> deckThemes,
+        DeterministicRandom random)
+    {
+        for (int i = 0; i < required.Count; i++)
+        {
+            MegaRequiredRoom room = required[i];
+            int guard = 0;
+            while (kindCounts[(int)room.Kind] < room.Count
+                && guard++ < 24
+                && drafts.Count < MegaStationConfig.MaxRoomsSupported)
+            {
+                int deck = AssignDeckFor(room.Kind, normalDeckCount, deckThemes, random);
+                deck = EnsureDeckCapacity(room.Kind, deck, deckCounts, normalDeckCount);
+                if (deck < 0)
+                {
+                    break;
+                }
+
+                AddDraft(drafts, kindCounts, deckCounts, room.Kind, deck, false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Возвращает палубу с местом под комнату: предпочтение из <see cref="AssignDeckFor"/> сохраняется,
+    /// если на палубе ещё есть место; иначе берётся ближайшая подходящая по правилу палубы.
+    /// </summary>
+    private static int EnsureDeckCapacity(
+        MegaRoomKind kind,
+        int preferredDeck,
+        int[] deckCounts,
+        int normalDeckCount)
+    {
+        if (deckCounts[preferredDeck] < MegaStationConfig.MaxRoomsPerDeck)
+        {
+            return preferredDeck;
+        }
+
+        MegaRoomDefinition def = MegaStationCatalog.GetRoom(kind);
+        int best = -1;
+        int bestCount = int.MaxValue;
+        for (int offset = 1; offset < normalDeckCount; offset++)
+        {
+            int candidate = (preferredDeck + offset) % normalDeckCount;
+            if (def.FloorRule == RoomFloorRule.GroundOnly && candidate != 0)
+            {
+                continue;
+            }
+
+            if (def.FloorRule == RoomFloorRule.UpperOnly && candidate == 0)
+            {
+                continue;
+            }
+
+            if (deckCounts[candidate] < bestCount)
+            {
+                bestCount = deckCounts[candidate];
+                best = candidate;
+            }
+        }
+
+        return bestCount < MegaStationConfig.MaxRoomsPerDeck ? best : -1;
+    }
+
     private static int ChooseDeckToFill(int[] deckCounts, int normalDeckCount, DeterministicRandom random)
     {
         int best = -1;
@@ -1271,7 +1383,7 @@ public static class MegaStationGenerator
                 continue;
             }
 
-            double desired = d == 0 ? 1.15 : 1.0;
+            double desired = d == 0 ? 1.05 : 1.0;
             double score = (deckCounts[d] + (random.NextDouble() * 0.35)) / desired;
             if (best < 0 || score < bestScore)
             {
@@ -1601,20 +1713,26 @@ public static class MegaStationGenerator
             int weight = def.SizeWeight;
             int width;
             int depth;
-            if (weight <= 1)
+            if (MegaStationCatalog.IsGrandHall(draft.Kind))
             {
-                width = 7 + random.NextInt(4);
-                depth = 6 + random.NextInt(2);
+                // Купольные залы и променады: крупная площадь под атриум/галерею.
+                width = 26 + random.NextInt(10);
+                depth = 18 + random.NextInt(9);
+            }
+            else if (weight <= 1)
+            {
+                width = 9 + random.NextInt(4);
+                depth = 8 + random.NextInt(3);
             }
             else if (weight == 2)
             {
-                width = 11 + random.NextInt(5);
-                depth = 8 + random.NextInt(3);
+                width = 14 + random.NextInt(6);
+                depth = 11 + random.NextInt(4);
             }
             else
             {
-                width = 15 + random.NextInt(6);
-                depth = 10 + random.NextInt(4);
+                width = 20 + random.NextInt(8);
+                depth = 15 + random.NextInt(6);
             }
 
             draft.Width = width;
@@ -1622,31 +1740,38 @@ public static class MegaStationGenerator
             totalArea += width * depth;
         }
 
-        int rowMax = Math.Clamp((int)Math.Sqrt(totalArea * 1.7), 50, 150);
+        // Ширина ряда выросла вместе с комнатами: коридоры и атриумы должны реально помещаться.
+        int rowMax = Math.Clamp((int)Math.Sqrt(totalArea * 1.45), 90, 280);
         int cursorX = Margin;
         int cursorY = Margin;
         int rowDepth = 0;
+        int rowIndex = 0;
         int maxX = 0;
         for (int i = 0; i < deckDrafts.Count; i++)
         {
             RoomDraft draft = deckDrafts[i];
             if (cursorX > Margin && cursorX + draft.Width > rowMax + Margin)
             {
-                cursorY += rowDepth + Street;
+                cursorY += rowDepth + StreetForRow(rowIndex);
                 cursorX = Margin;
                 rowDepth = 0;
+                rowIndex++;
             }
 
             draft.X = cursorX;
             draft.Y = cursorY;
             maxX = Math.Max(maxX, cursorX + draft.Width);
             rowDepth = Math.Max(rowDepth, draft.Depth);
-            cursorX += draft.Width + Street;
+            cursorX += draft.Width + MinStreet;
         }
 
-        gridWidth = Math.Max(12, maxX + Margin);
-        gridDepth = Math.Max(12, cursorY + rowDepth + Margin);
+        gridWidth = Math.Max(16, maxX + Margin);
+        gridDepth = Math.Max(16, cursorY + rowDepth + Margin);
     }
+
+    /// <summary>Ширина улицы между рядами: каждая третья — авеню с запасом под поток.</summary>
+    private static int StreetForRow(int rowIndex)
+        => MinStreet + (rowIndex % AvenueEveryRows == AvenueEveryRows - 1 ? AvenueExtra : 0);
 
     private static void BuildDeckConnections(
         int deckIndex,
@@ -1964,6 +2089,22 @@ public static class MegaStationGenerator
 
     private static int Manhattan(StationRoom a, StationRoom b)
         => Math.Abs(a.CenterX - b.CenterX) + Math.Abs(a.CenterY - b.CenterY);
+
+    /// <summary>Высота потолка палубы: максимум по её комнатам, но не выше высоты палубы.</summary>
+    private static double DeckCeiling(List<int> roomIds, StationRoom[] rooms)
+    {
+        double max = 0.0;
+        for (int i = 0; i < roomIds.Count; i++)
+        {
+            double ceiling = rooms[roomIds[i]].CeilingMeters;
+            if (ceiling > max)
+            {
+                max = ceiling;
+            }
+        }
+
+        return max > 0.0 ? Math.Min(max, MegaStationScale.DefaultDeckHeightMeters) : MegaStationScale.DefaultDeckHeightMeters;
+    }
 
     private static RoomDraft? FindDeckHubDraft(List<RoomDraft> deckDrafts, int deckIndex, int entryRoomId)
     {

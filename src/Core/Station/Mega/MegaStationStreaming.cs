@@ -18,6 +18,8 @@ internal static class MegaStationStreamingBuilder
         int activeDecks = MegaStationStreamingPlan.ActiveDecksFor(quality);
         int maxChunks = MegaStationStreamingPlan.LoadedChunksFor(quality);
         int lod0Limit = MegaStationStreamingPlan.Lod0LimitFor(quality);
+        int meshBudget = MegaStationStreamingPlan.MeshUnitsBudgetFor(quality);
+        int memoryBudgetKb = MegaStationStreamingPlan.MemoryBudgetKbFor(quality);
 
         int[] rank = BuildBfsRank(rooms.Count, connections, entryRoomId);
 
@@ -75,6 +77,19 @@ internal static class MegaStationStreamingBuilder
             }
         }
 
+        int peakMeshUnits = 0;
+        long loadedMemoryKb = 0L;
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            peakMeshUnits = Math.Max(peakMeshUnits, chunks[i].EstimatedMeshUnits);
+        }
+
+        // Оценка активного набора: первые N чанков в порядке загрузки (1 условная единица ≈ 128 байт).
+        for (int i = 0; i < chunks.Count && i < maxChunks; i++)
+        {
+            loadedMemoryKb += MemoryKbFor(chunks[i]);
+        }
+
         return new MegaStationStreamingPlan
         {
             Quality = quality,
@@ -83,9 +98,17 @@ internal static class MegaStationStreamingBuilder
             MaxLoadedChunks = maxChunks,
             ChunkSize = chunkSize,
             Lod0RoomLimit = lod0Limit,
+            MeshUnitBudget = meshBudget,
+            MemoryBudgetKb = memoryBudgetKb,
+            EstimatedPeakChunkMeshUnits = peakMeshUnits,
+            EstimatedLoadedMemoryKb = (int)Math.Min(int.MaxValue, loadedMemoryKb),
             Chunks = chunks,
         };
     }
+
+    /// <summary>Оценка памяти чанка в килобайтах по условным единицам геометрии.</summary>
+    private static int MemoryKbFor(MegaStationStreamChunk chunk)
+        => (chunk.EstimatedMeshUnits + 7) / 8;
 
     private static int LodFor(int deckIndex, bool isEntryChunk)
     {

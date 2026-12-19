@@ -91,6 +91,9 @@ public sealed class StationRoom
     /// <summary>Уровень освещённости 0..100.</summary>
     public int LightLevelPercent { get; set; }
 
+    /// <summary>Высота потолка комнаты в метрах (крупные залы выше обычных отсеков).</summary>
+    public double CeilingMeters { get; set; }
+
     /// <summary>Площадь комнаты в ячейках.</summary>
     public int AreaCells => Width * Depth;
 
@@ -151,6 +154,9 @@ public sealed class StationDeck
 
     /// <summary>Истина для скрытой/секретной палубы.</summary>
     public bool IsSecret { get; set; }
+
+    /// <summary>Высота потолка палубы в метрах: максимум по обычным комнатам палубы.</summary>
+    public double CeilingMeters { get; set; }
 
     /// <summary>Идентификаторы комнат палубы в порядке кодов.</summary>
     public IReadOnlyList<int> RoomIds { get; set; } = Array.Empty<int>();
@@ -317,6 +323,18 @@ public sealed class MegaStationStreamingPlan
     /// <summary>Лимит комнат уровня LOD0 (полная геометрия).</summary>
     public int Lod0RoomLimit { get; set; }
 
+    /// <summary>Бюджет геометрии одного чанка в условных единицах (LowSpec ниже, High выше).</summary>
+    public int MeshUnitBudget { get; set; }
+
+    /// <summary>Бюджет памяти активного набора чанков в килобайтах.</summary>
+    public int MemoryBudgetKb { get; set; }
+
+    /// <summary>Оценка самого тяжёлого чанка плана в условных единицах геометрии.</summary>
+    public int EstimatedPeakChunkMeshUnits { get; set; }
+
+    /// <summary>Оценка памяти активного набора чанков (первые <see cref="MaxLoadedChunks"/> чанков), КБ.</summary>
+    public int EstimatedLoadedMemoryKb { get; set; }
+
     /// <summary>Чанки станции (покрывают все комнаты ровно по одному разу).</summary>
     public IReadOnlyList<MegaStationStreamChunk> Chunks { get; set; } = Array.Empty<MegaStationStreamChunk>();
 
@@ -324,9 +342,9 @@ public sealed class MegaStationStreamingPlan
     /// <param name="quality">Профиль качества.</param>
     public static int ActiveRoomsFor(StationQualityProfile quality) => quality switch
     {
-        StationQualityProfile.LowSpec => 8,
-        StationQualityProfile.High => 40,
-        _ => 18,
+        StationQualityProfile.LowSpec => 12,
+        StationQualityProfile.High => 60,
+        _ => 28,
     };
 
     /// <summary>Получить бюджет активных палуб для профиля качества.</summary>
@@ -334,7 +352,7 @@ public sealed class MegaStationStreamingPlan
     public static int ActiveDecksFor(StationQualityProfile quality) => quality switch
     {
         StationQualityProfile.LowSpec => 1,
-        StationQualityProfile.High => 4,
+        StationQualityProfile.High => 5,
         _ => 2,
     };
 
@@ -342,28 +360,66 @@ public sealed class MegaStationStreamingPlan
     /// <param name="quality">Профиль качества.</param>
     public static int LoadedChunksFor(StationQualityProfile quality) => quality switch
     {
-        StationQualityProfile.LowSpec => 2,
-        StationQualityProfile.High => 10,
-        _ => 5,
+        StationQualityProfile.LowSpec => 3,
+        StationQualityProfile.High => 14,
+        _ => 6,
     };
 
     /// <summary>Получить размер чанка для профиля качества.</summary>
     /// <param name="quality">Профиль качества.</param>
     public static int ChunkSizeFor(StationQualityProfile quality) => quality switch
     {
-        StationQualityProfile.LowSpec => 4,
-        StationQualityProfile.High => 8,
-        _ => 6,
+        StationQualityProfile.LowSpec => 6,
+        StationQualityProfile.High => 12,
+        _ => 8,
     };
 
     /// <summary>Получить лимит LOD0-комнат для профиля качества.</summary>
     /// <param name="quality">Профиль качества.</param>
     public static int Lod0LimitFor(StationQualityProfile quality) => quality switch
     {
-        StationQualityProfile.LowSpec => 3,
-        StationQualityProfile.High => 16,
-        _ => 8,
+        StationQualityProfile.LowSpec => 4,
+        StationQualityProfile.High => 24,
+        _ => 10,
     };
+
+    /// <summary>Получить бюджет геометрии чанка в условных единицах.</summary>
+    /// <param name="quality">Профиль качества.</param>
+    public static int MeshUnitsBudgetFor(StationQualityProfile quality) => quality switch
+    {
+        StationQualityProfile.LowSpec => 3600,
+        StationQualityProfile.High => 16000,
+        _ => 7200,
+    };
+
+    /// <summary>Получить бюджет памяти активного набора чанков в килобайтах.</summary>
+    /// <param name="quality">Профиль качества.</param>
+    public static int MemoryBudgetKbFor(StationQualityProfile quality) => quality switch
+    {
+        StationQualityProfile.LowSpec => 16 * 1024,
+        StationQualityProfile.High => 128 * 1024,
+        _ => 48 * 1024,
+    };
+}
+
+/// <summary>Единый масштаб мега-плана: ячейка сетки и высота палубы в метрах.</summary>
+/// <remarks>
+/// План — метрический источник данных для 3D: геометрия комнат, коридоров и атриумов
+/// рассчитывается из ячеек и высоты потолка, без дублирования констант в представлении.
+/// </remarks>
+public static class MegaStationScale
+{
+    /// <summary>Размер одной ячейки плана по умолчанию (метры).</summary>
+    public const double DefaultCellSizeMeters = 2.0;
+
+    /// <summary>Высота палубы (пол–пол) по умолчанию (метры); выше обычных жилых этажей.</summary>
+    public const double DefaultDeckHeightMeters = 8.0;
+
+    /// <summary>Минимальная ширина улицы/коридора между рядами комнат (ячейки).</summary>
+    public const int MinCorridorWidthCells = 3;
+
+    /// <summary>Ширина широкой авеню между рядами (ячейки).</summary>
+    public const int AvenueWidthCells = 7;
 }
 
 /// <summary>
@@ -428,6 +484,12 @@ public sealed class MegaStationPlan
 
     /// <summary>Население станции.</summary>
     public int Population { get; set; }
+
+    /// <summary>Размер одной ячейки плана в метрах (для геометрии 3D).</summary>
+    public double CellSizeMeters { get; set; } = MegaStationScale.DefaultCellSizeMeters;
+
+    /// <summary>Высота палубы (пол–пол) в метрах; комнаты с высоким потолком занимают её целиком.</summary>
+    public double DeckHeightMeters { get; set; } = MegaStationScale.DefaultDeckHeightMeters;
 
     /// <summary>Палубы станции по возрастанию индекса.</summary>
     public IReadOnlyList<StationDeck> Decks { get; set; } = Array.Empty<StationDeck>();
@@ -512,6 +574,38 @@ public sealed class MegaStationPlan
 
     /// <summary>Находит комнату-док (точку входа) или возвращает <see langword="null"/>.</summary>
     public StationRoom? EntryRoom => FindRoom(EntryRoomId);
+
+    /// <summary>Ширина комнаты в метрах по масштабу плана.</summary>
+    /// <param name="room">Комната плана.</param>
+    public double RoomWidthMeters(StationRoom room)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return room.Width * CellSizeMeters;
+    }
+
+    /// <summary>Глубина комнаты в метрах по масштабу плана.</summary>
+    /// <param name="room">Комната плана.</param>
+    public double RoomDepthMeters(StationRoom room)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return room.Depth * CellSizeMeters;
+    }
+
+    /// <summary>Уровень пола палубы в метрах от нуля станции.</summary>
+    /// <param name="deckIndex">Индекс палубы.</param>
+    public double DeckFloorMeters(int deckIndex) => deckIndex * DeckHeightMeters;
+
+    /// <summary>Уровень потолка палубы в метрах от нуля станции.</summary>
+    /// <param name="deckIndex">Индекс палубы.</param>
+    public double DeckUpperMeters(int deckIndex) => DeckFloorMeters(deckIndex) + DeckHeightMeters;
+
+    /// <summary>Высота потолка палубы в метрах (максимум по комнатам, но не выше высоты палубы).</summary>
+    /// <param name="deckIndex">Индекс палубы.</param>
+    public double DeckCeilingMeters(int deckIndex)
+    {
+        StationDeck? deck = FindDeck(deckIndex);
+        return deck?.CeilingMeters ?? 0.0;
+    }
 
     /// <summary>Возвращает идентификаторы всех обычных комнат, предоставляющих службу.</summary>
     /// <param name="service">Служба.</param>
