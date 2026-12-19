@@ -27,18 +27,35 @@ public sealed class StarSystemModel
     private readonly List<SystemBody> _bodies;
     private readonly OrbitData? _stationOrbit;
 
-    /// <summary>Модель создаётся из готовых данных системы.</summary>
+    /// <summary>Модель создаётся из готовых данных системы (стандартный профиль орбит V2).</summary>
     /// <param name="system">Данные звёздной системы.</param>
     /// <exception cref="ArgumentNullException">Если <paramref name="system"/> равен <see langword="null"/>.</exception>
     public StarSystemModel(StarSystemData system)
+        : this(system, realisticOrbits: false)
+    {
+    }
+
+    /// <summary>
+    /// Модель создаётся из готовых данных системы с явным выбором профиля орбит.
+    /// </summary>
+    /// <param name="system">Данные звёздной системы.</param>
+    /// <param name="realisticOrbits">
+    /// <see langword="true"/> — опциональный реалистичный профиль (<see cref="OrbitRealismGenerator"/>,
+    /// больше e/i на той же архитектуре V2); <see langword="false"/> — стандартный V2, как раньше.
+    /// </param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="system"/> равен <see langword="null"/>.</exception>
+    public StarSystemModel(StarSystemData system, bool realisticOrbits)
     {
         ArgumentNullException.ThrowIfNull(system);
         System = system;
+        UsesRealisticOrbits = realisticOrbits;
         Mu = ScaleModelV2.StarMu(system.Star);
         StarRadius = ScaleModelV2.StarRadius(system.Star);
         StarMassSolar = ScaleModelV2.StarMassSolar(system.Star);
 
-        IReadOnlyList<OrbitData> orbits = OrbitGeneratorV2.GenerateOrbits(system, Mu);
+        IReadOnlyList<OrbitData> orbits = realisticOrbits
+            ? OrbitRealismGenerator.GenerateOrbits(system, Mu)
+            : OrbitGeneratorV2.GenerateOrbits(system, Mu);
         _bodies = new List<SystemBody>(system.PlanetCount);
         for (int i = 0; i < system.PlanetCount; i++)
         {
@@ -75,6 +92,9 @@ public sealed class StarSystemModel
     /// <summary>Данные системы.</summary>
     public StarSystemData System { get; }
 
+    /// <summary>Использован ли опциональный реалистичный профиль орбит вместо стандартного V2.</summary>
+    public bool UsesRealisticOrbits { get; }
+
     /// <summary>Гравитационный параметр звезды μ★, AU³/с². Единый для орбит планет и гравитации корабля.</summary>
     public double Mu { get; }
 
@@ -99,13 +119,25 @@ public sealed class StarSystemModel
     /// <summary>Количество планет в системе.</summary>
     public int BodyCount => _bodies.Count;
 
-    /// <summary>Создаёт модель системы по галактике и индексу системы.</summary>
+    /// <summary>Создаёт модель системы по галактике и индексу системы (стандартный профиль орбит V2).</summary>
     /// <param name="galaxy">Галактика.</param>
     /// <param name="systemIndex">Индекс системы.</param>
     public static StarSystemModel Create(GalaxyData galaxy, int systemIndex)
     {
         ArgumentNullException.ThrowIfNull(galaxy);
         return new StarSystemModel(StarSystemGenerator.GenerateSystem(galaxy, systemIndex));
+    }
+
+    /// <summary>
+    /// Создаёт модель системы по галактике и индексу с явным выбором профиля орбит.
+    /// </summary>
+    /// <param name="galaxy">Галактика.</param>
+    /// <param name="systemIndex">Индекс системы.</param>
+    /// <param name="realisticOrbits"><see langword="true"/> — опциональный реалистичный профиль e/i.</param>
+    public static StarSystemModel Create(GalaxyData galaxy, int systemIndex, bool realisticOrbits)
+    {
+        ArgumentNullException.ThrowIfNull(galaxy);
+        return new StarSystemModel(StarSystemGenerator.GenerateSystem(galaxy, systemIndex), realisticOrbits);
     }
 
     /// <summary>Возвращает тело по индексу.</summary>
