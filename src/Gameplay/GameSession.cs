@@ -66,6 +66,18 @@ public sealed class GameSession
     internal string? PendingWantedJson { get; set; }
 
     /// <summary>
+    /// Профиль путешествий из загруженного сохранения (JSON <c>TravelProgress</c>) или
+    /// <see langword="null"/> у новой игры/старой версии сохранения.
+    /// </summary>
+    public string? InitialTravelJson => _progress?.Travel;
+
+    /// <summary>
+    /// Профиль путешествий, который нужно записать вместе со следующим автосохранением
+    /// (аддитивный блок <c>SaveGame.Travel</c>).
+    /// </summary>
+    internal string? PendingTravelJson { get; set; }
+
+    /// <summary>
     /// Слот, который нужно загрузить после возврата в главное меню (загрузка из паузы или F9).
     /// Читается главным меню и сбрасывается после успешной загрузки.
     /// </summary>
@@ -100,6 +112,8 @@ public sealed class GameSession
         save.Player.Health = expedition.Inventory.Survival?.Health ?? save.Player.Health;
         // Розыск не затирается, если в этом вызове его не передали (например, сохранение без сессии).
         save.Wanted = PendingWantedJson ?? save.Wanted;
+        // Профиль путешествий — аддитивный блок: без него «Продолжить» начинало с обычного прыжка.
+        save.Travel = PendingTravelJson ?? save.Travel;
         // Гараж верфи — аддитивный блок: снимок передаёт слой игры, старый блок не затирается пустым.
         save.Shipyard = shipyard ?? save.Shipyard;
         // Режим старта (креатив/песочница) — аддитивный блок: без него «Продолжить» теряло креатив.

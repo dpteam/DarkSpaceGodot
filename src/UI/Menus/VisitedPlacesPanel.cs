@@ -7,6 +7,7 @@ using DarkSpace.Core.Input;
 using DarkSpace.Core.MapUx;
 using DarkSpace.Core.Navigation;
 using DarkSpace.Core.Systems.Orbital;
+using DarkSpace.Core.Travel;
 using DarkSpace.Core.UniverseMap;
 using DarkSpace.UI.Input;
 using Godot;
@@ -113,6 +114,7 @@ public partial class VisitedPlacesPanel : Control
     private int _systemIndex;
     private JumpTech _tech = JumpTech.Standard;
     private TravelCapability _capability = TravelCapabilityCatalog.Starter;
+    private TravelProgress? _travelProgress;
     private double _currentFuel = double.NaN;
     private double _gameTime;
     private bool _creativeMode;
@@ -157,6 +159,7 @@ public partial class VisitedPlacesPanel : Control
     /// <param name="currentFuel">Текущее топливо или <see langword="null"/>.</param>
     /// <param name="gameTime">Игровое время.</param>
     /// <param name="creativeMode">Креативный режим.</param>
+    /// <param name="travelProgress">Профиль путешествий (технология/топливо) или <see langword="null"/>.</param>
     public void Open(
         VisitedPlaceLedger ledger,
         ulong worldSeed,
@@ -165,7 +168,8 @@ public partial class VisitedPlacesPanel : Control
         JumpTech tech = JumpTech.Standard,
         double? currentFuel = null,
         double gameTime = 0.0,
-        bool creativeMode = false)
+        bool creativeMode = false,
+        TravelProgress? travelProgress = null)
     {
         ArgumentNullException.ThrowIfNull(ledger);
         _ledger = ledger;
@@ -174,6 +178,13 @@ public partial class VisitedPlacesPanel : Control
         _systemIndex = systemIndex;
         _tech = tech;
         _capability = TravelCapabilityCatalog.For(tech).Normalized();
+        _travelProgress = travelProgress?.Normalized(worldSeed, out _);
+        if (_travelProgress is not null)
+        {
+            _tech = _travelProgress.Tech;
+            _capability = _travelProgress.Capability;
+        }
+
         _currentFuel = currentFuel ?? double.NaN;
         _gameTime = gameTime;
         _creativeMode = creativeMode;

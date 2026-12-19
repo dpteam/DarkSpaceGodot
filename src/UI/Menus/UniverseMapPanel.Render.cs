@@ -1199,6 +1199,18 @@ public partial class UniverseMapPanel
             y += LineStep;
         }
 
+        if (_travelProgress is not null && y <= bottom)
+        {
+            string techLine = "технология: " + UniverseRouteRules.DescribeTech(_tech);
+            if (_unlockStatus is not null)
+            {
+                techLine += " · " + _unlockStatus.Message;
+            }
+
+            DrawString(font, new Vector2(x, y), FitText(font, techLine, InfoContentWidth, BodyFontSize), HorizontalAlignment.Left, -1f, BodyFontSize, Yellow);
+            y += LineStep;
+        }
+
         if (plan.IsFeasible && plan.Steps.Count > 0 && y <= bottom)
         {
             TravelStep step = plan.Steps[0];
