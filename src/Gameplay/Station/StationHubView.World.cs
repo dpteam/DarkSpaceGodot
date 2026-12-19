@@ -1102,6 +1102,10 @@ private HubCrtScreen _crtMedia = null!;
 
         // Входная метка (лёгкий шеврон под стартом).
         AddFloorChevron(hall, new Vector3(ConcourseStart.X, 0.0f, ConcourseStart.Z + 0.55f), new Vector3(0.0f, 0.0f, -1.0f), new Color(0.24f, 0.82f, 0.95f));
+
+        // Дополнительные ПК-терминалы вдоль стен зала (справка, банк, карта, диагностика,
+        // реестр, вендинг, профиль). Корпуса в существующей геометрии, без новых сцен.
+        BuildConcourseTerminals(hall);
     }
 
     private void BuildConcourseBackWall(Node3D hall, Color wall, Color wallDark)
@@ -1855,6 +1859,9 @@ private HubCrtScreen _crtMedia = null!;
 
         // Научный пост лабораторий (визуал строится в StationHubView.Labs.cs).
         RegisterScienceInteractable();
+
+        // Дополнительные терминалы/ПК хаба: id и подсказки — из HubTerminalCatalog.
+        RegisterHubTerminalInteractables();
     }
 
     // ---------------------------------------------------------------------------------------------

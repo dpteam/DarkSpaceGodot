@@ -595,6 +595,10 @@ public partial class StationHubView
         AddBench(hall, "GateBench", new Vector3(14.35f, 0.0f, 1.65f), -90.0f, 1.4f);
         AddPlant(hall, "GatePlant", new Vector3(9.55f, 0.0f, 2.05f), 0.95f);
         AddPoster(hall, "GatePoster", new Vector3(9.17f, 2.05f, 1.2f), 90.0f, 1.5f, 0.5f, new Color(0.04f, 0.07f, 0.15f), ColSteel, "ПОСАДКА ПО", "РАСПИСАНИЮ", ColCyanBright, ColAmber);
+
+        // Дополнительные терминалы зала шлюза: питомцы и доска вакансий.
+        // Табло рейсов у окна уже стоит — ему добавляется только интерактив.
+        BuildGateHallTerminals(hall);
     }
 
     private void BuildGateWindowWall(Node3D hall, Color wall, Color wallDark)
