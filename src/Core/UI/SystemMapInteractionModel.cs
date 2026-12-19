@@ -14,6 +14,9 @@ public enum SystemMapMarkerKind
 
     /// <summary>Диковинка; <see cref="SystemMapMarker.Index"/> — индекс в списке диковинок.</summary>
     Curiosity,
+
+    /// <summary>Планета-сирота; <see cref="SystemMapMarker.Index"/> — индекс в списке планемо.</summary>
+    Planemo,
 }
 
 /// <summary>

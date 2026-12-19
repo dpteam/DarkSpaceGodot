@@ -247,6 +247,11 @@ public partial class SystemFlightView
     {
         if (_curiositySession.Count == 0)
         {
+            if (HasPlanemoScanCandidate(present))
+            {
+                return;
+            }
+
             ShowMessage("В ЭТОЙ СИСТЕМЕ ДИКОВИНОК НЕТ");
             return;
         }
@@ -290,6 +295,12 @@ public partial class SystemFlightView
                 break;
 
             default:
+                // Если рядом планета-сирота, Z принадлежит ей: не показываем ложное «диковинок нет».
+                if (HasPlanemoScanCandidate(present))
+                {
+                    return;
+                }
+
                 ShowMessage(
                     "РЯДОМ НЕТ ДИКОВИНОК (РАДИУС СКАНА "
                     + CuriosityUiText.FormatDistanceAu(CuriositySession.ScanRadiusAu)

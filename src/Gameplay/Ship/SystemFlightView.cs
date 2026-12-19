@@ -302,6 +302,7 @@ public partial class SystemFlightView : Node3D
         ApplyFlightQuality(_flightQuality, rebuildGeometry: false, announce: false);
         SetupCosmicLighting();
         SetupCuriosities();
+        SetupPlanemos();
         _landingOverlay = new LandingOverlay { Name = "LandingOverlay" };
         AddChild(_landingOverlay);
         SetupSurfaceUi();
@@ -1745,6 +1746,7 @@ ConfigureDiary(worldSeed);
         UpdatePingMarkers(present);
         UpdateHud(present, currentSnapshot, delta);
         UpdateCuriosities(present);
+        UpdatePlanemos(present);
         UpdateGuidance(present, currentSnapshot);
         UpdateNavigationOverlay(present, currentSnapshot);
         UpdateVisitedPlaces(present, currentSnapshot);
@@ -3391,8 +3393,9 @@ onBoardShip: CloseDockedHubAfterBoarding,
         _mapOverlay.Snapshot = latest;
         _mapOverlay.Model = _model;
         _mapOverlay.SelectedBody = latest?.TargetBodyIndex ?? 0;
-        _mapOverlay.ClearCuriositySelection();
+        _mapOverlay.ClearSpecialSelection();
         _mapOverlay.ClampSelection();
+        SyncPlanemoMap();
         // Каждый вход в карту — «вся система целиком»: зум/панорама и наведение прошлого
         // открытия не должны переезжать в новый цикл.
         _mapOverlay.ResetView();
@@ -4135,6 +4138,12 @@ onBoardShip: CloseDockedHubAfterBoarding,
         if (latest.Supercruise)
         {
             ShowMessage("СНИЗЬТЕСЬ ИЗ СУПЕРКРУИЗА (X)");
+            return;
+        }
+
+        // Планета-сирота: находка заявляется там же в мире, без отдельной сцены и телепорта.
+        if (TryClaimPlanemo(latest))
+        {
             return;
         }
 
@@ -5259,6 +5268,7 @@ onBoardShip: CloseDockedHubAfterBoarding,
         }
 
         AddCuriosityBlips(s);
+        AddPlanemoBlips(s);
 
         LandingHudState? landingState = UpdateLandingHud(s, latest);
         bool landingView = landingState is { Visible: true };

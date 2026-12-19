@@ -4,6 +4,7 @@ using System.Globalization;
 using DarkSpace.Core.Curiosities;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
+using DarkSpace.Core.PlanetsExtra;
 using DarkSpace.Core.Simulation;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Systems.Physics;
@@ -106,6 +107,9 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     private const int InfoBottomBaseline = InfoTop + InfoHeight - InfoBottomMargin;
     private const int InfoContentWidth = InfoWidth - (2 * InfoPaddingX);
 
+    /// <summary>Число режимов фильтра планет-сирот (<see cref="PlanemoMapFilter"/>).</summary>
+    private const int PlanemoFilterCount = 5;
+
     // Сколько строк контента помещается в колонку с учётом заголовков блоков и отступов.
     private const int MaxInfoContentLines =
         ((InfoBottomBaseline - InfoFirstBaseline - (InfoBlockCount * HeaderStep) - ((InfoBlockCount - 1) * BlockGap))
@@ -184,6 +188,9 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     private const float StarRingWidth = 1f;
     private const float StationOutlineRadius = 6f;
     private const float StationCoreRadius = 4f;
+
+    /// <summary>Радиус ромба-маркера планеты-сироты на карте, px.</summary>
+    private const float PlanemoMarkerRadius = 5f;
     private const float ShipNoseLength = 9f;
     private const float ShipTailLength = 6f;
     private const float ShipHalfWidth = 5f;
@@ -266,6 +273,9 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     /// <summary>Модель текущей системы (орбиты, планеты, станция).</summary>
     public StarSystemModel? Model { get; set; }
 
+    /// <summary>Мировой сид (для производных данных планет-сирот: исследование, контракт, стоянка).</summary>
+    public ulong WorldSeed { get; set; }
+
     /// <summary>Индекс выбранного на карте тела (0..BodyCount-1), либо -1.</summary>
     public int SelectedBody { get; set; }
 
@@ -280,6 +290,28 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
 
     /// <summary>Индекс выбранной диковинки в <see cref="Curiosities"/> или −1, если выбрано тело/станция.</summary>
     public int SelectedCuriosityIndex { get; set; } = -1;
+
+    /// <summary>Планеты-сироты текущей системы (для маркеров, карточки и маршрута).</summary>
+    public IReadOnlyList<PlanemoInstance> Planemos { get; set; } = Array.Empty<PlanemoInstance>();
+
+    /// <summary>Журнал открытий и заявок планет-сирот (статус маркеров и фильтр).</summary>
+    public PlanemoJournal? PlanemoLog { get; set; }
+
+    /// <summary>Текущий фильтр отображения планет-сирот на карте.</summary>
+    /// <remarks>
+    /// По умолчанию — окраина: межзвёздный дрейф живёт в сотнях а.е. и иначе сжимал бы
+    /// всю систему в точку. Дрейф показывается переключением фильтра (F) и на сканере.
+    /// </remarks>
+    public PlanemoMapFilter PlanemoFilter { get; set; } = PlanemoMapFilter.Outskirts;
+
+    /// <summary>Индекс выбранной планеты-сироты в <see cref="Planemos"/> или −1.</summary>
+    public int SelectedPlanemoIndex { get; set; } = -1;
+
+    /// <summary>Выбранная планета-сирота или <see langword="null"/>.</summary>
+    public PlanemoInstance? SelectedPlanemo
+        => SelectedPlanemoIndex >= 0 && SelectedPlanemoIndex < Planemos.Count
+            ? Planemos[SelectedPlanemoIndex]
+            : null;
 
     /// <summary>Выбранная диковинка или <see langword="null"/>, если выбрано тело/станция.</summary>
     public CuriosityInstance? SelectedCuriosity
@@ -385,6 +417,13 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     public void ClearCuriositySelection()
     {
         SelectedCuriosityIndex = -1;
+    }
+
+    /// <summary>Снимает выбор диковинки и планеты-сироты (возврат к телам/станции).</summary>
+    public void ClearSpecialSelection()
+    {
+        SelectedCuriosityIndex = -1;
+        SelectedPlanemoIndex = -1;
     }
 
     /// <inheritdoc />
@@ -584,15 +623,24 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
             case SystemMapMarkerKind.Body:
                 SelectedBody = marker.Index;
                 SelectedCuriosityIndex = -1;
+                SelectedPlanemoIndex = -1;
                 break;
 
             case SystemMapMarkerKind.Station:
                 SelectedBody = WorldSimulation.StationTargetIndex;
                 SelectedCuriosityIndex = -1;
+                SelectedPlanemoIndex = -1;
                 break;
 
             case SystemMapMarkerKind.Curiosity:
                 SelectedCuriosityIndex = marker.Index;
+                SelectedPlanemoIndex = -1;
+                SelectedBody = -1;
+                break;
+
+            case SystemMapMarkerKind.Planemo:
+                SelectedPlanemoIndex = marker.Index;
+                SelectedCuriosityIndex = -1;
                 SelectedBody = -1;
                 break;
         }
@@ -604,35 +652,89 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
     private bool TryHitMarker(Vector2 position, out SystemMapMarker marker)
         => SystemMapPicker.TryPick(_markers, position.X, position.Y, MarkerClickTolerance, out marker);
 
-    /// <summary>Переключает фильтр диковинок по кругу и корректирует выбор.</summary>
+    /// <summary>Переключает фильтры диковинок и планет-сирот по кругу и корректирует выбор.</summary>
     public void CycleFilter()
     {
         Filter = (CuriosityMapFilter)(((int)Filter + 1) % 4);
-        if (SelectedCuriosityIndex < 0)
+        PlanemoFilter = (PlanemoMapFilter)(((int)PlanemoFilter + 1) % PlanemoFilterCount);
+        if (SelectedCuriosityIndex >= 0)
         {
-            return;
+            if (SelectedCuriosity is not { } current || !MatchesCuriosityFilter(current))
+            {
+                List<int> visible = VisibleCuriosityIndices();
+                if (visible.Count > 0)
+                {
+                    SelectedCuriosityIndex = visible[0];
+                    SelectedPlanemoIndex = -1;
+                    SelectedBody = -1;
+                }
+                else
+                {
+                    SelectedCuriosityIndex = -1;
+                    ClampSelection();
+                }
+            }
         }
 
-        if (SelectedCuriosity is { } current && MatchesCuriosityFilter(current))
+        if (SelectedPlanemoIndex >= 0)
         {
-            return;
-        }
-
-        List<int> visible = VisibleCuriosityIndices();
-        if (visible.Count > 0)
-        {
-            SelectedCuriosityIndex = visible[0];
-            SelectedBody = -1;
-        }
-        else
-        {
-            SelectedCuriosityIndex = -1;
-            ClampSelection();
+            if (SelectedPlanemo is not { } planemo || !MatchesPlanemoFilter(planemo))
+            {
+                List<int> visible = VisiblePlanemoIndices();
+                if (visible.Count > 0)
+                {
+                    SelectedPlanemoIndex = visible[0];
+                    SelectedCuriosityIndex = -1;
+                    SelectedBody = -1;
+                }
+                else
+                {
+                    SelectedPlanemoIndex = -1;
+                    ClampSelection();
+                }
+            }
         }
     }
 
     /// <summary>Сколько слотов выбора: тела системы + станция (если есть).</summary>
     private int SelectableCount => Model is null ? 0 : Model.BodyCount + (Model.HasStation ? 1 : 0);
+
+    private bool IsPlanemoDiscovered(ulong planemoId)
+        => PlanemoLog is not null && PlanemoLog.IsDiscovered(planemoId);
+
+    private bool IsPlanemoClaimed(ulong planemoId)
+        => PlanemoLog is not null && PlanemoLog.IsClaimed(planemoId);
+
+    private bool MatchesPlanemoFilter(PlanemoInstance item)
+        => PlanemoSession.MatchesFilter(item, PlanemoLog, PlanemoFilter);
+
+    private List<int> VisiblePlanemoIndices()
+    {
+        var result = new List<int>(Planemos.Count);
+        for (int i = 0; i < Planemos.Count; i++)
+        {
+            if (MatchesPlanemoFilter(Planemos[i]))
+            {
+                result.Add(i);
+            }
+        }
+
+        return result;
+    }
+
+    private List<PlanemoInstance> VisiblePlanemoItems()
+    {
+        var result = new List<PlanemoInstance>(Planemos.Count);
+        for (int i = 0; i < Planemos.Count; i++)
+        {
+            if (MatchesPlanemoFilter(Planemos[i]))
+            {
+                result.Add(Planemos[i]);
+            }
+        }
+
+        return result;
+    }
 
     private bool IsCuriosityDiscovered(ulong curiosityId)
         => DiscoveryLog is not null && DiscoveryLog.IsDiscovered(curiosityId);
@@ -654,7 +756,7 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         return result;
     }
 
-    /// <summary>Сдвигает выбор по списку тел, станции и видимых диковинок с закольцовыванием.</summary>
+    /// <summary>Сдвигает выбор по телам, станции, диковинкам и планетам-сиротам с закольцовыванием.</summary>
     /// <param name="delta">Шаг выбора: +1 — следующий слот, -1 — предыдущий.</param>
     public void SelectNext(int delta)
     {
@@ -662,23 +764,35 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         {
             SelectedBody = -1;
             SelectedCuriosityIndex = -1;
+            SelectedPlanemoIndex = -1;
             return;
         }
 
         int bodyCount = Model.BodyCount;
         bool hasStation = Model.HasStation;
         List<int> visible = VisibleCuriosityIndices();
+        List<int> visiblePlanemos = VisiblePlanemoIndices();
         int fixedCount = bodyCount + (hasStation ? 1 : 0);
-        int total = fixedCount + visible.Count;
+        int planemoStart = fixedCount + visible.Count;
+        int total = planemoStart + visiblePlanemos.Count;
         if (total == 0)
         {
             SelectedBody = -1;
             SelectedCuriosityIndex = -1;
+            SelectedPlanemoIndex = -1;
             return;
         }
 
         int currentSlot = -1;
-        if (SelectedCuriosityIndex >= 0)
+        if (SelectedPlanemoIndex >= 0)
+        {
+            int k = visiblePlanemos.IndexOf(SelectedPlanemoIndex);
+            if (k >= 0)
+            {
+                currentSlot = planemoStart + k;
+            }
+        }
+        else if (SelectedCuriosityIndex >= 0)
         {
             int k = visible.IndexOf(SelectedCuriosityIndex);
             if (k >= 0)
@@ -701,23 +815,45 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         {
             SelectedBody = next;
             SelectedCuriosityIndex = -1;
+            SelectedPlanemoIndex = -1;
         }
         else if (hasStation && next == bodyCount)
         {
             SelectedBody = WorldSimulation.StationTargetIndex;
             SelectedCuriosityIndex = -1;
+            SelectedPlanemoIndex = -1;
         }
-        else
+        else if (next < planemoStart)
         {
             int k = next - fixedCount;
             SelectedCuriosityIndex = visible[k];
+            SelectedPlanemoIndex = -1;
+            SelectedBody = -1;
+        }
+        else
+        {
+            int k = next - planemoStart;
+            SelectedPlanemoIndex = visiblePlanemos[k];
+            SelectedCuriosityIndex = -1;
             SelectedBody = -1;
         }
     }
 
-    /// <summary>Гарантирует, что выбранное тело/станция/диковинка принадлежит текущей модели и фильтру.</summary>
+    /// <summary>Гарантирует, что выбранные тело/станция/диковинка/планета-сирота принадлежат модели и фильтру.</summary>
     public void ClampSelection()
     {
+        if (SelectedPlanemoIndex >= 0)
+        {
+            if (SelectedPlanemo is { } planemo && MatchesPlanemoFilter(planemo))
+            {
+                SelectedBody = -1;
+                SelectedCuriosityIndex = -1;
+                return;
+            }
+
+            SelectedPlanemoIndex = -1;
+        }
+
         if (SelectedCuriosityIndex >= 0)
         {
             if (SelectedCuriosity is { } selected && MatchesCuriosityFilter(selected))
@@ -848,7 +984,7 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         DrawRect(MapRect, MapBackground);
         DrawGrid();
 
-        float baseScale = ComputeScale(model, Curiosities);
+        float baseScale = ComputeScale(model, Curiosities, VisiblePlanemoItems());
         var center = new Vector2(MapCenter.X + _viewport.PanX, MapCenter.Y + _viewport.PanY);
         float scale = baseScale * _viewport.Zoom;
         double time = snapshot.SimTime;
@@ -864,6 +1000,8 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         DrawPlanets(model, planetPoints, targetIndex);
         DrawStation(model, targetIndex);
         DrawCuriosities();
+        DrawPlanemos();
+        DrawSelectedPlanemoRoute(center, scale, snapshot);
         DrawShip(snapshot, center, scale, iconBounds);
         DrawHoverMarker(font);
 
@@ -956,7 +1094,10 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
         }
     }
 
-    private static float ComputeScale(StarSystemModel model, IReadOnlyList<CuriosityInstance> curiosities)
+    private static float ComputeScale(
+        StarSystemModel model,
+        IReadOnlyList<CuriosityInstance> curiosities,
+        IReadOnlyList<PlanemoInstance> planemos)
     {
         double maxApoapsis = 1.0;
         for (int i = 0; i < model.BodyCount; i++)
@@ -978,6 +1119,17 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
                 {
                     maxApoapsis = apoapsis;
                 }
+            }
+        }
+
+        // Планеты-сироты живут далеко за поясом планет; масштаб карты учитывает и их,
+        // иначе маркеры прижимались бы к рамке и налезали друг на друга.
+        for (int i = 0; i < planemos.Count; i++)
+        {
+            double distance = planemos[i].OrbitRadiusAu;
+            if (distance > maxApoapsis)
+            {
+                maxApoapsis = distance;
             }
         }
 
@@ -1081,6 +1233,21 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
                 anchored.X,
                 anchored.Y,
                 radius,
+                item.Name));
+        }
+
+        List<int> visiblePlanemos = VisiblePlanemoIndices();
+        for (int k = 0; k < visiblePlanemos.Count; k++)
+        {
+            int index = visiblePlanemos[k];
+            PlanemoInstance item = Planemos[index];
+            Vector2 point = Snap(ClampPoint(MapPoint(item.PositionAt(time), center, scale), iconBounds));
+            _markers.Add(new SystemMapMarker(
+                SystemMapMarkerKind.Planemo,
+                index,
+                point.X,
+                point.Y,
+                PlanemoMarkerRadius,
                 item.Name));
         }
 
@@ -1209,6 +1376,75 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
             DrawPolyline(points, WithAlpha(color, 0.95f), 1.4f);
             DrawCircle(center, 1.1f, WithAlpha(color, 0.9f));
         }
+    }
+
+    private static Color PlanemoRarityColor(PlanemoRarity rarity) => rarity switch
+    {
+        PlanemoRarity.Legendary => new Color(1.0f, 0.38f, 0.82f, 1f),
+        PlanemoRarity.Rare => new Color(1.0f, 0.78f, 0.28f, 1f),
+        _ => new Color(0.45f, 0.78f, 1.0f, 1f),
+    };
+
+    /// <summary>
+    /// Рисует маркеры планет-сирот: полый ромб — ещё не открыт, залитый — открыт, зелёная точка —
+    /// находка заявлена. Цвет — по редкости архетипа, выбранный маркер обводится кольцом.
+    /// </summary>
+    private void DrawPlanemos()
+    {
+        for (int i = 0; i < _markers.Count; i++)
+        {
+            SystemMapMarker marker = _markers[i];
+            if (marker.Kind != SystemMapMarkerKind.Planemo
+                || marker.Index < 0
+                || marker.Index >= Planemos.Count)
+            {
+                continue;
+            }
+
+            PlanemoInstance item = Planemos[marker.Index];
+            Vector2 point = new(marker.X, marker.Y);
+            bool discovered = IsPlanemoDiscovered(item.Id);
+            bool claimed = IsPlanemoClaimed(item.Id);
+            Color color = PlanemoRarityColor(item.Rarity);
+            DrawCuriosityDiamond(point, 4.2f, color, discovered);
+            if (claimed)
+            {
+                DrawCircle(point, 1.5f, Green);
+            }
+
+            if (marker.Index == SelectedPlanemoIndex)
+            {
+                DrawArc(
+                    point,
+                    marker.Radius + 4f,
+                    0f,
+                    Mathf.Tau,
+                    SelectedRingSegments,
+                    SelectionColor,
+                    SelectedRingWidth);
+            }
+        }
+    }
+
+    /// <summary>Рисует пунктирный маршрут от корабля к выбранной планете-сироте.</summary>
+    private void DrawSelectedPlanemoRoute(Vector2 center, float scale, SimulationSnapshot snapshot)
+    {
+        if (SelectedPlanemo is not { } planemo)
+        {
+            return;
+        }
+
+        Rect2 iconBounds = MapRect.Grow(-MapIconInset);
+        Vector2 ship = Snap(ClampPoint(MapPoint(snapshot.Position, center, scale), iconBounds));
+        Vector2 target = Snap(ClampPoint(
+            MapPoint(planemo.PositionAt(snapshot.SimTime), center, scale),
+            iconBounds));
+        if (ship.DistanceSquaredTo(target) < 4f)
+        {
+            return;
+        }
+
+        DrawDashedLine(ship, target, WithAlpha(Accent, 0.6f), 1f, 4f);
     }
 
     private void DrawOrbits(StarSystemModel model, Vector2 center, float scale, int targetIndex)
@@ -1668,6 +1904,36 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
                 droppable: true);
             selectedFields.Add(curiosityDescriptionField);
         }
+        else if (SelectedPlanemo is { } selectedPlanemo)
+        {
+            PlanemoJournalEntry? entry = PlanemoLog?.GetEntry(selectedPlanemo.Id);
+            PlanemoRoutePlan route = PlanemoRoute.Plan(
+                selectedPlanemo,
+                snapshot.Position,
+                snapshot.Velocity,
+                snapshot.SimTime);
+            PlanemoSurveyResult? survey = entry is { Claimed: true } && selectedPlanemo.HasPayload
+                ? PlanemoSurvey.Evaluate(WorldSeed, selectedPlanemo, claimed: true)
+                : null;
+            IReadOnlyList<string> card = PlanemoUiText.FormatCardLines(selectedPlanemo, entry, route, survey);
+            selectedTitleField = new InfoField(
+                string.Empty,
+                card[0],
+                SelectionColor,
+                2,
+                truncatable: true);
+            selectedFields.Add(selectedTitleField);
+            for (int i = 1; i < card.Count; i++)
+            {
+                selectedFields.Add(new InfoField(
+                    string.Empty,
+                    card[i],
+                    TextMain,
+                    2,
+                    truncatable: true,
+                    droppable: i >= 4));
+            }
+        }
         else if (SelectedBody == WorldSimulation.StationTargetIndex && model.HasStation && model.Station is { } selectedStation)
         {
             double stationDistance = model.DistanceToStation(snapshot.Position, snapshot.SimTime);
@@ -1994,19 +2260,35 @@ public partial class SystemMapOverlay : Control, IUiHandTarget
 
     private string BuildMouseHint()
     {
-        if (Curiosities.Count == 0)
+        if (Curiosities.Count == 0 && Planemos.Count == 0)
         {
             return MouseHintText;
         }
 
-        return MouseHintText + " · F — фильтр: " + CuriosityUiText.FormatMapFilterLabel(Filter);
+        string hint = MouseHintText;
+        if (Curiosities.Count > 0)
+        {
+            hint += " · F — диковинки: " + CuriosityUiText.FormatMapFilterLabel(Filter);
+        }
+
+        if (Planemos.Count > 0)
+        {
+            hint += " · сироты: " + PlanemoUiText.FormatMapFilterLabel(PlanemoFilter);
+        }
+
+        return hint;
     }
 
     private string BuildFooterHint()
     {
-        if (Curiosities.Count == 0)
+        if (Curiosities.Count == 0 && Planemos.Count == 0)
         {
             return Controls.MapHint();
+        }
+
+        if (SelectedPlanemo is not null)
+        {
+            return "↑↓ / W S — выбор   Z — скан в полёте   Tab/Esc — закрыть   Shift+Tab — мироздание";
         }
 
         if (SelectedCuriosity is { } selected)
