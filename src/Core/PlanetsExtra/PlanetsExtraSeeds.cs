@@ -13,6 +13,12 @@ public enum PlanetsExtraDomain : ulong
 
     /// <summary>Поселения, культуры, соцсети и реакции местных.</summary>
     Settlement = 3,
+
+    /// <summary>
+    /// Производные данные планеты-сироты для интеграции: исследования, контракты, стоянки и
+    /// посадочная площадка. Отдельный домен не сдвигает уже сгенерированные планеты-сироты.
+    /// </summary>
+    Survey = 4,
 }
 
 /// <summary>
@@ -84,6 +90,24 @@ public static class PlanetsExtraSeeds
 
     /// <summary>Назначение: выбор реакции, тона и реплик местных.</summary>
     public const ulong PurposeSettlementReaction = 24;
+
+    /// <summary>Назначение: оценочная ценность исследования планеты-сироты.</summary>
+    public const ulong PurposeSurveyResearchValue = 1;
+
+    /// <summary>Назначение: направление исследования и строки отчёта.</summary>
+    public const ulong PurposeSurveyResearchLines = 2;
+
+    /// <summary>Назначение: контракт на находку планеты-сироты.</summary>
+    public const ulong PurposeSurveyContract = 3;
+
+    /// <summary>Назначение: стоянка/база на заявленной планете-сироте.</summary>
+    public const ulong PurposeSurveyBaseSite = 4;
+
+    /// <summary>Назначение: посадочная площадка на поверхности планеты-сироты.</summary>
+    public const ulong PurposeSurveyLandingSite = 5;
+
+    /// <summary>Назначение: стабильный идентификатор производных данных.</summary>
+    public const ulong PurposeSurveyIdentity = 6;
 
     /// <summary>
     /// Возвращает корневой сид модуля из мирового сида, версии контента и версии правил.

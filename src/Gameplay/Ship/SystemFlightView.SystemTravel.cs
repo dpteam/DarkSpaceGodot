@@ -323,6 +323,7 @@ public partial class SystemFlightView
         ApplyFlightQuality(_flightQuality, rebuildGeometry: false, announce: false);
         SetupCosmicLighting();
         ReloadCuriositiesForCurrentSystem();
+        ReloadPlanemosForCurrentSystem();
         ResetFlightPresentationAfterSystemChange();
 
         SimulationSnapshot? fresh = LatestSnapshot;
@@ -345,6 +346,9 @@ public partial class SystemFlightView
         _missionPanel.Model = _model;
         _mapOverlay.Curiosities = _curiositySession.Curiosities;
         _mapOverlay.DiscoveryLog = _curiositySession.Log;
+        _mapOverlay.Planemos = _planemoSession.Planemos;
+        _mapOverlay.PlanemoLog = _planemoSession.Journal;
+        _mapOverlay.WorldSeed = _worldSeed;
 
         Log.Info(
             SystemTravelLogCategory,
