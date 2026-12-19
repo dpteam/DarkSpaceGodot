@@ -34,6 +34,8 @@ public static class DisplaySettingsMigration
         "windowMode",
         "windowWidth",
         "windowHeight",
+        "windowX",
+        "windowY",
         "stretchMode",
         "scaleMode",
         "stretchAxis",
@@ -173,6 +175,20 @@ public static class DisplaySettingsMigration
         if (TryGetProperty(section, "windowHeight", out JsonElement height) && TryReadInt(height, out int parsedHeight))
         {
             settings.WindowHeight = parsedHeight;
+        }
+
+        // Позиция — необязательная пара: старый settings.json её не имеет, и окно тогда
+        // остаётся там, куда его поставила ОС (никаких «магических» координат по умолчанию).
+        if (TryGetProperty(section, "windowX", out JsonElement windowX)
+            && TryReadInt(windowX, out int parsedWindowX))
+        {
+            settings.WindowX = parsedWindowX;
+        }
+
+        if (TryGetProperty(section, "windowY", out JsonElement windowY)
+            && TryReadInt(windowY, out int parsedWindowY))
+        {
+            settings.WindowY = parsedWindowY;
         }
 
         if (TryGetProperty(section, "stretchMode", out JsonElement stretch)

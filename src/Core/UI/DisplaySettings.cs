@@ -223,6 +223,12 @@ public static class DisplayResolutions
 /// <see cref="CaptureWindowedSize"/> запоминает реальный размер оконного режима (перетаскивание
 /// рамки, maximize средствами ОС), чтобы возврат в меню не откатывал окно к старому значению.
 /// </para>
+/// <para>
+/// Позиция окна хранится так же (<see cref="WindowX"/>/<see cref="WindowY"/>): выход в меню и
+/// перезапуск восстанавливают место, куда игрок поставил окно, а не «центр по умолчанию».
+/// Позиция не участвует в <see cref="MatchesDefaults"/> — это не режим экрана, а место окна,
+/// и она не должна влиять на восстановление пользовательского выбора с диска.
+/// </para>
 /// </remarks>
 public sealed class DisplaySettings
 {
@@ -249,6 +255,12 @@ public sealed class DisplaySettings
 
     /// <summary>Масштаб интерфейса по умолчанию, %.</summary>
     public const int DefaultUiScale = 100;
+
+    /// <summary>
+    /// Разумный предел модуля экранной координаты окна, px. Координаты мультимониторных
+    /// раскладок лежат в пределах десятков тысяч; всё, что больше, — битый JSON, а не выбор игрока.
+    /// </summary>
+    public const int MaxWindowCoordinate = 100_000;
 
     /// <summary>Порядок переключения режимов окна в интерфейсе.</summary>
     public static readonly IReadOnlyList<DisplayWindowMode> WindowModeCycle = new[]
@@ -322,6 +334,18 @@ public sealed class DisplaySettings
 
     /// <summary>Высота окна в оконном режиме, px (зажимается в 240..4320).</summary>
     public int WindowHeight { get; set; } = DefaultWindowHeight;
+
+    /// <summary>
+    /// Левая граница окна в оконном режиме, px (экранные координаты). На мониторе слева от
+    /// основного значение отрицательное, поэтому отсутствие позиции кодируется
+    /// <see langword="null"/>, а не магическим числом.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? WindowX { get; set; }
+
+    /// <summary>Верхняя граница окна в оконном режиме, px (экранные координаты).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? WindowY { get; set; }
 
     /// <summary>Режим растяжения содержимого (<see cref="DisplayStretchMode"/>).</summary>
     public DisplayStretchMode StretchMode { get; set; } = DisplayStretchMode.CanvasItems;
@@ -486,6 +510,8 @@ public sealed class DisplaySettings
         WindowMode = WindowMode,
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight,
+        WindowX = WindowX,
+        WindowY = WindowY,
         StretchMode = StretchMode,
         Aspect = Aspect,
         ScaleMode = ScaleMode,
@@ -504,6 +530,8 @@ public sealed class DisplaySettings
         WindowMode = other.WindowMode;
         WindowWidth = other.WindowWidth;
         WindowHeight = other.WindowHeight;
+        WindowX = other.WindowX;
+        WindowY = other.WindowY;
         StretchMode = other.StretchMode;
         Aspect = other.Aspect;
         ScaleMode = other.ScaleMode;
@@ -511,6 +539,61 @@ public sealed class DisplaySettings
         PixelPerfect = other.PixelPerfect;
         VSync = other.VSync;
         UiScale = other.UiScale;
+    }
+
+    /// <summary>
+    /// true, если в настройках есть сохранённая позиция окна. Позиция восстанавливается после
+    /// выхода в меню и при следующем запуске, поэтому окно не «переезжает» само по себе.
+    /// </summary>
+    [JsonIgnore]
+    public bool HasWindowPosition => WindowX.HasValue && WindowY.HasValue;
+
+    /// <summary>
+    /// Запоминает реальную позицию окна в оконном режиме. Полноэкранные режимы и
+    /// минимизированное окно игнорируются: они рапортуют координаты монитора или служебные
+    /// значения (−32000), которые затёрли бы выбор игрока.
+    /// </summary>
+    /// <param name="x">Левая граница окна в экранных координатах, px.</param>
+    /// <param name="y">Верхняя граница окна в экранных координатах, px.</param>
+    /// <returns><see langword="true"/>, если сохранённая позиция изменилась.</returns>
+    public bool CaptureWindowedPosition(int x, int y)
+    {
+        if (WindowMode != DisplayWindowMode.Windowed)
+        {
+            return false;
+        }
+
+        if (!IsPlausibleCoordinate(x) || !IsPlausibleCoordinate(y))
+        {
+            return false;
+        }
+
+        if (WindowX == x && WindowY == y)
+        {
+            return false;
+        }
+
+        WindowX = x;
+        WindowY = y;
+        return true;
+    }
+
+    /// <summary>Забывает сохранённую позицию окна (например, если монитор больше не подключён).</summary>
+    public void ClearWindowPosition()
+    {
+        WindowX = null;
+        WindowY = null;
+    }
+
+    /// <summary>Возвращает сохранённую позицию окна, если она известна.</summary>
+    /// <param name="x">Левая граница окна в экранных координатах, px.</param>
+    /// <param name="y">Верхняя граница окна в экранных координатах, px.</param>
+    /// <returns><see langword="true"/>, если позиция сохранена.</returns>
+    public bool TryGetWindowPosition(out int x, out int y)
+    {
+        x = WindowX ?? 0;
+        y = WindowY ?? 0;
+        return HasWindowPosition;
     }
 
     /// <summary>
@@ -548,6 +631,14 @@ public sealed class DisplaySettings
         WindowWidth = Math.Clamp(WindowWidth, DisplayResolutions.MinWidth, DisplayResolutions.MaxWidth);
         WindowHeight = Math.Clamp(WindowHeight, DisplayResolutions.MinHeight, DisplayResolutions.MaxHeight);
         UiScale = Math.Clamp(UiScale, MinUiScale, MaxUiScale);
+
+        // Позиция либо известна обеими координатами, либо неизвестна совсем: половина пары
+        // (битый/старый JSON) дала бы окно на краю основного монитора при запуске.
+        if (WindowX is not int x || WindowY is not int y
+            || !IsPlausibleCoordinate(x) || !IsPlausibleCoordinate(y))
+        {
+            ClearWindowPosition();
+        }
     }
 
     /// <summary>Следующий режим окна по кругу (шаг +1/−1).</summary>
@@ -618,6 +709,10 @@ public sealed class DisplaySettings
     /// <returns><see langword="true"/>, если JSON успешно разобран.</returns>
     public static bool TryFromJson(string? json, out DisplaySettings settings)
         => DisplaySettingsMigration.TryFromDisplayJson(json, out settings);
+
+    /// <summary>true, если координата похожа на настоящую (а не на мусор из битого JSON).</summary>
+    private static bool IsPlausibleCoordinate(int value)
+        => value >= -MaxWindowCoordinate && value <= MaxWindowCoordinate;
 
     private static TEnum Cycle<TEnum>(IReadOnlyList<TEnum> cycle, TEnum current, int step, TEnum fallback)
         where TEnum : struct, Enum

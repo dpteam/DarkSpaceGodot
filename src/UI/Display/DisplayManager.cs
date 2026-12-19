@@ -23,6 +23,13 @@ namespace DarkSpace.UI.Display;
 /// значения дефолтами — только зажимает их под текущий монитор.
 /// </para>
 /// <para>
+/// Позиция окна сохраняется там же (<see cref="DisplaySettings.WindowX"/>/<c>WindowY</c>):
+/// движение окна отслеживается опросом раз в <see cref="PositionPollSeconds"/> секунд
+/// (у <see cref="Window"/> нет сигнала о перемещении), а также по уведомлению
+/// <c>NotificationWMPositionChanged</c> там, где платформа его присылает. Поэтому выход в меню
+/// возвращает окно на место игрока, а не в угол экрана.
+/// </para>
+/// <para>
 /// F11 намеренно обрабатывается в <see cref="Node._UnhandledInput"/>: в поверхности планеты
 /// питомник (<c>PetCompanionHost</c>) забирает F11 в <c>_Input</c> и помечает событие
 /// обработанным, поэтому полноэкранное переключение доступно там по Alt+Enter.
@@ -35,6 +42,12 @@ namespace DarkSpace.UI.Display;
 public partial class DisplayManager : Node
 {
     private const string LogCategory = "Display";
+
+    /// <summary>
+    /// Интервал опроса позиции окна, с. У <see cref="Window"/> нет сигнала о перемещении, а
+    /// собственное применение настроек позицию не меняет — 0.5 с достаточно и почти бесплатно.
+    /// </summary>
+    private const double PositionPollSeconds = 0.5;
 
     /// <summary>Единственный экземпляр автозагрузки (может отсутствовать в юнит-контексте).</summary>
     public static DisplayManager? Instance { get; private set; }
@@ -49,6 +62,7 @@ public partial class DisplayManager : Node
     private static bool _settingsApplied;
 
     private bool _connected;
+    private double _positionPollAge;
 
     /// <summary>Корневое окно дерева сцены или <see langword="null"/> вне запущенного движка.</summary>
     public static Window? RootWindow => Engine.GetMainLoop() is SceneTree tree ? tree.Root : null;
@@ -111,7 +125,33 @@ public partial class DisplayManager : Node
             // Закрытие окна крестиком: сохраняем экран до того, как процесс завершится.
             SyncFromWindow();
             SettingsStore.SaveNowIfDirty();
+            return;
         }
+
+        if (what == (int)NotificationWMPositionChanged && !_applying)
+        {
+            // Сигнала о перемещении окна в Window нет; платформа может присылать уведомление.
+            SyncFromWindow();
+        }
+    }
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        if (_applying || DisplaySettingsApplier.IsHeadless)
+        {
+            return;
+        }
+
+        // Страховка для платформ без NotificationWMPositionChanged: опрос вместо сигнала.
+        _positionPollAge += delta;
+        if (_positionPollAge < PositionPollSeconds)
+        {
+            return;
+        }
+
+        _positionPollAge = 0.0;
+        SyncFromWindow();
     }
 
     /// <inheritdoc />
@@ -193,10 +233,11 @@ public partial class DisplayManager : Node
     }
 
     /// <summary>
-    /// Запоминает реальный размер окна в настройках экрана (только оконный режим; полноэкранный
-    /// рапортует размер монитора, а минимизированное окно — нули).
+    /// Запоминает реальные размер и позицию окна в настройках экрана (только оконный режим;
+    /// полноэкранный рапортует размер монитора, а минимизированное окно — нули/служебные
+    /// координаты). Позиция сохраняется, чтобы выход в меню и перезапуск не уводили окно.
     /// </summary>
-    /// <returns><see langword="true"/>, если сохранённый размер изменился.</returns>
+    /// <returns><see langword="true"/>, если сохранённое состояние окна изменилось.</returns>
     public static bool SyncFromWindow()
     {
         SettingsStore.EnsureDisplayLoaded();
@@ -206,19 +247,31 @@ public partial class DisplayManager : Node
         }
 
         Window? window = RootWindow;
-        if (window is null)
+        if (window is null || !IsOsWindowed(window))
         {
             return false;
         }
 
-        if (!SettingsStore.Current.Display.CaptureWindowedSize(window.Size.X, window.Size.Y))
+        DisplaySettings display = SettingsStore.Current.Display;
+        bool changed = display.CaptureWindowedSize(window.Size.X, window.Size.Y);
+        Vector2I position = DisplayServer.WindowGetPosition(window.GetWindowId());
+        changed |= display.CaptureWindowedPosition(position.X, position.Y);
+        if (changed)
         {
-            return false;
+            SettingsStore.MarkDirty();
         }
 
-        SettingsStore.MarkDirty();
-        return true;
+        return changed;
     }
+
+    /// <summary>
+    /// true, если окно действительно в обычном оконном состоянии: borderless тоже сообщает
+    /// <see cref="DisplayServer.WindowMode.Windowed"/>, но его координаты (0,0 монитора) и размер
+    /// (весь монитор) нельзя запоминать как место оконного режима — их отсекает проверка режима
+    /// в <see cref="DisplaySettings.CaptureWindowedSize"/>.
+    /// </summary>
+    private static bool IsOsWindowed(Window window)
+        => DisplayServer.WindowGetMode(window.GetWindowId()) == DisplayServer.WindowMode.Windowed;
 
     /// <summary>
     /// Переключает полноэкранный режим (F11/Alt+Enter), сразу сохраняет выбор в
@@ -254,6 +307,7 @@ public partial class DisplayManager : Node
     private static string Describe(DisplaySettings display)
         => "экран: режим=" + display.WindowMode
             + ", окно=" + display.WindowWidth + "×" + display.WindowHeight
+            + (display.HasWindowPosition ? " @" + display.WindowX + "," + display.WindowY : " @авто")
             + ", экран-режим=" + display.ScaleMode + "/" + display.StretchAxis
             + ", stretch=" + display.StretchMode + "/" + display.Aspect
             + ", pixelPerfect=" + display.PixelPerfect
