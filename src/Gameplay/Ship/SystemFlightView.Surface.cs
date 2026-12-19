@@ -1,5 +1,6 @@
 using System;
 using DarkSpace.Audio;
+using DarkSpace.Core.Atmosphere.Storms;
 using DarkSpace.Core.Audio;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
@@ -28,6 +29,15 @@ public partial class SystemFlightView
     private const float SurfaceMouseSensitivity = 0.0024f;
     private const float SurfaceGamepadLookRate = 2.4f;
     private const double SurfaceToastSeconds = 4.0;
+
+    /// <summary>Радиус укрытия у корабля на поверхности, метры (ближе — считаем кабину).</summary>
+    private const double SurfaceStormShipShelterMeters = 8.0;
+
+    /// <summary>Экранирование скафандра/корпуса у пешехода на поверхности (0 — без защиты).</summary>
+    private const double SurfaceStormHullShielding = 0.0;
+
+    /// <summary>Экранирование корпуса корабля при заходе/взлёте (доля).</summary>
+    private const double ShipStormHullShielding = 0.35;
 
     private SurfaceWorldView? _surfaceWorld;
     private LandingHudOverlay? _landingHud;
@@ -62,6 +72,8 @@ public partial class SystemFlightView
     private double _surfaceAnimClock;
     private LandingPhase _lastSeenLandingPhase = LandingPhase.None;
     private SurfaceHazardWarning _lastHazardWarning = SurfaceHazardWarning.None;
+    private StormWarningLevel _lastStormWarningLevel = StormWarningLevel.None;
+    private int _lastStormStrikeIndex = -1;
 
     /// <summary>Идёт ли сейчас прогулка колобка по поверхности (вне кокпита).</summary>
     private bool _surfaceWalking => _surfacePresence.IsWalking;
@@ -931,6 +943,63 @@ public partial class SystemFlightView
         }
     }
 
+    /// <summary>
+    /// Считает воздействие грозы на пешехода: открытая площадка или кабина у корабля, высота и скорость.
+    /// </summary>
+    /// <param name="walker">Состояние колобка (позиция/скорость).</param>
+    private StormHazardSample EvaluateStormHazard(WalkerSnapshot walker)
+    {
+        if (_surfaceWorld is null || !_surfaceWorld.StormProfile.IsActive)
+        {
+            return StormHazardSample.None;
+        }
+
+        double distanceToShip = Math.Sqrt((walker.X * walker.X) + (walker.Z * walker.Z));
+        StormShelterKind shelter = distanceToShip <= SurfaceStormShipShelterMeters
+            ? StormShelterKind.Cockpit
+            : StormShelterKind.Exposed;
+        var context = new StormHazardContext(
+            AltitudeMeters: walker.Y,
+            AirspeedMps: walker.HorizontalSpeed,
+            Landed: false,
+            Shelter: shelter,
+            HullShielding01: SurfaceStormHullShielding);
+        return _surfaceWorld.SampleStormHazard(context);
+    }
+
+    /// <summary>
+    /// Показывает уведомление о новой опасности грозы: попадание, сильный ветер или низкая видимость.
+    /// Повтор одного и того же предупреждения не спамит экран.
+    /// </summary>
+    /// <param name="hazard">Текущее воздействие грозы.</param>
+    private void WarnAboutStorm(in StormHazardSample hazard)
+    {
+        if (!hazard.IsActive)
+        {
+            _lastStormWarningLevel = StormWarningLevel.None;
+            _lastStormStrikeIndex = -1;
+            return;
+        }
+
+        string message = StormHazardHud.WarningLine(hazard);
+        int strikeIndex = hazard.LastStrike?.Index ?? -1;
+        bool newStrike = strikeIndex >= 0 && strikeIndex != _lastStormStrikeIndex;
+        bool escalated = hazard.Warning >= StormWarningLevel.Warning && hazard.Warning > _lastStormWarningLevel;
+        _lastStormWarningLevel = hazard.Warning;
+        if (strikeIndex >= 0)
+        {
+            _lastStormStrikeIndex = strikeIndex;
+        }
+
+        if (string.IsNullOrEmpty(message) || (!newStrike && !escalated))
+        {
+            return;
+        }
+
+        _surfaceToast = message;
+        _surfaceToastTimer = SurfaceToastSeconds;
+    }
+
     /// <summary>Обновляет HUD прогулки по поверхности (координаты, таймер смены, находки, промпт, уведомление).</summary>
     /// <param name="present">Презентационный снимок.</param>
     /// <param name="currentSnapshot">Последний целый снимок.</param>
@@ -957,6 +1026,9 @@ public partial class SystemFlightView
         _surfaceHud.Atmosphere = _surfaceVisual?.Atmosphere;
         _surfaceHud.Hazard = hazard;
         _surfaceHud.Storm = _surfaceWorld.StormState;
+        StormHazardSample stormHazard = EvaluateStormHazard(walker);
+        _surfaceHud.StormHazard = stormHazard.IsActive ? stormHazard : null;
+        WarnAboutStorm(stormHazard);
         _surfaceHud.CameraYaw = _surfacePresence.CameraYaw;
         if (hazard is { } localHazard)
         {
@@ -1055,6 +1127,21 @@ public partial class SystemFlightView
             canTakeOff,
             Controls.HintDevice,
             Controls.AsciiFallback);
+        if (_surfaceWorld is not null && _surfaceWorld.StormProfile.IsActive)
+        {
+            bool landed = landing.Phase == LandingPhase.Landed;
+            var stormContext = new StormHazardContext(
+                AltitudeMeters: landed ? 0.0 : Math.Max(landing.AltitudeKm * 1000.0, 0.0),
+                AirspeedMps: landed ? 0.0 : Math.Abs(_verticalSpeedKmPerSec) * 1000.0,
+                Landed: landed,
+                Shelter: StormShelterKind.Cockpit,
+                HullShielding01: ShipStormHullShielding);
+            StormHazardSample storm = _surfaceWorld.SampleStormHazard(stormContext);
+            if (storm.IsActive)
+            {
+                state = state with { StormLine = StormHazardHud.LandingLine(storm, _surfaceWorld.StormProfile) };
+            }
+        }
         bool show = !_summaryOpen && !_pauseOpen && !_leaving && !_photoOpen && !_surfaceWalking && !_inventoryPanel.IsOpen;
         _landingHud.State = state;
         _landingHud.Visible = show;

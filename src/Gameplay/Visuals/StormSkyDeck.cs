@@ -82,6 +82,9 @@ public partial class StormSkyDeck : Node3D
     /// <summary>Активна ли гроза (облака/разряды построены).</summary>
     public bool Active => _active;
 
+    /// <summary>Сид расписания разрядов (для модели опасностей/QA).</summary>
+    public ulong Seed => _seed;
+
     /// <summary>Активное расписание ударов (для QA/логов) или <see langword="null"/>.</summary>
     public StormSchedule? Schedule => _schedule;
 
@@ -128,8 +131,7 @@ public partial class StormSkyDeck : Node3D
             return;
         }
 
-        _seed = SeedHelper.Combine(visualSeed, "storm-surface", (ulong)profile.Kind);
-        _seed = SeedHelper.Combine(_seed, (ulong)(int)(profile.Coverage01 * 100.0f));
+        _seed = LightningTimeline.ScheduleSeed(visualSeed, profile);
         _flashColor = ToColor(profile.FlashColor);
         _schedule = new StormSchedule(_seed, profile);
         _lastStrike = null;

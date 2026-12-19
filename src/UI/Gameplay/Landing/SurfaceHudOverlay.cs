@@ -96,6 +96,12 @@ public partial class SurfaceHudOverlay : Control
     /// <summary>Состояние грозы участка (профиль, вспышка, последний удар); <see langword="null"/> — грозы нет.</summary>
     public StormHudState? Storm { get; set; }
 
+    /// <summary>
+    /// Воздействие грозы на игрока (видимость/болтанка/разряды/укрытие); <see langword="null"/> — не
+    /// считается (старые кадры/локальный стенд).
+    /// </summary>
+    public StormHazardSample? StormHazard { get; set; }
+
     /// <summary>Крадётся ли игрок (подсветка индикатора шума).</summary>
     public bool Sneaking { get; set; }
 
@@ -360,6 +366,17 @@ public partial class SurfaceHudOverlay : Control
 
             logical.Add(stormText);
             palette.Add(storm.IsNearStrike || StormHud.IsDangerous(storm.Profile) ? ColDanger : ColAmber);
+        }
+
+        if (StormHazard is { IsActive: true } hazard && Storm is { } hazardStorm)
+        {
+            // Влияние грозы: видимость/болтанка/ветер/удар одной строкой (бюджет высоты панели).
+            string situation = StormHazardHud.SituationLine(hazard, hazardStorm.Profile);
+            if (!string.IsNullOrEmpty(situation))
+            {
+                logical.Add(situation);
+                palette.Add(hazard.Warning >= StormWarningLevel.Warning ? ColDanger : ColAmber);
+            }
         }
 
         HudRect zone = HudLayoutZones.SurfaceAtmosphere;
