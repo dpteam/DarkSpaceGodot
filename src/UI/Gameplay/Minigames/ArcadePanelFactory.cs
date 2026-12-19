@@ -18,7 +18,7 @@ namespace DarkSpace.UI.Gameplay.Minigames;
 public static class ArcadePanelFactory
 {
     /// <summary>Слой CanvasLayer по умолчанию (совпадает с UI-слоем панелей станционного хаба).</summary>
-    public const int DefaultCanvasLayer = 20;
+    public const int DefaultCanvasLayer = DarkSpace.Core.UI.HudLayerOrder.StationModal;
 
     /// <summary>
     /// Создаёт и добавляет панель-автомат к указанному узлу, не открывая её.

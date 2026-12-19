@@ -593,7 +593,7 @@ private HubCrtScreen _crtMedia = null!;
 
     private void BuildHudLayer()
     {
-        var layer = new CanvasLayer { Name = "HubHudLayer", Layer = 10 };
+        var layer = new CanvasLayer { Name = "HubHudLayer", Layer = DarkSpace.Core.UI.HudLayerOrder.WorldHud };
         AddChild(layer);
         _hudLayer = layer;
         _hud = new HubHudOverlay { Name = "HubHud" };

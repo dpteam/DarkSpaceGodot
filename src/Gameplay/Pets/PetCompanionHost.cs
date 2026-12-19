@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Input;
 using DarkSpace.Core.Pets;
+using DarkSpace.Core.UI;
 using DarkSpace.Gameplay.Landing;
 using DarkSpace.Gameplay.Station;
 using DarkSpace.UI.Gameplay.Hub;
@@ -39,8 +40,14 @@ namespace DarkSpace.Gameplay.Pets;
 /// </remarks>
 public partial class PetCompanionHost : Node
 {
-    /// <summary>Слой CanvasLayer для HUD-карточки и панели питомника (выше сна/онбординга).</summary>
-    public const int UiLayer = 23;
+    /// <summary>
+    /// Слой CanvasLayer карточки: выше фонового HUD мира, но ниже онбординга и любых модалок
+    /// (аркада, диалог, рынок, карта, пауза, настройки, путеводитель, фото, инвентарь).
+    /// </summary>
+    public const int CardLayer = HudLayerOrder.WorldHudCard;
+
+    /// <summary>Слой CanvasLayer панели питомника (вложенная модалка поверх панелей хаба).</summary>
+    public const int PanelLayer = HudLayerOrder.StationModalPanel;
 
     /// <summary>Путь сохранения коллекции питомцев в <c>user://</c>.</summary>
     public const string CollectionPath = "user://combat_pets.json";
@@ -69,6 +76,9 @@ public partial class PetCompanionHost : Node
         PetCommand.Return,
     };
 
+    /// <summary>Модальные контексты ввода (снимок один раз: список не меняется в рантайме).</summary>
+    private static readonly InputContext[] ModalContexts = BuildModalContexts();
+
     private PetCollectionState _collection = new();
     private PetShopModel? _shop;
     private StationHubView? _hub;
@@ -77,7 +87,8 @@ public partial class PetCompanionHost : Node
     private Node3D? _player;
     private PetCompanion? _companion;
     private PetTrainingDummy? _dummy;
-    private CanvasLayer? _layer;
+    private CanvasLayer? _cardLayer;
+    private CanvasLayer? _panelLayer;
     private PetCompanionCard? _card;
     private PetNurseryPanel? _panel;
     private PetRuntime? _runtime;
@@ -189,7 +200,7 @@ public partial class PetCompanionHost : Node
         if (!_summoned || _runtime is null || _companion is null)
         {
             _companion?.SetPetVisible(false);
-            UpdateUi(!IsPanelOpen);
+            UpdateUi(CanShowCard());
             RefreshPanelIfOpen(dt);
             FlushSave(dt);
             return;
@@ -200,7 +211,7 @@ public partial class PetCompanionHost : Node
         _dummy?.Tick(dt);
         StepRuntime(dt);
         _companion.Sync(dt, _time, MoodColor(_runtime.MoodFraction));
-        UpdateUi(!IsPanelOpen);
+        UpdateUi(CanShowCard());
         RefreshPanelIfOpen(dt);
         FlushSave(dt);
     }
@@ -391,6 +402,11 @@ public partial class PetCompanionHost : Node
         _worldSeed = hub.WorldSeed != 0UL ? hub.WorldSeed : SessionSeed();
         _stationName = string.IsNullOrWhiteSpace(hub.StationName) ? "station" : hub.StationName;
         _dummyEnabled = true;
+        if (_card is not null)
+        {
+            _card.Placement = PetHudPlacement.Station;
+        }
+
         BindPlayer(player);
     }
 
@@ -412,6 +428,11 @@ public partial class PetCompanionHost : Node
         _hub = null;
         _worldSeed = SessionSeed();
         _dummyEnabled = false;
+        if (_card is not null)
+        {
+            _card.Placement = PetHudPlacement.Surface;
+        }
+
         BindPlayer(player);
     }
 
@@ -918,13 +939,17 @@ public partial class PetCompanionHost : Node
 
     private void CreateUi()
     {
-        _layer = new CanvasLayer { Name = "PetUiLayer", Layer = UiLayer };
-        AddChild(_layer);
+        // Карточка и панель живут на разных слоях: панель — модалка поверх панелей хаба,
+        // карточка — фон, который любая модалка обязана перекрывать (регресс «пет поверх аркады»).
+        _cardLayer = new CanvasLayer { Name = "PetCardLayer", Layer = CardLayer };
+        AddChild(_cardLayer);
         _card = new PetCompanionCard { Name = "PetCompanionCard" };
-        _layer.AddChild(_card);
+        _cardLayer.AddChild(_card);
         _card.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _panelLayer = new CanvasLayer { Name = "PetPanelLayer", Layer = PanelLayer };
+        AddChild(_panelLayer);
         _panel = new PetNurseryPanel { Name = "PetNurseryPanel" };
-        _layer.AddChild(_panel);
+        _panelLayer.AddChild(_panel);
         _panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _panel.ActivateRequested += OnActivateRequested;
         _panel.CommandRequested += OnPanelCommandRequested;
@@ -968,7 +993,7 @@ public partial class PetCompanionHost : Node
                     special01: 0.0,
                     specialReady: false,
                     food: _foodStock,
-                    hotkeys: pad ? "RB питомник · Y магазин" : "F11 питомник · M магазин",
+                    hotkeys: PetCompanionHudText.NoPetHotkeys(pad),
                     hints: string.Empty,
                     message: _message);
             }
@@ -991,18 +1016,10 @@ public partial class PetCompanionHost : Node
             special01: _runtime.SpecialCooldownFraction,
             specialReady: _runtime.SpecialReady,
             food: _foodStock,
-            hotkeys: HotkeyHint(),
-            hints: pad
-                ? (_summoned ? "X убрать · RB питомник" : "X вызвать · RB питомник")
-                : (_summoned ? "F8 — убрать · F11 — питомник" : "F8 — вызвать · F11 — питомник"),
+            hotkeys: PetCompanionHudText.Hotkeys(pad),
+            hints: PetCompanionHudText.SummonHint(pad, _summoned),
             message: _messageTimer > 0.0 ? _message : string.Empty);
     }
-
-    /// <summary>Строка горячих клавиш под текущее устройство (клавиатура/геймпад).</summary>
-    private static string HotkeyHint()
-        => PromptFormatter.IsGamepad(Controls.HintDevice)
-            ? "RB питомник · X вызов"
-            : "F8 вызов · F10 команда · F11 питомник";
 
     private void ShowMessage(string message)
     {
@@ -1064,6 +1081,66 @@ public partial class PetCompanionHost : Node
 
     private bool IsPlayerValid()
         => _player is not null && IsInstanceValid(_player) && _player.IsInsideTree();
+
+    /// <summary>
+    /// Можно ли рисовать HUD-карточку в этом кадре: она уступает любой модалке и панели,
+    /// а после их закрытия возвращается (см. <see cref="PetCompanionHudPolicy"/>).
+    /// </summary>
+    /// <returns><see langword="true"/>, если карточка не перекрывает панели.</returns>
+    private bool CanShowCard()
+        => PetCompanionHudPolicy.ShouldShowCard(
+            hasData: true,
+            simulating: true,
+            modalOpen: AnyModalOpen(),
+            panelOpen: IsPanelOpen,
+            appFocused: Controls.AppFocused);
+
+    /// <summary>
+    /// Открыта ли любая модалка бесшовного мира: панели хаба и аркада (слой 20), диалог,
+    /// рынок, карта, путеводитель, пауза, настройки, фоторежим, инвентарь, меню.
+    /// </summary>
+    /// <remarks>
+    /// Источник истины — стек контекстов <see cref="Controls"/> (каждая модалка кладёт свой
+    /// контекст ввода) плюс флаги хаба: часть панелей блокирует ввод, но не контекст.
+    /// </remarks>
+    /// <returns><see langword="true"/>, если карточку нужно скрыть.</returns>
+    private bool AnyModalOpen()
+    {
+        if (HubUsable
+            && (_hub!.IsInputBlocked || _hub.IsDialogueOpen || _hub.IsGuideOpen || _hub.EmoteWheelOpen || _hub.IsLaunching))
+        {
+            return true;
+        }
+
+        if (Controls.Instance is null)
+        {
+            return false;
+        }
+
+        foreach (InputContext context in ModalContexts)
+        {
+            if (Controls.Contains(context))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static InputContext[] BuildModalContexts()
+    {
+        var modal = new List<InputContext>(8);
+        foreach (InputContext context in Enum.GetValues<InputContext>())
+        {
+            if (context.IsModal())
+            {
+                modal.Add(context);
+            }
+        }
+
+        return modal.ToArray();
+    }
 
     private void SuspendBinding()
     {

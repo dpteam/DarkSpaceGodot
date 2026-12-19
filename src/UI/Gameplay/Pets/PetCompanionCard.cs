@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using DarkSpace.Core.Pets;
+using DarkSpace.Core.UI;
 using DarkSpace.UI.Gameplay.Hub;
 using Godot;
 
@@ -10,19 +12,23 @@ namespace DarkSpace.UI.Gameplay.Pets;
 /// способности, запас еды и горячие клавиши. Рисуется кодом в логической сетке 640×480.
 /// </summary>
 /// <remarks>
-/// Карточка живёт в свободной левой колонке хаба/поверхности (не пересекается с
-/// <c>HudLayoutZones</c>), не перехватывает ввод и не хранит игровое состояние — только
-/// отображает снимок <c>PetRuntime</c>.
+/// <para>
+/// Карточка живёт в свободной колонке хаба/поверхности (геометрия — в
+/// <see cref="PetCompanionHudLayout"/>, раскладка проверяется юнит-тестом), не перехватывает
+/// ввод и не хранит игровое состояние — только отображает снимок <c>PetRuntime</c>.
+/// </para>
+/// <para>
+/// Строки разведены по рядам: статус («ОСОБАЯ · ЕДА»), горячие клавиши и сообщение команды
+/// рисуются отдельно, поэтому «F11 питомник» не обрезается до «F11 пит…». Слой карточки —
+/// <see cref="HudLayerOrder.WorldHudCard"/>: любая модалка (аркада, диалог, рынок, карта,
+/// пауза, настройки, путеводитель, фото, инвентарь) рисуется выше и перекрывает карточку.
+/// </para>
 /// </remarks>
 public partial class PetCompanionCard : Control
 {
-    private const float CardX = 8.0f;
-    private const float CardY = 246.0f;
-    private const float CardW = 252.0f;
-    private const float CardH = 62.0f;
-    private const int TitleFont = 11;
-    private const int BodyFont = 9;
-    private const int SmallFont = 8;
+    private const int TitleFont = PetCompanionHudLayout.TitleFont;
+    private const int BodyFont = PetCompanionHudLayout.BodyFont;
+    private const int SmallFont = PetCompanionHudLayout.SmallFont;
 
     private string _signature = string.Empty;
     private string _name = string.Empty;
@@ -38,9 +44,30 @@ public partial class PetCompanionCard : Control
     private bool _summoned;
     private int _food;
     private bool _visible;
+    private PetHudPlacement _placement = PetHudPlacement.Station;
 
     /// <summary>Видимость карточки (выставляет <c>PetCompanionHost</c>).</summary>
     public bool CardVisible => _visible;
+
+    /// <summary>Место карточки в HUD: хаб станции или поверхность планеты.</summary>
+    public PetHudPlacement Placement
+    {
+        get => _placement;
+        set
+        {
+            if (_placement == value)
+            {
+                return;
+            }
+
+            _placement = value;
+            _signature = string.Empty;
+            QueueRedraw();
+        }
+    }
+
+    /// <summary>Рамка карточки в логической сетке (для тестов и отладки).</summary>
+    public PetLayoutRect Frame => PetCompanionHudLayout.Frame(_placement);
 
     /// <inheritdoc />
     public override void _Ready()
@@ -83,7 +110,7 @@ public partial class PetCompanionCard : Control
     {
         string signature = string.Create(
             CultureInfo.InvariantCulture,
-            $"{visible}|{name}|{summoned}|{moodLabel}|{modeLabel}|{health01:0.000}|{mood01:0.000}|{special01:0.000}|{specialReady}|{food}|{hotkeys}|{hints}|{message}");
+            $"{visible}|{_placement}|{name}|{summoned}|{moodLabel}|{modeLabel}|{health01:0.000}|{mood01:0.000}|{special01:0.000}|{specialReady}|{food}|{hotkeys}|{hints}|{message}");
         if (signature == _signature && Visible == visible)
         {
             return;
@@ -137,73 +164,111 @@ public partial class PetCompanionCard : Control
         Vector2 size = Size;
         if (size.X < 1.0f || size.Y < 1.0f)
         {
-            size = new Vector2(640.0f, 480.0f);
+            size = new Vector2(HudLayoutZones.DesignWidth, HudLayoutZones.DesignHeight);
         }
 
-        float scale = Mathf.Min(size.X / 640.0f, size.Y / 480.0f);
+        float scale = Mathf.Min(size.X / HudLayoutZones.DesignWidth, size.Y / HudLayoutZones.DesignHeight);
         if (scale <= 0.0001f)
         {
             return;
         }
 
         Vector2 offset = new(
-            Mathf.Round((size.X - (640.0f * scale)) * 0.5f),
-            Mathf.Round((size.Y - (480.0f * scale)) * 0.5f));
+            Mathf.Round((size.X - (HudLayoutZones.DesignWidth * scale)) * 0.5f),
+            Mathf.Round((size.Y - (HudLayoutZones.DesignHeight * scale)) * 0.5f));
         DrawSetTransform(offset, 0.0f, new Vector2(scale, scale));
 
-        var card = new Rect2(CardX, CardY, CardW, CardH);
+        PetLayoutRect frame = PetCompanionHudLayout.Frame(_placement);
+        var card = new Rect2(frame.X, frame.Y, frame.Width, frame.Height);
         DrawRect(card, StationHubUiTheme.WithAlpha(StationHubUiTheme.HudBg, 0.88f));
         DrawRect(card, StationHubUiTheme.DimBorder, false, 1.0f);
-        DrawRect(new Rect2(CardX, CardY, 3.0f, CardH), StationHubUiTheme.Cyan);
+        DrawRect(new Rect2(frame.X, frame.Y, 3.0f, frame.Height), StationHubUiTheme.Cyan);
 
-        float x = CardX + 9.0f;
-        float w = CardW - 16.0f;
+        float x = frame.X + PetCompanionHudLayout.TextInsetX;
+        float w = PetCompanionHudLayout.TextWidth;
+        float textRight = frame.Right - PetCompanionHudLayout.TextInsetRight;
+        float titleW = w - PetCompanionHudLayout.MoodW - PetCompanionHudLayout.MoodGap;
+
         string title = StationHubUiTheme.FitSingleLine(
             font,
             (_summoned ? "◆ " : "◇ ") + _name,
-            w - 88.0f,
+            titleW,
             TitleFont);
-        DrawString(font, new Vector2(x, CardY + 14.0f), title, HorizontalAlignment.Left, w - 88.0f, TitleFont, _summoned ? StationHubUiTheme.Green : StationHubUiTheme.TextDim);
-        string mood = StationHubUiTheme.FitSingleLine(font, _mood, 84.0f, BodyFont);
         DrawString(
             font,
-            new Vector2(CardX + CardW - 94.0f, CardY + 14.0f),
+            new Vector2(x, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Title)),
+            title,
+            HorizontalAlignment.Left,
+            titleW,
+            TitleFont,
+            _summoned ? StationHubUiTheme.Green : StationHubUiTheme.TextDim);
+
+        string mood = StationHubUiTheme.FitSingleLine(font, _mood, PetCompanionHudLayout.MoodW, BodyFont);
+        DrawString(
+            font,
+            new Vector2(textRight - PetCompanionHudLayout.MoodW, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Title)),
             mood,
             HorizontalAlignment.Right,
-            84.0f,
+            PetCompanionHudLayout.MoodW,
             BodyFont,
             MoodColor(_mood01));
 
         string mode = StationHubUiTheme.FitSingleLine(font, _mode, w, BodyFont);
-        DrawString(font, new Vector2(x, CardY + 27.0f), mode, HorizontalAlignment.Left, w, BodyFont, StationHubUiTheme.Cyan);
-
-        DrawBar(new Rect2(x, CardY + 32.0f, 104.0f, 5.0f), _health01, StationHubUiTheme.Red, StationHubUiTheme.Green);
-        DrawBar(new Rect2(x + 116.0f, CardY + 32.0f, 104.0f, 5.0f), _mood01, StationHubUiTheme.Red, StationHubUiTheme.Cyan);
-
-        string special = _specialReady
-            ? "ОСОБАЯ: готова"
-            : string.Create(CultureInfo.InvariantCulture, $"ОСОБАЯ: {_special01 * 100.0f:0}%");
-        string status = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{special} · ЕДА {_food} · {_hotkeys}");
         DrawString(
             font,
-            new Vector2(x, CardY + 47.0f),
-            StationHubUiTheme.FitSingleLine(font, status, w, SmallFont),
+            new Vector2(x, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Mode)),
+            mode,
+            HorizontalAlignment.Left,
+            w,
+            BodyFont,
+            StationHubUiTheme.Cyan);
+
+        float barTop = frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Bars);
+        DrawBar(new Rect2(x, barTop, PetCompanionHudLayout.BarW, PetCompanionHudLayout.BarH), _health01, StationHubUiTheme.Red, StationHubUiTheme.Green);
+        DrawBar(
+            new Rect2(x + PetCompanionHudLayout.BarW + PetCompanionHudLayout.BarGap, barTop, PetCompanionHudLayout.BarW, PetCompanionHudLayout.BarH),
+            _mood01,
+            StationHubUiTheme.Red,
+            StationHubUiTheme.Cyan);
+
+        string status = StationHubUiTheme.FitSingleLine(
+            font,
+            PetCompanionHudText.StatusLine(_specialReady, _special01, _food),
+            w,
+            SmallFont);
+        DrawString(
+            font,
+            new Vector2(x, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Status)),
+            status,
             HorizontalAlignment.Left,
             w,
             SmallFont,
             _specialReady ? StationHubUiTheme.Green : StationHubUiTheme.TextDim);
 
-        string bottom = string.IsNullOrWhiteSpace(_message) ? _hints : _message;
-        DrawString(
-            font,
-            new Vector2(x, CardY + 58.0f),
-            StationHubUiTheme.FitSingleLine(font, bottom, w, SmallFont),
-            HorizontalAlignment.Left,
-            w,
-            SmallFont,
-            string.IsNullOrWhiteSpace(_message) ? StationHubUiTheme.TextDim : StationHubUiTheme.Orange);
+        if (!string.IsNullOrWhiteSpace(_hotkeys))
+        {
+            DrawString(
+                font,
+                new Vector2(x, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Hotkeys)),
+                StationHubUiTheme.FitSingleLine(font, _hotkeys, w, SmallFont),
+                HorizontalAlignment.Left,
+                w,
+                SmallFont,
+                StationHubUiTheme.TextDim);
+        }
+
+        string footer = string.IsNullOrWhiteSpace(_message) ? _hints : _message;
+        if (!string.IsNullOrWhiteSpace(footer))
+        {
+            DrawString(
+                font,
+                new Vector2(x, frame.Y + PetCompanionHudLayout.Baseline(PetCompanionCardRow.Footer)),
+                StationHubUiTheme.FitSingleLine(font, footer, w, SmallFont),
+                HorizontalAlignment.Left,
+                w,
+                SmallFont,
+                string.IsNullOrWhiteSpace(_message) ? StationHubUiTheme.TextDim : StationHubUiTheme.Orange);
+        }
     }
 
     private void DrawBar(Rect2 rect, float value, Color low, Color high)
