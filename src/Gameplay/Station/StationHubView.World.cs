@@ -727,6 +727,9 @@ private HubCrtScreen _crtMedia = null!;
         ArrayMesh floorMesh = BuildTiledFloorMesh(x0, x1, z0, z1, tileA, tileB, tileAccent, 11, salt);
         AddMesh(parent, "FloorTiles", floorMesh, _materialTheme.VertexColorSurface(HubSurfaceKind.FloorTile), new Vector3(0.0f, 0.002f, 0.0f));
         AddBox(parent, "Ceiling", new Vector3(cx, height + 0.12f, cz), new Vector3(w + 0.5f, 0.24f, d + 0.5f), Lit(ceilingColor));
+        // Коллайдер потолка: без него сферический запрос камеры не видит плиту и третье лицо
+        // при взгляде вниз уходит выше перекрытия — видно внешнюю геометрию станции (Issue #3.24).
+        AddColliderBox(parent, "CeilingCollider", new Vector3(cx, height + 0.12f, cz), new Vector3(w + 0.5f, 0.24f, d + 0.5f));
 
         const float beamStep = 2.1f;
         if (beamsAlongZ)

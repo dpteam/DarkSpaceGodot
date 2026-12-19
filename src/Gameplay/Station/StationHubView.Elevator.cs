@@ -353,6 +353,7 @@ public partial class StationHubView
             AddBox(root, "Floor", new Vector3(rect.CenterX, -ElevatorFloorThickness * 0.5f, rect.CenterZ), new Vector3(rect.Width, ElevatorFloorThickness, rect.Depth), Lit(new Color(0.075f, 0.11f, 0.20f)));
             AddColliderBox(root, "FloorCollider", new Vector3(rect.CenterX, -0.25f, rect.CenterZ), new Vector3(rect.Width, 0.50f, rect.Depth));
             AddBox(root, "Ceiling", new Vector3(rect.CenterX, ElevatorLandingHeight + 0.10f, rect.CenterZ), new Vector3(rect.Width + 0.2f, 0.20f, rect.Depth + 0.2f), Lit(new Color(0.03f, 0.045f, 0.10f)));
+            AddColliderBox(root, "CeilingCollider", new Vector3(rect.CenterX, ElevatorLandingHeight + 0.10f, rect.CenterZ), new Vector3(rect.Width + 0.2f, 0.20f, rect.Depth + 0.2f));
 
             BuildWallX(root, "WallNorth", rect.MinZ, rect.MinX, rect.MaxX, ElevatorLandingHeight, wall, trim, accent);
             BuildWallX(root, "WallSouth", rect.MaxZ, rect.MinX, rect.MaxX, ElevatorLandingHeight, wall, trim, accent);

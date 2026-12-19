@@ -35,6 +35,9 @@ public enum WalkViewMode
 /// <param name="FirstPersonForwardOffsetMeters">Смещение камеры вперёд от центра головы в первом лице, метры.</param>
 /// <param name="WallMarginMeters">Зазор между камерой и стеной при столкновении, метры.</param>
 /// <param name="FloorClearanceMeters">Минимальная высота камеры над полом, метры.</param>
+/// <param name="CameraRadiusMeters">Радиус сферы камеры для столкновений, метры.</param>
+/// <param name="CeilingClearanceMeters">Минимальный зазор камеры под потолком, метры.</param>
+/// <param name="BodyHideDistanceMeters">Дистанция, ближе которой модель игрока скрывается, метры.</param>
 public readonly record struct WalkCameraProfile(
     double ThirdPersonDistanceMeters,
     double MinDistanceMeters,
@@ -49,7 +52,10 @@ public readonly record struct WalkCameraProfile(
     double FirstPersonNearMeters,
     double FirstPersonForwardOffsetMeters,
     double WallMarginMeters,
-    double FloorClearanceMeters)
+    double FloorClearanceMeters,
+    double CameraRadiusMeters = 0.12,
+    double CeilingClearanceMeters = 0.14,
+    double BodyHideDistanceMeters = 0.55)
 {
     /// <summary>Профиль хаба орбитальной станции (совпадает с прежней камерой <c>StationHubView</c>).</summary>
     public static WalkCameraProfile StationHub { get; } = new(
@@ -66,7 +72,10 @@ public readonly record struct WalkCameraProfile(
         FirstPersonNearMeters: 0.04,
         FirstPersonForwardOffsetMeters: 0.10,
         WallMarginMeters: 0.18,
-        FloorClearanceMeters: 0.16);
+        FloorClearanceMeters: 0.16,
+        CameraRadiusMeters: 0.12,
+        CeilingClearanceMeters: 0.14,
+        BodyHideDistanceMeters: 0.55);
 
     /// <summary>Профиль интерьера корабля «Утренняя Звезда» (совпадает с прежней камерой <c>ShipInteriorView</c>).</summary>
     public static WalkCameraProfile ShipInterior { get; } = new(
@@ -83,7 +92,10 @@ public readonly record struct WalkCameraProfile(
         FirstPersonNearMeters: 0.04,
         FirstPersonForwardOffsetMeters: 0.10,
         WallMarginMeters: 0.16,
-        FloorClearanceMeters: 0.18);
+        FloorClearanceMeters: 0.18,
+        CameraRadiusMeters: 0.10,
+        CeilingClearanceMeters: 0.12,
+        BodyHideDistanceMeters: 0.50);
 
     /// <summary>Корректны ли параметры (конечные числа, дистанции и пределы согласованы).</summary>
     public bool IsValid =>
@@ -100,7 +112,10 @@ public readonly record struct WalkCameraProfile(
         && IsFinitePositive(FirstPersonNearMeters)
         && IsFiniteNonNegative(FirstPersonForwardOffsetMeters)
         && IsFiniteNonNegative(WallMarginMeters)
-        && IsFiniteNonNegative(FloorClearanceMeters);
+        && IsFiniteNonNegative(FloorClearanceMeters)
+        && IsFinitePositive(CameraRadiusMeters)
+        && IsFiniteNonNegative(CeilingClearanceMeters)
+        && IsFiniteNonNegative(BodyHideDistanceMeters);
 
     private static bool IsFiniteNonNegative(double value) => double.IsFinite(value) && value >= 0.0;
 
@@ -257,19 +272,27 @@ public sealed class WalkCameraModel
     }
 
     /// <summary>
-    /// Безопасная дистанция камеры по результату луча от плеча: попадание поджимает камеру к стене
-    /// с зазором, но не ближе минимума и не дальше желаемой дистанции.
+    /// Безопасная дистанция камеры по результату луча/сферы от головы: попадание поджимает камеру
+    /// к стене с зазором и радиусом сферы. «Минимальная» дистанция не может затащить камеру в
+    /// геометрию: если стена ближе, камера прижимается к голове (Issue #3.24).
     /// </summary>
     /// <param name="desiredDistanceMeters">Желаемая дистанция из <see cref="Pose"/>, метры.</param>
     /// <param name="hitDistanceMeters">Расстояние до стены по лучу, метры; 0/NaN — попадания нет.</param>
     /// <param name="wallMarginMeters">Зазор до стены, метры.</param>
-    /// <param name="minDistanceMeters">Минимальная дистанция камеры, метры.</param>
+    /// <param name="minDistanceMeters">Комфортная минимальная дистанция, метры (уступает безопасности).</param>
+    /// <param name="cameraRadiusMeters">Радиус сферы камеры, метры (0 — только луч).</param>
     /// <returns>Разрешённая дистанция камеры, метры.</returns>
+    /// <remarks>
+    /// <paramref name="minDistanceMeters"/> оставлен в контракте ради профилей и тестов «комфортного»
+    /// клампа, но при близкой стене всегда побеждает безопасная дистанция: камера лучше окажется
+    /// у головы, чем за стеной.
+    /// </remarks>
     public static double ResolveCollisionDistance(
         double desiredDistanceMeters,
         double hitDistanceMeters,
         double wallMarginMeters,
-        double minDistanceMeters)
+        double minDistanceMeters,
+        double cameraRadiusMeters = 0.0)
     {
         if (!double.IsFinite(desiredDistanceMeters) || desiredDistanceMeters <= 0.0)
         {
@@ -283,8 +306,17 @@ public sealed class WalkCameraModel
         }
 
         double margin = double.IsFinite(wallMarginMeters) ? Math.Max(0.0, wallMarginMeters) : 0.0;
-        double floor = Math.Min(double.IsFinite(minDistanceMeters) ? Math.Max(0.0, minDistanceMeters) : 0.0, desiredDistanceMeters);
-        return Math.Clamp(hitDistanceMeters - margin, floor, desiredDistanceMeters);
+        double radius = double.IsFinite(cameraRadiusMeters) ? Math.Max(0.0, cameraRadiusMeters) : 0.0;
+        double safe = hitDistanceMeters - margin - radius;
+
+        // Безопасность важнее комфорта: если до стены меньше профильного минимума, камера
+        // прижимается к голове, а не остаётся внутри стены (прошлое поведение — баг #3.24).
+        if (safe <= minDistanceMeters)
+        {
+            return Math.Clamp(safe, 0.0, desiredDistanceMeters);
+        }
+
+        return Math.Min(safe, desiredDistanceMeters);
     }
 
     /// <summary>

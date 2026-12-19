@@ -139,6 +139,7 @@ public partial class StationHubView
         AddSolidBox(root, "LiftShaftEast", new Vector3(shaft.MaxX, topY * 0.5f, shaft.CenterZ), new Vector3(LiftShaftWallThickness, topY, shaft.Depth), Lit(wall));
         AddSolidBox(root, "LiftShaftFloor", new Vector3(shaft.CenterX, -0.2f, shaft.CenterZ), new Vector3(shaft.Width, 0.4f, shaft.Depth), Lit(new Color(0.03f, 0.04f, 0.09f)));
         AddBox(root, "LiftShaftCeiling", new Vector3(shaft.CenterX, topY + 0.12f, shaft.CenterZ), new Vector3(shaft.Width + 0.4f, 0.24f, shaft.Depth + 0.4f), Lit(new Color(0.02f, 0.03f, 0.07f)));
+        AddColliderBox(root, "LiftShaftCeilingCollider", new Vector3(shaft.CenterX, topY + 0.12f, shaft.CenterZ), new Vector3(shaft.Width + 0.4f, 0.24f, shaft.Depth + 0.4f));
 
         // Западная стена x = shaft.MinX: пилоны по краям проёма, перемычки между ярусами и над верхом.
         float doorHalf = LiftDoorWidth * 0.5f;
@@ -197,6 +198,7 @@ public partial class StationHubView
 
         AddBox(car, "LiftCarHandRail", new Vector3(1.02f, 0.98f, 0.0f), new Vector3(0.05f, 0.05f, 2.2f), Unshaded(accent));
         AddBox(car, "LiftCarCeiling", new Vector3(0.0f, 2.5f, 0.0f), new Vector3(2.3f, 0.12f, 2.4f), Lit(new Color(0.03f, 0.05f, 0.10f)));
+        AddCarCollider(car, "LiftCarCeilingShape", new Vector3(0.0f, 2.5f, 0.0f), new Vector3(2.3f, 0.12f, 2.4f));
         AddBox(car, "LiftCarCeilingLamp", new Vector3(0.0f, 2.42f, 0.0f), new Vector3(1.1f, 0.04f, 0.24f), Unshaded(accent));
         AddOmni(car, "LiftCarLight", new Vector3(0.0f, 2.2f, 0.0f), accent.Lerp(ColWhite, 0.55f), 1.1f, 4.6f);
         AddBox(car, "LiftCarPanel", new Vector3(1.02f, 1.32f, -0.72f), new Vector3(0.06f, 0.42f, 0.30f), Lit(ColSteelDark));

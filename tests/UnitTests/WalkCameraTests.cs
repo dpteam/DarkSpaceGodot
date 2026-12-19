@@ -163,8 +163,14 @@ public class WalkCameraTests
         // Стена в метре: камера отходит на дистанцию минус зазор.
         Assert.Equal(0.82, WalkCameraModel.ResolveCollisionDistance(3.3, 1.0, 0.18, 0.65), 12);
 
-        // Стена почти в голове: камера не ближе минимума.
-        Assert.Equal(0.65, WalkCameraModel.ResolveCollisionDistance(3.3, 0.30, 0.18, 0.65), 12);
+        // Issue #3.24, регресс: стена ближе «комфортного минимума» — камера прижимается к голове,
+        // а не остаётся на 0.65 внутри стены (иначе видно внешнюю геометрию станции).
+        Assert.Equal(0.12, WalkCameraModel.ResolveCollisionDistance(3.3, 0.30, 0.18, 0.65), 12);
+        Assert.Equal(0.0, WalkCameraModel.ResolveCollisionDistance(3.3, 0.10, 0.18, 0.65), 12);
+
+        // Радиус сферы камеры вычитается вместе с зазором: near-clip не залезает в стену.
+        Assert.Equal(0.70, WalkCameraModel.ResolveCollisionDistance(3.3, 1.0, 0.18, 0.65, 0.12), 12);
+        Assert.Equal(0.0, WalkCameraModel.ResolveCollisionDistance(3.3, 0.25, 0.18, 0.65, 0.12), 12);
 
         // Попадания нет (0/NaN): полная дистанция.
         Assert.Equal(3.3, WalkCameraModel.ResolveCollisionDistance(3.3, 0.0, 0.18, 0.65), 12);
@@ -283,6 +289,12 @@ public class WalkCameraTests
         WalkCameraProfile badPitch = WalkCameraProfile.StationHub with { MinPitchRadians = 1.0, MaxPitchRadians = -1.0 };
         Assert.False(badPitch.IsValid);
 
+        WalkCameraProfile badRadius = WalkCameraProfile.StationHub with { CameraRadiusMeters = 0.0 };
+        Assert.False(badRadius.IsValid);
+
+        WalkCameraProfile badCeiling = WalkCameraProfile.StationHub with { CeilingClearanceMeters = -0.1 };
+        Assert.False(badCeiling.IsValid);
+
         Assert.Throws<ArgumentException>(() => new WalkCameraModel(default));
         Assert.Throws<ArgumentException>(() => new WalkCameraModel(badFov));
     }
@@ -303,6 +315,13 @@ public class WalkCameraTests
         // Первое лицо не поднимает камеру выше роста колобка (иначе видно «из потолка»).
         Assert.True(WalkCameraProfile.StationHub.EyeHeightMeters > WalkCameraProfile.StationHub.ThirdPersonPivotHeightMeters);
         Assert.True(WalkCameraProfile.ShipInterior.EyeHeightMeters > WalkCameraProfile.ShipInterior.ThirdPersonPivotHeightMeters);
+
+        // Сфера камеры не меньше near-clip и есть запас под потолком: иначе стена/плита
+        // попадает в кадр до отсечения (Issue #3.24).
+        Assert.True(WalkCameraProfile.StationHub.CameraRadiusMeters >= WalkCameraProfile.StationHub.ThirdPersonNearMeters);
+        Assert.True(WalkCameraProfile.ShipInterior.CameraRadiusMeters >= WalkCameraProfile.ShipInterior.ThirdPersonNearMeters);
+        Assert.True(WalkCameraProfile.StationHub.CeilingClearanceMeters > 0.0);
+        Assert.True(WalkCameraProfile.ShipInterior.CeilingClearanceMeters > 0.0);
     }
 
     // ---------------------------------------------------------------- HUD и контекст ввода

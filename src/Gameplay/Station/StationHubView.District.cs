@@ -298,6 +298,7 @@ public partial class StationHubView
         float upperWallHeight = topHeight - lowerWallTop;
         AddSolidBox(root, "RampWallNorth", new Vector3(rect.CenterX, lowerWallTop + (upperWallHeight * 0.5f), rect.MinZ), new Vector3(rect.Width, upperWallHeight, MegaCorridorWallThickness), Lit(wall));
         AddBox(root, "RampCeiling", new Vector3(rect.CenterX, topHeight + 0.12f, rect.CenterZ), new Vector3(rect.Width + 0.5f, 0.24f, rect.Depth + 0.5f), Lit(ceiling));
+        AddColliderBox(root, "RampCeilingCollider", new Vector3(rect.CenterX, topHeight + 0.12f, rect.CenterZ), new Vector3(rect.Width + 0.5f, 0.24f, rect.Depth + 0.5f));
         AddBox(root, "RampNorthTrim", new Vector3(rect.CenterX, lowerWallTop + 0.06f, rect.MinZ - 0.17f), new Vector3(rect.Width, 0.10f, 0.06f), Unshaded(accent));
         AddBox(root, "RampSouthRail", new Vector3(rect.CenterX, 1.05f, rect.MaxZ - 0.18f), new Vector3(rect.Width, 0.06f, 0.05f), Unshaded(accent));
 
@@ -382,6 +383,7 @@ public partial class StationHubView
         }
 
         AddBox(root, "StairsCeiling", new Vector3(rect.CenterX, topHeight + 0.12f, rect.CenterZ), new Vector3(rect.Width + 0.5f, 0.24f, rect.Depth + 0.5f), Lit(ceiling));
+        AddColliderBox(root, "StairsCeilingCollider", new Vector3(rect.CenterX, topHeight + 0.12f, rect.CenterZ), new Vector3(rect.Width + 0.5f, 0.24f, rect.Depth + 0.5f));
 
         for (int i = 0; i < 3; i++)
         {
