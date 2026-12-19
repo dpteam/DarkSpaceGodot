@@ -281,13 +281,19 @@ public sealed class MediaStationDesk
         NewsCategory.Economy => MediaEventKind.Contract,
         NewsCategory.Security => MediaEventKind.Riot,
         NewsCategory.Shortage => MediaEventKind.Blockade,
+        NewsCategory.War => MediaEventKind.War,
+        NewsCategory.Diplomacy => MediaEventKind.Generic,
+        NewsCategory.Refugee => MediaEventKind.War,
         _ => MediaEventKind.Generic,
     };
 
     private static int DangerOf(NewsCategory category) => category switch
     {
+        NewsCategory.War => 5,
         NewsCategory.Security => 3,
+        NewsCategory.Refugee => 3,
         NewsCategory.Shortage => 2,
+        NewsCategory.Diplomacy => 2,
         NewsCategory.Economy => 1,
         _ => 0,
     };

@@ -44,6 +44,9 @@ public sealed partial class LivingUniverse
     /// <summary>Включён ли слой (по умолчанию <see langword="false"/>).</summary>
     public bool Enabled { get; }
 
+    /// <summary>Включён ли опциональный слой звёздных войн Phase 3a (по умолчанию <see langword="false"/>).</summary>
+    public bool WarsEnabled { get; }
+
     /// <summary>Общий мировой сид.</summary>
     public ulong WorldSeed { get; }
 
@@ -93,6 +96,7 @@ public sealed partial class LivingUniverse
         RulesetVersion = config.RulesetVersion;
         RootSeed = ALifeSeeds.Root(worldSeed, ContentVersion, RulesetVersion);
         Enabled = config.Enabled;
+        WarsEnabled = config.Enabled && config.Wars is { Enabled: true };
         _utcNowProvider = utcNowProvider;
         Metrics = new ALifeMetrics();
 
@@ -115,6 +119,7 @@ public sealed partial class LivingUniverse
             RestoreFactionState(restored.Factions);
             RestoreCellState(restored.Cells);
             RestoreNewsState(restored.News);
+            RestoreWarsState(restored.Wars);
         }
         else
         {

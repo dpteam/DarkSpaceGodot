@@ -85,6 +85,11 @@ public sealed partial class LivingUniverse
             save.Cells.Add(cellData);
         }
 
+        if (WarsEnabled)
+        {
+            save.Wars = CaptureWarsSave();
+        }
+
         var sortedNews = new List<WorldNewsItem>(_news);
         sortedNews.Sort(CompareNewsChronological);
         foreach (WorldNewsItem item in sortedNews)
