@@ -325,6 +325,8 @@ public sealed partial class StationHubController
         _megaMap.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _megaMap.Opened += OnMegaMapOpened;
         _megaMap.Closed += OnMegaMapClosed;
+        _megaMap.NavigationTargetSelected += OnMapNavigationTarget;
+        _megaMap.HubZoneNavigationSelected += OnMapHubZoneNavigation;
 
         _hub.NpcInteracted += OnNpcInteracted;
         _hub.MissionTerminalActivated += OnMissionTerminal;
@@ -765,6 +767,8 @@ public sealed partial class StationHubController
         DisposeLabTerminal();
         _megaMap.Opened -= OnMegaMapOpened;
         _megaMap.Closed -= OnMegaMapClosed;
+        _megaMap.NavigationTargetSelected -= OnMapNavigationTarget;
+        _megaMap.HubZoneNavigationSelected -= OnMapHubZoneNavigation;
 TearDownCurrencyExchange();
         _mediaHost.Closed -= OnMediaTerminalClosed;
         if (_onboarding != null && GodotObject.IsInstanceValid(_onboarding))
@@ -816,6 +820,47 @@ TearDownCurrencyExchange();
         _info.Visible = true;
         Refresh(force: true);
         AudioDirector.PlayUi(UiCue.PanelClose);
+    }
+
+    // ------------------------------------------------------------------ Ведение по станции из карты
+
+    /// <summary>
+    /// Карта выбрала комнату мега-плана целью ведения: хаб ставит маркер над следующей зоной
+    /// реального маршрута и показывает подсказку в HUD. Комната без якоря в 3D-хабе честно
+    /// сообщает, что вести некуда, вместо телепорта или подмены сцены.
+    /// </summary>
+    /// <param name="roomId">Комната мега-плана.</param>
+    /// <param name="label">Подпись цели.</param>
+    private void OnMapNavigationTarget(int roomId, string label)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_hub.SetNavigationTarget(roomId, label))
+        {
+            _hub.ShowBanner("ЦЕЛЬ ВНЕ 3D-ХАБА: " + label.ToUpperInvariant());
+            return;
+        }
+
+        _hub.ShowBanner("ВЕДЕНИЕ: " + label.ToUpperInvariant());
+    }
+
+    /// <summary>Карта выбрала зону «как построено» целью ведения в 3D-хабе.</summary>
+    /// <param name="zoneId">Идентификатор зоны схемы хаба.</param>
+    /// <param name="label">Подпись цели.</param>
+    private void OnMapHubZoneNavigation(string zoneId, string label)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_hub.SetNavigationTargetZone(zoneId, label))
+        {
+            _hub.ShowBanner("ВЕДЕНИЕ: " + label.ToUpperInvariant());
+        }
     }
 
     /// <summary>Индекс комнаты мега-плана, соответствующей текущей зоне 3D-хаба (или док).</summary>

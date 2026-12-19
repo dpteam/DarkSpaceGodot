@@ -77,6 +77,12 @@ public partial class HubHudOverlay : Control
     /// <summary>Прозрачность строки-тоста 0..1 (0 — не показывать).</summary>
     public float BannerAlpha { get; set; }
 
+    /// <summary>Строка ведения по станции: «→ БАР · 14 м · ВОСТОК · T — сброс» (пусто — скрыта).</summary>
+    public string NavHintText { get; set; } = string.Empty;
+
+    /// <summary>Прозрачность строки ведения 0..1.</summary>
+    public float NavHintAlpha { get; set; }
+
     /// <summary>Прогресс удержания для выхода в меню 0..1 (0 — не показывать).</summary>
     public float HoldProgress { get; set; }
 
@@ -229,6 +235,7 @@ public partial class HubHudOverlay : Control
         if (font != null)
         {
             DrawTopHintBar(font, HintText, HintAlpha);
+            DrawNavHintBar(font);
             DrawPrompt(font);
             DrawHold(font);
             DrawBanner(font);
@@ -280,6 +287,33 @@ public partial class HubHudOverlay : Control
         {
             DrawTextCentered(font, 320.0f, y - 6.0f, HoldLabel, 10, ColCyanBright, shadow: true);
         }
+    }
+
+    /// <summary>
+    /// Строка ведения по станции в нижней безопасной зоне HUD (над приборной полосой):
+    /// цель, расстояние, направление и подсказка сброса. Рисуется только при активной цели.
+    /// </summary>
+    private void DrawNavHintBar(Font font)
+    {
+        float alpha = NavHintAlpha;
+        if (alpha <= 0.01f || string.IsNullOrEmpty(NavHintText))
+        {
+            return;
+        }
+
+        HudRect zone = HudLayoutZones.StationBottomHint;
+        string fitted = HudTextLayout.FitWordsMeasured(
+            NavHintText,
+            value => Measure(font, value, 10),
+            zone.Width - 28.0f);
+        float textWidth = font.GetStringSize(fitted, HorizontalAlignment.Left, -1.0f, 10).X;
+        float barWidth = Mathf.Min(zone.Width, Mathf.Ceil((textWidth + 28.0f) * 0.5f) * 2.0f);
+        float x = Mathf.Round(zone.CenterX - (barWidth * 0.5f));
+        float y = zone.Y;
+        DrawRect(new Rect2(x, y, barWidth, zone.Height), new Color(0.012f, 0.02f, 0.045f, 0.86f * alpha));
+        DrawRect(new Rect2(x, y, barWidth, 2.0f), WithA(ColAmber, 0.70f * alpha));
+        DrawRect(new Rect2(x, y + zone.Height - 2.0f, barWidth, 2.0f), WithA(ColCyan, 0.30f * alpha));
+        DrawTextCentered(font, zone.CenterX, y + 15.0f, fitted, 10, WithA(ColAmber, alpha), shadow: true);
     }
 
     private void DrawTopHintBar(Font font, string text, float alpha)

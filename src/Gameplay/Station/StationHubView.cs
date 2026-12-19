@@ -876,6 +876,16 @@ public partial class StationHubView : Node3D
             return;
         }
 
+        // T — сброс ведения по станции: маркер и подсказка исчезают, игрок снова гуляет сам.
+        if (@event is InputEventKey { Pressed: true, Echo: false } navKey && navKey.PhysicalKeycode == Key.T
+            && HasNavigationTarget && Controls.In(InputContext.StationRoam) && !_inputBlocked)
+        {
+            ClearNavigationTarget();
+            ShowBanner("ВЕДЕНИЕ ОТКЛЮЧЕНО");
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
         if (@event is InputEventMouseMotion motion)
         {
             if (Controls.In(InputContext.StationRoam) && Controls.AppFocused && _cameraRig != null)
@@ -1243,6 +1253,7 @@ public partial class StationHubView : Node3D
             HandleRoamActions(dt);
             UpdateHud(dt);
             UpdateGuidance();
+            UpdateNavigation(dt);
         }
     }
 
@@ -1271,6 +1282,10 @@ public partial class StationHubView : Node3D
         _hud.HintAlpha = _inputBlocked || !ambient
             ? 0.0f
             : Mathf.Clamp((_elapsed - 0.25f) / 0.4f, 0.0f, 1.0f);
+
+        // Строка ведения по станции: маркер в 3D + цель/расстояние/направление в нижней зоне.
+        _hud.NavHintText = HasNavigationTarget ? NavigationHintLine : string.Empty;
+        _hud.NavHintAlpha = _inputBlocked || !ambient ? 0.0f : 1.0f;
 
         // Тост-настроение (результат сохранения) гаснет сам; модальная панель его прячет.
         _bannerTimer = Mathf.Max(0.0f, _bannerTimer - dt);
