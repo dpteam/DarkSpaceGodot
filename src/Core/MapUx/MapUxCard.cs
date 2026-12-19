@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DarkSpace.Core.Data;
+using DarkSpace.Core.Systems.MultiStar;
 using DarkSpace.Core.UniverseMap;
 
 namespace DarkSpace.Core.MapUx;
@@ -89,6 +90,16 @@ public sealed record MapUxCardInput
 
     /// <summary>Спланированный маршрут по точкам (или <see langword="null"/>).</summary>
     public MapUxRouteResult? Route { get; init; }
+
+    /// <summary>
+    /// Производная сводка кратной системы для этой звезды (или <see langword="null"/> для одиночной).
+    /// </summary>
+    /// <remarks>
+    /// Считается отдельным детерминированным слоем (<c>MultiStarComposition</c> /
+    /// <c>MultiStarMapInfo</c>) и не меняет golden-данные <see cref="System"/>. UI кэширует её по узлу,
+    /// чтобы не пересчитывать расписание затмений каждый кадр.
+    /// </remarks>
+    public MultiStarMapInfo? MultiStar { get; init; }
 }
 
 /// <summary>
@@ -242,6 +253,11 @@ public static class MapUxCardBuilder
                     lines.Add(new MapUxCardLine("особенность", danger == MapUxDangerLevel.Extreme ? "чёрная дыра: прыжок с риском" : "нейтронная звезда: излучение", MapUxCardTone.Warning));
                 }
             }
+
+            if (input.MultiStar is { } multi)
+            {
+                AppendMultiStarLines(lines, multi);
+            }
         }
         else if (node.Kind == UniverseNodeKind.Galaxy)
         {
@@ -266,6 +282,42 @@ public static class MapUxCardBuilder
 
         return lines.Count == 0 ? null : new MapUxCardSection("СИСТЕМА", lines);
     }
+
+    /// <summary>
+    /// Добавляет строки кратной системы (иерархия, свет, зоны, затмения, устойчивость) в карточку.
+    /// </summary>
+    /// <param name="lines">Список строк секции «СИСТЕМА».</param>
+    /// <param name="multi">Производная сводка кратной системы.</param>
+    private static void AppendMultiStarLines(List<MapUxCardLine> lines, MultiStarMapInfo multi)
+    {
+        lines.Add(new MapUxCardLine(
+            "кратность",
+            multi.StarCount.ToString(CultureInfo.InvariantCulture) + " светила · " + multi.ConfigurationLabel,
+            MapUxCardTone.Accent));
+        lines.Add(new MapUxCardLine("иерархия", multi.Notation, MapUxCardTone.Normal));
+        lines.Add(new MapUxCardLine(
+            "свет",
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"доминирует {multi.DominantStarLabel} · L {multi.TotalLuminositySolar:0.###} L☉"),
+            MapUxCardTone.Normal));
+        if (multi.ZoneText.Length > 0)
+        {
+            lines.Add(new MapUxCardLine("зоны", multi.ZoneText, MapUxCardTone.Dim));
+        }
+
+        if (multi.EclipseText.Length > 0)
+        {
+            lines.Add(new MapUxCardLine("затмение", multi.EclipseText, MapUxCardTone.Warning));
+        }
+
+        lines.Add(new MapUxCardLine("устойчивость", multi.StabilityText, MultiStarTone(multi)));
+    }
+
+    private static MapUxCardTone MultiStarTone(MultiStarMapInfo multi)
+        => multi.HasErrors || !multi.IsStable
+            ? MapUxCardTone.Danger
+            : (multi.AccentColor == MultiStarPaletteColor.Yellow ? MapUxCardTone.Warning : MapUxCardTone.Good);
 
     private static MapUxCardSection BuildRouteSection(MapUxRouteResult route)
     {

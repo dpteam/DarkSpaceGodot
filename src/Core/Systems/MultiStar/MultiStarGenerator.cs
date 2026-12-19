@@ -74,7 +74,7 @@ public static class MultiStarGenerator
         var stars = new List<MultiStarStar>(starCount);
         for (int i = 0; i < starCount; i++)
         {
-            stars.Add(GenerateStar(i, MultiStarSeeds.ForStar(systemSeed, i)));
+            stars.Add(GenerateStar(i, MultiStarSeeds.ForStar(systemSeed, i), config.ForcedPrimarySpectralType));
         }
 
         List<MultiStarOrbit> orbits = BuildTopology(kind, out int rootIndex);
@@ -172,12 +172,18 @@ public static class MultiStarGenerator
         return roll < 920 ? 4 : 5;
     }
 
-    private static MultiStarStar GenerateStar(int index, ulong starSeed)
+    private static MultiStarStar GenerateStar(int index, ulong starSeed, MultiStarSpectralType? forcedPrimarySpectralType)
     {
         var random = new DeterministicRandom(starSeed);
         bool isPrimary = index == 0;
         MultiStarSpectralType spectral = MultiStarSpectralType.M;
         MultiStarStarKind kind = MultiStarStarKind.MainSequence;
+
+        if (isPrimary && forcedPrimarySpectralType is { } forcedPrimary)
+        {
+            // Интеграция со вселенной: класс A задан снаружи, кубик не бросаем вовсе.
+            return CreateStar(index, MultiStarCatalog.Template(forcedPrimary, MultiStarStarKind.MainSequence));
+        }
 
         if (!isPrimary)
         {
@@ -237,6 +243,11 @@ public static class MultiStarGenerator
         }
 
         MultiStarStellarTemplate template = MultiStarCatalog.Template(spectral, kind);
+        return CreateStar(index, template);
+    }
+
+    private static MultiStarStar CreateStar(int index, MultiStarStellarTemplate template)
+    {
         int subclass = MultiStarCatalog.Subclass(template.SpectralType, template.TemperatureK);
         string label = MultiStarCatalog.SpectralLabel(template.SpectralType, template.Kind, template.TemperatureK);
         uint color = MultiStarCatalog.TemperatureToRgb(template.TemperatureK);

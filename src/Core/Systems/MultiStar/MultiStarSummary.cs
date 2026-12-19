@@ -13,7 +13,8 @@ namespace DarkSpace.Core.Systems.MultiStar;
 /// </remarks>
 public static class MultiStarSummary
 {
-    private const double SummaryEclipseWindowSeconds = 2.0 * MultiStarCatalog.JulianYearSeconds;
+    /// <summary>Окно поиска ближайшего затмения в сводке/карточке, с (2 юлианских года).</summary>
+    public const double SummaryEclipseWindowSeconds = 2.0 * MultiStarCatalog.JulianYearSeconds;
 
     /// <summary>Человекочитаемое название конфигурации иерархии.</summary>
     /// <param name="kind">Конфигурация.</param>
@@ -121,7 +122,7 @@ public static class MultiStarSummary
         }
 
         MultiStarPaletteColor zoneColor = MultiStarPaletteColor.Green;
-        string habitableText = BuildHabitableZoneText(system);
+        string habitableText = HabitableZoneText(system);
         summary.HabitableZoneText = habitableText;
         summary.Lines.Add(new MultiStarSummaryLine
         {
@@ -158,7 +159,7 @@ public static class MultiStarSummary
     }
 
     /// <summary>Находит первое событие с пиком не раньше указанного времени (или <see langword="null"/>).</summary>
-    /// <param name="events">Расписание.</param>
+    /// <param name="events">Расписание событий.</param>
     /// <param name="timeSeconds">Порог времени, с.</param>
     public static MultiStarEclipseEvent? FindNextEvent(IReadOnlyList<MultiStarEclipseEvent> events, double timeSeconds)
     {
@@ -172,6 +173,23 @@ public static class MultiStarSummary
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Текст о ближайшем затмении системы начиная с указанного времени (окно сводки — 2 года).
+    /// </summary>
+    /// <param name="system">Кратная система.</param>
+    /// <param name="sinceSeconds">Начало окна, с.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="system"/> равен <see langword="null"/>.</exception>
+    public static string NextEclipseText(MultiStarSystem system, double sinceSeconds = 0.0)
+    {
+        ArgumentNullException.ThrowIfNull(system);
+        List<MultiStarEclipseEvent> events = MultiStarEclipses.ComputeSchedule(
+            system,
+            sinceSeconds,
+            SummaryEclipseWindowSeconds,
+            8);
+        return FormatNextEclipse(FindNextEvent(events, sinceSeconds));
     }
 
     private static string FormatNextEclipse(MultiStarEclipseEvent? next)
@@ -202,8 +220,14 @@ public static class MultiStarSummary
         return star.Id + " " + star.SpectralLabel;
     }
 
-    private static string BuildHabitableZoneText(MultiStarSystem system)
+    /// <summary>
+    /// Компактный текст о габитальных зонах системы (пустые зоны пропускаются).
+    /// </summary>
+    /// <param name="system">Кратная система.</param>
+    /// <exception cref="ArgumentNullException">Если <paramref name="system"/> равен <see langword="null"/>.</exception>
+    public static string HabitableZoneText(MultiStarSystem system)
     {
+        ArgumentNullException.ThrowIfNull(system);
         var parts = new List<string>();
         for (int i = 0; i < system.Zones.Count; i++)
         {

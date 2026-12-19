@@ -4,6 +4,7 @@ using DarkSpace.Core.Atmosphere;
 using DarkSpace.Core.Data;
 using DarkSpace.Core.Lighting;
 using DarkSpace.Core.Simulation;
+using DarkSpace.Core.Systems.MultiStar;
 using DarkSpace.Core.Systems.Orbital;
 using DarkSpace.Core.Utils.Logging;
 using DarkSpace.Gameplay.Visuals;
@@ -38,12 +39,34 @@ public partial class SystemFlightView
     /// <summary>Сила света станции (канделы): прожекторы дока/окна, видимые на корпусе в P-полосе.</summary>
     private const double StationLuminousIntensityCandela = 6.0e8;
 
+    /// <summary>Юниформа числа дополнительных солнечных дисков на небе.</summary>
+    private const string UniformMultiSunCount = "multi_sun_count";
+
+    /// <summary>Усиление дисков компаньонов на небе (компенсация малой площади диска).</summary>
+    private const float MultiSunSkyGain = 1.6f;
+
+    /// <summary>Минимальный угловой радиус диска на небе, рад (иначе звезда субпиксельная и мигает).</summary>
+    private const double MultiSunMinAngularRadius = 0.0015;
+
+    /// <summary>Максимальный угловой радиус диска на небе, рад (презентационный предел тесных пар).</summary>
+    private const double MultiSunMaxAngularRadius = 0.06;
+
+    /// <summary>Юниформы направлений/цвета/размера/яркости дисков (слоты 0..2).</summary>
+    private static readonly string[] MultiSunDirectionUniforms = { "multi_sun_direction_0", "multi_sun_direction_1", "multi_sun_direction_2" };
+    private static readonly string[] MultiSunColorUniforms = { "multi_sun_color_0", "multi_sun_color_1", "multi_sun_color_2" };
+    private static readonly string[] MultiSunRadiusUniforms = { "multi_sun_radius_0", "multi_sun_radius_1", "multi_sun_radius_2" };
+    private static readonly string[] MultiSunEnergyUniforms = { "multi_sun_energy_0", "multi_sun_energy_1", "multi_sun_energy_2" };
+
     private CosmicLightingModel? _cosmicLightingModel;
     private IReadOnlyList<StarLightSource> _cosmicStars = Array.Empty<StarLightSource>();
     private IReadOnlyList<ReflectedLightSource> _cosmicReflectors = Array.Empty<ReflectedLightSource>();
     private AtmosphereProfile?[] _cosmicAtmospheres = Array.Empty<AtmosphereProfile?>();
     private RenderPlanetLighting[] _planetLightPlans = Array.Empty<RenderPlanetLighting>();
     private LightingRenderBudget _lightingBudget = LightingRenderBudget.Default;
+    private MultiStarRenderBudget _multiStarBudget = MultiStarRenderBudget.Full;
+    private MultiStarSystem? _multiStarSystem;
+    private IReadOnlyList<MultiStarSkyDisc> _multiStarSkyDiscs = Array.Empty<MultiStarSkyDisc>();
+    private ulong _multiStarSeed;
     private ulong _lightingSystemSeed;
     private int _lightingBodyCount = -1;
     private double _lightingContextTimer;
@@ -65,6 +88,8 @@ public partial class SystemFlightView
         }
 
         _lightingBudget = ComputeLightingBudget();
+        _multiStarBudget = MultiStarRenderBudget.From(PlatformProfile.LowSpec);
+        EnsureMultiStarSystem();
         EnsureSecondarySunLight();
         EnsureStationLocalLight();
         RebuildCosmicLightingScene(0.0);
@@ -74,10 +99,13 @@ public partial class SystemFlightView
         string primary = _cosmicStars.Count > 0 && _cosmicStars[0].Profile is { } profile
             ? $"{profile.SurfaceTemperatureK:0} K, {profile.ColorTemperatureK:0} K"
             : "нет";
+        string multi = _multiStarSystem is { } multiStar
+            ? $"кратность {multiStar.HierarchyNotation} ({multiStar.StarCount})"
+            : "одиночная";
         Log.Info(
             CosmicLightingLogCategory,
-            $"Космическое освещение: звезда {star}, источников {_cosmicStars.Count} ({primary}), "
-            + $"профиль {_lightingBudget.Describe()}, LowSpec={PlatformProfile.LowSpec}.");
+            $"Космическое освещение: звезда {star}, {multi}, источников {_cosmicStars.Count} ({primary}), "
+            + $"профиль {_lightingBudget.Describe()}, дисков {_multiStarSkyDiscs.Count}, LowSpec={PlatformProfile.LowSpec}.");
     }
 
     /// <summary>Второй направленный свет для бинарных/тройных систем (тени выключены, энергия из модели).</summary>
@@ -132,7 +160,9 @@ public partial class SystemFlightView
             return;
         }
 
-        _cosmicStars = BuildStarSources(_model.System.Star, _model.System.Seed);
+        _cosmicStars = _multiStarSystem is { } multiStar
+            ? MultiStarRender.BuildLightSources(multiStar, timeSeconds, _multiStarBudget)
+            : BuildSingleStarSources(_model.System.Star);
         int bodyCount = _model.BodyCount;
         var reflectors = new ReflectedLightSource[bodyCount];
         var atmospheres = new AtmosphereProfile?[bodyCount];
@@ -196,50 +226,69 @@ public partial class SystemFlightView
         _lightingSystemSeed = _model.System.Seed;
         _lightingBodyCount = bodyCount;
         _lightingContextTimer = CosmicLightingContextRefreshSeconds;
+        _multiStarSkyDiscs = Array.Empty<MultiStarSkyDisc>();
     }
 
     /// <summary>
-    /// Строит звёздные источники сцены. Для <see cref="SpectralClass.Binary"/> создаются две
-    /// компоненты с детерминированным малым смещением вокруг начала координат (визуальная звезда
-    /// остаётся одна; API и шейдеры поддерживают до четырёх источников).
+    /// Готовит производную кратную систему (детерминированно от сида golden-системы) и логирует
+    /// иерархию. Golden-снимок/симуляция не меняются: это слой представления.
     /// </summary>
-    /// <param name="starClass">Спектральный класс/тип звезды системы.</param>
-    /// <param name="seed">Сид системы.</param>
-    private static IReadOnlyList<StarLightSource> BuildStarSources(SpectralClass starClass, ulong seed)
+    private void EnsureMultiStarSystem()
     {
-        if (starClass != SpectralClass.Binary)
+        if (_model is null)
         {
-            return new[]
-            {
-                new StarLightSource
-                {
-                    Name = "primary",
-                    Profile = StarLightProfile.FromSpectralClass(starClass),
-                    PositionAu = Vector3D.Zero,
-                },
-            };
+            return;
         }
 
-        SpectralClass firstClass = (seed & 1UL) == 0UL ? SpectralClass.G : SpectralClass.K;
-        SpectralClass secondClass = (seed & 2UL) == 0UL ? SpectralClass.K : SpectralClass.M;
-        double angle = (seed % 360UL) * (Math.PI / 180.0);
-        double offsetAu = 0.010 + (((seed >> 8) % 64UL) * 0.00025);
-        var axis = new Vector3D(Math.Cos(angle), 0.12, Math.Sin(angle)).Normalized();
-        return new[]
+        ulong seed = _model.System.Seed;
+        if (_multiStarSystem is not null && _multiStarSeed == seed)
+        {
+            return;
+        }
+
+        _multiStarSeed = seed;
+        _multiStarSkyDiscs = Array.Empty<MultiStarSkyDisc>();
+        _multiStarSystem = MultiStarComposition.TryCreate(seed, _model.System.Index, _model.System.Star);
+        if (_multiStarSystem is { } multiStar)
+        {
+            Log.Info(
+                CosmicLightingLogCategory,
+                $"Кратная система {multiStar.HierarchyNotation}: {multiStar.StarCount} светил, "
+                + $"M {multiStar.TotalMassSolar:0.00} M☉, L {multiStar.TotalLuminositySolar:0.###} L☉.");
+        }
+    }
+
+    /// <summary>
+    /// Звёздные источники одиночной системы (одна звезда в начале координат). Для кратных систем
+    /// используются источники <see cref="MultiStarRender"/> с реальными позициями компаньонов.
+    /// </summary>
+    /// <param name="starClass">Спектральный класс/тип звезды системы.</param>
+    private static IReadOnlyList<StarLightSource> BuildSingleStarSources(SpectralClass starClass)
+        => new[]
         {
             new StarLightSource
             {
-                Name = "binary-a",
-                Profile = StarLightProfile.FromSpectralClass(firstClass),
-                PositionAu = axis * offsetAu,
-            },
-            new StarLightSource
-            {
-                Name = "binary-b",
-                Profile = StarLightProfile.FromSpectralClass(secondClass),
-                PositionAu = axis * -offsetAu,
+                Name = "primary",
+                Profile = StarLightProfile.FromSpectralClass(starClass),
+                PositionAu = Vector3D.Zero,
             },
         };
+
+    /// <summary>
+    /// Пересчитывает диски компаньонов на небе (главная звезда — 3D-меш сцены) из текущей позиции
+    /// наблюдателя. Позиции звёзд — в системе координат звезды A, как и golden-модель системы.
+    /// </summary>
+    /// <param name="snapshot">Презентационный снимок.</param>
+    private void UpdateMultiStarSky(SimulationSnapshot snapshot)
+    {
+        if (_multiStarSystem is not { } multiStar)
+        {
+            _multiStarSkyDiscs = Array.Empty<MultiStarSkyDisc>();
+            return;
+        }
+
+        var observer = new MultiStarVec3(snapshot.Position.X, snapshot.Position.Y, snapshot.Position.Z);
+        _multiStarSkyDiscs = MultiStarRender.BuildSkyDiscs(multiStar, snapshot.SimTime, observer, _multiStarBudget);
     }
 
     /// <summary>Бюджет освещения из текущего плана полёта (совместим с FlightRenderQualityPlan).</summary>
@@ -296,6 +345,7 @@ public partial class SystemFlightView
         if (_lightingPlanetFrame % (ulong)planetUpdateFrames == 0UL)
         {
             ApplyPlanetLighting(snapshot, band, planetBand);
+            UpdateMultiStarSky(snapshot);
         }
 
         ApplyStationLocalLight(plan);
@@ -402,6 +452,54 @@ public partial class SystemFlightView
             _skyMaterial.SetShaderParameter("nebula_warmth", (float)Math.Clamp(plan.NebulaWarmth, 0.0, 1.0));
             _skyMaterial.SetShaderParameter("star_brightness", (float)Math.Clamp(plan.StarBrightness, 0.5, 2.5));
         }
+
+        ApplyMultiSunSky();
+    }
+
+    /// <summary>
+    /// Пишет в <c>space_sky</c> диски компаньонов кратной системы: направление, цвет, угловой радиус
+    /// и относительную яркость (с учётом затмений). Главную звезду рисует 3D-меш сцены, поэтому её
+    /// в списке нет; LowSpec получает один диск вместо трёх.
+    /// </summary>
+    private void ApplyMultiSunSky()
+    {
+        if (_skyMaterial is null)
+        {
+            return;
+        }
+
+        int count = Math.Min(_multiStarSkyDiscs.Count, MultiSunDirectionUniforms.Length);
+        if (count <= 0)
+        {
+            _skyMaterial.SetShaderParameter(UniformMultiSunCount, 0);
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            MultiStarSkyDisc disc = _multiStarSkyDiscs[i];
+            Vector3 direction = new((float)disc.DirectionX, (float)disc.DirectionZ, (float)disc.DirectionY);
+            if (direction.LengthSquared() > 1e-12f)
+            {
+                direction = direction.Normalized();
+            }
+            else
+            {
+                direction = Vector3.Forward;
+            }
+
+            float radius = (float)Math.Clamp(
+                disc.AngularRadiusRadians,
+                MultiSunMinAngularRadius,
+                MultiSunMaxAngularRadius);
+            float energy = Mathf.Clamp((float)disc.RelativeBrightness * MultiSunSkyGain, 0.0f, 1.0f);
+            _skyMaterial.SetShaderParameter(MultiSunDirectionUniforms[i], direction);
+            _skyMaterial.SetShaderParameter(MultiSunColorUniforms[i], ToColor(disc.ColorRgb));
+            _skyMaterial.SetShaderParameter(MultiSunRadiusUniforms[i], radius);
+            _skyMaterial.SetShaderParameter(MultiSunEnergyUniforms[i], energy);
+        }
+
+        _skyMaterial.SetShaderParameter(UniformMultiSunCount, count);
     }
 
     /// <summary>Обновляет униформы планет/атмосфер/грозового слоя из планов соответствующих тел.</summary>
@@ -684,5 +782,12 @@ public partial class SystemFlightView
         InteriorLightingPlan plan = BuildInteriorLighting(snapshot, docked: true);
         _dockedHub.ApplyCosmicInteriorLighting(plan);
         Log.Info(CosmicLightingLogCategory, $"Интерьер дока: {plan.Describe()}.");
+    }
+
+    /// <summary>Packed RGB (0xRRGGBB) → Godot <see cref="Color"/> (sRGB-байты, как в палитре).</summary>
+    private static Color ToColor(uint packedRgb)
+    {
+        (byte r, byte g, byte b) = MultiStarPalette.Unpack(packedRgb);
+        return new Color(r / 255f, g / 255f, b / 255f);
     }
 }
