@@ -45,8 +45,6 @@ public partial class SurfaceWorldView : Node3D
     private const float FirstPersonNear = 0.04f;
     private const int StepPuffPoolSize = 8;
     private const float StepPuffSeconds = 0.55f;
-    private const int TerrainSegments = 60;
-    private const int TerrainSegmentsLowSpec = 34;
     private const float TerrainNormalEpsilon = 1.2f;
     private const double ShipVisibleCameraThreshold = 0.02;
     private const float HighAltitudeFogDensity = 0.0004f;
@@ -57,10 +55,6 @@ public partial class SurfaceWorldView : Node3D
     // Высоты сцены берутся из данных атмосферы (CloudVisualBaseMeters), число объектов уменьшается на LowSpec.
     private const float PrecipitationTopMeters = 70.0f;
     private const float PrecipitationSpanMeters = 90.0f;
-    private const int CloudCountNormal = 26;
-    private const int CloudCountLowSpec = 11;
-    private const int PrecipitationCountNormal = 96;
-    private const int PrecipitationCountLowSpec = 30;
 
     // Дальний план участка: тот же рельеф SurfaceLayout.HeightAt, но с шагом сетки, растянутым
     // от подробной зоны вокруг площадки (±HalfExtentMeters) до горизонта захода/взлёта.
@@ -147,6 +141,8 @@ public partial class SurfaceWorldView : Node3D
     private bool _lowSpec;
     private bool _hasLook;
     private SurfaceLook _look;
+    private SurfaceQualityPlan _quality = SurfaceQualityPlan.Default;
+    private ulong _qualityFrame;
     private double _surfaceCamera01;
     private float _spaceBlend;
     private Vector3 _sunDirection = new(0.45f, 0.55f, -0.65f);
@@ -217,18 +213,24 @@ public partial class SurfaceWorldView : Node3D
     /// Единый паспорт визуала посадки (палитра/сиды/сторона дня) из <see cref="LandingVisualIdentity"/>;
     /// если не задан, строится из планеты, участка и якоря тем же детерминированным способом.
     /// </param>
+    /// <param name="quality">
+    /// План качества поверхности из пресетов мира (<see cref="SurfaceQualityPlan"/>). Если не задан,
+    /// берётся авто-пресет устройства — High School на ПК и Илья Anbernic на LowSpec (прежние константы).
+    /// </param>
     public void Build(
         SurfaceLayout layout,
         PlanetData planet,
         bool lowSpec,
         SurfaceAnchor? anchor = null,
-        LandingVisualIdentity? visual = null)
+        LandingVisualIdentity? visual = null,
+        SurfaceQualityPlan? quality = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(planet);
         _layout = layout;
         _anchor = anchor;
         _lowSpec = lowSpec;
+        _quality = quality ?? SurfaceQualityPlan.From((DarkSpace.Core.UI.WorldQualitySettings?)null, lowSpec);
         LandingVisualIdentity identity = visual ?? LandingVisualIdentity.Create(
             planet.Type,
             planet.Seed,
@@ -554,8 +556,16 @@ public partial class SurfaceWorldView : Node3D
             ember.Visible = size > 0.06f;
         }
 
-        AdvanceClouds();
-        AdvancePrecipitation();
+        _qualityFrame++;
+        // Энергосбережение: облака и осадки — чистая визуальная анимация, их можно обновлять
+        // через кадр без влияния на симуляцию, физику и детерминизм снимков.
+        bool throttleBackground = _quality.PowerSaving && (_qualityFrame & 1UL) == 0UL;
+        if (!throttleBackground)
+        {
+            AdvanceClouds();
+            AdvancePrecipitation();
+        }
+
         _stormDeck?.Advance(simTime, deltaSeconds);
         AdvanceStepPuffs((float)Math.Max(0.0, deltaSeconds));
     }
@@ -923,16 +933,17 @@ public partial class SurfaceWorldView : Node3D
             return;
         }
 
-        // Один ортогональный каскад теней (дёшево для Compatibility/ANGLE): длинные тени от низкого
-        // солнца на лавовых и ледяных мирах читаются, а сам свет не пересвечивает сцену.
+        // Ортогональный каскад теней (дёшево для Compatibility/ANGLE): длинные тени от низкого солнца
+        // на лавовых и ледяных мирах читаются, а сам свет не пересвечивает сцену. Уровень/дальность
+        // берутся из пресета качества мира (0 — карта теней не считается).
         var sun = new DirectionalLight3D
         {
             Name = "SurfaceSun",
             LightColor = look.SunLightColor,
             LightEnergy = look.SunLightEnergy,
-            ShadowEnabled = true,
+            ShadowEnabled = _quality.Shadows > 0,
             DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
-            DirectionalShadowMaxDistance = 140.0f,
+            DirectionalShadowMaxDistance = Math.Max(1.0f, _quality.ShadowMaxDistance),
             DirectionalShadowFadeStart = 0.86f,
             ShadowBias = 0.05f,
             ShadowNormalBias = 1.4f,
@@ -943,6 +954,29 @@ public partial class SurfaceWorldView : Node3D
         sun.LookAtFromPosition(Vector3.Zero, target, up);
         _builtRoot.AddChild(sun);
         _surfaceSun = sun;
+    }
+
+    /// <summary>
+    /// Применяет новый план качества к уже построенной поверхности без пересборки участка:
+    /// сразу меняются тени (карта/дальность), режим шейдера террейна и троттлинг облаков/осадков.
+    /// Сетка рельефа и число облачных блобов зависят от геометрии — они обновляются при следующей
+    /// посадке/пересборке площадки (иначе пришлось бы телепортировать игрока и ломать прогулку).
+    /// </summary>
+    /// <param name="quality">Новый план качества поверхности.</param>
+    public void ApplyQuality(SurfaceQualityPlan quality)
+    {
+        ArgumentNullException.ThrowIfNull(quality);
+        _quality = quality;
+        if (_surfaceSun is not null && IsInstanceValid(_surfaceSun))
+        {
+            _surfaceSun.ShadowEnabled = quality.Shadows > 0;
+            _surfaceSun.DirectionalShadowMaxDistance = Math.Max(1.0f, quality.ShadowMaxDistance);
+        }
+
+        if (_terrainMaterial is not null && IsInstanceValid(_terrainMaterial))
+        {
+            _terrainMaterial.SetShaderParameter("low_spec", quality.LowSpecShaders ? 1.0f : 0.0f);
+        }
     }
 
     /// <summary>
@@ -1033,15 +1067,15 @@ public partial class SurfaceWorldView : Node3D
         {
             Radius = 1.0f,
             Height = 2.0f,
-            RadialSegments = _lowSpec ? 5 : 7,
+            RadialSegments = _quality.LowSpecShaders ? 5 : 7,
             Rings = 2,
         };
 
         float fill = Mathf.Clamp(look.CloudCoverage * (0.45f + (0.55f * look.CloudDensity)), 0.0f, 1.0f);
-        int baseCount = _lowSpec ? CloudCountLowSpec : CloudCountNormal;
+        int baseCount = _quality.CloudCount;
         int count = Mathf.Clamp(
             Mathf.RoundToInt(baseCount * Mathf.Max(0.20f, fill)),
-            _lowSpec ? 4 : 6,
+            _quality.LowSpec ? 4 : 6,
             baseCount);
         float alpha = Mathf.Clamp(0.22f + (0.55f * look.CloudOpacity), 0.18f, 0.82f);
         float baseAltitude = Mathf.Clamp(look.CloudBaseMeters, 340.0f, 950.0f);
@@ -1116,7 +1150,7 @@ public partial class SurfaceWorldView : Node3D
         }
 
         var kind = (AtmospherePrecipitationKind)look.PrecipitationKind;
-        int baseCount = _lowSpec ? PrecipitationCountLowSpec : PrecipitationCountNormal;
+        int baseCount = _quality.PrecipitationCount;
         int count = Mathf.Clamp(
             Mathf.RoundToInt(baseCount * Mathf.Clamp(look.PrecipitationIntensity, 0.05f, 1.0f)),
             6,
@@ -1321,7 +1355,7 @@ public partial class SurfaceWorldView : Node3D
             return;
         }
 
-        int segments = _lowSpec ? TerrainSegmentsLowSpec : TerrainSegments;
+        int segments = _quality.TerrainSegments;
         float half = (float)layout.HalfExtentMeters;
         int side = segments + 1;
         var vertices = new Vector3[side * side];
@@ -1399,7 +1433,7 @@ public partial class SurfaceWorldView : Node3D
         material.SetShaderParameter("fog_color", look.Fog);
         material.SetShaderParameter("fog_density", _lowSpec ? look.FogDensity * 1.3f : look.FogDensity);
         material.SetShaderParameter("seed", (float)identity.TerrainSeed01);
-        material.SetShaderParameter("low_spec", _lowSpec ? 1.0f : 0.0f);
+        material.SetShaderParameter("low_spec", _quality.LowSpecShaders ? 1.0f : 0.0f);
 
         var terrain = new MeshInstance3D
         {
